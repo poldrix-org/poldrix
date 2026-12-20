@@ -3,6 +3,16 @@
 Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
 ([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
 
+## 2026.12.1 (2026-12-25): CI supply-chain pin refresh
+
+Maintenance release on top of `2026.12.0` with updated SHA-pinned GitHub Actions workflows and freshly built
+`ghcr.io/poldrix-org/poldrix-*:2026.12.1` images with SPDX-2.3 SBOM attestations. No runtime or schema changes from
+`2026.12.0`.
+
+- **CI & CLA workflow updates**:
+  - Bumped `actions/github-script` from `7.0.1` to `9.0.0` (Node 24 / `@actions/github` v9) in `.github/workflows/cla.yml` (#1).
+  - Bumped `docker/login-action` from `4.6.0` to `4.8.0` in `.github/workflows/images.yml` (#2).
+
 ## 2026.12.0 (2026-12-25): the first public release
 
 Poldrix is a data platform you run on your own server: a lakehouse, notebooks, pipelines, SQL, reports, real-time

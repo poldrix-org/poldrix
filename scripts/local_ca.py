@@ -87,11 +87,13 @@ def _build_jvm_cacerts(ca_crt: Path, out_cacerts: Path, *, allow_docker: bool = 
         ca_copy = trust_dir / "local-ca.crt"
         shutil.copyfile(ca_crt, ca_copy)
         os.chmod(ca_copy, 0o644)
+        uid, gid = os.getuid(), os.getgid()
         script = (
             'BASE=$(find /usr/lib/jvm /opt/java /etc/ssl/certs/java -name cacerts 2>/dev/null | head -n 1); '
-            'cp "$BASE" /work/cacerts && chmod 644 /work/cacerts && '
+            'rm -f /work/cacerts && cp "$BASE" /work/cacerts && chmod 644 /work/cacerts && '
             'keytool -importcert -noprompt -trustcacerts -alias poldrix-local-eval-ca '
-            '-file /work/local-ca.crt -keystore /work/cacerts -storepass changeit >/dev/null'
+            '-file /work/local-ca.crt -keystore /work/cacerts -storepass changeit >/dev/null && '
+            f'chown {uid}:{gid} /work/cacerts'
         )
         proc = _run([
             "docker", "run", "--rm", "--user", "0:0",
@@ -101,7 +103,10 @@ def _build_jvm_cacerts(ca_crt: Path, out_cacerts: Path, *, allow_docker: bool = 
             "-c", script,
         ], check=False)
         if proc.returncode == 0 and out_cacerts.is_file():
-            os.chmod(out_cacerts, 0o644)
+            try:
+                os.chmod(out_cacerts, 0o644)
+            except PermissionError:
+                pass
             return "docker-keytool"
 
     return "skipped"

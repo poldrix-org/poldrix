@@ -49,3 +49,11 @@ def test_render_compose_dns_mode_unaffected_by_local_ca() -> None:
     rendered = render((ROOT / "compose.yaml").read_text(), root=ROOT, env=env, tag="2026.12.2")
     assert "/etc/poldrix-local-ca" not in rendered
     assert "JAVA_TOOL_OPTIONS:" not in rendered
+
+
+def test_jupyterhub_config_local_ca_no_lazy_unpack():
+    src = (repo_path("images") / "jupyterhub" / "jupyterhub_config.py").read_text(encoding="utf-8")
+    compile(src, "jupyterhub_config.py", "exec")
+    assert 'c.DockerSpawner.volumes["poldrix-nb-local-ca"]' in src
+    assert "getattr(c.DockerSpawner" not in src
+

@@ -142,7 +142,6 @@ c.DockerSpawner.volumes = {"poldrix-nb-{username}": "/home/jovyan/work"}
 if os.environ.get("POLDRIX_TLS_MODE") == "local":
     c.DockerSpawner.volumes["poldrix-nb-local-ca"] = {"bind": "/etc/poldrix-local-ca", "mode": "ro"}
     c.DockerSpawner.environment = {
-        **(getattr(c.DockerSpawner, "environment", None) or {}),
         "SSL_CERT_FILE": "/etc/poldrix-local-ca/ca-certificates.crt",
         "REQUESTS_CA_BUNDLE": "/etc/poldrix-local-ca/ca-certificates.crt",
         "CURL_CA_BUNDLE": "/etc/poldrix-local-ca/ca-certificates.crt",

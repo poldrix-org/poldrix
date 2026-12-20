@@ -1,0 +1,8 @@
+{# A queryset's tabs run together: a result (or an error) each, in order. #}
+{% for r in results %}
+<div class="sql-part{{ ' failed' if r.error }}">
+  <h3 style="margin:10px 0 4px;font-size:15px">{{ r.name }}</h3>
+  {% if r.error %}<p class="notice error">{{ r.error }}</p>
+  {% else %}{% with cols = r.cols, rows = r.rows, download = r.download, chart = r.chart %}{% include "_results.html" %}{% endwith %}{% endif %}
+</div>
+{% else %}<p class="muted">No tabs.</p>{% endfor %}

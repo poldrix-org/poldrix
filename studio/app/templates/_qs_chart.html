@@ -1,0 +1,11 @@
+{# A result as a small chart (querysets.chart): lines by a time or number column, bars by a label column. #}
+<figure class="qs-chart" style="margin:6px 0 10px">
+  <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" width="100%" height="{{ chart.height }}" preserveAspectRatio="none" role="img" aria-label="Chart of {{ chart.series | map(attribute='name') | join(', ') }} by {{ chart.x }}" style="max-width:{{ chart.width }}px;border:1px solid var(--line, #ddd);border-radius:6px">
+    {% set colors = ['var(--accent, #2563eb)', '#d97706', '#059669'] %}
+    {% for s in chart.series %}{% set c = colors[loop.index0 % 3] %}
+      {% if chart.kind == 'line' %}<polyline fill="none" stroke="{{ c }}" stroke-width="2" vector-effect="non-scaling-stroke" points="{{ s.points }}"/>
+      {% else %}{% for b in s.bars %}<rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" fill="{{ c }}"><title>{{ s.name }} · {{ b.label }}</title></rect>{% endfor %}{% endif %}
+    {% endfor %}
+  </svg>
+  <figcaption><small class="muted">{% for s in chart.series %}<span style="color:{{ ['var(--accent, #2563eb)', '#d97706', '#059669'][loop.index0 % 3] }}">■</span> {{ s.name }} {% endfor %}by {{ chart.x }}: {{ chart.first }} … {{ chart.last }} · {{ '{:,g}'.format(chart.min) }} to {{ '{:,g}'.format(chart.max) }}{% if chart.kind == 'bar' %} (the first 30){% endif %}</small></figcaption>
+</figure>

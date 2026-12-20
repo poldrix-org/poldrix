@@ -1,0 +1,278 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, people_pick %}
+{% block title %}Settings · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Settings</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}
+<div class="page-head"><div><h1>Workspace settings</h1><div class="sub">{{ ws['project-name'] }} · <code>{{ P }}</code></div></div>{% if can_manage %}<div class="actions"><a role="button" class="secondary" href="/w/{{ P }}/audit">Audit log</a><a role="button" class="secondary" href="/w/{{ P }}/insights">Query insights</a></div>{% endif %}</div>
+
+<nav class="chips settings-tabs" role="tablist" aria-label="Settings"><button type="button" class="chip active" role="tab" data-stab="general" aria-selected="true">General</button><button type="button" class="chip" role="tab" data-stab="members" aria-selected="false">Members</button>{% if can_manage %}<button type="button" class="chip" role="tab" data-stab="keys" aria-selected="false">Event keys{% if left_keys or left_kafka %} <span class="badge gov-issue" title="Made by people who left: keep or revoke">{{ (left_keys | length) + (left_kafka | length) }}</span>{% endif %}</button>{% endif %}<button type="button" class="chip" role="tab" data-stab="governance" aria-selected="false">Governance</button><button type="button" class="chip" role="tab" data-stab="features" aria-selected="false">Features</button><button type="button" class="chip" role="tab" data-stab="monitoring" aria-selected="false">Monitoring</button><button type="button" class="chip" role="tab" data-stab="transfer" aria-selected="false">Import / export</button></nav>
+<section class="stab" data-stab-panel="general" role="tabpanel">
+<h2>Name</h2>
+{% if renamed %}<p class="notice">Renamed from <b>{{ renamed }}</b>. Code that uses the old name keeps working.</p>{% endif %}
+{% if can_manage %}
+<form method="post" action="/w/{{ P }}/rename" class="inline" style="flex-wrap:wrap">
+  <input name="name" value="{{ ws['project-name'] }}" required maxlength="100" aria-label="Workspace name" style="min-width:260px">
+  <button type="submit" class="secondary">Rename</button>
+</form>
+{% else %}<p>{{ ws['project-name'] }} <small class="muted">(workspace admins can rename it)</small></p>{% endif %}
+<p class="muted"><small>Links, lakehouses, notebooks, pipelines, reports and models stay as they are.
+  {% if aliases %}Earlier names, still accepted in notebook code and tools: {% for a in aliases %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}.
+  {% else %}The old name keeps working in notebook code (<code>workspace="…"</code>) and tools.{% endif %}
+  The notebooks folder in JupyterLab takes the new name when your notebook server next starts.</small></p>
+
+{% if can_manage %}
+<h2>Danger zone</h2>
+<div class="danger-zone" style="margin-bottom:12px"><a role="button" class="secondary" href="/w/{{ P }}/settings/history">Take things out of the history…</a> <small class="muted">A leaked secret or private data that was committed; workspace admins.</small></div>
+<div class="card">
+  <form method="post" action="/w/{{ P }}/delete"
+        data-confirm="Delete workspace {{ ws['project-name'] }} with all its lakehouses, data, notebooks, pipelines, reports and streams? It waits in the recycle bin for 7 days (Workspaces, Deleted).">
+    <p style="margin-top:0">Deletes every item in the workspace and all its data.</p>
+    <button class="danger" type="submit">Delete workspace</button>
+  </form>
+</div>
+{% endif %}
+</section>
+<section class="stab" data-stab-panel="members" role="tabpanel" hidden>
+<h2>Members</h2>
+{% if members is none %}
+  <p class="muted">You can't view this workspace's members.</p>
+{% else %}
+<table class="items panel">
+  <thead><tr><th>Member</th><th>Role</th><th></th></tr></thead>
+  <tbody>{% for m in members %}
+    <tr><td>{{ m.name }}{% if m.email and m.email != m.name %}<br><small class="muted">{{ m.email }}</small>{% endif %}</td>
+      <td>{% if can_manage %}
+        <form method="post" action="/w/{{ P }}/members/role" class="inline">
+          <input type="hidden" name="member" value="{{ m.id }}">
+          <select name="role" aria-label="Role" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == m.role }}>{{ r }}</option>{% endfor %}
+            {% if m.role not in roles %}<option selected>{{ m.role }}</option>{% endif %}</select>
+        </form>{% else %}{{ m.role }}{% endif %}</td>
+      <td>{% if can_manage %}<form method="post" action="/w/{{ P }}/members/remove" data-confirm="Remove {{ m.name }} from this workspace?">
+        <input type="hidden" name="member" value="{{ m.id }}"><button class="small danger" type="submit">Remove</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% if invites_open %}
+<h3 style="margin-top:16px">Invitations</h3>
+<p class="muted" style="margin:0 0 6px"><small>Not signed in yet, so not members yet: they get their role at their first sign-in.
+  Revoke one nobody will use (a mistyped address, say): the invitation and its unused account go.</small></p>
+<table class="items panel">
+  <thead><tr><th>Email</th><th>Role</th><th>Invited</th><th></th></tr></thead>
+  <tbody>{% for i in invites_open %}
+    <tr><td>{{ i.email }}</td><td>{{ i.role }}</td><td><small>{{ i.invited_at | ts }}{% if i.invited_by %} by {{ i.invited_by }}{% endif %}</small></td>
+      <td><form method="post" action="/w/{{ P }}/invites/revoke" data-confirm="Revoke the invitation to {{ i.email }}? Their invitation link stops working.">
+        <input type="hidden" name="email" value="{{ i.email }}"><button class="small danger" type="submit">Revoke</button></form></td></tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
+{% if invite %}
+<div class="notice">{% if invite.emailed %}Invitation sent to <b>{{ invite.invited }}</b>: they set a password and 2FA from the email, then land in this workspace.
+{% else %}<b>{{ invite.invited }}</b> has an account now. Email isn't set up yet, so pass this on yourself: sign in at
+<code>{{ request.base_url }}</code> with their email and the temporary password <code>{{ invite.temporary_password }}</code> (shown only now). They choose their own password and set up 2FA at the first sign-in.{% endif %}</div>
+{% endif %}
+<h3 style="margin-top:16px" id="group-roles">Groups</h3>
+<p class="muted" style="margin:0 0 6px"><small>A role for everybody in a group{% if dir_on %} (brought in from {{ dir_name }}, or made in Admin › Groups){% else %} (made in Admin › Groups){% endif %}:
+  who joins the group gets it, who leaves loses it, within a minute. A role someone also has here by hand stays as it is.</small></p>
+{% set group_roles = group_roles | default([]) %}{% if group_roles %}<table class="items panel">
+  <thead><tr><th>Group</th><th>Role</th><th></th></tr></thead>
+  <tbody>{% for g in group_roles %}
+    <tr><td>{{ g.name }}<br><small class="muted">{{ g.members }} {{ 'person' if g.members == 1 else 'people' }}{% if g.directory %} · from the directory{% endif %}</small></td>
+      <td>{% if can_manage %}<form method="post" action="/w/{{ P }}/group-roles" class="inline"><input type="hidden" name="group" value="{{ g.group_id }}">
+        <select name="role" aria-label="Role of {{ g.name }}" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == g.role }}>{{ r }}</option>{% endfor %}</select></form>
+        {% else %}{{ g.role }}{% endif %}</td>
+      <td>{% if can_manage %}<form method="post" action="/w/{{ P }}/group-roles" data-confirm="Take {{ g.name }}'s role away? The roles it gave go; a role someone has here by hand stays.">
+        <input type="hidden" name="group" value="{{ g.group_id }}"><input type="hidden" name="role" value=""><button class="small danger" type="submit">Take away</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody></table>{% else %}<p class="muted">No group has a role here.</p>{% endif %}
+{% set taken = group_roles | map(attribute='group_id') | list %}{% set free = all_groups | default([]) | rejectattr('id', 'in', taken) | list %}
+{% if can_manage and free %}<form method="post" action="/w/{{ P }}/group-roles" class="gov-row">
+  <label>Group <select name="group" required>{% for g in free %}<option value="{{ g.id }}">{{ g.name }} ({{ g.members | length }})</option>{% endfor %}</select></label>
+  <label>Role <select name="role">{% for r in roles %}<option {{ 'selected' if r == 'viewer' }}>{{ r }}</option>{% endfor %}</select></label>
+  <button type="submit" class="small">Give the role</button></form>{% endif %}
+{% if can_manage %}
+{% set role_text = {'admin': 'Everything, people and settings too', 'member': 'A contributor who also adds and removes people',
+                    'contributor': 'Makes and changes items and data', 'viewer': 'Reads everything, changes nothing',
+                    'reader': "Sees the items; of the data, only what a lakehouse's data access roles give"} %}
+<section class="panel member-add" id="add-member" aria-labelledby="add-member-h">
+  <h3 id="add-member-h">Add someone to {{ ws['project-name'] }}</h3>
+  <form method="post" action="/w/{{ P }}/members">
+    {% if dir_on %}{{ people_pick("member-add", "Who", "email", required=true, placeholder="Type a name", cls="member-add-who") }}
+    {% else %}{{ people_pick("member-add", "Who", "email", required=true, outside="not on the platform yet: they're invited as a guest", placeholder="Type a name, or a new person's e-mail address", cls="member-add-who") }}{% endif %}
+    <fieldset class="role-pick"><legend>Role</legend>
+      {% for r in roles %}<label class="role-card"><input type="radio" name="role" value="{{ r }}" {{ 'checked' if r == 'contributor' }}>
+        <span><b>{{ r }}</b><small>{{ role_text.get(r, '') }}</small></span></label>{% endfor %}</fieldset>
+    <div class="gov-row">{% if dir_on %}<button type="submit">Add</button>
+      <small class="muted">People come from {{ dir_name }}. Someone who isn't here yet: give one of their directory groups a role (Groups, above).</small>
+      {% else %}<button type="submit">Add or invite</button>
+      <small class="muted">Anyone on the platform is added now; a new person's e-mail address gets them an invitation (as a guest).</small>{% endif %}</div>
+  </form>
+</section>
+{% endif %}
+{% endif %}
+
+
+</section>
+{% if can_manage %}<section class="stab" data-stab-panel="keys" role="tabpanel" hidden>
+<h2 id="keys">Event keys</h2>
+<p class="muted"><small>What sends events to this workspace's eventstreams from outside (an HTTP key) or connects to its Kafka topics (a Kafka key).
+  Each is made on its eventstream's page; here a workspace admin sees them all and revokes what nobody needs. A revoked key is refused from then on.</small></p>
+{% if left_kafka %}
+<div class="notice" id="left-kafka" role="status"><b>Kafka keys made by people who left (or are viewers now).</b>
+  They still connect. Keep the ones an app needs; revoke the rest.
+<table class="items" style="margin-top:8px"><thead><tr><th>Key</th><th>Reaches</th><th>Made by</th><th></th></tr></thead><tbody>
+{% for k in left_kafka %}<tr><td>{{ k.label }}<div><small class="muted"><code>{{ k.username }}</code></small></div></td>
+  <td>{% if k.stream %}<a href="/w/{{ P }}/eventstreams/{{ k.stream }}">{{ k.stream }}</a>{% else %}all eventstreams{% endif %}</td><td><small>{{ k.created_by }}</small></td>
+  <td class="inline"><form method="post" action="/w/{{ P }}/kafkakeys/{{ k.id }}/keep" class="inline"><button class="small" type="submit" aria-label="Keep {{ k.label }}">Keep</button></form>
+    <form method="post" action="/w/{{ P }}/kafkakeys/{{ k.id }}/revoke" class="inline" data-confirm="Revoke {{ k.label }}? Whatever connects with it is refused from now on.">
+    <button class="small danger" type="submit" aria-label="Revoke {{ k.label }}">Revoke</button></form></td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% if left_keys %}
+<div class="notice" id="left-keys" role="status"><b>Event keys made by people who left (or are viewers now).</b>
+  They still send events. Keep the ones an integration needs; revoke the rest.
+<table class="items" style="margin-top:8px"><thead><tr><th>Key</th><th>Eventstream</th><th>Made by</th><th>Last used</th><th></th></tr></thead><tbody>
+{% for k in left_keys %}<tr><td>{{ k.label }}<div><small class="muted"><code>poldrix_evt_{{ k.id }}_…</code></small></div></td>
+  <td><a href="/w/{{ P }}/eventstreams/{{ k.stream }}">{{ k.stream }}</a></td><td><small>{{ k.created_by }}</small></td>
+  <td><small>{{ k.last_used | rel if k.last_used else "never" }}{% if k.events %} · {{ k.events }} events{% endif %}</small></td>
+  <td class="inline"><form method="post" action="/w/{{ P }}/eventkeys/{{ k.id }}/keep" class="inline"><button class="small" type="submit" aria-label="Keep {{ k.label }}">Keep</button></form>
+    <form method="post" action="/w/{{ P }}/eventkeys/{{ k.id }}/revoke" class="inline" data-confirm="Revoke {{ k.label }}? Whatever sends with it gets refused from now on.">
+    <button class="small danger" type="submit" aria-label="Revoke {{ k.label }}">Revoke</button></form></td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+
+<h3 style="margin-top:16px">HTTP event keys <small class="muted">({{ all_keys | length }})</small></h3>
+{% if all_keys %}<div class="table-scroll"><table class="items panel">
+  <thead><tr><th>Key</th><th>Eventstream</th><th>Made by</th><th>Last used</th><th></th></tr></thead>
+  <tbody>{% for k in all_keys %}<tr><td>{{ k.label }}<div><small class="muted"><code>poldrix_evt_{{ k.id }}_…</code></small></div></td>
+    <td><a href="/w/{{ P }}/eventstreams/{{ k.stream }}">{{ k.stream }}</a></td><td><small>{{ k.created_by }} · {{ k.created_at | rel }}</small>{% if k.kept %} <small class="muted">(kept by an admin)</small>{% endif %}</td>
+    <td><small>{{ k.last_used | rel if k.last_used else "never" }}{% if k.events %} · {{ k.events }} events{% endif %}</small></td>
+    <td><form method="post" action="/w/{{ P }}/eventkeys/{{ k.id }}/revoke" data-confirm="Revoke {{ k.label }}? Whatever sends with it gets refused from now on.">
+      <button class="small danger" type="submit" aria-label="Revoke {{ k.label }}">Revoke</button></form></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">None. An eventstream's page makes one for whatever sends to it.</p>{% endif %}
+<h3 style="margin-top:16px">Kafka keys <small class="muted">({{ all_kafka | length }})</small></h3>
+{% if all_kafka %}<div class="table-scroll"><table class="items panel">
+  <thead><tr><th>Key</th><th>Reaches</th><th>Made by</th><th></th></tr></thead>
+  <tbody>{% for k in all_kafka %}<tr><td>{{ k.label }}<div><small class="muted"><code>{{ k.username }}</code></small></div></td>
+    <td>{% if k.stream %}<a href="/w/{{ P }}/eventstreams/{{ k.stream }}">{{ k.stream }}</a>{% else %}all eventstreams{% endif %}</td><td><small>{{ k.created_by }} · {{ k.created_at | rel }}</small></td>
+    <td><form method="post" action="/w/{{ P }}/kafkakeys/{{ k.id }}/revoke" data-confirm="Revoke {{ k.label }}? Whatever connects with it is refused from now on.">
+      <button class="small danger" type="submit" aria-label="Revoke {{ k.label }}">Revoke</button></form></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">None.</p>{% endif %}
+</section>
+{% endif %}
+<section class="stab" data-stab-panel="governance" role="tabpanel" hidden>
+<h2 id="best-practices">Best-practice score</h2>
+<p class="muted"><small>How this workspace follows the platform's best practices: layout, names, readiness of shared data, copies, certification. Nothing here blocks anything; it says what to fix.</small></p>
+<div class="panel" hx-get="/w/{{ P }}/best-practices?part=1" hx-trigger="intersect once" hx-swap="innerHTML"><p class="muted">Counting…</p></div>
+<h2 id="domain">Domain</h2>
+<p class="muted"><small>A domain groups the workspaces of a business area under owners and stewards who look after its data's descriptions, owners and certification (<a href="/governance">Governance</a>). They don't get to see the data.</small></p>
+{% if can_manage and domains and not (ws_domain and not domain_free) %}
+<form method="post" action="/w/{{ P }}/domain" class="inline">
+  <select name="domain_id" aria-label="Domain of this workspace"><option value="">No domain</option>
+    {% for d in domains %}<option value="{{ d.id }}" {{ 'selected' if ws_domain and ws_domain.id == d.id }}>{{ d.name }}</option>{% endfor %}</select>
+  <button type="submit" class="secondary">Save domain</button>
+</form>
+{% elif ws_domain %}<p>In <a href="/governance/domains/{{ ws_domain.id }}">{{ ws_domain.name }}</a>{% if can_manage %} <small class="muted">(its owners can take it out; then you choose another)</small>{% endif %}</p>
+{% elif domains %}<p class="muted">In no domain{% if not can_manage %} (workspace admins choose one){% endif %}.</p>
+{% else %}<p class="muted">There are no domains yet: platform admins make them on the Governance page.</p>{% endif %}
+
+</section>
+<section class="stab" data-stab-panel="features" role="tabpanel" hidden>
+<h2>Workspace identity</h2>
+{% if identity %}
+  <div class="kv panel" style="padding:14px"><div>Service account</div><div><code>{{ identity.client_id }}</code></div>
+    <div>Used by</div><div>pipelines and stream sinks: they run as this identity (contributor in this workspace only), not as whoever scheduled them</div></div>
+{% else %}
+  <form method="post" action="/w/{{ P }}/pipelines/enable"><button class="secondary" type="submit">Create workspace identity</button></form>
+{% endif %}
+
+<h2 id="realtime">Real-time</h2>
+{% if realtime %}
+  <div class="kv panel" style="padding:14px"><div>Kafka topics</div><div><code>{{ realtime.prefix }}*</code> on <code>{{ realtime.bootstrap }}</code></div>
+    <div>Eventhouse</div><div><a href="/w/{{ P }}/eventhouse"><code>{{ realtime.database }}</code></a></div></div>
+  {% if can_manage and not realtime.retired %}
+  <div class="notice" role="status" style="margin-top:10px"><b>The old shared Kafka password still works.</b> It was shown to everyone who could
+    write here before Kafka keys. Move apps to Kafka keys (each eventstream's page), then retire it: Studio and the eventhouse
+    get a new one; whatever still uses the old one is refused.
+    <form method="post" action="/w/{{ P }}/realtime/retire" data-confirm="Retire the old shared Kafka password? Apps that still use it stop connecting." style="margin-top:8px">
+      <button class="small danger" type="submit">Retire the shared password</button></form></div>
+  {% elif realtime.retired %}<p class="muted"><small>Apps connect with Kafka keys (each eventstream's page).</small></p>{% endif %}
+{% else %}{% include "_enable_realtime.html" %}{% endif %}
+
+<h2 id="events">Workspace events</h2>
+<p>Send what happens in this workspace to its eventstream <code>workspace_events</code>, as it happens: items made, changed or
+  deleted, files uploaded, runs people started, every run's end (succeeded, failed or canceled), and who did it. Streaming alerts,
+  the eventhouse and event triggers then react to them, as to any other eventstream's events.</p>
+<p><small class="muted">Contributors and up can read eventstreams, so they see who did what here. The events leave out what only the
+  audit log shows its admins: e-mail addresses, members, commit messages and error texts.</small></p>
+{% if events_on %}<p><span class="status success">On</span> <a href="/w/{{ ws['project-id'] }}/eventstreams/workspace_events">Open the eventstream</a></p>{% endif %}
+{% if can_manage %}
+  {% if realtime_on %}<form method="post" action="/w/{{ ws['project-id'] }}/settings/events" class="inline">
+    {% if not events_on %}<input type="hidden" name="on" value="1">{% endif %}
+    <button type="submit" class="small {{ 'secondary' if events_on }}">{{ 'Stop sending them' if events_on else 'Send them' }}</button></form>
+  {% else %}<p><small class="muted">It needs real-time in this workspace: New item → Eventstream turns it on.</small></p>{% endif %}
+{% elif not events_on %}<p><small class="muted">The workspace's admins switch this on.</small></p>{% endif %}
+
+</section>
+<section class="stab" data-stab-panel="monitoring" role="tabpanel" hidden>
+<h2 id="monitoring">Monitoring</h2>
+<p>Keep the workspace's activity as tables of one of its lakehouses, to query with SQL or put in a report: <code>activity</code>
+  (who did what), <code>queries</code> (who ran SQL on its lakehouses, how long it took, how much it read) and <code>runs</code>
+  (pipeline runs as they ended). New rows come every 15 minutes; they're kept 30 days.</p>
+<p><small class="muted">Everyone who can read that lakehouse can read them, so they see who did what here, by name (downloads too).
+  They leave out what only Query insights and the audit log show the workspace's admins: SQL text, error texts, e-mail addresses,
+  members, and other workspaces' tables a query used.</small></p>
+{% if monitored %}<p><span class="status success">On</span> into <code>{{ monitored.lakehouse }}.monitoring</code>{% if monitored.exported_at %}, last {{ monitored.exported_at | rel }}{% endif %}.
+  {% if monitored.error %}<span class="error">The last export didn't work: {{ monitored.error }}</span>{% endif %}</p>
+  <pre class="code">SELECT action, count(*) FROM {{ monitored.lakehouse }}.monitoring.activity
+WHERE at > current_timestamp - INTERVAL '7' DAY GROUP BY 1 ORDER BY 2 DESC</pre>{% endif %}
+{% if can_manage %}
+  {% if lakehouses_here %}<form method="post" action="/w/{{ ws['project-id'] }}/settings/monitoring" class="gov-row">
+    <label>Into lakehouse <select name="lakehouse"><option value="">(off)</option>{% for e in lakehouses_here %}<option {{ 'selected' if monitored and monitored.lakehouse == e }}>{{ e }}</option>{% endfor %}</select></label>
+    <button type="submit" class="small">Save</button></form>
+  {% if monitored %}<form method="post" action="/w/{{ ws['project-id'] }}/settings/monitoring" class="inline"><input type="hidden" name="now" value="1">
+    <button type="submit" class="small secondary">Export now</button></form>{% endif %}
+  {% else %}<p><small class="muted">It needs a lakehouse in this workspace.</small></p>{% endif %}
+{% elif not monitored %}<p><small class="muted">The workspace's admins switch this on.</small></p>{% endif %}
+
+</section>
+<section class="stab" data-stab-panel="transfer" role="tabpanel" hidden>
+<h2>Import / export</h2>
+<div class="card">
+  <p style="margin-top:0">A workspace bundle holds notebooks and other files, pipelines, saved queries, lakehouse
+    and eventstream definitions (no data). Keep it in git, or import it into another workspace to promote dev → test → prod.</p>
+  {% if can_write %}
+  <div class="actions"><a role="button" class="secondary" href="/w/{{ P }}/export">Export bundle (.zip)</a></div>
+  <form method="post" action="/w/{{ P }}/import" enctype="multipart/form-data" style="margin-top:14px">
+    <label>Import a bundle into this workspace <input type="file" name="file" accept=".zip" required></label>
+    <div class="grid">
+      <label>Lakehouse suffix <small>(names are global: e.g. <code>_test</code>)</small><input name="suffix" placeholder="_test"></label>
+      <label>…or renames <small>(<code>old=new, …</code>)</small><input name="renames" placeholder="sales=sales_prod"></label>
+    </div>
+    <label class="inline"><input type="checkbox" name="overwrite" value="true"> Replace items that already exist</label>
+    <button type="submit">Import</button>
+  </form>
+  {% else %}
+  <p class="muted"><small>Contributors, members and admins export and import bundles.</small></p>
+  {% endif %}
+</div>
+
+</section>
+<script>
+(function () {                  // the settings' tabs: in the page (every form and link stays as it was), the open one in the URL (#tab-…)
+  const tabs = [...document.querySelectorAll('[data-stab]')], panels = [...document.querySelectorAll('[data-stab-panel]')];
+  function open(k, push) {
+    tabs.forEach(t => { const on = t.dataset.stab === k; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); });
+    panels.forEach(p => p.hidden = p.dataset.stabPanel !== k);
+    if (push) history.replaceState(null, '', '#tab-' + k);
+  }
+  tabs.forEach(t => t.addEventListener('click', () => open(t.dataset.stab, true)));
+  function fromHash() {                            // #tab-members, or a section's own anchor (#events, #monitoring…): its tab
+    const h = decodeURIComponent(location.hash.slice(1));
+    if (!h) return;
+    if (h.startsWith('tab-') && tabs.some(t => t.dataset.stab === h.slice(4))) return open(h.slice(4));
+    const el = document.getElementById(h), p = el && el.closest('[data-stab-panel]');
+    if (p) { open(p.dataset.stabPanel); el.scrollIntoView(); }
+  }
+  addEventListener('hashchange', fromHash); fromHash();
+})();
+</script>
+{% endblock %}

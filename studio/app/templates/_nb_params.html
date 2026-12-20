@@ -1,0 +1,18 @@
+{# Run with parameters: the saved notebook's parameters cell (papermill) as fields; the values apply
+   to this one run (the notebook keeps its defaults). #}
+{% if params %}
+<form method="post" action="/w/{{ pid }}/nb/{{ name | urlencode }}/run" class="nb-params">
+  <p class="muted" style="margin:0 0 8px"><small>From the saved notebook's parameters cell. These values replace
+    it for this run only.</small></p>
+  {% for p in params %}
+  <label>{{ p.name }} <small class="muted">{{ p.kind }}</small>
+    <input name="p.{{ p.name }}" value="{{ p.text }}" spellcheck="false" autocomplete="off">
+    <input type="hidden" name="k.{{ p.name }}" value="{{ p.kind }}"></label>
+  {% endfor %}
+  {% if can_write %}<button type="submit" class="small">Run with these</button>{% endif %}
+</form>
+{% else %}
+<p class="muted" style="margin:0;max-width:340px"><small>This notebook has no parameters cell yet. Put plain assignments
+  (<code>run_date = "2026-11-23"</code>, <code>limit = 100</code>) in one code cell, select it and click
+  <b>Parameters cell</b>, then save. Run now, schedules and pipeline steps can then set them per run.</small></p>
+{% endif %}

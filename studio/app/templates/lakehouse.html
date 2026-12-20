@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'lakehouse', "title": catalog, "ws": ws["project-name"], "url": '/w/' ~ ws['project-id'] ~ '/lh/' ~ catalog} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ catalog }}{% endblock %}
+{% block contentclass %}full{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'lakehouse:' ~ catalog) }}{{ icon('lakehouse', 'sm') }}<span class="here">{{ catalog }}</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
+<div class="explorer">
+  <aside>
+    <div class="side-actions">
+      <a role="button" class="small" href="#" hx-get="{{ base }}/files" hx-target="#pane">Get data</a>
+      <a role="button" class="small secondary" href="#" hx-get="{{ base }}/sql" hx-target="#pane">SQL</a>
+      <a role="button" class="small secondary" href="/w/{{ P }}/new/notebook">Notebook</a>
+      <details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="More actions" title="More actions">⋯</summary>
+        <div class="menu-list">
+          {% if can_write %}<a class="im-link" href="#" hx-get="{{ base }}/new-table" hx-target="#pane">New table</a>
+          <a class="im-link" href="/w/{{ P }}/new/shortcut">New shortcut</a>{% endif %}
+          <a class="im-link" href="#" hx-get="{{ base }}/lakeviews" hx-target="#pane" id="lh-lakeviews">Lake views</a>
+          <a class="im-link" href="#" hx-get="{{ base }}/files-sql" hx-target="#pane" id="lh-files-sql" title="Query the files in Files, without loading them into a table">SQL on Files</a>
+          <a class="im-link" href="#" hx-get="{{ base }}/maintenance" hx-target="#pane">Maintenance</a>
+          <a class="im-link" href="#" hx-get="{{ base }}/access" hx-target="#pane" id="lh-access" title="What the workspace's readers may read here">Data access</a>
+          <a class="im-link" href="#" hx-get="{{ base }}/excel" hx-target="#pane" id="lh-excel" title="An OData feed of a schema's tables, for Excel and Power BI Desktop">Use in Excel</a>
+          {% if can_write %}<hr>
+          <form method="post" action="{{ base }}/delete" data-confirm="Delete {{ catalog }} with all its tables and files? It waits in the recycle bin for 7 days.">
+            <label>Delete this lakehouse: its tables, views and Files. Type <code>{{ catalog }}</code> to confirm
+              <input name="confirm_name" required autocomplete="off" pattern="{{ catalog }}"></label>
+            <button type="submit" class="small danger">Delete lakehouse…</button>
+          </form>
+          <p class="muted" style="margin:8px 0 0"><small>Lakehouses can't be renamed: the name is the SQL catalog every query uses.</small></p>{% endif %}
+        </div></details>
+</div>
+    <div class="lh-treebox"><button type="button" class="small secondary" id="lh-refresh" aria-label="Refresh the list of tables" title="Refresh the list of tables">↻</button>
+    {% include "_lh_tree.html" %}</div>
+  </aside>
+  <section id="pane"
+    {% if open_schema and open_table %}hx-get="{{ base }}/table?schema={{ open_schema | urlencode }}&table={{ open_table | urlencode }}" hx-trigger="load"{% elif open_pane %}hx-get="{{ base }}/{{ open_pane }}{% if open_path %}?path={{ open_path | urlencode }}{% elif open_pane == 'excel' and open_schema %}?schema={{ open_schema | urlencode }}{% elif open_lens and open_pane == 'sql' %}?lens={{ open_lens }}{% endif %}" hx-trigger="load"{% endif %}>
+    {% include "_lh_sql.html" %}
+  </section>
+</div>
+<script>
+// the list of tables as it is now: with its button, and after whatever may have changed it (also what failed: half of it may have happened)
+(() => {
+  const base = {{ base | tojson }}, btn = document.getElementById("lh-refresh"), side = document.querySelector(".explorer aside");
+  let busy = false, again = false;
+  async function refresh(asked) {
+    if (busy) { again = true; return; }
+    busy = true; btn.disabled = true;
+    try {
+      const r = await fetch(base + "/tree", {headers: {"HX-Request": "true"}});
+      const t = await r.text(), n = new DOMParser().parseFromString(t, "text/html").getElementById("lh-tree"), old = document.getElementById("lh-tree");
+      if (!r.ok || !n) throw Error();
+      const were = new Map([...old.querySelectorAll("details[data-k]")].map(d => [d.dataset.k, d.open])), top = side.scrollTop, at = old.contains(document.activeElement) ? document.activeElement.getAttribute("hx-get") : null;
+      n.querySelectorAll("details[data-k]").forEach(d => { if (were.has(d.dataset.k)) d.open = were.get(d.dataset.k); });
+      old.replaceWith(n); htmx.process(n); side.scrollTop = top;
+      if (at) [...n.querySelectorAll("a")].find(a => a.getAttribute("hx-get") === at)?.focus({preventScroll: true});
+      btn.title = "Refreshed at " + new Date().toLocaleTimeString();
+    } catch (e) { if (asked) document.body.dispatchEvent(new CustomEvent("toast", {detail: {text: "The list of tables couldn't be refreshed. Try again in a moment.", kind: "error"}})); }
+    busy = false; btn.disabled = false; if (asked) btn.focus({preventScroll: true});
+    if (again) { again = false; refresh(); }
+  }
+  btn.addEventListener("click", () => refresh(true));
+  const CHANGES = /\b(create|drop|alter|rename|call|undrop)\b/i;
+  document.body.addEventListener("htmx:afterRequest", (e) => {
+    const c = e.detail.requestConfig || {}, p = new URL(c.path || "", location.origin).pathname;
+    if (c.verb === "get" || !p.startsWith(base + "/")) return;
+    const what = p.slice(base.length + 1);
+    if (what === "sql") { const v = (c.formData && c.formData.get && c.formData.get("query")) || (c.parameters && c.parameters.query) || ""; if (CHANGES.test(v)) refresh(); }
+    else if (/^(files-sql\/save|bin|new-table|load|lake-?views|table|files\/load)/.test(what) && !/preview|security|private/.test(what)) refresh();
+  });
+})();
+// what's open in the pane is in the address: a reload, a link and the recent tab lead back to it
+document.body.addEventListener("htmx:afterSwap", (e) => {
+  const d = e.detail, base = {{ base | tojson }};
+  if (!d.target || d.target.id !== "pane" || !d.successful || (d.requestConfig && d.requestConfig.verb !== "get")) return;
+  const path = (d.pathInfo && d.pathInfo.requestPath) || "", u = new URL(path, location.origin);
+  if (!u.pathname.startsWith(base + "/")) return;
+  const what = u.pathname.slice(base.length + 1), q = u.searchParams;
+  let at = "";
+  if (what === "table" && q.get("schema") && q.get("table")) {
+    at = `${base}?schema=${encodeURIComponent(q.get("schema"))}&table=${encodeURIComponent(q.get("table"))}`;
+    const now = new URLSearchParams(location.search);
+    if (now.get("schema") === q.get("schema") && now.get("table") === q.get("table")) at += location.hash;     // (the same table: its tab too)
+  } else if (["sql", "files", "files-sql", "lakeviews", "maintenance", "bin", "excel"].includes(what))
+    at = `${base}?pane=${what}` + (what === "files" && q.get("path") ? `&path=${encodeURIComponent(q.get("path"))}` : "")
+      + (what === "excel" && q.get("schema") ? `&schema=${encodeURIComponent(q.get("schema"))}` : "");
+  if (at && window.poldrixTabAt) window.poldrixTabAt(at);
+});
+</script>
+{% endblock %}

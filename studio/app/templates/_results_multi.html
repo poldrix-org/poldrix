@@ -1,0 +1,14 @@
+{# A script's results: a tab per statement, in order (the last one shown); a failing statement ends the script. #}
+<p class="muted" style="margin:0 0 8px"><small>Ran {{ results | length }} of {{ total }} statements{% if results and results[-1].error %}: stopped at the failing one{% endif %}.</small></p>
+<div class="qs-rtabs" role="tablist" aria-label="Results by statement">
+  {% for r in results %}<button type="button" role="tab" class="small {{ '' if loop.last else 'secondary' }}{{ ' failed' if r.error }}" aria-selected="{{ 'true' if loop.last else 'false' }}"
+    data-part="{{ loop.index0 }}" title="{{ r.sql | truncate(300) }}"
+    onclick="const box=this.closest('.qs-rtabs').parentElement;box.querySelectorAll(':scope > .sql-part').forEach((p,i)=>p.hidden=String(i)!==this.dataset.part);box.querySelectorAll('.qs-rtabs [role=tab]').forEach(b=>{const on=b===this;b.setAttribute('aria-selected',on);b.classList.toggle('secondary',!on)})">{{ loop.index }}{{ ' ✕' if r.error else ' · ' ~ (r.rows | length) ~ ' rows' if r.cols else ' · done' }}</button>{% endfor %}
+</div>
+{% for r in results %}
+<div class="sql-part{{ ' failed' if r.error }}" role="tabpanel"{{ ' hidden' if not loop.last }}>
+  <pre class="sql-part-stmt"><small class="muted">{{ loop.index }}.</small> {{ r.sql | truncate(400) }}</pre>
+  {% if r.error %}<p class="notice error">{{ r.error }}</p>
+  {% else %}{% with cols = r.cols, rows = r.rows, download = r.download %}{% include "_results.html" %}{% endwith %}{% endif %}
+</div>
+{% endfor %}

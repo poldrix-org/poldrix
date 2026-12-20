@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: images
+
+# main: the images that changed, as :latest and :<commit>. A release tag (2026.12.0): every image, as :<release> and
+# :<commit>, which is what a checkout of that release runs (scripts/render_compose.py) and what ./poldrix upgrade and
+# --rollback pull. (Path filters don't apply to tags.)
+on:
+  push:
+    branches: [main]
+    tags: ["20[0-9][0-9].*"]
+    paths: ["studio/**", "images/**", ".github/workflows/images.yml"]
+  workflow_dispatch:
+
+# (read-only by default; only the jobs that push images may write packages)
+permissions:
+  contents: read
+
+jobs:
+  # Which images changed? Only those are rebuilt (all of them on manual runs or workflow edits).
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.f.outputs.images }}
+      based: ${{ steps.f.outputs.based }}
+      notebook: ${{ steps.f.outputs.notebook }}
+      commit: ${{ steps.f.outputs.commit }}
+      tags: ${{ steps.f.outputs.tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - id: f
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # every image the stack runs (compose.yaml: ghcr.io/poldrix-org/poldrix-*) must be built here: one that isn't
+          # exists only where it was built by hand, and a restore from the registry can't bring it back
+          based="pipelines models notebook-collab"            # (built on the notebook image)
+          all="studio jupyterhub notebook superset metadata mlflow docker-guard sysmon functions filesql apps tools directory-sim $based"
+          # (the commit itself: for an annotated tag, github.sha can be the tag object)
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = tag ]; then
+            echo "$REF_NAME" | grep -qE '^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$' || { echo "$REF_NAME isn't a release name (YYYY.MM.N)"; exit 1; }
+            echo "tags=$REF_NAME $commit" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=latest $commit" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$EVENT" != push ] || [ "$REF_TYPE" = tag ] || [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changed="$all"
+          else
+            files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+            if echo "$files" | grep -q '^.github/workflows/images.yml$'; then
+              changed="$all"
+            else
+              changed=""
+              echo "$files" | grep -q '^studio/' && changed="$changed studio"
+              for i in jupyterhub notebook superset metadata mlflow docker-guard sysmon functions filesql apps tools directory-sim $based; do
+                echo "$files" | grep -q "^images/$i/" && changed="$changed $i"
+              done
+              # (the pipelines image carries Studio's template module: images/pipelines/Dockerfile)
+              case " $changed " in *" pipelines "*) ;; *) echo "$files" | grep -q '^studio/app/pipeline_templates\.py$' && changed="$changed pipelines" ;; esac
+            fi
+          fi
+          # the images built on the notebook image follow it
+          case " $changed " in *" notebook "*) for b in $based; do case " $changed " in *" $b "*) ;; *) changed="$changed $b" ;; esac; done ;; esac
+          matrix=$(for i in $changed; do case " $based " in *" $i "*) continue ;; esac
+                     ctx=images/$i; [ "$i" = studio ] && ctx=studio
+                     printf '{"name":"%s","context":"%s"}\n' "$i" "$ctx"; done | jq -sc .)
+          echo "images=$matrix" >> "$GITHUB_OUTPUT"
+          echo "based=$(for i in $changed; do case " $based " in *" $i "*) echo "$i" ;; esac; done | jq -Rsc 'split("\n") | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
+          case " $changed " in *" notebook "*) echo "notebook=true" >> "$GITHUB_OUTPUT" ;; *) echo "notebook=false" >> "$GITHUB_OUTPUT" ;; esac
+          echo "building:$changed"
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.images) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: names
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/poldrix-${{ matrix.name }}
+          TAGS: ${{ needs.changes.outputs.tags }}
+        run: echo "tags=$(for t in $TAGS; do printf '%s:%s,' "$IMAGE" "$t"; done | sed 's/,$//')" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          sbom: true
+          tags: ${{ steps.names.outputs.tags }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: digest
+        env: { NAMES: "${{ steps.names.outputs.tags }}", DIGEST: "${{ steps.build.outputs.digest }}" }
+        run: echo "$NAMES → $DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # the images built on the notebook image (this run's, if it was rebuilt), so they run after the matrix
+  on-notebook:
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.changes.outputs.based != '[]' && needs.build.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.changes.outputs.based) }}
+    steps:
+      # the notebook image is large: without a warm build cache the runner's disk fills up, so drop toolchains the
+      # build doesn't use first (about 20 GB)
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af >/dev/null
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # the notebook image to build on, always by an exact name: this run's when it rebuilt it, else the digest :latest
+      # has now (the Dockerfiles have no default, so nothing builds on whatever :latest happens to be later)
+      - id: names
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/poldrix-${{ matrix.name }}
+          NOTEBOOK: ghcr.io/${{ github.repository_owner }}/poldrix-notebook
+          REBUILT: ${{ needs.changes.outputs.notebook }}
+          COMMIT: ${{ needs.changes.outputs.commit }}
+          TAGS: ${{ needs.changes.outputs.tags }}
+        run: |
+          if [ "$REBUILT" = true ]; then base="$NOTEBOOK:$COMMIT"
+          else base="$NOTEBOOK@$(docker buildx imagetools inspect "$NOTEBOOK:latest" --format '{{.Manifest.Digest}}')"; fi
+          case "$base" in *:*) ;; *) echo "no notebook image to build on"; exit 1 ;; esac
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "tags=$(for t in $TAGS; do printf '%s:%s,' "$IMAGE" "$t"; done | sed 's/,$//')" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/${{ matrix.name }}
+          build-contexts: studio-app=studio/app
+          push: true
+          sbom: true
+          build-args: BASE=${{ steps.names.outputs.base }}
+          tags: ${{ steps.names.outputs.tags }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: digest
+        env: { NAMES: "${{ steps.names.outputs.tags }}", DIGEST: "${{ steps.build.outputs.digest }}", BASE: "${{ steps.names.outputs.base }}" }
+        run: echo "$NAMES → $DIGEST (on $BASE)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,25 @@
+{# An eventstream's event schema (eventschema.py): its shapes and fields, the versions kept, the columns for a table. #}
+<div id="event-schema">
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+{% if kept %}<p class="notice">{% if kept.new %}Kept as version {{ kept.version }}: {{ kept.changes | join('; ') }}.{% else %}The same as version {{ kept.version }}: nothing new kept.{% endif %}</p>{% endif %}
+{% if schema %}
+  <p class="muted"><small>From {{ schema.events }} event{{ 's' if schema.events != 1 }}{% if schema.not_json %} ({{ schema.not_json }} not JSON objects, left out){% endif %}{% if schema.shapes | length > 1 %}; {{ schema.shapes | length }} shapes, told apart by {% if schema.discriminator %}<code>{{ schema.discriminator }}</code>{% else %}their fields{% endif %}{% endif %}.</small></p>
+  {% for s in schema.shapes %}
+  <details class="card" style="padding:8px 12px;margin:6px 0"{{ ' open' if loop.first }}><summary><b>{{ s.name }}</b>{% if s.when %} <small class="muted">{% for k, v in s.when.items() %}{{ k }} = {{ v }}{% endfor %}</small>{% elif s.has %} <small class="muted">with {{ s.has | join(', ') }}</small>{% endif %} <small class="muted">· {{ s.count }} event{{ 's' if s.count != 1 }}</small></summary>
+    <table class="items" style="margin-top:6px"><thead><tr><th>Field</th><th>Type</th><th>In every event</th>{% if can_write %}<th>Example</th>{% endif %}</tr></thead><tbody>
+    {% for f in s.fields %}<tr><td><code>{{ f.name }}</code>{% if not f.column %} <small class="muted">(can't be a column)</small>{% endif %}</td><td><small>{{ f.type }}</small></td><td><small>{{ 'yes' if f.required else (f.share * 100) | round | int ~ '%' }}</small></td>{% if can_write %}<td><small><code>{{ f.example if f.example is not none else '' }}</code></small></td>{% endif %}</tr>{% endfor %}
+    </tbody></table>
+    {% if schema.shapes | length > 1 %}<small class="muted">Its columns: <code>{{ s.columns }}</code></small>{% endif %}
+  </details>
+  {% endfor %}
+  {% if schema.columns %}<p><small>Columns for a table: <code id="schema-columns">{{ schema.columns }}</code></small>
+    {% if can_write %} <button type="button" class="small secondary" onclick="const c=document.querySelector('input[name=columns]'); if (c) { c.value=document.getElementById('schema-columns').textContent; c.focus(); }">Use for the table</button>{% endif %}</p>{% endif %}
+  {% if schema.suggest and schema.suggest | length > 1 %}<details><summary><small>A view per shape</small></summary><pre class="runlog">{% for x in schema.suggest[1:] %}{{ x }};
+{% endfor %}</pre><small class="muted">After the table is made: run these in the eventhouse (each view keeps one shape's events).</small></details>{% endif %}
+{% else %}<p class="muted"><small>No schema kept yet.</small></p>{% endif %}
+{% if can_write %}<form hx-post="/w/{{ P }}/eventstreams/{{ short | urlencode }}/schema" hx-target="#event-schema" hx-swap="outerHTML" class="inline">
+  <input name="discriminator" aria-label="Field that tells shapes apart" placeholder="field that tells shapes apart (optional), e.g. type" style="width:auto">
+  <button type="submit" class="secondary small">Infer from the latest events</button> <span class="htmx-indicator muted">reading…</span>
+</form>{% endif %}
+{% if versions | length > 1 or (versions and not kept) %}<details><summary><small>Versions</small></summary><ul>{% for v in versions %}<li><small>{{ v.version }} · {{ v.by }} · {{ v.changes | join('; ') }}</small></li>{% endfor %}</ul></details>{% endif %}
+</div>

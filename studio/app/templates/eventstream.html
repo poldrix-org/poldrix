@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'eventstream', "title": short, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ short }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'eventstream:' ~ short) }}{{ icon('eventstream', 'sm') }}<span class="here">{{ short }}</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}
+<div class="page-head">
+  <div style="display:flex;gap:12px;align-items:center">{{ icon('eventstream', 'lg') }}
+    <div><h1>{{ short }}</h1><div class="sub">Eventstream · apps send to <code>{{ topic }}</code> (Kafka protocol)</div></div></div>
+  <div class="actions"><a role="button" class="secondary" href="/w/{{ P }}/eventhouse">Open eventhouse</a>
+    {% if can_write %}{{ item_menu(P, 'eventstream:' ~ short, short, 'eventstream', can_rename=false, move=true, return_to=request.url.path) }}{% endif %}</div>
+</div>
+
+<div class="card" hx-get="/w/{{ P }}/eventstreams/{{ short }}/numbers" hx-trigger="load, every 30s" id="stream-numbers"><small class="muted">Counting…</small></div>
+<div class="card" hx-get="/w/{{ P }}/eventstreams/{{ short }}/flow" hx-trigger="load" id="stream-flow"><small class="muted">Counting…</small></div>
+{% if can_write %}
+<div class="grid stream-cards">
+  <div class="card">
+    <h3 style="margin-top:0" id="kafka">Sources: send events</h3>
+    <div class="kv">
+      <div>Bootstrap</div><div><code>{{ rt.bootstrap }}</code></div>
+      <div>Security</div><div><code>SASL_SSL</code> · <code>SCRAM-SHA-256</code>, with a Kafka key</div>
+      <div>Topic</div><div><code>{{ topic }}</code></div>
+      <div>Consumer groups</div><div><code>{{ rt.prefix }}…</code></div>
+    </div>
+    <h4>Kafka keys</h4>
+    {% if new_kafka %}<div class="notice"><b>Copy the password now, it isn't shown again:</b>
+      <div class="kv"><div>Username</div><div><code id="kafka-user">{{ new_kafka.username }}</code></div><div>Password</div><div><code class="wrap" id="kafka-pass">{{ new_kafka.password }}</code></div></div>
+<pre>from confluent_kafka import Producer
+p = Producer({"bootstrap.servers": "{{ rt.bootstrap }}", "security.protocol": "SASL_SSL",
+              "sasl.mechanism": "SCRAM-SHA-256", "sasl.username": "{{ new_kafka.username }}",
+              "sasl.password": "…"})
+p.produce("{{ topic }}", b'{"id": 1, "item": "apple"}'); p.flush()</pre></div>{% endif %}
+    {% if kafka_keys %}<table class="items"><thead><tr><th>Key</th><th>Reaches</th><th>By</th><th></th></tr></thead><tbody>{% for k in kafka_keys %}
+      <tr><td>{{ k.label }}<div><small class="muted"><code>{{ k.username }}</code></small></div></td><td><small>{{ "this eventstream" if k.stream else "all eventstreams here" }}</small></td>
+        <td><small>{{ k.created_by }} · {{ k.created_at | rel }}</small></td>
+        <td><form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/kafkakeys/{{ k.id }}/revoke" data-confirm="Revoke {{ k.label }}? Whatever uses it can't connect any more."><button type="submit" class="small secondary" aria-label="Revoke {{ k.label }}">Revoke</button></form></td></tr>{% endfor %}</tbody></table>{% endif %}
+    <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/kafkakeys" class="inline"><input name="label" placeholder="app, connector…" required maxlength="80" aria-label="Kafka key name">
+      <select name="scope" aria-label="What the key reaches" style="flex:0 0 13rem"><option value="stream">This eventstream</option><option value="all">All eventstreams here</option></select>
+      <button class="secondary" type="submit">Create Kafka key</button></form>
+    <p class="muted"><small>One key per app or connector: it reads and writes events, nothing else (topics are made and deleted here). Revoke it on its own when it's no longer needed.</small></p>
+    <h4 id="http">HTTP: send events with a key</h4>
+    {% if new_key %}<div class="notice"><b>Copy the key now, it isn't shown again:</b><br><code class="wrap" id="evt-key">{{ new_key }}</code>
+<pre>curl -X POST https://{{ domain }}/api/v1/events \
+  -H "Authorization: Bearer {{ new_key }}" -H "Content-Type: application/json" \
+  -d '{"id": 1, "item": "apple"}'</pre>
+      <small>A webhook that can't send headers: <code class="wrap">https://key:{{ new_key }}@{{ domain }}/api/v1/events</code> (the sender
+      turns that into a sign-in header). The key at the end of the address (<code>/api/v1/events/&lt;key&gt;</code>) still works for
+      senders set up that way, but is deprecated: addresses end up in logs.</small></div>{% endif %}
+    {% if event_keys %}<table class="items"><thead><tr><th>Key</th><th>By</th><th>Last used</th><th>Events</th><th></th></tr></thead><tbody>{% for k in event_keys %}
+      <tr><td>{{ k.label }}<div><small class="muted"><code>poldrix_evt_{{ k.id }}_…</code></small></div></td><td><small>{{ k.created_by }}</small></td>
+        <td><small>{{ k.last_used | rel if k.last_used else 'never' }}</small></td><td><small>{{ k.events }}</small></td>
+        <td><form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/keys/{{ k.id }}/revoke" data-confirm="Revoke {{ k.label }}? Whatever uses it can't send events any more."><button type="submit" class="small secondary">Revoke</button></form></td></tr>{% endfor %}</tbody></table>{% endif %}
+    <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/keys" class="inline"><input name="label" placeholder="sensor, webhook…" required maxlength="80" aria-label="Key name"><button class="secondary" type="submit">Create key</button></form>
+    <p class="muted"><small>A key can only send to this stream. <code>POST https://{{ domain }}/api/v1/events</code> with a JSON object, an array or JSON lines; up to 1 MB and 500 events per request, 10 requests per second, 200 MB a day per key.</small></p>
+    <h4 id="outside">Outside sources</h4>
+    {% if outside %}<table class="items"><thead><tr><th>From</th><th>Runs</th><th></th></tr></thead><tbody>{% for o in outside %}
+      <tr><td>{{ o.connection }} <small class="muted">({{ o.kind }})</small> · <code>{{ o.source }}</code></td><td><small>{{ "paused" if o.paused else "every minute" }}</small></td>
+        <td><a class="small" href="/w/{{ P }}/pipelines/{{ o.pipeline }}">its pipeline</a></td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if source_conns %}
+    <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/sources" class="inline">
+      <select name="connection" aria-label="Connection" style="flex:0 0 14rem">{% for c in source_conns %}<option value="{{ c.name }}">{{ c.name }} ({{ c.kind }})</option>{% endfor %}</select>
+      <input name="source" required maxlength="512" placeholder="topic, topic filter, queue, stream or subscription" aria-label="What to read">
+      <button class="secondary" type="submit">Add source</button></form>
+    {% endif %}
+    <p class="muted"><small>Events from your Kafka, MQTT broker, RabbitMQ queue, Kinesis stream or Pub/Sub subscription: a pipeline
+      takes what arrived every minute and acknowledges it once it's here (at least once). Make the connection first under
+      <a href="/w/{{ P }}/connections">Connections</a>; servers on your own network need an entry under Admin → Gateway.</small></p>
+    <h4>Sample data</h4>
+    {% if sample %}
+    <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/sample" class="inline">
+      <input type="hidden" name="action" value="stop">
+      <span><span class="status started">running</span> {{ sample.kind }} · {{ sample.sent }} events sent · {{ sample.minutes_left }} min left</span>
+      <button class="secondary small" type="submit">Stop</button>
+    </form>
+    {% else %}
+    <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/sample" class="inline">
+      <select name="kind" aria-label="Sample data">{% for k, d in sample_kinds.items() %}<option value="{{ k }}">{{ d }}</option>{% endfor %}</select>
+      <select name="minutes" aria-label="For how long" style="flex:0 0 8rem"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="240">4 hours</option><option value="720">12 hours</option><option value="1440">a day</option></select>
+      <button class="secondary" type="submit">Start sample</button>
+    </form>
+    {% endif %}
+    <form hx-post="/w/{{ P }}/realtime/produce" hx-target="#sent" class="inline">
+      <input type="hidden" name="topic" value="{{ topic }}">
+      <input name="value" aria-label="Test event" placeholder='{"id": 1, "item": "apple"}' required>
+      <button class="secondary" type="submit">Send test event</button><span id="sent"></span>
+    </form>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Destination: eventhouse table</h3>
+    {% if tables_from_topic %}<p>Feeding: {% for t in tables_from_topic %}<code>{{ t }}</code> {% endfor %}</p>{% endif %}
+    <form method="post" action="/w/{{ P }}/realtime/ingest">
+      <input type="hidden" name="topic" value="{{ topic }}">
+      <label>Table <input name="table" required pattern="[a-z][a-z0-9_]{0,62}" value="{{ short | replace('-', '_') | replace('.', '_') }}"></label>
+      <label>Columns <small>(JSON fields → columns, e.g. <code>id int, item varchar, ts timestamptz</code>)</small><input name="columns" required placeholder="id int, item varchar"></label>
+      <button type="submit">Create streaming table</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if fed_by %}<p class="notice">Fed by the eventhouse: {% for n, src in fed_by %}<code>{{ src }}</code> (sink <code>{{ n }}</code>){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+<h2>Streaming alerts {% if can_write %}<a href="/w/{{ P }}/rules/new?stream={{ short | urlencode }}" class="small" style="font-size:13px;font-weight:400">new</a>{% endif %}</h2>
+{% if rules %}<table class="items panel"><tbody>{% for r in rules %}<tr><td class="name"><a href="/w/{{ P }}/rules/{{ r.id }}">{{ icon('streamrule', 'sm') }} {{ r.name }}</a></td><td><small>{{ r.text }}</small></td><td><span class="status {{ 'success' if r.enabled and not r.error else 'failure' if r.error else '' }}">{{ 'watching' if r.enabled and not r.error else 'trying again' if r.enabled else 'off' }}</span></td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">None yet: a streaming alert reacts to this stream's events within seconds.</p>{% endif %}
+<h2>Event schema</h2>
+<div hx-get="/w/{{ P }}/eventstreams/{{ short | urlencode }}/schema" hx-trigger="load" hx-swap="outerHTML"><small class="muted">…</small></div>
+<h2>Latest events {% if can_write %}<a href="#" hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-target="#peek" class="small" style="font-size:13px;font-weight:400">refresh</a>{% endif %}</h2>
+<div id="peek" {% if can_write %}hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-trigger="load"{% endif %}>{% if not can_write %}<p class="muted">Viewers query streams through the eventhouse.</p>{% endif %}</div>
+{% endblock %}

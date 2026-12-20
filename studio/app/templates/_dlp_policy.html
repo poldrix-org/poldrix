@@ -1,0 +1,16 @@
+{# The private data policy (dlp.py) of a scope: the platform's (/governance) or a domain's (/governance/domains/<id>).
+   p = dlp.policy(scope); can = may change it; action = where the form posts; platform = the platform's level (on a domain). #}
+<section class="panel dlp-policy" id="policy" aria-labelledby="policy-h">
+  <h2 id="policy-h" style="margin-top:0">{% if scope_name is defined %}Private data policy of {{ scope_name }} <small class="muted">(this domain only)</small>{% else %}Private data policy <small class="muted">(the whole platform)</small>{% endif %}</h2>
+  <p class="muted"><small>What may happen with private columns (email addresses, phone numbers, bank accounts, names…) that
+    aren't masked, when the data leaves its workspace: shared with another workspace, downloaded as CSV or Excel (from
+    Studio, or exported from a report or SQL Lab), or read by an AI agent over MCP.
+    {% if platform is defined %}This domain's tables follow the stricter of this and the platform's policy (now: {{ {'off': 'off', 'warn': 'warn', 'block': 'block until masked'}.get(platform, platform) }}, set by platform admins).{% else %}A domain's owners may set a stricter one for their tables.{% endif %}</small></p>
+  {% if can %}<form method="post" action="{{ action }}" class="filters" style="align-items:end">
+    <fieldset class="dlp-levels"><legend class="sr-only">Policy</legend>
+      {% for v, label in [('off', 'Off'), ('warn', 'Warn: allowed, and in the audit log'), ('block', 'Block until masked')] %}
+      <label><input type="radio" name="level" value="{{ v }}" {{ 'checked' if p.level == v }}> {{ label }}</label>{% endfor %}</fieldset>
+    <button type="submit" class="small">Save</button></form>
+  {% else %}<p><b>{{ {'off': 'Off', 'warn': 'Warn', 'block': 'Block until masked'}[p.level] }}</b></p>{% endif %}
+  {% if p.by %}<small class="muted">Set by {{ p.by }} {{ p.at | rel }}.</small>{% endif %}
+</section>

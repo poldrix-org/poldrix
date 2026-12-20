@@ -1,0 +1,242 @@
+{% macro icon(type, size='') -%}
+<span class="ico {{ {'app': 'webapp', 'status': 'ico-status'}.get(type, type) }} {{ size }}" aria-hidden="true">
+{%- if type == 'lakehouse' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+{%- elif type == 'ai' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+{%- elif type == 'semantic' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/><path d="M10 7h4a3 3 0 0 1 3 3v4"/></svg>
+{%- elif type == 'function' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4c-3 0-3.500 2-4 5l-1 6c-.5 3-1 5-4 5M6 11h8M14 14l5 6M19 14l-5 6"/></svg>
+{%- elif type == 'streamrule' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L5 14h6l-1 8 8-12h-6z"/></svg>
+{%- elif type == 'trash' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+{%- elif type == 'scorecard' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><circle cx="12" cy="12" r="0.600"/></svg>
+{%- elif type == 'product' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5l8.500 4.500v10L12 21.500 3.500 17V7z"/><path d="M3.500 7L12 11.500 20.500 7M12 11.500v10"/></svg>
+{%- elif type == 'brand' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.7-.9 1.4-1.9-.3-1 .3-2.1 1.5-2.1H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg>
+{%- elif type == 'governance' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 4.500-3.500 7.500-8 9-4.500-1.500-8-4.500-8-9V6z"/><path d="M8.500 12l2.500 2.500 4.500-4.500"/></svg>
+{%- elif type == 'agent' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H9l-5 4z"/><path d="M12 7.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5L8.500 11l2.500-1z"/></svg>
+{%- elif type == 'library' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 4c-3 0-2 4-2 5.500S5 12 3 12c2 0 3 1 3 2.500S5 20 8 20M16 4c3 0 2 4 2 5.500S19 12 21 12c-2 0-3 1-3 2.500S19 20 16 20"/></svg>
+{%- elif type == 'tour' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
+{%- elif type == 'notebook' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v18M12 8h4M12 12h4"/></svg>
+{%- elif type == 'pipeline' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="9" width="6" height="6" rx="1"/><rect x="16" y="3" width="6" height="6" rx="1"/><rect x="16" y="15" width="6" height="6" rx="1"/><path d="M8 12h4v-6h4M12 12v6h4"/></svg>
+{%- elif type == 'experiment' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 14h9"/></svg>
+{%- elif type == 'model' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v4M12 11l-6 6M12 11l6 6"/></svg>
+{%- elif type == 'connection' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 7V2M15 7V2M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/></svg>
+{%- elif type == 'sparkjob' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.2 6.5L21 9l-5.2 4.1L17.6 20 12 16.2 6.4 20l1.8-6.9L3 9l6.8-.5z"/></svg>
+{%- elif type == 'dataflow' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 4h18l-7 8v6l-4 2v-8z"/></svg>
+{%- elif type == 'copyjob' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="4" rx="1"/><rect x="3" y="10" width="8" height="4" rx="1"/><rect x="3" y="16" width="8" height="4" rx="1"/><path d="M14 12h7M18 9l3 3-3 3"/></svg>
+{%- elif type == 'sqldb' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M8 11h8v7H8zM8 14.5h8M12 11v7" stroke-width="1.6"/></svg>
+{%- elif type == 'mirror' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="7" cy="6" rx="4" ry="2"/><path d="M3 6v10c0 1.1 1.8 2 4 2s4-.9 4-2V6"/><path d="M14 10h7M18 7l3 3-3 3"/></svg>
+{%- elif type == 'environment' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
+{%- elif type == 'trigger' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>
+{%- elif type == 'alert' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+{%- elif type == 'query' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="17" cy="16" r="3"/><path d="M19.5 18.5 22 21"/></svg>
+{%- elif type == 'report' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+{%- elif type == 'status' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6M2 18h20"/></svg>
+{%- elif type == 'app' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M10 12v5l4-2.5z"/></svg>
+{%- elif type == 'eventstream' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-8 4 16 3-8h6"/></svg>
+{%- elif type == 'eventhouse' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 12 4l9 7v9H3z"/><path d="M7 15h2l1.5-3 2 6 1.5-3H17"/></svg>
+{%- elif type == 'shortcuts' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/></svg>
+{%- elif type == 'shortcut' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 17 17 7M9 7h8v8"/></svg>
+{%- elif type == 'workspace' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+{%- elif type in ('table', 'view') -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>{% if type == 'view' %}<path d="M14 15l2 2 3-4"/>{% endif %}</svg>
+{%- elif type == 'arrow-up' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+{%- elif type == 'folder' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+{%- elif type == 'file' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>
+{%- elif type == 'home' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>
+{%- elif type == 'catalog' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+{%- elif type == 'monitor' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3 7 4-14 3 7h4"/></svg>
+{%- elif type == 'server' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg>
+{%- elif type == 'settings' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+{%- elif type == 'tool' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3h7v7M10 14 21 3M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
+{%- else -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>
+{%- endif -%}
+</span>
+{%- endmacro %}
+
+{% macro when(dt) -%}{% if dt %}<span title="{{ dt }}">{{ dt.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}{%- endmacro %}
+
+{% macro size(n) -%}{% if n is none %}{% elif n < 1024 %}{{ n }} B{% elif n < 1048576 %}{{ (n / 1024) | round(1) }} KB{% elif n < 1073741824 %}{{ (n / 1048576) | round(1) }} MB{% else %}{{ (n / 1073741824) | round(2) }} GB{% endif %}{%- endmacro %}
+
+{# A schedule picker that reads as a sentence ("Every week on Mon, Wed at 07:15"), fills a hidden
+   cron input `name`, and previews the next runs; static/schedule.js drives it. Cron only under
+   "Advanced". allow_none adds "Only when I run it" (empty schedule). #}
+{# Endorsement and tags as badges (marks.py) #}
+{% macro mark_badges(m, link=true) -%}
+{% if m and m.state == 'certified' and m.expired %}<span class="badge mark-certified expired" title="Certified by {{ m.who }} until {{ m.until }}: ran out">✗ certification ran out</span>{% elif m and m.state == 'certified' %}<span class="badge mark-certified" title="Certified by {{ m.who }}{{ ' until ' ~ m.until if m.until }}{{ ': ' ~ m.reason if m.reason }}">✓ certified</span>{% elif m and m.state %}<span class="badge mark-promoted" title="Promoted by {{ m.who }}">promoted</span>{% endif %}
+{% for t in (m.tags if m else []) %} <span class="badge tag">{{ t }}</span>{% endfor %}
+{%- endmacro %}
+{% macro uncertified_badge(what="It") -%}<span class="badge uncertified" title="{{ what }} is shared or relied on, without certification or endorsement">Uncertified</span>{%- endmacro %}
+{% macro mark_form(pid, ref, name, return_to="") -%}{% set m = mark_of(pid, ref) %}
+<form method="post" action="/w/{{ pid }}/items/mark" class="im-mark"><input type="hidden" name="ref" value="{{ ref }}"><input type="hidden" name="return_to" value="{{ return_to }}">
+  <label class="im-label">Endorsement and tags</label>
+  <select name="state" aria-label="Endorsement of {{ name }}"><option value="">Not endorsed</option><option value="promoted" {{ 'selected' if m.state == 'promoted' }}>Promoted</option><option value="certified" {{ 'selected' if m.state == 'certified' }}>Certified (admins, domain owners and stewards)</option></select>
+  <div class="im-inline"><input name="tags" value="{{ m.tags | join(', ') }}" placeholder="Tags: sales, gold" maxlength="300" aria-label="Tags of {{ name }}">
+  <button type="submit" class="small secondary">Save</button></div></form>
+{%- endmacro %}
+
+{# The person's own recent queries under a SQL editor (results.py) #}
+{% macro query_history(pid, editor, target) -%}
+<details class="qh-box" hx-get="/w/{{ pid }}/sql-history?target={{ target | urlencode }}&editor={{ editor | urlencode }}" hx-trigger="toggle" hx-target="find .qh-body">
+  <summary>Your recent queries</summary><div class="qh-body"><small class="muted">Loading…</small></div></details>
+{%- endmacro %}
+
+{# "Ask AI" under a SQL editor (static/sql-ai.js): `editor` finds its textarea, `target` says what
+   it runs on (or target_from: the select that does) #}
+{% macro sql_ai(pid, model, editor, target='', target_from='') -%}
+<section class="sql-ai" aria-label="Ask AI" data-url="/w/{{ pid }}/sql-ai" data-editor="{{ editor }}" data-target="{{ target }}" {% if target_from %}data-target-from="{{ target_from }}"{% endif %}>
+  <div class="sql-ai-row"><b aria-hidden="true">✦</b><input type="text" maxlength="2000" placeholder="Ask for a query, e.g. total sales per month for the last year" aria-label="Ask AI about SQL">
+    <button type="button" class="small" data-sqlai="ask">Ask</button>
+    <button type="button" class="small secondary" data-sqlai="explain">Explain</button>
+    <button type="button" class="small secondary" data-sqlai="fix">Fix</button>
+    <button type="button" class="small secondary" data-sqlai="stop" hidden>Stop</button>
+    <button type="button" class="small secondary" data-sqlai="clear" title="Start over">Clear</button></div>
+  <small class="muted">{{ model }} gets your question, the query and the tables' columns, and may look up rows as you. Check its SQL before running it.</small>
+  <small class="sql-ai-state" aria-live="polite"></small>
+  <div class="sql-ai-log" hidden aria-live="polite"></div>
+</section>
+{%- endmacro %}
+
+{# "Explain with AI" for a failed run (static/explain.js streams the answer into it) #}
+{% macro ai_explain(pid, pipeline_id, run_id, model, url='') -%}
+<div class="ai-explain"><div class="ai-row"><button type="button" class="small secondary" data-explain="{{ url or '/w/' ~ pid ~ '/pipelines/' ~ pipeline_id ~ '/runs/' ~ run_id ~ '/explain' }}">✦ Explain with AI</button>
+  <small class="muted ai-state">{{ model }} gets {{ 'what failed and its message' if url else 'the steps and the log' }}; check its answer.</small></div><div class="ai-answer" hidden aria-live="polite"></div></div>
+{%- endmacro %}
+
+{% macro schedule_picker(value="0 6 * * *", allow_none=false, name="schedule", label="Repeat", form="") -%}
+<div class="sched" data-sched data-tz="{{ schedule_tz }}">
+  <input type="hidden" name="{{ name }}" value="{{ value or '' }}" data-sched-out{% if form %} form="{{ form }}"{% endif %}>
+  <div class="sched-row">
+    <span class="sched-label">{{ label }}</span>
+    <select data-sched-kind aria-label="{{ label }}">
+      {% if allow_none %}<option value="none">only when I run it</option>{% endif %}
+      <option value="minutes">by the minute</option><option value="hourly">by the hour</option>
+      <option value="daily">every day</option><option value="weekdays">every weekday (Mon–Fri)</option>
+      <option value="weekly">every week</option><option value="monthly">every month</option>
+      <option value="cron">advanced (cron expression)</option></select>
+    <span data-show="minutes">every <select data-sched-min aria-label="minutes">{% for n in [5, 10, 15, 20, 30] %}<option>{{ n }}</option>{% endfor %}</select> minutes</span>
+    <span data-show="hourly">every <select data-sched-hours aria-label="hours">{% for n in [1, 2, 3, 4, 6, 8, 12] %}<option value="{{ n }}">{{ n }} hour{{ 's' if n > 1 }}</option>{% endfor %}</select>
+      at <select data-sched-minute aria-label="minute past the hour">{% for m in range(0, 60, 5) %}<option value="{{ m }}">:{{ '%02d' % m }}</option>{% endfor %}</select> past</span>
+    <span data-show="monthly">on day <select data-sched-dom aria-label="day of month">{% for d in range(1, 29) %}<option>{{ d }}</option>{% endfor %}</select></span>
+    <span data-show="daily weekdays weekly monthly">at <input type="time" value="06:00" data-sched-time required aria-label="time"></span>
+    <span data-show="cron"><input data-sched-cron placeholder="15 7 * * 1-5" aria-label="cron expression">
+      <small class="muted">minute hour day-of-month month day-of-week</small></span>
+  </div>
+  <div class="sched-days" data-show="weekly" role="group" aria-label="days">{% for d in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] %}
+    <label class="sched-chip"><input type="checkbox" value="{{ loop.index % 7 }}" data-sched-day><span>{{ d }}</span></label>{% endfor %}</div>
+  <div class="sched-text"><span data-sched-text></span> <span class="muted" data-sched-next></span></div>
+</div>
+{%- endmacro %}
+
+{# A schedule's On/Off switch. n: the schedule's number, from 1. Inside another form (an editor), pass form_id and put
+   schedule_switch_form(...) with the same id somewhere outside that form: the button submits it, not the editor. #}
+{% macro schedule_switch(pid, pipeline_id, n, e, back="", can_write=true, form_id="") -%}{% set on = schedule_on(e) %}
+{% set fa %}{% if form_id %} form="{{ form_id }}"{% endif %}{% endset %}
+{% if not form_id %}<form method="post" action="/w/{{ pid }}/pipelines/{{ pipeline_id }}/schedules/{{ n }}/switch" class="sched-switch">{% else %}<span class="sched-switch">{% endif %}
+  <span class="status {{ 'started' if on else 'canceled' }}" title="{{ 'Runs on this schedule' if on else 'Switched off: keeps its settings, runs nothing until switched on' }}">{{ 'On' if on else 'Schedule off' }}</span>
+  {% if can_write %}<input type="hidden" name="schedule" value="{{ schedule_words(e) }}"{{ fa }}>
+  {% if back %}<input type="hidden" name="back" value="{{ back }}"{{ fa }}>{% endif %}
+  <button type="submit" name="state" value="{{ 'off' if on else 'on' }}" class="secondary small"{{ fa }} formnovalidate
+    aria-label="{{ 'Switch off' if on else 'Switch on' }}: {{ schedule_words(e) }}">{{ 'Switch off' if on else 'Switch on' }}</button>{% endif %}
+{% if not form_id %}</form>{% else %}</span>{% endif %}
+{%- endmacro %}
+{% macro schedule_switch_form(pid, pipeline_id, n, form_id) -%}
+<form method="post" action="/w/{{ pid }}/pipelines/{{ pipeline_id }}/schedules/{{ n }}/switch" id="{{ form_id }}" hidden></form>
+{%- endmacro %}
+
+{# A person picker (static/people-pick.js): names a person (or several) from the platform's people, as you type.
+   name: what the form sends (the e-mail address; multi: comma-separated addresses). value: what it sends now; shown: what
+   the field shows for it (a name). src: "/people/suggest" (everybody), "/people/suggest?ws=<pid>" (the workspace's members),
+   or "#id" of a JSON list on the page. only: only people from the list (the text says why when something else is typed);
+   otherwise a typed address that isn't a person may be used, and `outside` says what that means there. hidden=false: the
+   field itself sends what's picked (store="label": the name). #}
+{% macro people_pick(id, label, name, src="/people/suggest", value="", shown=none, multi=false, only=false, outside="", hint="",
+                     placeholder="", required=false, hidden=true, store="", cls="", sr_label=false, disabled=false, tour="", skip=none) -%}
+{% set own = multi or not hidden %}
+<div class="people-pick{{ ' ' ~ cls if cls }}"><label for="{{ id }}">{% if sr_label %}<span class="sr-only">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if hint %} <small class="muted">{{ hint }}</small>{% endif %}</label>
+  <input id="{{ id }}" type="text"{% if own %} name="{{ name }}"{% endif %} value="{{ (value if own else (shown if shown is not none else value)) or '' }}"
+         placeholder="{{ placeholder or ('Type names or e-mail addresses' if multi else 'Type a name or an e-mail address') }}" autocomplete="off" spellcheck="false" maxlength="{{ 2000 if multi else 200 }}"
+         role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{{ id }}-list" data-people-pick="{{ src }}"
+         {%- if multi %} data-people-multi{% endif %}{% if only %} data-people-only="{{ only if only is string else 'Pick a person from the list.' }}"{% endif %}
+         {%- if outside %} data-people-outside="{{ outside }}"{% endif %}{% if store %} data-people-store="{{ store }}"{% endif %}
+         {%- if tour %} data-tour="{{ tour }}"{% endif %}{% if skip %} data-people-skip="{{ skip | join(',') }}"{% endif %}{% if required %} required{% endif %}{% if disabled %} disabled{% endif %}>
+  {% if not own %}<input type="hidden" name="{{ name }}" value="{{ value or '' }}">{% endif %}
+  <div id="{{ id }}-list" class="people-pick-list" role="listbox" aria-label="{{ label }}: people" hidden></div></div>
+{%- endmacro %}
+
+{# The "⋯" menu every item has (item pages and the workspace list): Rename and Delete. Rename
+   and delete go through /w/<pid>/items/rename|delete with the item's ref ("notebook:x.ipynb"). #}
+{% macro item_menu(pid, ref, name, kind, can_rename=true, can_delete=true, align="right", move_targets=none, here=none, move=false, return_to="") -%}
+{# An item's ⋯ menu: what opens it (buttons), then a section each for rename, endorsement and tags, folder, and delete at the
+   bottom (static/style.css .im-*). #}
+{% if move and move_targets is none %}{% set fi = folder_info(pid, ref) %}{% set move_targets = fi[0] %}{% set here = fi[1] %}{% endif %}
+{% set k = ref.split(':')[0] if ref else '' %}{% set kl = item_type_labels.get(kind, kind) %}{% set kind = kl if kl[1:2].isupper() else kl | lower %}
+{% if ref and (can_rename or can_delete or move_targets is not none) %}
+<details class="menu item-menu {{ align }}"><summary role="button" class="btn small secondary" aria-label="More actions for {{ name }}" title="More actions">⋯</summary>
+  <div class="menu-list im">
+    {% set hist = k in ('notebook', 'file', 'pipeline', 'query', 'library', 'semantic', 'agent', 'report', 'function', 'scorecard') %}
+    {% if k == 'app' or hist %}<div class="im-buttons">
+      {% if k == 'app' %}<a class="btn small secondary" href="/w/{{ pid }}/apps/{{ ref.split(':')[1] }}/edit">Edit</a>{% endif %}
+      {% if hist %}<a class="btn small secondary" href="/w/{{ pid }}/history?kind={{ k }}&item={{ (ref.split(':', 1)[1] if k in ('notebook', 'file') else name) | urlencode }}">History</a>{% endif %}
+    </div>{% endif %}
+    {% if can_rename %}
+    <form method="post" action="/w/{{ pid }}/items/rename" class="im-sec im-rename">
+      <input type="hidden" name="ref" value="{{ ref }}">
+      <label class="im-label" for="im-name-{{ ref | replace(':', '-') | replace(' ', '-') }}">Rename</label>
+      <div class="im-inline"><input id="im-name-{{ ref | replace(':', '-') | replace(' ', '-') }}" name="name" value="{{ name }}" required maxlength="200" aria-label="New name"
+        {% if kind == 'connection' %}pattern="[a-z][a-z0-9_-]{0,62}" title="lowercase letters, digits, - and _"{% endif %}>
+      <button type="submit" class="small">Save</button></div>
+    </form>
+    {% endif %}
+    {% if k not in ('folder', 'shortcuts') %}<div class="im-sec">{{ mark_form(pid, ref, name, return_to) }}</div>{% endif %}
+    {% if move_targets is not none %}
+    <form method="post" action="/w/{{ pid }}/items/move" class="im-sec">
+      <input type="hidden" name="ref" value="{{ ref }}"><input type="hidden" name="back" value="{{ here or 0 }}">
+      {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+      <label class="im-label">Move to</label>
+      <div class="im-inline"><select name="to" aria-label="Folder">
+        <option value="0" {{ 'selected' if not here }}>Top level</option>
+        {% for fid, label in move_targets if not (ref == 'folder:' ~ fid) %}<option value="{{ fid }}" {{ 'selected' if here == fid }}>{{ label }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="small secondary">Move</button></div>
+    </form>
+    {% endif %}
+    {% if can_delete and k == 'lakehouse' %}{% set cat = ref[10:] %}
+    <form method="post" action="/w/{{ pid }}/lh/{{ cat }}/delete" class="im-sec im-danger" data-confirm="Delete {{ cat }} with all its tables and files? It waits in the recycle bin for 7 days.">
+      <input type="hidden" name="back" value="{{ here or 0 }}">
+      <label class="im-label">Delete, with its tables, views and Files: type <code>{{ cat }}</code></label>
+      <div class="im-inline"><input name="confirm_name" required autocomplete="off" pattern="{{ cat }}" aria-label="Lakehouse name, to confirm">
+      <button type="submit" class="small danger">Delete</button></div>
+    </form>
+    {% elif can_delete %}
+    {% set gone = {'shortcut': 'Remove the shortcut ' ~ name ~ '? Only the shortcut goes: the data it points to is not touched.',
+                   'experiment': 'Delete the experiment ' ~ name ~ ' with its runs? It is gone for good after a day.',
+                   'model': 'Delete the model ' ~ name ~ ' with all its versions? This can\'t be undone.'}.get(k, 'Delete ' ~ name ~ '? It waits in the recycle bin for 7 days.') %}
+    <form method="post" action="/w/{{ pid }}/items/delete" class="im-sec im-danger" data-confirm="{{ gone }}">
+      <input type="hidden" name="ref" value="{{ ref }}"><input type="hidden" name="back" value="{{ here or 0 }}">
+      <button type="submit" class="small danger im-wide">{{ 'Remove shortcut' if k == 'shortcut' else 'Delete ' ~ kind }}…</button>
+    </form>
+    {% endif %}
+  </div></details>
+{% endif %}
+{%- endmacro %}
+
+
+{# Breadcrumb links for the folders an item is filed in (folders.py), placed after the workspace
+   link: "Workspaces / E2E dev / Sales / Raw / <item>". Nothing when it's at the top level. #}
+{% macro folder_crumbs(pid, ref) -%}
+{% for f in folder_path(pid, ref) %}<a href="/w/{{ pid }}?folder={{ f.id }}" class="crumb-folder">{{ icon('folder', 'sm flat') }}{{ f.name }}</a><span class="sep">/</span>{% endfor %}
+{%- endmacro %}
+
+{# What a table needs (datagov.health), each badge a link to where it's fixed; serious ones red #}
+{% macro gov_badges(pid, x, member=true) -%}
+{% for text in x.issues %}{% set k = x.kinds[loop.index0] %}{% set spec = gov_issues[k] %}
+{%- if spec[2] in ('quality', 'security') and not member -%}{% set href = '/governance/t/' ~ pid ~ '/' ~ x.catalog ~ '/' ~ x.schema ~ '/' ~ x.table ~ '#gov-facts' %}
+{%- elif spec[2] in ('quality', 'security') -%}{% set href = '/w/' ~ pid ~ '/lh/' ~ x.catalog ~ '?schema=' ~ (x.schema | urlencode) ~ '&table=' ~ (x.table | urlencode) ~ '#' ~ spec[2] %}
+{%- else -%}{% set href = '/governance/t/' ~ pid ~ '/' ~ x.catalog ~ '/' ~ x.schema ~ '/' ~ x.table ~ '#' ~ spec[2] %}{%- endif -%}
+<a class="badge gov-issue{{ ' bad' if spec[1] }}" href="{{ href }}">{{ text }}</a> {% endfor %}
+{%- endmacro %}
+
+{# Filter chips over a list of tables that need attention (?issue=) #}
+{% macro gov_chips(counts, current, base, anchor='') -%}
+{% if counts %}<div class="chips" role="group" aria-label="Show what needs attention">
+  <a class="chip {{ 'active' if not current }}" href="{{ base }}{{ '#' ~ anchor if anchor }}" {{ 'aria-current=true' if not current }}>All</a>
+  {% for k, label, n in counts %}<a class="chip {{ 'active' if current == k }}" href="{{ base }}{{ '&' if '?' in base else '?' }}issue={{ k }}{{ '#' ~ anchor if anchor }}" {{ 'aria-current=true' if current == k }}>{{ label }} ({{ n }})</a>{% endfor %}
+</div>{% endif %}
+{%- endmacro %}

@@ -1,0 +1,1414 @@
+# Poldrix — an open-source take on a Fabric-style data platform.
+#
+#   edge     : Traefik (TLS for *.${DOMAIN}, TLS_MODE: Let's Encrypt through your DNS provider or over HTTP, or your
+#              own certificate), oauth2-proxy
+#   identity : Keycloak (realm "poldrix"), OpenFGA (permissions)
+#   storage  : SeaweedFS (master / volume / filer / s3) — the "OneLake"
+#   catalog  : Lakekeeper (Iceberg REST catalog, OIDC + OpenFGA authz)
+#   query    : Trino (dynamic catalogs = SQL endpoints) + OPA bridge
+#   studio   : Studio portal (poldrix.${DOMAIN}) + JupyterHub (notebooks.${DOMAIN}), one container per user
+#   reports  : Superset (reports.${DOMAIN}), queries Trino with each viewer's own token
+#   realtime : Apache Kafka (kafka.${DOMAIN}:9093, SASL/SCRAM per workspace) + RisingWave (streaming SQL,
+#              sinks into the lakehouse as the workspace identity) on an internal network
+#   governance: OpenMetadata (governance.${DOMAIN}): catalog, search, lineage; synced hourly
+#   pipelines: Studio queues, schedules and starts runs (Admin › Runs); every run in its own container, as the
+#              workspace identity, on the isolated network poldrix_pipelines
+#
+# Every public name (auth., catalog., s3., trino.) is also a network alias of Traefik,
+# so containers reach each other through the same HTTPS URLs that clients use.
+# Configuration is inline (`configs`), secrets come from env (.env, passed by scripts/deploy.py).
+# Poldrix's own images (tag STUDIO_TAG): a checkout of a release runs that release's images, any other checkout the
+# newest, :latest (scripts/render_compose.py); STUDIO_TAG in .env pins another.
+
+name: poldrix
+
+# Every service's log: at most 3 files of 100 MB (Docker keeps none of this by default: Lakekeeper's audit
+# lines alone grew 2 GB a day). `docker logs` and scripts/logs.sh read across the files.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 100m
+    max-file: "3"
+
+# Go services: collect garbage sooner than at twice what's in use, harder above a size
+x-go-small: &go_small
+  GOGC: "50"
+  GOMEMLIMIT: 192MiB
+
+x-seaweed: &seaweed
+  environment: *go_small
+  image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+  restart: unless-stopped
+  networks: [storage]   # decision 0003: not on the shared network (see networks:)
+
+x-om-env: &om_env
+  OPENMETADATA_CLUSTER_NAME: poldrix
+  LOG_LEVEL: INFO
+  SERVER_HOST_API_URL: http://openmetadata-server:8585/api
+  # memory goes back to the system while idle: a look every 5 minutes (by default never), and little kept free.
+  # The first compiler only: half the compiled code, and nobody waits for a page because of it.
+  OPENMETADATA_HEAP_OPTS: -Xmx1G -Xms128m
+  OPENMETADATA_JVM_PERFORMANCE_OPTS: >-
+    -server -XX:+UseG1GC -XX:G1PeriodicGCInterval=300000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30
+    -XX:TieredStopAtLevel=1 -XX:+ExplicitGCInvokesConcurrent -XX:+UseStringDeduplication -Djava.awt.headless=true
+  MALLOC_ARENA_MAX: "2"
+  DB_CONNECTION_POOL_MAX_SIZE: "40"      # (100, and 20 always open: each is a Postgres process)
+  DB_CONNECTION_POOL_MIN_SIZE: "4"
+  DB_CONNECTION_POOL_MIN_IDLE: "4"
+  DB_CONNECTION_POOL_INITIAL_SIZE: "4"
+  DB_DRIVER_CLASS: org.postgresql.Driver
+  DB_SCHEME: postgresql
+  DB_PARAMS: sslmode=disable
+  DB_HOST: poldrix-db
+  DB_PORT: "5432"
+  DB_USER: openmetadata
+  DB_USER_PASSWORD: ${OPENMETADATA_DB_PASSWORD:?set OPENMETADATA_DB_PASSWORD}
+  OM_DATABASE: openmetadata
+  SEARCH_TYPE: opensearch               # (OpenSearch; the settings below keep OpenMetadata's ELASTICSEARCH_ names)
+  ELASTICSEARCH_HOST: openmetadata-search
+  ELASTICSEARCH_PORT: "9200"
+  ELASTICSEARCH_SCHEME: http
+  FERNET_KEY: ${OPENMETADATA_FERNET_KEY:?set OPENMETADATA_FERNET_KEY}
+  RSA_PUBLIC_KEY_FILE_PATH: /opt/poldrix-keys/public_key.der
+  RSA_PRIVATE_KEY_FILE_PATH: /opt/poldrix-keys/private_key.der
+  JWT_ISSUER: governance.${DOMAIN}
+  JWT_KEY_ID: poldrix
+  PIPELINE_SERVICE_CLIENT_ENABLED: "false"
+  AUTHORIZER_CLASS_NAME: org.openmetadata.service.security.DefaultAuthorizer
+  AUTHORIZER_REQUEST_FILTER: org.openmetadata.service.security.JwtFilter
+  AUTHORIZER_ADMIN_PRINCIPALS: "[${POLDRIX_ADMIN_USER:-admin},service-account-openmetadata-sync]"
+  AUTHORIZER_PRINCIPAL_DOMAIN: ${DOMAIN}
+  AUTHORIZER_ENFORCE_PRINCIPAL_DOMAIN: "false"
+  AUTHENTICATION_PROVIDER: custom-oidc
+  CUSTOM_OIDC_AUTHENTICATION_PROVIDER_NAME: Keycloak
+  AUTHENTICATION_CLIENT_TYPE: confidential
+  AUTHENTICATION_CLIENT_ID: openmetadata
+  AUTHENTICATION_AUTHORITY: https://auth.${DOMAIN}/realms/poldrix
+  AUTHENTICATION_PUBLIC_KEYS: "[http://localhost:8585/api/v1/system/config/jwks,https://auth.${DOMAIN}/realms/poldrix/protocol/openid-connect/certs]"
+  AUTHENTICATION_CALLBACK_URL: https://governance.${DOMAIN}/callback
+  AUTHENTICATION_JWT_PRINCIPAL_CLAIMS: "[preferred_username,email,sub]"
+  AUTHENTICATION_ENABLE_SELF_SIGNUP: "true"
+  OIDC_TYPE: custom
+  OIDC_CLIENT_ID: openmetadata
+  OIDC_CLIENT_SECRET: ${OPENMETADATA_CLIENT_SECRET:?set OPENMETADATA_CLIENT_SECRET}
+  OIDC_DISCOVERY_URI: https://auth.${DOMAIN}/realms/poldrix/.well-known/openid-configuration
+  OIDC_CALLBACK: https://governance.${DOMAIN}/callback
+  OIDC_SERVER_URL: https://governance.${DOMAIN}
+  OIDC_SCOPE: openid email profile
+  OIDC_CLIENT_AUTH_METHOD: client_secret_post
+
+# Fixed Keycloak user ids (= OIDC `sub`) so permissions can be granted at deploy time:
+#   admin user  8c3e7a10-0c10-4c10-8c10-00000000a001
+#   trino SA    8c3e7a10-0c10-4c10-8c10-00000000b001
+#   poldrix-ops   8c3e7a10-0c10-4c10-8c10-00000000b002
+#   smoke SA    8c3e7a10-0c10-4c10-8c10-00000000b003   (installs from before: test sites make it in poldrix-init now)
+
+services:
+  # ───────────────────────────── edge ─────────────────────────────────
+  traefik:
+    logging: *logging
+    image: traefik:v3.7.19@sha256:a6c0194dda77bcb804824580f36fa7edc56e315b1acfe933366c8b52844a78a4
+    restart: unless-stopped
+    mem_limit: 512m
+    command:
+      - --ping=true
+      - --log.level=INFO
+      # requests worth a look, one JSON line each (docs/operate.md): errors (5xx, 429), retries, and anything slower than 3 s.
+      # Which router and service, how long, and OriginStatus (0: Traefik answered itself, e.g. a forwardAuth or an unreachable
+      # service). No request headers (tokens, cookies) are written.
+      - --accesslog=true
+      - --accesslog.format=json
+      - --accesslog.filters.statuscodes=429,500-599
+      - --accesslog.filters.retryattempts=true
+      - --accesslog.filters.minduration=3s
+      - --accesslog.fields.headers.defaultmode=drop
+      # the routing (deploy/traefik-dynamic.yml as base.yml) and, with TLS_MODE=http, the apps' own routes (Studio's edge.py)
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      # behind a TCP pass-through proxy (EDGE_PROXY_IPS in .env, docs/install-your-way.md): the client's own address comes
+      # from the proxy's PROXY protocol header, so the edge's address rules (Keycloak's administration) see who it is
+      - --entrypoints.web.proxyProtocol.trustedIPs=@EDGE_PROXY_IPS@
+      - --entrypoints.websecure.proxyProtocol.trustedIPs=@EDGE_PROXY_IPS@
+      - --entrypoints.kafka.proxyProtocol.trustedIPs=@EDGE_PROXY_IPS@
+      # certificates by TLS_MODE (scripts/render_compose.py keeps the lines of the mode in .env)
+      - --entrypoints.websecure.http.tls.certresolver=le                       # tls:dns,http
+      - --entrypoints.websecure.http.tls.domains[0].main=${DOMAIN}             # tls:dns
+      - --entrypoints.websecure.http.tls.domains[0].sans=*.${DOMAIN}           # tls:dns
+      - --entrypoints.websecure.http.tls=true                                  # tls:manual
+      - --entrypoints.websecure.http.middlewares=security-headers@file
+      - --entrypoints.kafka.address=:9093
+      - --certificatesresolvers.le.acme.storage=/data/acme.json                # tls:dns,http
+      - --certificatesresolvers.le.acme.dnschallenge.provider=@TLS_DNS_PROVIDER@     # tls:dns
+      - --certificatesresolvers.le.acme.dnschallenge.resolvers=${TLS_DNS_RESOLVERS:-1.1.1.1:53,8.8.8.8:53}  # tls:dns
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web           # tls:http
+    environment:
+      # tls:dns-env
+      TZ: ${TZ:-UTC}
+    configs:
+      - source: traefik_dynamic
+        target: /etc/traefik/dynamic/base.yml
+    volumes:
+      - traefik:/data
+      - edge-routes:/etc/traefik/dynamic
+      - ${TLS_CERT_DIR:-/etc/poldrix/tls}:/certs:ro                           # tls:manual,dns
+    ports: ["80:80", "443:443", "9093:9093"]
+    networks:
+      poldrix:
+        aliases:
+          - auth.${DOMAIN}
+          - catalog.${DOMAIN}
+          - s3.${DOMAIN}
+          - trino.${DOMAIN}
+          - kafka.${DOMAIN}
+          - reports.${DOMAIN}     # Studio's calls to Superset (reports.py): inside the stack, never through public DNS
+      realtime:             # RisingWave reaches catalog / S3 / Keycloak through the edge
+        aliases:
+          - auth.${DOMAIN}
+          - catalog.${DOMAIN}
+          - s3.${DOMAIN}
+      notebooks:            # user code reaches the platform only through these public names
+        aliases:
+          - ${DOMAIN}
+          - auth.${DOMAIN}
+          - catalog.${DOMAIN}
+          - s3.${DOMAIN}
+          - trino.${DOMAIN}
+          - kafka.${DOMAIN}
+      pipelines:            # same for pipeline runs
+        aliases:
+          - ${DOMAIN}
+          - auth.${DOMAIN}
+          - catalog.${DOMAIN}
+          - s3.${DOMAIN}
+          - trino.${DOMAIN}
+          - kafka.${DOMAIN}
+      opa:                  # OPA's token for its Lakekeeper calls (Keycloak through the edge)
+        aliases:
+          - auth.${DOMAIN}
+      query:                # Trino's own calls: Keycloak (tokens, keys) and Lakekeeper (catalog)
+        aliases:
+          - auth.${DOMAIN}
+          - catalog.${DOMAIN}
+      storage: {}           # storage./seaweed. admin UIs (filer, master)
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 5s
+      retries: 20
+
+  # Blocks dependants until the wildcard certificate is issued and Keycloak answers over HTTPS.
+  tls-gate:
+    logging: *logging
+    image: &curl_image curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        url=https://auth.${DOMAIN}/realms/poldrix/.well-known/openid-configuration
+        for i in $$(seq 1 180); do
+          curl -sf -o /dev/null "$$url" && { echo "tls-gate: $$url OK"; exit 0; }
+          sleep 5
+        done
+        echo "tls-gate: gave up waiting for $$url"; exit 1
+    networks: [poldrix]
+    depends_on:
+      traefik: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+
+  oauth2-proxy:
+    logging: *logging
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    restart: unless-stopped
+    environment:
+      OAUTH2_PROXY_PROVIDER: keycloak-oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: https://auth.${DOMAIN}/realms/poldrix
+      OAUTH2_PROXY_CLIENT_ID: oauth2-proxy
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:?set OAUTH2_PROXY_CLIENT_SECRET}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:?set OAUTH2_PROXY_COOKIE_SECRET}
+      OAUTH2_PROXY_COOKIE_DOMAINS: .${DOMAIN}
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      # Lax, not Strict: the sign-in comes back to oauth.${DOMAIN} by Keycloak's redirect, often at the end of a chain a
+      # link in a mail or chat started (cross-site), where a Strict CSRF cookie isn't sent and the sign-in fails. Lax still
+      # keeps the cookie off cross-site form posts (the admin pages also check Origin themselves).
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      # the session checked with Keycloak every minute (its refresh token): someone disabled, signed out or no longer an
+      # admin loses the admin pages within a minute, not when the 7-day cookie ends
+      OAUTH2_PROXY_COOKIE_REFRESH: 1m
+      OAUTH2_PROXY_WHITELIST_DOMAINS: .${DOMAIN}
+      OAUTH2_PROXY_REDIRECT_URL: https://oauth.${DOMAIN}/oauth2/callback
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: static://202
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_ALLOWED_GROUPS: poldrix-admins
+      # explicit scope: otherwise allowed-groups appends a "groups" scope Keycloak doesn't have
+      # (the groups claim comes from the client's group-membership mapper instead)
+      OAUTH2_PROXY_SCOPE: openid email profile
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: "true"
+    networks: [poldrix]
+    depends_on:
+      tls-gate: { condition: service_completed_successfully }
+
+  # ───────────────────────────── identity ─────────────────────────────
+  poldrix-db:
+    logging: *logging
+    image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
+    restart: unless-stopped
+    # shared by Keycloak, Lakekeeper, OpenFGA, Superset, OpenMetadata, MLflow (~100 steady):
+    # headroom for reconnects and one-shot jobs (a full pool made openmetadata-migrate fail)
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"]
+    environment:
+      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD}
+      LAKEKEEPER_DB_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:?set LAKEKEEPER_DB_PASSWORD}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD}
+      OPENFGA_DB_PASSWORD: ${OPENFGA_DB_PASSWORD:?set OPENFGA_DB_PASSWORD}
+    configs:
+      - source: db_init
+        target: /docker-entrypoint-initdb.d/10-poldrix.sh
+    volumes: [poldrix-db:/var/lib/postgresql/data]
+    networks: [poldrix]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres && psql -U postgres -tAc \"select 1 from pg_database where datname='openfga'\" | grep -q 1"]
+      interval: 5s
+      retries: 30
+
+  keycloak:
+    logging: *logging
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    restart: unless-stopped
+    command:
+      - start
+      - --import-realm
+      - --hostname=https://auth.${DOMAIN}
+      - --http-enabled=true
+      - --proxy-headers=xforwarded
+      - --health-enabled=true
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://poldrix-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD}
+      KC_LOG_LEVEL: ${KC_LOG_LEVEL:-INFO}
+      # (by default half the memory limit from the start; a few people need far less)
+      JAVA_OPTS_KC_HEAP: -Xms64m -Xmx512m
+      JAVA_OPTS_APPEND: -XX:G1PeriodicGCInterval=300000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -XX:TieredStopAtLevel=1
+      MALLOC_ARENA_MAX: "2"
+    configs:
+      - source: keycloak_realm
+        target: /opt/keycloak/data/import/poldrix-realm.json
+      # (Poldrix's sign-in pages: Keycloak's own plus "sign in as someone else", deploy/keycloak-theme)
+      - source: keycloak_theme
+        target: /opt/keycloak/themes/poldrix/login/theme.properties
+      - source: keycloak_theme_footer
+        target: /opt/keycloak/themes/poldrix/login/footer.ftl
+      - source: keycloak_theme_messages
+        target: /opt/keycloak/themes/poldrix/login/messages/messages_en.properties
+    mem_limit: 1536m
+    networks: [poldrix]
+    depends_on:
+      poldrix-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      retries: 30
+      start_period: 60s
+
+  openfga-migrate:
+    logging: *logging
+    image: &openfga_image openfga/openfga:v1.22.1@sha256:b852071314f1fda1194d341a6ebac0a4f619b3cd87a6626d2ccc7048af4ec671
+    command: migrate
+    restart: "no"
+    environment: &openfga_env
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:${OPENFGA_DB_PASSWORD}@poldrix-db:5432/openfga?sslmode=disable
+    networks: [poldrix]
+    depends_on:
+      poldrix-db: { condition: service_healthy }
+
+  openfga:
+    logging: *logging
+    image: *openfga_image
+    command: run
+    restart: unless-stopped
+    # Bursts of checks (a product's warranty measured, a page of tables) fill its 10-second caches: at 512m without a
+    # Go memory limit it runs out of memory again and again, and Lakekeeper answers 503 meanwhile.
+    mem_limit: ${OPENFGA_MEM_LIMIT:-1g}
+    environment:
+      <<: *openfga_env
+      GOMEMLIMIT: ${OPENFGA_GOMEMLIMIT:-768MiB}   # the collector works harder near it, instead of the kernel killing it
+      OPENFGA_PLAYGROUND_ENABLED: "false"
+      # only Lakekeeper may read or write permissions: anything else on the core network (a
+      # foothold in any service there) would otherwise grant itself any permission
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: ${OPENFGA_PRESHARED_KEY:?set OPENFGA_PRESHARED_KEY (scripts/gen-env.sh)}
+      OPENFGA_DATASTORE_MAX_OPEN_CONNS: "20"
+      OPENFGA_DATASTORE_MAX_IDLE_CONNS: "5"
+      OPENFGA_CACHE_CONTROLLER_ENABLED: "true"
+      OPENFGA_CHECK_QUERY_CACHE_ENABLED: "true"
+      OPENFGA_CHECK_ITERATOR_CACHE_ENABLED: "true"
+      OPENFGA_MAX_CHECKS_PER_BATCH_CHECK: "1000"
+    networks: [poldrix]
+    depends_on:
+      openfga-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=127.0.0.1:8081"]
+      interval: 5s
+      retries: 20
+
+  # ───────────────────────────── storage ─────────────────────────────
+  seaweed-master:
+    logging: *logging
+    <<: *seaweed
+    command: >
+      master -ip=seaweed-master -ip.bind=0.0.0.0 -port=9333 -mdir=/data
+      -volumeSizeLimitMB=${SEAWEED_VOLUME_SIZE_MB:-1024} -defaultReplication=000
+    volumes: [seaweed-master:/data]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9333/cluster/status"]
+      interval: 5s
+      retries: 20
+
+  # Scale storage by adding more volume servers (seaweed-volume-2, ...) on other disks/hosts.
+  seaweed-volume:
+    logging: *logging
+    <<: *seaweed
+    command: >
+      volume -ip=seaweed-volume -ip.bind=0.0.0.0 -port=8080 -dir=/data -max=0
+      -master=seaweed-master:9333 -volume.allowUntrustedRemoteEndpoints=${SEAWEED_REMOTE_ALLOW_PRIVATE:-false}
+    volumes: [seaweed-volume:/data]
+    depends_on:
+      seaweed-master: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/status"]
+      interval: 5s
+      retries: 20
+
+  seaweed-filer:
+    logging: *logging
+    <<: *seaweed
+    command: >
+      filer -ip=seaweed-filer -ip.bind=0.0.0.0 -port=8888
+      -master=seaweed-master:9333 -allowUntrustedRemoteEndpoints=${SEAWEED_REMOTE_ALLOW_PRIVATE:-false}
+    volumes: [seaweed-filer:/data]
+    depends_on:
+      seaweed-volume: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8888/"]
+      interval: 5s
+      retries: 20
+
+  seaweed-s3:
+    logging: *logging
+    <<: *seaweed
+    networks: [poldrix, storage, query]   # the S3 API (authenticated) for the platform; the rest of SeaweedFS behind it
+    command: >
+      s3 -ip.bind=0.0.0.0 -port=8333 -filer=seaweed-filer:8888
+      -config=/etc/seaweedfs/s3.json -iam.config=/etc/seaweedfs/iam.json
+      -allowUntrustedRemoteEndpoints=${SEAWEED_REMOTE_ALLOW_PRIVATE:-false}
+    configs:
+      - source: s3_identities
+        target: /etc/seaweedfs/s3.json
+      - source: s3_iam
+        target: /etc/seaweedfs/iam.json
+    depends_on:
+      seaweed-filer: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      retries: 20
+
+  # A live copy of every file in the filer (lakehouse tables and Files, Studio's files) on the
+  # host, under /var/backups/poldrix/seaweed: the hourly backup takes it from there (docs/backup.md).
+  seaweed-backup:
+    logging: *logging
+    <<: *seaweed
+    # (runs as the image's user 1000, whatever `user:` says: the host folder must belong to 1000)
+    # Seed (-initialSnapshot: walk and copy every file) only into an empty mirror, i.e. on a new
+    # or restored host. Otherwise resume from the saved checkpoint: a restart or reboot then
+    # applies just the changes, instead of rewriting every file (which made the next backup
+    # a full copy). Then drop to the image's user, as its entrypoint does.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        if [ -n "$$(ls -A /mirror 2>/dev/null)" ]; then seed=; else seed=-initialSnapshot; fi;
+        echo "seaweed-backup: $${seed:-resuming from the checkpoint (mirror already filled)}";
+        exec su-exec seaweed /usr/bin/weed -logtostderr=true filer.backup -filer=seaweed-filer:8888
+        -filerPath=/ -filerExcludePaths=/topics -doDeleteFiles $$seed
+    configs:
+      - source: seaweed_backup
+        target: /etc/seaweedfs/replication.toml
+    volumes: ["/var/backups/poldrix/seaweed:/mirror"]
+    depends_on:
+      seaweed-filer: { condition: service_healthy }
+
+  # ───────────────────────────── catalog ─────────────────────────────
+  lakekeeper-migrate:
+    logging: *logging
+    image: &lakekeeper_image quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec
+    command: ["migrate"]
+    restart: "no"
+    environment: &lakekeeper_env
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?set LAKEKEEPER_ENCRYPTION_KEY}
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@poldrix-db:5432/lakekeeper
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@poldrix-db:5432/lakekeeper
+      LAKEKEEPER__BASE_URI: https://catalog.${DOMAIN}
+      LAKEKEEPER__AUTHZ_BACKEND: openfga
+      LAKEKEEPER__OPENFGA__ENDPOINT: http://openfga:8081
+      LAKEKEEPER__OPENFGA__API_KEY: ${OPENFGA_PRESHARED_KEY}
+      LAKEKEEPER__OPENID_PROVIDER_URI: https://auth.${DOMAIN}/realms/poldrix
+      LAKEKEEPER__OPENID_AUDIENCE: lakekeeper
+      LAKEKEEPER__UI__OPENID_CLIENT_ID: lakekeeper
+      LAKEKEEPER__UI__OPENID_PROVIDER_URI: https://auth.${DOMAIN}/realms/poldrix
+      LAKEKEEPER__TRUSTED_ENGINES__TRINO__TYPE: trino
+      LAKEKEEPER__TRUSTED_ENGINES__TRINO__OWNER_PROPERTY: trino.run-as-owner
+      LAKEKEEPER__TRUSTED_ENGINES__TRINO__IDENTITIES__OIDC__SUBJECTS: '["8c3e7a10-0c10-4c10-8c10-00000000b001"]'
+      RUST_LOG: info
+    networks: [poldrix]
+    depends_on:
+      poldrix-db: { condition: service_healthy }
+      openfga: { condition: service_healthy }
+      tls-gate: { condition: service_completed_successfully }
+
+  lakekeeper:
+    logging: *logging
+    image: *lakekeeper_image
+    command: ["serve"]
+    restart: unless-stopped
+    mem_limit: 768m
+    environment: *lakekeeper_env
+    networks: [poldrix, opa]   # OPA asks Lakekeeper for Trino's permission decisions
+    depends_on:
+      lakekeeper-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 5s
+      retries: 20
+
+  # One-shot, idempotent: bucket, Lakekeeper bootstrap, warehouse, initial permissions.
+  poldrix-init:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-tools:${STUDIO_TAG:-latest}     # (images/tools: Alpine with curl, jq, psql, openssl)
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init.sh"]
+    configs:
+      - source: init_script
+        target: /init.sh
+    environment:
+      DOMAIN: ${DOMAIN}
+      NOTEBOOKS_HOST: ${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}
+      WAREHOUSE: ${WAREHOUSE:-lakehouse}
+      S3_BUCKET: ${S3_BUCKET:-lakehouse}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      LAKEKEEPER_S3_ACCESS_KEY: ${LAKEKEEPER_S3_ACCESS_KEY}
+      LAKEKEEPER_S3_SECRET_KEY: ${LAKEKEEPER_S3_SECRET_KEY}
+      OPS_CLIENT_SECRET: ${OPS_CLIENT_SECRET}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}   # outgoing mail for Keycloak (init.sh): SMTP_* (any server), or RESEND_API_KEY alone for Resend's
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      POLDRIX_ADMIN_EMAIL: ${POLDRIX_ADMIN_EMAIL:-}   # the first admin's email (init.sh), once
+      POLDRIX_SESSION_IDLE_DAYS: ${POLDRIX_SESSION_IDLE_DAYS:-}   # a sign-in ends after this many idle days, 1-30 (init.sh; default 7), and after 30 days in any case
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-${DOMAIN}}
+      STUDIO_CLIENT_SECRET: ${STUDIO_CLIENT_SECRET}
+      JUPYTERHUB_CLIENT_SECRET: ${JUPYTERHUB_CLIENT_SECRET}
+      SUPERSET_CLIENT_SECRET: ${SUPERSET_CLIENT_SECRET}
+      STUDIO_KC_SECRET: ${STUDIO_KC_SECRET}
+      STUDIO_DIRECTORY_SECRET: ${STUDIO_DIRECTORY_SECRET:-}   # Studio's Keycloak account for the directory's accounts (directory/kc.py)
+      DIRECTORY_SOURCE: ${DIRECTORY_SOURCE:-}             # docs/directory.md: builtin, scim or sim
+      DIRECTORY_OIDC_ISSUER: ${DIRECTORY_OIDC_ISSUER:-}   # scim and sim: sign-in at the directory (Keycloak's identity provider `directory`)
+      DIRECTORY_OIDC_CLIENT_ID: ${DIRECTORY_OIDC_CLIENT_ID:-}
+      DIRECTORY_OIDC_CLIENT_SECRET: ${DIRECTORY_OIDC_CLIENT_SECRET:-}
+      DIRECTORY_OIDC_INTERNAL: ${DIRECTORY_OIDC_INTERNAL:-}   # (where Keycloak reaches it, when not at the issuer: the test directory's http://directory-sim:8000)
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      OPENMETADATA_DB_PASSWORD: ${OPENMETADATA_DB_PASSWORD}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?set MLFLOW_DB_PASSWORD}
+      OPENMETADATA_CLIENT_SECRET: ${OPENMETADATA_CLIENT_SECRET}
+      OPENMETADATA_SYNC_SECRET: ${OPENMETADATA_SYNC_SECRET}
+      PGPASSWORD: ${DB_ROOT_PASSWORD}
+      RISINGWAVE_ROOT_PASSWORD: ${RISINGWAVE_ROOT_PASSWORD}
+      ADMIN_ID: ${POLDRIX_ADMIN_ID:-8c3e7a10-0c10-4c10-8c10-00000000a001}   # the first admin (realm import); POLDRIX_ADMIN_ID when another account took over
+      TRINO_ID: 8c3e7a10-0c10-4c10-8c10-00000000b001
+      SMOKE_ID: 8c3e7a10-0c10-4c10-8c10-00000000b003      # (the smoke test's account where the realm import made it)
+      POLDRIX_TEST_SITE: ${POLDRIX_TEST_SITE:-}            # 1: a test installation: the tests' accounts are made (init.sh); else taken away
+      SMOKE_CLIENT_SECRET: ${SMOKE_CLIENT_SECRET:-}        # (test sites only: ./poldrix setup --test-site)
+    networks: [poldrix, realtime]
+    depends_on:
+      seaweed-s3: { condition: service_healthy }
+      lakekeeper: { condition: service_healthy }
+      risingwave: { condition: service_started }
+
+  # The test directory (images/directory-sim/sim.py, docs/directory.md): people, groups and roles for tests, films
+  # and demonstrations, signed in through Keycloak's `directory` provider and pushed to Studio by SCIM. Test sites only:
+  # it refuses to start without POLDRIX_TEST_SITE=1, and runs only with the profile (./poldrix setup --sign-in sim sets
+  # COMPOSE_PROFILES=test-directory; scripts/deploy.py adds it with DIRECTORY_SOURCE=sim).
+  directory-sim:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-directory-sim:${STUDIO_TAG:-latest}
+    profiles: [test-directory]
+    restart: unless-stopped
+    environment:
+      POLDRIX_TEST_SITE: ${POLDRIX_TEST_SITE:-}
+      DOMAIN: ${DOMAIN}
+      DIRECTORY_SIM_ISSUER: ${DIRECTORY_OIDC_ISSUER:-}
+      DIRECTORY_OIDC_CLIENT_ID: ${DIRECTORY_OIDC_CLIENT_ID:-}
+      DIRECTORY_OIDC_CLIENT_SECRET: ${DIRECTORY_OIDC_CLIENT_SECRET:-}
+      DIRECTORY_SIM_ADMIN_TOKEN: ${DIRECTORY_SIM_ADMIN_TOKEN:-}
+      DIRECTORY_SIM_SCIM_TOKEN: ${DIRECTORY_SIM_SCIM_TOKEN:-}
+      DIRECTORY_SIM_SCIM_URL: http://studio:8000/scim/v2
+    volumes: [directory-sim:/data]
+    networks: [poldrix]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
+  # ───────────────────────────── query ───────────────────────────────
+  # OPA bridge: Trino asks OPA, OPA asks Lakekeeper/OpenFGA "may this user do this?"
+  opa-policies:
+    logging: *logging
+    image: *curl_image
+    restart: "no"
+    user: root
+    entrypoint: ["/bin/sh", "/opa-policies.sh"]
+    environment:
+      # Lakekeeper v0.15.1's authz/opa-bridge/policies (scripts/pin-opa-policies.sh v0.15.1)
+      LAKEKEEPER_POLICY_COMMIT: 10c251cb42f17cd378d86c0d7c54b40fde21c1fc
+      LAKEKEEPER_POLICY_SHA256: d2a139f581843b4a16ff4642785b0c31bf7808012afcee48deb53370c2089598
+      STATIC_CATALOGS: ${STATIC_CATALOGS}
+    configs:
+      - source: opa_policies_script
+        target: /opa-policies.sh
+      - source: opa_policies_lakekeeper
+        target: /opa-policies-lakekeeper.sh
+      - source: opa_security
+        target: /opa-security.rego
+    volumes: [opa-policies:/policies, opa-data:/opa-data]
+    networks: [poldrix]
+
+  opa:
+    logging: *logging
+    image: openpolicyagent/opa:1.22.4@sha256:ff50f50332ff9e722ffafe2658c195ced1f9b6d4f3064000c2ecfa8cdf7acccf
+    restart: unless-stopped
+    # Lakekeeper's answers are cached under the query's id, so every query adds entries no other can use,
+    # and OPA's cache has no limit and keeps expired ones unless told (it was at 1.5 GB after two days)
+    # --authorization=basic: only the calls deploy/opa-policies.sh's system.authz lets through (no policy or data replaced)
+    command: ["run", "--server", "--watch", "--addr", "0.0.0.0:8181", "--log-level", "info", "--authorization=basic",
+              "--set", "caching.inter_query_builtin_cache.max_size_bytes=67108864",
+              "--set", "caching.inter_query_builtin_cache.forced_eviction_threshold_percentage=80",
+              "--set", "caching.inter_query_builtin_cache.stale_entry_eviction_period_seconds=60",
+              "/policies", "/opa-data"]
+    mem_limit: ${OPA_MEM_LIMIT:-512m}
+    environment:
+      GOMEMLIMIT: 400MiB
+      LAKEKEEPER_URL: http://lakekeeper:8181
+      LAKEKEEPER_TOKEN_ENDPOINT: https://auth.${DOMAIN}/realms/poldrix/protocol/openid-connect/token
+      LAKEKEEPER_CLIENT_ID: trino
+      LAKEKEEPER_CLIENT_SECRET: ${TRINO_CLIENT_SECRET}
+      LAKEKEEPER_SCOPE: openid
+      TRINO_LAKEKEEPER_CATALOG_NAME: ${WAREHOUSE:-lakehouse}
+      LAKEKEEPER_LAKEKEEPER_WAREHOUSE: ${WAREHOUSE:-lakehouse}
+      TRINO_ADMIN_USERS: ${POLDRIX_ADMIN_ID:-8c3e7a10-0c10-4c10-8c10-00000000a001}   # the first admin, as poldrix-init has it
+    volumes: [opa-policies:/policies:ro, opa-data:/opa-data:ro]
+    networks: [opa]
+    depends_on:
+      opa-policies: { condition: service_completed_successfully }
+      lakekeeper: { condition: service_healthy }
+
+  trino:
+    logging: *logging
+    image: trinodb/trino:484@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
+    restart: unless-stopped
+    # heap = 60% of this (deploy/trino-jvm.config): the image's 80% plus code cache, metaspace and
+    # threads went past the limit and the kernel killed Trino instead of failing the query
+    mem_limit: ${TRINO_MEM_LIMIT:-3g}
+    environment:
+      # referenced as ${ENV:...} by the catalogs Studio creates, so CREATE CATALOG statements
+      # (which run as the person creating a lakehouse) carry no secrets
+      POLDRIX_S3_ACCESS_KEY: ${TRINO_S3_ACCESS_KEY}     # the lakehouse bucket only, no admin rights
+      POLDRIX_S3_SECRET_KEY: ${TRINO_S3_SECRET_KEY}
+      POLDRIX_TRINO_CLIENT_SECRET: ${TRINO_CLIENT_SECRET}
+      # glibc gives each busy thread its own malloc arena and keeps freed native memory in them:
+      # ~1.4 GB outside the heap, the container near its limit while idle. Two arenas keep it small.
+      MALLOC_ARENA_MAX: "2"
+    # only the plugins used here: the 40 other connectors were ~150 MB of loaded classes (only Studio makes catalogs: Iceberg)
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        mkdir -p /tmp/plugins && cd /usr/lib/trino/plugin && for p in iceberg jmx memory tpch tpcds opa openlineage
+        http-event-listener resource-group-managers geospatial ml teradata-functions datasketches functions-python;
+        do ln -sfn /usr/lib/trino/plugin/$$p /tmp/plugins/$$p; done; cd /tmp && exec /usr/lib/trino/bin/launcher run --etc-dir /etc/trino
+    configs:
+      - source: trino_config
+        target: /etc/trino/config.properties
+      - source: trino_jvm
+        target: /etc/trino/jvm.config
+      - source: trino_access_control
+        target: /etc/trino/access-control.properties
+      - source: trino_resource_groups
+        target: /etc/trino/resource-groups.properties
+      - source: trino_resource_groups_json
+        target: /etc/trino/resource-groups.json
+      - source: trino_openlineage
+        target: /etc/trino/openlineage-event-listener.properties
+      - source: trino_insights
+        target: /etc/trino/insights-event-listener.properties
+      - source: trino_iceberg
+        target: /etc/trino/catalog/${WAREHOUSE:-lakehouse}.properties
+    volumes: [trino-catalogs:/etc/trino/catalog]   # catalogs created with CREATE CATALOG
+    # no route out (query and opa are internal): Trino holds admin credentials for every
+    # lakehouse, so a connector or function abuse can't send data anywhere. Everyone reaches it
+    # through Traefik (trino.<domain>); it reaches Keycloak and Lakekeeper through Traefik too.
+    networks: [query, opa]
+    depends_on:
+      poldrix-init: { condition: service_completed_successfully }
+      opa: { condition: service_started }
+    healthcheck:
+      # healthy only once Trino has finished starting (its own check: /v1/info "starting": false; before
+      # that queries fail with "still initializing") and OAuth2 is initialised (a bad bearer token
+      # gets a clean 401, not a 500)
+      test: ["CMD-SHELL", "/usr/lib/trino/bin/health-check && s=$$(cut -d' ' -f22 /proc/1/stat) && { [ \"$$(cat /tmp/oauth-ready 2>/dev/null)\" = \"$$s\" ] || { test \"$$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'select 1' -H 'Authorization: Bearer x' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8080/v1/statement)\" = 401 && echo \"$$s\" > /tmp/oauth-ready; }; }"]   # (once per start: Keycloak logs an error for each bad token)
+      interval: 10s
+      retries: 30
+
+  # Asked by Traefik before anything reaches the catalog's public address (studio/app/catalogguard.py): tables with row or
+  # column security aren't given to the people they limit (Spark reads whole files). It only refuses; Lakekeeper decides.
+  catalog-guard:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-studio:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    command: ["python", "-m", "app.catalogguard"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.catalogguard", "check"]
+      interval: 10s
+      retries: 6
+    networks: [poldrix]
+    read_only: true
+    volumes: [opa-data:/opa-data:ro]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 400
+    init: true
+
+  # ───────────────────────────── studio ──────────────────────────────
+  studio:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-studio:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    mem_limit: ${STUDIO_MEM_LIMIT:-1536m}   # uploads stream through (limits.py); ~100 MB idle
+    environment:
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
+      POLDRIX_DOMAIN: ${DOMAIN}
+      STUDIO_CLIENT_SECRET: ${STUDIO_CLIENT_SECRET:?set STUDIO_CLIENT_SECRET}
+      STUDIO_HUB_TOKEN: ${STUDIO_HUB_TOKEN:?set STUDIO_HUB_TOKEN}
+      S3_BUCKET: ${S3_BUCKET:-lakehouse}
+      STUDIO_S3_ACCESS_KEY: ${STUDIO_S3_ACCESS_KEY}     # the lakehouse bucket only, no admin rights
+      STUDIO_S3_SECRET_KEY: ${STUDIO_S3_SECRET_KEY}
+      LAKEKEEPER_S3_ACCESS_KEY: ${LAKEKEEPER_S3_ACCESS_KEY}
+      LAKEKEEPER_S3_SECRET_KEY: ${LAKEKEEPER_S3_SECRET_KEY}
+      TRINO_CLIENT_SECRET: ${TRINO_CLIENT_SECRET}
+      STATIC_CATALOGS: ${STATIC_CATALOGS}
+      NOTEBOOKS_HOST: ${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}
+      OPENMETADATA_SYNC_SECRET: ${OPENMETADATA_SYNC_SECRET}   # table About/Lineage (governance.py), after Studio's own checks
+      POLDRIX_LINEAGE_KEY: ${POLDRIX_LINEAGE_KEY:?set POLDRIX_LINEAGE_KEY (scripts/gen-env.sh)}   # Trino's OpenLineage events (openlineage.py)
+      SEAWEED_REMOTE_ALLOW_PRIVATE: ${SEAWEED_REMOTE_ALLOW_PRIVATE:-false}   # Files shortcuts to S3 on private addresses (LAN)
+      STUDIO_KC_SECRET: ${STUDIO_KC_SECRET:?set STUDIO_KC_SECRET}
+      DOCKER_HOST: tcp://docker-guard:2375    # pipeline runs: Studio starts each one's container (launcher.py)
+      PIPELINES_IMAGE: ghcr.io/poldrix-org/poldrix-pipelines:${STUDIO_TAG:-latest}
+      PIPELINES_TIMEZONE: ${PIPELINES_TIMEZONE:-UTC}      # schedules, the night jobs, audit days and a run's date (schedules.py)
+      POLDRIX_RUNS_PAUSED: ${POLDRIX_RUNS_PAUSED:-}          # 1: runs queue and none starts (a restore that must finish first)
+      POLDRIX_RUNS_AT_ONCE: ${POLDRIX_RUNS_AT_ONCE:-4}       # the run queue's limits (runs.py; Admin › Runs)
+      POLDRIX_BATCH_RUNS: ${POLDRIX_BATCH_RUNS:-3}
+      POLDRIX_STREAMING_JOBS: ${POLDRIX_STREAMING_JOBS:-1}
+      POLDRIX_RUNS_MEMORY_MB: ${POLDRIX_RUNS_MEMORY_MB:-10752}    # total memory budget shared by concurrent batch runs
+      PIPELINES_RUN_MEMORY_MB: ${PIPELINES_RUN_MEMORY_MB:-3584}   # each run's container at most
+      PIPELINES_RUN_CPUS: ${PIPELINES_RUN_CPUS:-4}                # CPUs each run's container may use (0: no limit)
+      STUDIO_ENCRYPTION_KEY: ${STUDIO_ENCRYPTION_KEY:?set STUDIO_ENCRYPTION_KEY (scripts/gen-env.sh)}
+      STUDIO_LINEAGE_SIGNING_KEY: ${STUDIO_LINEAGE_SIGNING_KEY:?set STUDIO_LINEAGE_SIGNING_KEY (scripts/gen-env.sh)}   # Spark/PyIceberg lineage keys (openlineage.py)
+      POLDRIX_SUPERSET_SYNC_SECRET: ${POLDRIX_SUPERSET_SYNC_SECRET:?set POLDRIX_SUPERSET_SYNC_SECRET (scripts/gen-env.sh)}
+      OPS_CLIENT_SECRET: ${OPS_CLIENT_SECRET}            # creates workspaces for creators (quota-checked)
+      RESEND_API_KEY: ${RESEND_API_KEY:-}   # outgoing mail (mailer.py; Keycloak gets the same): SMTP_* (any server), or RESEND_API_KEY alone for Resend's
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      POLDRIX_TLS_MODE: ${TLS_MODE:-dns}                    # http: the apps' addresses get routes of their own (edge.py)
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-${DOMAIN}}               # mail from noreply@<this> (e.g. the company's domain, not the platform's own name)
+      POLDRIX_DRILL: ${POLDRIX_DRILL:-}                      # 1: a restore drill's copy (a site's drill script restores a backup onto a second host): no mail, no background work, a banner
+      KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD:?set KAFKA_ADMIN_PASSWORD}
+      RISINGWAVE_ROOT_PASSWORD: ${RISINGWAVE_ROOT_PASSWORD:?set RISINGWAVE_ROOT_PASSWORD}
+      SYSMON_SECRET: ${SYSMON_SECRET:?set SYSMON_SECRET (scripts/gen-env.sh)}   # admin Status page (status.py)
+      POLDRIX_AI_URL: ${POLDRIX_AI_URL:-}                   # only seeds the first AI connection (Ollama); AI is set up in Admin > AI (aiconfig.py)
+      POLDRIX_AI_MODEL: ${POLDRIX_AI_MODEL:-}
+      POLDRIX_NB_PREWARM_DAYS: ${POLDRIX_NB_PREWARM_DAYS:-14}   # start notebook servers ahead for recent notebook users (0: off)
+      SQLDB_ADMIN_PASSWORD: ${SQLDB_ADMIN_PASSWORD:?set SQLDB_ADMIN_PASSWORD (scripts/gen-env.sh)}   # SQL databases (sqldb.py)
+      DIRECTORY_SOURCE: ${DIRECTORY_SOURCE:-}             # where people come from: builtin, scim or sim (docs/directory.md; empty: builtin)
+      STUDIO_DIRECTORY_SECRET: ${STUDIO_DIRECTORY_SECRET:-}   # Studio's Keycloak account for the directory's accounts (directory/kc.py)
+      DIRECTORY_ADMIN_GROUPS: ${DIRECTORY_ADMIN_GROUPS:-Poldrix.Admin}       # a pushing directory's groups whose people are platform admins / creators
+      DIRECTORY_CREATOR_GROUPS: ${DIRECTORY_CREATOR_GROUPS:-Poldrix.Creator}
+      POLDRIX_TEST_SITE: ${POLDRIX_TEST_SITE:-}            # 1: a test installation (./poldrix setup --test-site): the test directory may run
+      DIRECTORY_SIM_SCIM_TOKEN: ${DIRECTORY_SIM_SCIM_TOKEN:-}   # the test directory's SCIM token (DIRECTORY_SOURCE=sim only)
+      POLDRIX_ADMIN_USER: ${POLDRIX_ADMIN_USER:-admin}     # the first admin: never linked to a directory (link_directory_accounts)
+    volumes: [studio-data:/data, opa-data:/opa-data, functions-run:/run/poldrix-fn, filesql-run:/run/poldrix-sql, models-run:/run/poldrix-models, apps-run:/run/poldrix-apps, app-packages:/srv/app-packages, fn-packages:/srv/fn-packages, gateway:/gateway, edge-routes:/edge]   # the runners' sockets (udf.py, filesql.py); gateway: allow.txt for the host firewall (gateway.py); edge-routes: the apps' routes (edge.py)
+    networks: [poldrix, realtime, storage, opa, docker, testsrc, query, sysmon, sqlnet]   # query: Trino's lineage events; docker: docker-guard (runs)
+    depends_on:
+      poldrix-init: { condition: service_completed_successfully }
+      opa-policies: { condition: service_completed_successfully }
+      docker-guard: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      retries: 20
+
+  jupyterhub:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-jupyterhub:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
+      POLDRIX_DOMAIN: ${DOMAIN}
+      # notebook servers: one address per person (<name>.NOTEBOOKS_HOST) when subdomains are on;
+      # keep the host outside ${DOMAIN} then, so the admin SSO cookie never reaches user code
+      NOTEBOOKS_HOST: ${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}
+      NOTEBOOKS_USER_SUBDOMAINS: ${NOTEBOOKS_USER_SUBDOMAINS:-false}
+      JUPYTERHUB_CLIENT_SECRET: ${JUPYTERHUB_CLIENT_SECRET:?set JUPYTERHUB_CLIENT_SECRET}
+      JUPYTERHUB_CRYPT_KEY: ${JUPYTERHUB_CRYPT_KEY:?set JUPYTERHUB_CRYPT_KEY}
+      POLDRIX_TEST_HUB_TOKEN: ${POLDRIX_TEST_HUB_TOKEN:-}     # tests' clean-up of the test users only (test sites only: ./poldrix setup --test-site)
+      POLDRIX_TEST_SITE: ${POLDRIX_TEST_SITE:-}            # the tests' hub token above is registered only on a test site
+      STUDIO_HUB_TOKEN: ${STUDIO_HUB_TOKEN}
+      NOTEBOOK_IMAGE: ghcr.io/poldrix-org/poldrix-notebook:${STUDIO_TAG:-latest}
+      NOTEBOOK_COLLAB_IMAGE: ghcr.io/poldrix-org/poldrix-notebook-collab:${STUDIO_TAG:-latest}   # (a workspace's co-editing server)
+      NOTEBOOK_MEM_LIMIT: ${NOTEBOOK_MEM_LIMIT:-2G}
+      NOTEBOOK_CPU_LIMIT: ${NOTEBOOK_CPU_LIMIT:-4}     # CPUs per notebook server (Spark's local[*] sees this many)
+      NOTEBOOK_IDLE_TIMEOUT: ${NOTEBOOK_IDLE_TIMEOUT:-3600}
+      NOTEBOOK_KERNEL_IDLE_TIMEOUT: ${NOTEBOOK_KERNEL_IDLE_TIMEOUT:-1800}   # one notebook's idle kernel
+      AUTH_REFRESH_AGE: ${AUTH_REFRESH_AGE:-300}
+      TOKEN_REFRESH_WHEN_LEFT: ${TOKEN_REFRESH_WHEN_LEFT:-3600}
+      DOCKER_HOST: tcp://docker-guard:2375   # DockerSpawner starts per-user containers
+    volumes:
+      - hub-data:/srv/jupyterhub/data
+    networks: [poldrix, notebooks, docker]
+    depends_on:
+      docker-guard: { condition: service_healthy }
+      poldrix-init: { condition: service_completed_successfully }
+      notebook-image: { condition: service_completed_successfully }
+
+  # Pulls the per-user notebook image with the deploy (and its registry credentials) so
+  # DockerSpawner finds it locally; exits immediately.
+  notebook-image:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-notebook:${STUDIO_TAG:-latest}
+    restart: "no"
+    entrypoint: ["/bin/true"]
+    networks: [poldrix]
+
+  # ───────────────────────────── reports ─────────────────────────────
+  superset:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-superset:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      POLDRIX_DOMAIN: ${DOMAIN}
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?set SUPERSET_SECRET_KEY}
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD:?set SUPERSET_DB_PASSWORD}
+      SUPERSET_CLIENT_SECRET: ${SUPERSET_CLIENT_SECRET:?set SUPERSET_CLIENT_SECRET}
+      POLDRIX_SUPERSET_SYNC_SECRET: ${POLDRIX_SUPERSET_SYNC_SECRET:?set POLDRIX_SUPERSET_SYNC_SECRET (scripts/gen-env.sh)}
+      SERVER_WORKER_AMOUNT: "1"                 # 20 threads; a second process is ~200 MB
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
+    mem_limit: ${SUPERSET_MEM_LIMIT:-1536m}
+    networks: [poldrix, realtime]   # realtime: live reports on the eventhouses (RisingWave, as each workspace's read-only user)
+    depends_on:
+      poldrix-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8088/health"]
+      interval: 15s
+      retries: 40
+      start_period: 60s
+
+  # ───────────────────────────── pipelines ───────────────────────────
+  # SQL databases (sqldb.py): one capped Postgres; a database per "SQL database" item, a login role per person
+  # (contributors own it, viewers read). wal_level=logical: a mirror reads its changes into a lakehouse. On `sqldb`
+  # (Studio manages it), and on the notebooks and pipelines networks, where user code connects as a person.
+  sqldb:
+    logging: *logging
+    image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=32", "-c", "max_wal_senders=32",
+              "-c", "max_slot_wal_keep_size=1GB", "-c", "shared_buffers=32MB", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=16MB",
+              "-c", "max_connections=80", "-c", "statement_timeout=300s", "-c", "idle_in_transaction_session_timeout=600s",
+              "-c", "hba_file=/etc/sqldb/pg_hba.conf"]
+    configs:
+      - source: sqldb_hba
+        target: /etc/sqldb/pg_hba.conf
+    environment:
+      POSTGRES_USER: sqldb                # superuser: Studio only (making databases and roles)
+      POSTGRES_PASSWORD: ${SQLDB_ADMIN_PASSWORD:?set SQLDB_ADMIN_PASSWORD (scripts/gen-env.sh)}
+      POSTGRES_DB: sqldb
+    volumes: [sqldb-data:/var/lib/postgresql/data]
+    networks: [sqlnet, notebooks, pipelines]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sqldb -d sqldb"]
+      interval: 5s
+      retries: 30
+
+  # Pulls the pipeline runs' image with the deploy so Studio's launcher (studio/app/launcher.py) finds it locally;
+  # exits immediately. Each run is a container of this image that Studio starts through docker-guard.
+  pipelines-image:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-pipelines:${STUDIO_TAG:-latest}
+    restart: "no"
+    entrypoint: ["/bin/true"]
+    networks: [pipelines]
+
+  # The Docker socket's gatekeeper: a filtering proxy that lets JupyterHub and Studio (pipeline runs)
+  # create/start/stop the platform's own containers on the user-code networks and nothing else
+  # (images/docker-guard/guard.py). Reachable only on the internal `docker` network. sysmon below mounts
+  # the socket too, to read containers' state and stats: its :ro mount doesn't limit the API, so sysmon
+  # itself allows only a fixed list of GET paths (DOCKER_PATHS in images/sysmon/sysmon.py).
+  docker-guard:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-docker-guard:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [docker]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
+  # Read-only numbers for Studio's admin Status page (images/sysmon/sysmon.py): host CPU, memory,
+  # disks, network, and the stack's containers' state and usage. Only GETs a fixed list of Docker
+  # endpoints and answers only aggregates (never a container's environment, command or logs), only
+  # to Studio (SYSMON_SECRET), only on the internal `sysmon` network. Not through docker-guard:
+  # that one serves JupyterHub and Studio's runs and refuses everything else, and should stay that way.
+  # The socket's `:ro` only keeps the socket file from being replaced (the API isn't read-only):
+  # the code is the guarantee. Filesystem mounts are for statvfs only: a harmless file or directory
+  # on each filesystem to report; /var/backups/poldrix for its `last-ok` (when a backup was last
+  # stored).
+  sysmon:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-sysmon:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      SYSMON_SECRET: ${SYSMON_SECRET:?set SYSMON_SECRET (scripts/gen-env.sh)}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc/hostname:/host/fs/root:ro
+      - /var/lib/docker/tmp:/host/fs/docker:ro
+      - /var/backups/poldrix:/host/fs/backups:ro
+    networks: [sysmon]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+
+  # User data functions (images/functions/runner.py): people's code, one process and user per call. No
+  # network and no credentials: Studio sends the call over a Unix socket and runs its queries, as the caller.
+  functions:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-functions:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:size=256m,mode=755,nosuid,nodev"]
+    volumes: ["functions-run:/run/poldrix-fn", "fn-packages:/opt/poldrix-packages:ro"]   # (approved packages: studio's apppackages.py installs them)
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 300
+    cpus: 2
+    init: true
+    environment:
+      TZ: ${PIPELINES_TIMEZONE:-UTC}      # (a function's local time: the platform's time zone)
+
+  # Real-time model endpoints (images/models/runner.py, studio/app/endpoints.py): a loaded model is a process and user of its
+  # own (loading runs the model's code: pickle). No network, no credentials: Studio hands it each model's files and its
+  # requests through the models-run volume. On demand: at most 2 loaded (1 GB each), unloaded after 30 minutes unused.
+  models:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-models:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:size=512m,mode=0711,nosuid,nodev"]    # (not writable by models: each writes in its own folder only)
+    shm_size: 16m
+    volumes: ["models-run:/run/poldrix-models"]
+    environment:
+      MODEL_SLOTS: "2"
+      MODEL_IDLE_SECONDS: "1800"
+      MODEL_MEM_BYTES: "1610612736"     # (address space, per model: imports alone take much of it; the 2 GB cgroup caps what is really used)
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 200
+    cpus: 2
+    init: true
+
+  # Workspace apps (Streamlit; images/apps/runner.py, studio/app/apps.py): a server and a user per app, on loopback. No
+  # network: Studio reaches each app through a socket on apps-run, and the apps reach Studio only through its apps socket
+  # there (read-only SQL as the viewing person, with that session's capability).
+  apps:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-apps:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:size=512m,mode=0711,nosuid,nodev"]
+    shm_size: 16m
+    volumes: ["apps-run:/run/poldrix-apps", "app-packages:/opt/poldrix-packages:ro"]   # (approved packages: studio's apppackages.py installs them)
+    environment:
+      APP_SLOTS: "8"                  # (a process per app and person viewing it)
+      APP_IDLE_SECONDS: "900"
+      APP_MEM_BYTES: "1073741824"
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 3g
+    memswap_limit: 3g
+    pids_limit: 1200
+    cpus: 2
+    init: true
+
+  # SQL over lakehouse Files (images/filesql/runner.py): DuckDB, one process and user per query. No network:
+  # filesql-s3 gives it the S3 gateway's port (the gateway's other ports have no sign-in).
+  filesql:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-filesql:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    volumes: ["filesql-run:/run/poldrix-sql", "filesql-s3:/run/poldrix-s3"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 200
+    cpus: 3
+    init: true
+    depends_on: [filesql-s3]
+
+  filesql-s3:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-filesql:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    command: ["python", "/opt/sql/relay.py"]
+    healthcheck:
+      test: ["CMD", "python", "/opt/sql/relay.py", "check"]
+      interval: 15s
+      retries: 5
+    networks: [query]
+    read_only: true
+    volumes: ["filesql-s3:/run/poldrix-s3"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 50
+    init: true
+
+  # ───────────────────────────── data science ────────────────────────
+  # MLflow tracking server + model registry. No auth of its own and no published route:
+  # Studio proxies https://<domain>/mlflow to it after signing the person in (session or
+  # bearer token), so notebooks and pipelines log runs with their usual Keycloak token.
+  # Workspaces enabled: one MLflow workspace per Studio workspace (ws-<id>); the proxy sets
+  # the X-MLFLOW-WORKSPACE header after checking membership (studio/app/ml.py).
+  mlflow:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-mlflow:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    command: >
+      python /home/mlflow/poldrix_server.py --host 0.0.0.0 --port 5000 --static-prefix /mlflow
+      --backend-store-uri postgresql+psycopg2://mlflow:${MLFLOW_DB_PASSWORD}@poldrix-db:5432/mlflow
+      --artifacts-destination s3://${S3_BUCKET:-lakehouse}/_mlflow --serve-artifacts
+      --default-artifact-root mlflow-artifacts:/
+      --enable-workspaces
+      --allowed-hosts mlflow:5000,mlflow,localhost:5000,127.0.0.1:5000
+      --cors-allowed-origins https://${DOMAIN}
+      --workers 1
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://seaweed-s3:8333
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
+      MLFLOW_SQLALCHEMYSTORE_POOL_SIZE: "2"
+      MLFLOW_SQLALCHEMYSTORE_MAX_OVERFLOW: "4"
+      # the server's job runner (huey consumers, ~1.4 GB) only serves MLflow's GenAI features
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+      AWS_ACCESS_KEY_ID: ${MLFLOW_S3_ACCESS_KEY}       # its own _mlflow/ folder only
+      AWS_SECRET_ACCESS_KEY: ${MLFLOW_S3_SECRET_KEY}
+      AWS_DEFAULT_REGION: us-east-1
+    mem_limit: 1g
+    networks: [poldrix]
+    depends_on:
+      poldrix-init: { condition: service_completed_successfully }
+
+  # Purges MLflow experiments/runs deleted more than a day ago, per workspace (poldrix_gc.py).
+  mlflow-gc:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-mlflow:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    command: ["python", "/home/mlflow/poldrix_gc.py"]
+    environment:
+      BACKEND_STORE_URI: postgresql+psycopg2://mlflow:${MLFLOW_DB_PASSWORD}@poldrix-db:5432/mlflow
+      MLFLOW_TRACKING_URI: http://mlflow:5000/mlflow
+      MLFLOW_SQLALCHEMYSTORE_POOL_SIZE: "1"
+    healthcheck: { disable: true }
+    mem_limit: 512m
+    networks: [poldrix]
+    depends_on:
+      mlflow: { condition: service_started }
+
+  # ───────────────────────────── real-time ───────────────────────────
+  # Apache Kafka (deploy/kafka.properties): internal listener (kafka:9092) for RisingWave, Studio and the catalog
+  # sync, external (kafka.<domain>:9093, TLS terminated by Traefik). SASL/SCRAM for clients, one user per workspace (admin: PLAIN, internal listener only)
+  # with ACLs on its topic prefix `ws.<tag>.`. The admin login is made when the data folder is first formatted.
+  kafka:
+    logging: *logging
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    restart: unless-stopped
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail; umask 077
+        case "$$KAFKA_ADMIN_PASSWORD" in *[!A-Za-z0-9_-]*) echo "KAFKA_ADMIN_PASSWORD: letters, digits, - and _ only" >&2; exit 2 ;; esac
+        sed "s|@KAFKA_ADMIN_PASSWORD@|$$KAFKA_ADMIN_PASSWORD|g" /poldrix/kafka.properties > /opt/kafka/config/poldrix.properties
+        [ -e /var/lib/kafka/data/meta.properties ] || /opt/kafka/bin/kafka-storage.sh format -c /opt/kafka/config/poldrix.properties \
+          -t "$$(/opt/kafka/bin/kafka-storage.sh random-uuid)" --add-scram "SCRAM-SHA-256=[name=admin,password=$$KAFKA_ADMIN_PASSWORD]"
+        exec /opt/kafka/bin/kafka-server-start.sh /opt/kafka/config/poldrix.properties
+    environment:
+      KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD:?set KAFKA_ADMIN_PASSWORD}
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms64m
+      # as OpenMetadata's: memory goes back while idle, the first compiler only
+      KAFKA_JVM_PERFORMANCE_OPTS: >-
+        -server -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:G1PeriodicGCInterval=300000 -XX:MinHeapFreeRatio=10
+        -XX:MaxHeapFreeRatio=30 -XX:TieredStopAtLevel=1 -XX:+ExplicitGCInvokesConcurrent -Djava.awt.headless=true
+      KAFKA_LOG4J_OPTS: -Dlog4j2.configurationFile=/poldrix/log4j2.yaml
+      MALLOC_ARENA_MAX: "2"
+    configs:
+      - source: kafka_config
+        target: /poldrix/kafka.properties
+      - source: kafka_log4j
+        target: /poldrix/log4j2.yaml
+    volumes: [kafka-data:/var/lib/kafka/data]
+    mem_limit: 1g
+    networks: [realtime]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/9092' && bash -c '</dev/tcp/127.0.0.1/9093'"]
+      interval: 10s
+      start_period: 60s
+      retries: 30
+
+  # Streaming SQL. Pinned to at most 4 cores: RisingWave's default license (all features, e.g. secret
+  # management) is effective on clusters with <= 4 cores and <= 20 GiB. Which 4: the first the host lets Docker use
+  # (scripts/render_compose.py); RISINGWAVE_CPUSET in .env names them otherwise (e.g. 2-5).
+  risingwave:
+    logging: *logging
+    image: risingwavelabs/risingwave:v3.1.1@sha256:b869358fa704250d25045d3575145ca59cfb67a558a08fa4f8fd375874c24d63
+    restart: unless-stopped
+    entrypoint: ["/bin/bash", "/poldrix/run.sh"]   # its log without secret values (deploy/risingwave-run.sh)
+    command: ["single_node", "--store-directory", "/data", "--total-memory-bytes", "3221225472",
+              "--config-path", "/poldrix/risingwave.toml"]
+    environment:
+      RW_TELEMETRY_ENABLED: "false"
+      MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:0,background_thread:true,narenas:4"   # freed memory goes back (jemalloc)
+      RW_SECRET_STORE_PRIVATE_KEY_HEX: ${RISINGWAVE_SECRET_KEY:?set RISINGWAVE_SECRET_KEY}   # encrypts CREATE SECRET values
+    configs:
+      - source: risingwave_config
+        target: /poldrix/risingwave.toml
+      - source: risingwave_run
+        target: /poldrix/run.sh
+    volumes: [risingwave-data:/data]
+    cpuset: "${RISINGWAVE_CPUSET:-0-3}"
+    mem_limit: 3584m
+    ulimits:                   # (its state store is thousands of small files: at Docker's default 1,024 open files, big batch
+      nofile: {soft: 65536, hard: 65536}   # queries fail reading them, "table reader closed")
+    networks: [realtime]
+    depends_on:                # (its Iceberg sinks sign in to the catalog when it starts: while Keycloak is still starting,
+                               # every sink coordinator fails to build, 502)
+      kafka: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+      lakekeeper: { condition: service_healthy }
+
+  # ───────────────────────────── governance ──────────────────────────
+  # Fresh RSA keys for OpenMetadata's own JWTs (the image ships default keys); created once.
+  openmetadata-keys:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-tools:${STUDIO_TAG:-latest}
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        cd /keys
+        if [ ! -f private_key.der ]; then
+          openssl genrsa -out key.pem 2048 2>/dev/null
+          openssl pkcs8 -topk8 -inform PEM -outform DER -in key.pem -out private_key.der -nocrypt
+          openssl rsa -in key.pem -pubout -outform DER -out public_key.der 2>/dev/null
+          rm key.pem; echo "openmetadata-keys: generated"
+        fi
+        chmod 644 /keys/*.der
+    volumes: [openmetadata-keys:/keys]
+    networks: [poldrix]
+
+  openmetadata-search:
+    logging: *logging
+    image: opensearchproject/opensearch:3.9.0@sha256:3bf4fe26aeb9f7b03c0ebcb1302bb24e855ee6b89fd926d26a71a83ef6f7e076
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      # a few MB of data: long-lived heap is ~150 MB. Two malloc arenas, as for Trino, and the first compiler only keep
+      # what's outside the heap small. On the search network only, which nothing but OpenMetadata reaches: no security
+      # plugin (no logins, no TLS between the two).
+      OPENSEARCH_JAVA_OPTS: -Xms384m -Xmx384m -XX:-AlwaysPreTouch -XX:TieredStopAtLevel=1
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+      node.processors: "2"                      # threads and buffers for two cores
+      bootstrap.memory_lock: "false"
+      plugins.ml_commons.only_run_on_ml_node: "true"      # (no ML node here: the plugin runs nothing)
+      MALLOC_ARENA_MAX: "2"
+    # (only a search index of what is in OpenMetadata's database: the catalog sync rebuilds what it misses, sync.py)
+    volumes: [openmetadata-opensearch:/usr/share/opensearch/data]
+    mem_limit: 1536m
+    networks: [search]
+    healthcheck:
+      # (the status itself: OpenSearch's answer has "discovered_master", which `grep -v red` took for a red cluster)
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      retries: 30
+
+  openmetadata-migrate:
+    logging: *logging
+    image: &om_image docker.getcollate.io/openmetadata/server:2.0.9@sha256:8575ad1b61866f76075f096c40ec4e9ee19339dcab50169adec9b69bec380f98
+    restart: "no"
+    command: ["./bootstrap/openmetadata-ops.sh", "migrate"]
+    environment: *om_env
+    volumes: ["openmetadata-keys:/opt/poldrix-keys:ro"]
+    networks: [poldrix, search]
+    depends_on:
+      poldrix-init: { condition: service_completed_successfully }
+      openmetadata-keys: { condition: service_completed_successfully }
+      openmetadata-search: { condition: service_healthy }
+
+  openmetadata-server:
+    logging: *logging
+    image: *om_image
+    restart: unless-stopped
+    environment: *om_env
+    volumes: ["openmetadata-keys:/opt/poldrix-keys:ro"]
+    mem_limit: 2g
+    networks: [poldrix, search]
+    depends_on:
+      openmetadata-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8586/healthcheck"]
+      interval: 15s
+      retries: 40
+      start_period: 60s
+
+  # Hourly ingestion (lakehouses via Trino as a describe-only scanner, Superset, Kafka).
+  metadata-sync:
+    logging: *logging
+    image: ghcr.io/poldrix-org/poldrix-metadata:${STUDIO_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      POLDRIX_DOMAIN: ${DOMAIN}
+      SYNC_INTERVAL: ${METADATA_SYNC_INTERVAL:-900}       # seconds between rounds (~20 s each)
+      OPENMETADATA_SYNC_SECRET: ${OPENMETADATA_SYNC_SECRET:?set OPENMETADATA_SYNC_SECRET}
+      OPS_CLIENT_SECRET: ${OPS_CLIENT_SECRET}
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD}
+    mem_limit: 1536m
+    networks: [poldrix, realtime]
+    depends_on:
+      openmetadata-server: { condition: service_healthy }
+
+configs:
+  traefik_dynamic:
+    file: deploy/traefik-dynamic.yml
+
+  kafka_config:
+    file: deploy/kafka.properties
+
+  kafka_log4j:
+    file: deploy/kafka-log4j2.yaml
+
+  risingwave_config:
+    file: deploy/risingwave.toml
+  risingwave_run:
+    file: deploy/risingwave-run.sh
+
+  db_init:
+    file: deploy/db-init.sh
+
+  keycloak_realm:
+    # Imported once, on first start (an existing realm is left alone).
+    file: deploy/keycloak-realm.json
+  keycloak_theme:
+    file: deploy/keycloak-theme/login/theme.properties
+  keycloak_theme_footer:
+    file: deploy/keycloak-theme/login/footer.ftl
+  keycloak_theme_messages:
+    file: deploy/keycloak-theme/login/messages/messages_en.properties
+
+  s3_identities:
+    file: deploy/seaweedfs-s3.json
+
+  # STS for vended credentials: Lakekeeper (identity "lakekeeper") assumes LakekeeperVending
+  # with a per-table session policy; the session gets role policy ∩ session policy.
+  s3_iam:
+    file: deploy/seaweedfs-iam.json
+
+  seaweed_backup:
+    file: deploy/seaweedfs-backup.toml
+
+  trino_config:
+    file: deploy/trino-config.properties
+
+  trino_openlineage:
+    file: deploy/trino-openlineage.properties
+
+  trino_insights:
+    file: deploy/trino-insights.properties
+
+  trino_jvm:
+    file: deploy/trino-jvm.config
+
+  trino_resource_groups:
+    file: deploy/trino-resource-groups.properties
+  # a person's queries: 6 at once and half the memory, the rest wait in line; pipelines have a line of their own
+  trino_resource_groups_json:
+    file: deploy/trino-resource-groups.json
+  trino_access_control:
+    file: deploy/trino-access-control.properties
+
+  trino_iceberg:
+    file: deploy/trino-lakehouse.properties
+
+  init_script:
+    file: deploy/init.sh
+
+  sqldb_hba:
+    file: deploy/sqldb-hba.conf
+
+  opa_policies_script:
+    file: deploy/opa-policies.sh
+  opa_policies_lakekeeper:          # (Lakekeeper's OPA policies, pinned: scripts/pin-opa-policies.sh)
+    file: deploy/opa-policies-lakekeeper.sh
+  opa_security:
+    file: deploy/opa-security.rego
+
+volumes:
+  edge-routes:      # Traefik's routing files: base.yml (a config) and Studio's apps.yml (edge.py, TLS_MODE=http)
+  sqldb-data:
+  models-run:
+  apps-run:
+  app-packages:
+  fn-packages:      # approved packages for user data functions (apppackages.py, target functions)
+  traefik:
+  poldrix-db:
+  seaweed-master:
+  seaweed-volume:
+  seaweed-filer:
+  opa-policies:
+  opa-data:
+  trino-catalogs:
+  studio-data:
+  gateway:          # Admin → Gateway: allow.txt, read by the host firewall (deploy/host/poldrix-egress.sh), which writes applied.txt
+    name: poldrix_gateway
+  functions-run:
+  filesql-run:
+  filesql-s3:
+  hub-data:
+  kafka-data:
+  risingwave-data:
+  openmetadata-keys:
+  openmetadata-opensearch:
+  directory-sim:    # the test directory's state (DIRECTORY_SOURCE=sim; test sites only)
+
+networks:
+  poldrix:
+    name: poldrix
+  # Per-user notebook containers: isolated from the internal services on `poldrix`.
+  # Fixed bridge names: the host firewall (deploy/host/poldrix-egress.sh) keeps user code on these
+  # two networks away from the LAN and the host, by interface, from boot on.
+  notebooks:
+    name: poldrix_nb
+    driver_opts: { com.docker.network.bridge.name: poldrix-nb }
+  # One container per pipeline run: only the public HTTPS edge (and the SQL databases and test sources user code may use).
+  pipelines:
+    name: poldrix_pipelines
+    driver_opts: { com.docker.network.bridge.name: poldrix-pl }
+  # Kafka + RisingWave (+ Studio, poldrix-init, Traefik). internal: no route to the internet,
+  # so user-defined connectors can't send data or credentials anywhere outside the platform.
+  realtime:
+    name: poldrix_rt
+    internal: true
+  # Segmentation (decision 0003): services nothing user-facing needs, on their own networks.
+  # SeaweedFS's master / volume / filer (all data, no auth of their own): the S3 gateway, the
+  # backup, Studio and Traefik's admin UIs only. Not internal: the volume server fetches files
+  # for Files shortcuts to cloud buckets.
+  storage:
+    name: poldrix_storage
+  # Trino and the few services it calls (Traefik for Keycloak / Lakekeeper, the S3 gateway, Studio for
+  # lineage events). internal: no route to the internet from the engine holding every lakehouse's keys.
+  query:
+    name: poldrix_query
+    internal: true
+  # OPA decides Trino's authorization: Trino asks it, it asks Lakekeeper (token from Keycloak via
+  # Traefik's auth. alias); Studio waits for its policy data. Nothing user-facing.
+  opa:
+    name: poldrix_opa
+    internal: true
+  # OpenMetadata's OpenSearch (no auth): OpenMetadata only.
+  search:
+    name: poldrix_search
+    internal: true
+  # Test sources (scripts/test-fixtures.sh: poldrix-test-pg) and Studio, which tests connections to
+  # them; the fixtures are also on `pipelines` for runs. internal, and nothing else of the core on
+  # it: a foothold in a test source reaches no platform service.
+  testsrc:
+    name: poldrix_testsrc
+    internal: true
+  # SQL databases: Studio -> sqldb (making databases and roles). internal: nothing else of the core on it. A fixed subnet:
+  # the server's pg_hba (deploy/sqldb-hba.conf) lets its superuser in from here only. SQLDB_SUBNET in .env moves it, when
+  # the host or its VPN uses 10.231.66.0/24 already ("Pool overlaps with other one on this server").
+  sqlnet:
+    name: poldrix_sql
+    internal: true
+    ipam:
+      config: [{subnet: "${SQLDB_SUBNET:-10.231.66.0/24}"}]
+  # JupyterHub + Studio (pipeline runs) -> docker-guard. internal: nothing else on it, no route out.
+  docker:
+    name: poldrix_docker
+    internal: true
+  # Studio -> sysmon (the admin Status page's numbers). internal: nothing else on it, no route out.
+  sysmon:
+    name: poldrix_sysmon
+    internal: true

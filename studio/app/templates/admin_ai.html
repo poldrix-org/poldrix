@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}AI{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ icon('ai') }} AI</h1>
+  <div class="sub">The models the platform's AI features use, and who may use them. A feature sends what it needs to
+  the model's provider (the notebook assistant: the notebook's cells and outputs, and what it looks up as the person):
+  with a provider outside the platform, that data leaves it. API keys are stored encrypted and never shown again.</div></div></div>
+
+{% set form_m = edit %}
+{% set form_p = edit.provider if edit else new %}
+{% if form_p %}
+<div class="card ai-form" id="ai-form">
+  <h2 style="margin-top:0">{{ 'Edit ' ~ edit.name if edit else 'Add a model: ' ~ providers[form_p].label }}</h2>
+  <p class="muted" style="margin-top:0"><small>{{ providers[form_p].hint }}</small></p>
+  <form method="post" action="{{ '/admin/ai/models/' ~ edit.id if edit else '/admin/ai/models' }}" class="ai-grid">
+    <input type="hidden" name="provider" value="{{ form_p }}">
+    {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+    <label>Name <input name="name" required maxlength="80" value="{{ edit.name if edit else '' }}"
+           placeholder="{{ {'anthropic': 'Claude Opus', 'openai': 'GPT', 'ollama': 'Local Qwen'}[form_p] }}"></label>
+    <label>Base URL <input name="base_url" value="{{ edit.base_url if edit else providers[form_p].base_url }}"
+           placeholder="{{ 'https://api.anthropic.com (leave empty)' if form_p == 'anthropic' else providers[form_p].base_url }}"
+           {{ 'required' if form_p != 'anthropic' }}></label>
+    {% if providers[form_p].key %}
+    <label>API key <input type="password" name="api_key" autocomplete="new-password"
+           placeholder="{{ 'Stored: leave empty to keep it' if edit and edit.has_key else ('Required' if form_p == 'anthropic' else 'If the endpoint needs one') }}"
+           {{ 'required' if form_p == 'anthropic' and not (edit and edit.has_key) }}></label>
+    {% if edit and edit.has_key and form_p != 'anthropic' %}<label class="check"><input type="checkbox" name="clear_key"> Remove the stored key</label>{% endif %}
+    {% endif %}
+    <label>Model <span class="ai-model-row"><input name="model" required list="ai-model-list" value="{{ edit.model if edit else providers[form_p].model }}" autocomplete="off">
+      <button type="button" class="small secondary" hx-post="/admin/ai/discover" hx-include="closest form" hx-target="#ai-discover"
+              title="Ask the provider which models it offers">Find models</button></span>
+      <span id="ai-discover"></span></label>
+    {% if form_p == 'ollama' %}
+    <label>Context window (tokens) <input type="number" name="num_ctx" min="2048" max="262144" step="1024"
+           value="{{ (edit.options.num_ctx if edit else 32768) or 32768 }}"></label>
+    {% else %}
+    <label>Max output tokens <input type="number" name="max_tokens" min="256" max="128000"
+           value="{{ edit.options.max_tokens if edit and edit.options.max_tokens else '' }}" placeholder="{{ '64000' if form_p == 'anthropic' else 'the endpoint default' }}"></label>
+    {% endif %}
+    {% if form_p == 'anthropic' %}
+    <label>Effort <select name="effort"><option value="">The model's default</option>
+      {% for e in ['low', 'medium', 'high', 'xhigh', 'max'] %}<option {{ 'selected' if edit and edit.options.effort == e }}>{{ e }}</option>{% endfor %}</select></label>
+    {% endif %}
+    <label class="check"><input type="checkbox" name="enabled" {{ 'checked' if not edit or edit.enabled }}> Enabled</label>
+    <div class="ai-actions"><button type="submit">{{ 'Save' if edit else 'Add' }}</button> <a href="/admin/ai">Cancel</a></div>
+  </form>
+</div>
+{% endif %}
+
+<div class="ai-head"><h2>Models</h2>
+  <span class="ai-add">Add: {% for k, p in providers.items() %}<a class="btn small secondary" href="/admin/ai?new={{ k }}#ai-form">{{ p.label }}</a>{% endfor %}</span></div>
+{% for m in models %}
+<div class="card ai-model" id="m{{ m.id }}">
+  <div class="ai-model-head">
+    <div><b>{{ m.name }}</b> {% if (m.id | string) == default_id %}<span class="badge" title="AI features use this model">default</span>{% endif %}
+      {% if not m.enabled %}<span class="badge muted">disabled</span>{% endif %}
+      <div class="meta">{{ providers[m.provider].label }} · <code>{{ m.model }}</code>{% if m.base_url %} · {{ m.base_url }}{% endif %}
+        {% if providers[m.provider].key %} · {{ 'key stored' if m.has_key else 'no key' }}{% endif %}
+        {% if m.options.num_ctx %} · context {{ m.options.num_ctx }}{% endif %}{% if m.options.effort %} · effort {{ m.options.effort }}{% endif %}</div>
+      {% if m.last_test %}<div class="meta">Last test {{ m.last_test.at | ts }}: {% if m.last_test.ok %}<span class="ok">passed</span> · first answer {{ m.last_test.first_s }} s · {{ m.last_test.total_s }} s in all{% else %}<span class="error">failed</span>{% if m.last_test.error %}: {{ m.last_test.error }}{% endif %}{% endif %}</div>{% endif %}
+    </div>
+    <div class="ai-model-act">
+      <button class="small" hx-post="/admin/ai/models/{{ m.id }}/test" hx-target="#t{{ m.id }}" hx-indicator="#t{{ m.id }}-busy"
+              title="Asks the model to call a test tool and use its result">Test</button>
+      {% if (m.id | string) != default_id and m.enabled %}<form method="post" action="/admin/ai/models/{{ m.id }}/default" class="inline"><button class="small secondary">Make default</button></form>{% endif %}
+      <a class="btn small secondary" href="/admin/ai?edit={{ m.id }}#ai-form">Edit</a>
+      <form method="post" action="/admin/ai/models/{{ m.id }}/delete" class="inline" data-confirm="Delete the connection {{ m.name }}? Its stored key goes too."><button class="small danger">Delete</button></form>
+    </div>
+  </div>
+  <details class="ai-try"><summary>Try a prompt</summary>
+    <form hx-post="/admin/ai/models/{{ m.id }}/test" hx-target="#t{{ m.id }}" hx-indicator="#t{{ m.id }}-busy" class="inline">
+      <input name="prompt" placeholder="Ask it anything" required maxlength="4000" style="flex:1 1 auto"><button class="small">Send</button></form></details>
+  <div class="ai-busy htmx-indicator" id="t{{ m.id }}-busy"><small class="muted">Waiting for the model…</small></div>
+  <div id="t{{ m.id }}"></div>
+</div>
+{% else %}
+<p class="muted">No models yet. Add one above: AI features stay hidden until there's a default model.</p>
+{% endfor %}
+
+<h2 id="features">What each AI use gets</h2>
+<p class="muted" style="margin-top:0"><small>Each use can have a model of its own: a connection above, or, for an Ollama connection, any model on
+its server. Without one it uses the default. The recommendations come from testing these uses on the models available
+(see docs/ai-models.md).</small></p>
+{% set d = models | selectattr('id', 'equalto', (default_id | int if default_id else -1)) | first %}
+{% if recommended and d %}<form method="post" action="/admin/ai/features" class="inline" style="margin-bottom:10px">
+  <input type="hidden" name="feature" value="*recommended"><button type="submit" class="secondary small">Use the recommended models</button>
+  <small class="muted">For every use whose recommended model is on an Ollama server above.</small></form>{% endif %}
+<table class="items panel">
+  <thead><tr><th>Use</th><th>Model</th><th>Recommended</th></tr></thead>
+  <tbody>{% for k, (label, what) in features.items() %}{% set c = choices[k] %}
+  <tr><td class="name">{{ label }}<div class="meta">{{ what }}</div></td>
+    <td><form method="post" action="/admin/ai/features" class="inline">
+      <input type="hidden" name="feature" value="{{ k }}">
+      <select name="choice" onchange="this.form.submit()" aria-label="Model for {{ label }}">
+        {% set embed = k == 'search' %}{# (Search by meaning takes an embedding model; the other uses a chat model) #}
+        <option value="" {{ 'selected' if not c }}>{% if embed %}nomic-embed-text on the default connection, when that's Ollama{% else %}The default{% if d and d.enabled %} ({{ d.model }}){% else %}: none set{% endif %}{% endif %}</option>
+        {% for m in models if m.enabled %}
+          {% if on_server.get(m.id) %}<optgroup label="{{ m.name }}: any model on its server ({{ m.base_url | replace('http://', '') | replace('https://', '') }})">
+            {% if not embed %}<option value="{{ m.id }}|" {{ 'selected' if c and c.conn == m.id and not c.model }}>{{ m.model }} (the connection's own)</option>{% endif %}
+            {% for name in on_server[m.id] if name != m.model and ('embed' in name) == embed %}
+            <option value="{{ m.id }}|{{ name }}" {{ 'selected' if c and c.conn == m.id and c.model == name }}>{{ name }}</option>
+            {% endfor %}</optgroup>
+          {% else %}<option value="{{ m.id }}|" {{ 'selected' if c and c.conn == m.id and not c.model }}>{{ m.name }} ({{ m.model }})</option>{% endif %}
+        {% endfor %}
+        {% if c and c.model and c.model not in on_server.get(c.conn, []) %}<option selected value="{{ c.conn }}|{{ c.model }}">{{ c.model }} (not on its server now)</option>{% endif %}
+      </select></form></td>
+    <td>{% set r = recommended.get(k) %}{% if r %}<code>{{ r.model }}</code><div class="meta">{{ r.why }}</div>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+
+<div class="ai-head"><h2 id="evals">How well each use does: the AI evals</h2>
+  <form method="post" action="/admin/ai/evals"><input type="hidden" name="suite" value="all"><button type="submit" class="secondary small">Run them all</button></form></div>
+<p class="muted"><small>Fixed questions with known answers, through Studio's own prompts, with the model each use is set to (no one's data:
+  SQL runs on a small copy). Each run is model calls on your AI account. Not scored here yet: the uses that need live data and
+  tools (notebook assistant, data agents, app builder, Observatory).</small></p>
+<form method="post" action="/admin/ai/evals/automatic" class="ai-evals-auto">
+  <label><input type="checkbox" name="on" value="on" {% if evals_auto %}checked{% endif %} onchange="this.form.submit()">
+    Run them by themselves when a use's model changes and when a new Studio version changed a prompt</label>
+  <noscript><button type="submit" class="secondary small">Save</button></noscript>
+</form>
+<table class="items panel ai-evals">
+  <thead><tr><th>Use</th><th>Model</th><th>Score</th><th>Before</th><th>When</th><th></th></tr></thead>
+  <tbody>{% for e in evals %}{% set l = e.last %}
+  <tr><td class="name">{{ e.label }}</td>
+    <td>{% if l %}<code>{{ l.model }}</code>{% if e.stale %}<div class="meta">now <code>{{ e.model_now or 'none' }}</code>{{ ': not scored yet' }}</div>{% endif %}{% else %}<code>{{ e.model_now or 'none' }}</code>{% endif %}</td>
+    <td>{% if e.running %}<span class="muted" role="status">running…</span>
+      {% elif l and l.error %}<span class="badge gov-issue bad" title="{{ l.error }}">failed to run</span>
+      {% elif l %}{% set pct = (100 * l.passed / l.total) | round | int if l.total else 0 %}
+        <a class="badge {{ 'mark-certified' if pct >= 90 else 'gov-issue' if pct >= 60 else 'gov-issue bad' }}" href="/admin/ai/evals/{{ e.suite }}"
+           hx-get="/admin/ai/evals/{{ e.suite }}" hx-target="#eval-cases" hx-swap="innerHTML">{{ l.passed }}/{{ l.total }}</a>
+        <small class="muted">{{ l.seconds }} s</small>
+      {% else %}<span class="muted">not run yet</span>{% endif %}</td>
+    <td>{% set b = e.before %}{% if b %}<small>{{ b.passed }}/{{ b.total }} <span class="muted">with {{ b.model }}{{ ', an older prompt' if b.prompt_hash != l.prompt_hash }}</span></small>{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td>{% if l %}<small>{{ l.at | rel }}{% if l.by %}<span class="muted"> · {{ l.by }}</span>{% endif %}</small>{% endif %}</td>
+    <td>{% if e.model_now and not e.running %}<form method="post" action="/admin/ai/evals"><input type="hidden" name="suite" value="{{ e.suite }}"><button type="submit" class="secondary small" aria-label="Run the {{ e.label }} evals">Run</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+<div id="eval-cases" aria-live="polite"></div>
+
+<h2 id="access">Who may use AI</h2>
+<div class="card">
+  <form method="post" action="/admin/ai/access" class="inline">
+    <label class="check"><input type="radio" name="default" value="on" {{ 'checked' if access_default }} onchange="this.form.submit()"> On for everyone</label>
+    <label class="check"><input type="radio" name="default" value="off" {{ 'checked' if not access_default }} onchange="this.form.submit()"> Off for everyone</label>
+    <small class="muted">Then per person below. Platform admins follow this setting.</small>
+  </form>
+</div>
+<table class="items panel" style="margin-top:12px">
+  <thead><tr><th>Person</th><th>Kind</th><th>AI</th></tr></thead>
+  <tbody>{% for p in people %}
+  {% set o = overrides.get(p.sub) %}
+  <tr><td class="name">{{ p.name }}<div class="meta">{{ p.email }}</div></td><td>{{ p.kind }}</td>
+    <td><form method="post" action="/admin/ai/access/{{ p.sub }}" class="inline">
+      <select name="value" onchange="this.form.submit()" aria-label="AI for {{ p.email }}">
+        <option value="default" {{ 'selected' if o is none }}>As everyone ({{ 'on' if access_default else 'off' }})</option>
+        <option value="on" {{ 'selected' if o == true }}>On</option>
+        <option value="off" {{ 'selected' if o == false }}>Off</option></select>
+      <span class="ai-eff {{ 'ok' if (o if o is not none else access_default) else 'muted' }}">{{ 'uses AI' if (o if o is not none else access_default) else 'no AI' }}</span></form></td></tr>
+  {% else %}<tr><td colspan="3" class="muted">Nobody to list (people are invited in People).</td></tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

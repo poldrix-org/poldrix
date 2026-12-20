@@ -1,0 +1,7 @@
+[Unit]
+Description=poldrix: alert when the last backup is older than the RPO allows (docs/backup.md)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/poldrix-backup check
+SuccessExitStatus=1

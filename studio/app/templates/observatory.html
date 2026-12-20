@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Observatory · Poldrix</title>
+  <link rel="icon" href="/static/poldrix.svg?v={{ static_v }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/observatory.css?v={{ static_v }}">
+  <script type="importmap">{"imports": {"three": "/static/vendor/three/build/three.module.min.js", "three/addons/": "/static/vendor/three/examples/jsm/"}}</script>
+</head>
+<body class="obs{{ ' showcase' if showcase }}">
+<canvas id="obs-canvas" aria-label="The platform, live: workspaces, their items, and the work of AI agents and people on them"></canvas>
+<div id="obs-labels" aria-hidden="true"></div>
+
+<header class="obs-top">
+  <div class="obs-title"><span class="obs-mark">◆</span> OBSERVATORY <span class="obs-sub">Poldrix, as its agents see it</span></div>
+  <div class="obs-live" id="obs-live" role="status"><span class="dot"></span> <span id="obs-clock">connecting…</span> <span class="epm">· <b id="obs-epm">–</b> events a minute</span></div>
+  {% if not showcase %}<nav class="obs-actions" aria-label="Observatory">
+    <button type="button" id="obs-tests" aria-pressed="false" title="The end-to-end tests' workspaces and what they do (marked · test)">Show tests</button>
+    <button type="button" id="obs-me" aria-pressed="false" title="Only your own actions and what they touched">Just me</button>
+    <button type="button" id="obs-pause" aria-pressed="false" title="Pause the picture (events keep coming in)">Pause</button>
+    <button type="button" id="obs-sound" aria-pressed="false" title="Sound: a hum that follows the load, tones for events">Sound</button>
+    <button type="button" id="obs-quality" title="Picture quality">Quality: auto</button>
+    <button type="button" id="obs-demo" aria-pressed="false" title="A real AI agent works in a Showcase workspace (sample data), every few minutes while a showcase screen is open">Demo</button>
+    <a href="/admin/observatory?showcase=1" id="obs-showcase" title="Fullscreen, without names: for a screen in front of people">Showcase</a>
+    <a href="/admin/status">← Admin</a>
+  </nav>{% endif %}
+</header>
+
+<aside class="obs-mcp" aria-label="The MCP layer">
+  <div class="obs-mcp-say">AI agents come in through the MCP wall: <b>{{ tools.count }}</b> tools, the same ones people use through Studio.</div>
+</aside>
+
+<section class="obs-stats" aria-label="The last hour">
+  <div class="obs-share"><span class="agents" id="obs-agents">–</span><span class="lbl">of the work, by AI agents</span>
+    <span class="people" id="obs-people">–</span><span class="lbl">by people</span><small class="muted" id="obs-share-of">last hour</small></div>
+  <div class="obs-nums"><span><b id="obs-calls">–</b> agent calls</span><span><b id="obs-acts">–</b> people's actions</span>
+    <span><b id="obs-runs">–</b> runs</span><span><b id="obs-rows">–</b> rows read</span><span>· last hour</span></div>
+</section>
+
+<section class="obs-machine" id="obs-machine" aria-label="The machine, last 15 minutes">
+  <div class="mc" data-k="cpu"><div class="hd"><span class="nm">CPU</span><span class="v" aria-live="off"></span></div><svg viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="CPU over the last 15 minutes"></svg></div>
+  <div class="mc" data-k="mem"><div class="hd"><span class="nm">Memory</span><span class="v" aria-live="off"></span></div><svg viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="Memory in use over the last 15 minutes"></svg></div>
+  <div class="mc" data-k="net"><div class="hd"><span class="nm">Network /s</span><span class="v" aria-live="off"></span></div><svg viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="Network in and out over the last 15 minutes"></svg></div>
+  <div class="mc" data-k="disk"><div class="hd"><span class="nm">Disk /s</span><span class="v" aria-live="off"></span></div><svg viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="Disk reads and writes over the last 15 minutes"></svg></div>
+</section>
+
+<div class="obs-side-grip" id="obs-side-grip" role="separator" aria-orientation="vertical" aria-label="Drag to make the right column wider or narrower" title="Drag: wider or narrower (double-click: as it was)"></div>
+<aside class="obs-side" id="obs-side" aria-label="The last 15 minutes">
+  {% if not showcase %}<form class="obs-ask" id="obs-ask" autocomplete="off">
+    <input id="obs-q" type="text" maxlength="500" placeholder="Ask about recent activity: what changed in Finance? who ran what?" aria-label="Ask the Observatory">
+    <button type="submit">Ask</button>
+  </form>
+  <section class="obs-answer" id="obs-answer" hidden aria-live="polite"></section>{% endif %}
+  <div class="obs-narration" id="obs-narration" aria-live="polite"></div>
+  {#- the sections fit the window (observatory.js: fitSide); a header toggles its section, collapsed it names its #1 #}
+  <section class="obs-rank" data-sec="ws"><h3><button type="button" class="obs-sec" aria-expanded="true" aria-controls="obs-top-ws"><span class="tw" aria-hidden="true"></span><span class="ttl">Busiest workspaces</span> <small>15 min</small><span class="first"></span></button></h3><ol id="obs-top-ws"></ol></section>
+  <section class="obs-rank" data-sec="items"><h3><button type="button" class="obs-sec" aria-expanded="true" aria-controls="obs-top-items"><span class="tw" aria-hidden="true"></span><span class="ttl">Busiest items</span><span class="first"></span></button></h3><ol id="obs-top-items"></ol></section>
+  <section class="obs-rank" data-sec="who"><h3><button type="button" class="obs-sec" aria-expanded="true" aria-controls="obs-top-who"><span class="tw" aria-hidden="true"></span><span class="ttl">Who's active</span> <small>people and AI agents</small><span class="first"></span></button></h3><ol id="obs-top-who"></ol></section>
+  <section class="obs-rank shut" data-sec="own"><h3><button type="button" class="obs-sec" aria-expanded="false" aria-controls="obs-top-own"><span class="tw" aria-hidden="true"></span><span class="ttl">On their own</span> <small>workspaces' schedules and triggers</small><span class="first"></span></button></h3><ol id="obs-top-own" hidden></ol></section>
+  <section class="obs-rank obs-now" data-sec="now"><h3><button type="button" class="obs-sec" aria-expanded="true" aria-controls="obs-ticker"><span class="tw" aria-hidden="true"></span><span class="ttl">Just now</span><span class="first"></span></button></h3><ol class="obs-ticker" id="obs-ticker"></ol></section>
+</aside>
+
+<aside class="obs-inspect" id="obs-inspect" hidden aria-label="Details"></aside>
+
+
+<footer class="obs-legend" aria-label="Legend">
+  <span><i class="k agent"></i> AI agent</span><span><i class="k person"></i> person</span><span><i class="k data"></i> data moving</span>
+  <span><i class="k heat"></i> items cool → hot: recent activity</span><span><i class="k fail"></i> failure</span><span><i class="k gov"></i> governance</span><span><i class="k dash"></i> wired, not yet seen</span>
+</footer>
+
+<noscript><p class="obs-nojs">The Observatory needs JavaScript.</p></noscript>
+<script>window.OBS = {{ {"showcase": showcase, "tools": tools, "me": "" if showcase else me} | tojson }};</script>
+<script type="module" src="/static/observatory.js?v={{ static_v }}"></script>
+</body>
+</html>

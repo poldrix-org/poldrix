@@ -1,0 +1,4 @@
+htmx 2.0.4 (Zero-Clause BSD, see LICENSE), from https://cdn.jsdelivr.net/npm/htmx.org@2.0.4/dist/htmx.min.js.
+Unchanged. base.html loads it with this sha384 as its integrity attribute (tests/unit/test_vendored_scripts.py keeps
+the two equal):
+htmx.min.js sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+

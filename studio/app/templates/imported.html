@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Imported · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Import</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Bundle imported</h1><div class="sub">into {{ ws['project-name'] }}</div></div>
+  <div class="actions"><a role="button" href="/w/{{ ws['project-id'] }}">Open workspace</a></div></div>
+<ul class="panel" style="padding:14px 32px">{% for l in log %}<li>{{ l }}</li>{% else %}<li>Nothing to import.</li>{% endfor %}</ul>
+{% endblock %}

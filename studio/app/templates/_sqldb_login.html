@@ -1,0 +1,4 @@
+<div class="notice" style="margin-top:10px"><b>Your login</b>, shown only now ({{ 'owner: tables and data' if c.level == 'owner' else 'read-only' }}):
+<dl class="kv"><dt>Host</dt><dd><code>{{ c.host }}:{{ c.port }}</code></dd><dt>Database</dt><dd><code>{{ c.database }}</code></dd>
+  <dt>User</dt><dd><code>{{ c.user }}</code></dd><dt>Password</dt><dd><code>{{ c.password }}</code></dd></dl>
+<small>In a notebook: <code>psycopg.connect("{{ c.url }}")</code> or with pandas <code>pd.read_sql("SELECT …", "{{ c.url | replace('postgresql://', 'postgresql+psycopg://') }}")</code>. It works {{ c.reach }}.</small></div>

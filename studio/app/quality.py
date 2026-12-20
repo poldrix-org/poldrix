@@ -1,0 +1,858 @@
+"""Data quality checks: rules a table's data must keep, checked on a schedule, in a pipeline or by hand.
+
+What a check can say is in qualityrules.py: every check counts what's in scope and what passes, so each comes out as a
+% correct, compared with its target. A table shows how many of its checks pass and a quality score (the checks' %
+averaged, weighted by how much each matters), and so do its dimensions (completeness, validity, …); domains and data
+products average their tables (qualityscores.py).
+
+A check is serious ("fail": it alerts, opens an incident and fails a pipeline's quality step) or a warning ("warn":
+shown only). Checks run as the workspace identity, which reads every row, or as the person when the workspace has none.
+Expressions and queries are read-only SQL on this workspace's lakehouses (and tables shared with it), checked when saved
+and again before each run, exactly as they run. When a table starts failing, or is fine again, its members in `emails`
+and its webhook hear it once.
+
+Each run keeps, per check: in scope, passed, the %, what was found, the table's snapshot then (so its failing rows can
+be shown as they were, through the viewer's own row and column security), the % per slice, and for checks over other
+datasets a sample of what differed (for the workspace's writers: viewers see the live failing rows, under their rules)."""
+import asyncio
+import datetime as dt
+import json
+import logging
+import re
+import statistics
+import time
+from zoneinfo import ZoneInfo
+
+from . import config, db, lakefiles, mailer, nbstore, qualityrules as qr, schedules, services as svc
+from .services import ApiError, Forbidden, _q
+
+log = logging.getLogger("studio.quality")
+MAX_CHECKS, KEEP_DAYS, KEEP_EACH, LIMIT, SLA_DAYS, LEARN_RUNS = 50, 400, 400, 900, 30, 5
+
+SCHEMA = """
+create table if not exists quality_tables (id integer primary key autoincrement, project_id text, catalog text, schema_name text, table_name text,
+  schedule text default '', emails text default '', webhook text default '', failing integer, checked real, error text, changed_by text, changed real,
+  unique (catalog, schema_name, table_name));
+create table if not exists quality_checks (id integer primary key autoincrement, table_id integer, kind text, columns text, params text, severity text);
+create table if not exists quality_results (id integer primary key autoincrement, table_id integer, check_id integer, run text, at real, ok integer, value real,
+  text text, via text, who text);
+create index if not exists ix_quality_checks on quality_checks(table_id);
+create index if not exists ix_quality_results on quality_results(check_id, id);
+"""
+MIGRATIONS = {
+    "quality_checks": [("dimension", "text"), ("weight", "integer"), ("name", "text"), ("template_id", "integer")],
+    "quality_results": [("in_scope", "integer"), ("passed", "integer"), ("pct", "real"), ("snapshot", "text"), ("slices", "text"),
+                        ("sample", "text"), ("extra", "text")],
+}
+OLD_TEXT = re.compile(r"^(none|[\d,]+) of ([\d,]+) rows")
+_running: dict[int, asyncio.Lock] = {}
+_tasks: set = set()
+
+
+def init():
+    from . import qualityincidents
+    qualityincidents.init()                              # (a table's checks going closes its incidents)
+    with db.conn() as c:
+        c.executescript(SCHEMA)
+        for table, cols in MIGRATIONS.items():
+            have = {r[1] for r in c.execute(f"pragma table_info({table})").fetchall()}
+            for name, typ in cols:
+                if name not in have:
+                    c.execute(f"alter table {table} add column {name} {typ}")
+        c.execute("delete from quality_results where at < ?", (time.time() - KEEP_DAYS * 86400,))
+        # older results: their total was only in the sentence ("12 of 3,400 rows (0.35%)"): the % from it, for the trend
+        for r in c.execute("select id, text from quality_results where pct is null and in_scope is null and (text like 'none of %' or text like '% of % rows%')").fetchall():
+            m = OLD_TEXT.match(r[1] or "")
+            if m:
+                bad, total = (0 if m.group(1) == "none" else int(m.group(1).replace(",", ""))), int(m.group(2).replace(",", ""))
+                if total:
+                    c.execute("update quality_results set in_scope=?, passed=?, pct=? where id=?", (total, total - bad, round(100 * (total - bad) / total, 4), r[0]))
+        # older checks: the % that may fail (max_bad) is now the % that must pass (target)
+        for r in c.execute("select id, params from quality_checks where params like '%max_bad%'").fetchall():
+            p = json.loads(r[1])
+            p["target"] = round(100 - float(p.pop("max_bad")), 4)
+            c.execute("update quality_checks set params=? where id=?", (json.dumps(p), r[0]))
+
+
+def forget_lakehouse(catalog: str):
+    for t in db.q("select id from quality_tables where catalog=?", catalog):
+        _forget(t["id"])
+
+
+def forget_workspace(pid: str):
+    for t in db.q("select id from quality_tables where project_id=?", pid):
+        _forget(t["id"])
+
+
+def _forget(tid: int):
+    from . import qualityincidents
+    qualityincidents.forget_table(tid)
+    for x in ("quality_results", "quality_checks"):
+        db.x(f"delete from {x} where table_id=?", tid)
+    db.x("delete from quality_tables where id=?", tid)
+
+
+# ── the rules (qualityrules.py) ───────────────────────────────────────────
+KINDS, DIMENSIONS, WEIGHTS = qr.KINDS, qr.DIMENSIONS, qr.WEIGHTS
+clean, describe, problem = qr.clean, qr.describe, qr.problem
+
+
+def check_columns(checks: list[dict], types: dict[str, str]):
+    """The columns exist and have a type the check can read."""
+    for c in checks:
+        why = problem(c, types)
+        if why:
+            raise ApiError(f"{KINDS[c['kind']]}: {why}")
+
+
+async def _checked(user, pid: str, query: str) -> str:
+    """Read-only, and this workspace's lakehouses (or tables shared with it) only: as an app's query is checked."""
+    from . import apps
+    try:
+        return await apps.checked(user, pid, query)
+    except ApiError as e:
+        raise ApiError(str(e).replace("An app reads", "A check reads").replace("Apps read", "Checks read")) from None
+
+
+def probe(c: dict, ref: str, types: dict[str, str]) -> str:
+    """The SQL a check runs on the lakehouses, to check before it's saved and before each run ("" for none of its own)."""
+    if c["kind"] in qr.ROW_KINDS:
+        return qr.scan([c], types, ref)
+    if c["kind"] in ("fresh", "volume") or (c["kind"] in ("reconcile", "aggregate") and c["params"]["other"].get("connection")):
+        return ""
+    return qr.measure(c, ref)
+
+
+def has_own_sql(c: dict) -> bool:
+    p = c["params"]
+    return bool(p.get("expression") or p.get("where") or p.get("condition") or p.get("sql") or p.get("table")
+                or (p.get("other") or {}).get("table"))
+
+
+# ── tables with checks ────────────────────────────────────────────────────
+def _row(r: dict) -> dict:
+    c = {**r, "columns": json.loads(r["columns"]), "params": json.loads(r["params"]),
+         "dimension": r.get("dimension") or qr.DEFAULT_DIMENSION.get(r["kind"], "validity"), "weight": r.get("weight") or 2}
+    if c["params"].get("target") == "learned" and r.get("id"):
+        c["learned_target"] = learned(r["id"])
+    return c
+
+
+def usual(cid: int, runs: int = 30) -> dict | None:
+    """What's usual for a check's %: {median, low, runs} from its last runs (median − 4 robust deviations, at least 0.5
+    points under it); None with fewer than LEARN_RUNS runs."""
+    vals = [r["pct"] for r in db.q("select pct from quality_results where check_id=? and pct is not null order by id desc limit ?", cid, runs)]
+    if len(vals) < LEARN_RUNS:
+        return None
+    m = statistics.median(vals)
+    mad = statistics.median(abs(v - m) for v in vals) * 1.4826
+    return {"median": round(m, 4), "low": round(max(0.0, m - max(4 * mad, 0.5)), 4), "runs": len(vals)}
+
+
+def learned(cid: int) -> float | None:
+    u = usual(cid)
+    return u["low"] if u else None
+
+
+def unusual(pid: str, days: int = 7) -> list[dict]:
+    """A workspace's checks whose last % fell below what's usual for them, whatever their target (an early warning: a check
+    can still pass and be off), newest first: [{table, check, pct, median, low, at}]."""
+    out = []
+    for t in db.q("select * from quality_tables where project_id=?", pid):
+        for c in _checks(t["id"]):
+            last = db.q("select id, pct, at from quality_results where check_id=? and pct is not null order by id desc limit 1", c["id"])
+            if not last or last[0]["at"] < time.time() - days * 86400:
+                continue
+            vals = [r["pct"] for r in db.q("select pct from quality_results where check_id=? and pct is not null and id < ? order by id desc limit 30",
+                                            c["id"], last[0]["id"])]
+            if len(vals) < LEARN_RUNS:
+                continue
+            m = statistics.median(vals)
+            mad = statistics.median(abs(v - m) for v in vals) * 1.4826
+            low = max(0.0, m - max(4 * mad, 0.5))
+            if last[0]["pct"] < low:
+                out.append({"table": f"{t['catalog']}.{t['schema_name']}.{t['table_name']}", "catalog": t["catalog"], "schema": t["schema_name"],
+                            "name": t["table_name"], "check_id": c["id"], "check": describe(c), "pct": last[0]["pct"], "median": round(m, 4),
+                            "low": round(low, 4), "at": last[0]["at"]})
+    return sorted(out, key=lambda x: -x["at"])
+
+
+def _checks(tid: int) -> list[dict]:
+    return [_row(r) for r in db.q("select * from quality_checks where table_id=? order by id", tid)]
+
+
+def check(cid: int) -> dict | None:
+    r = db.q("select c.*, t.project_id, t.catalog, t.schema_name, t.table_name from quality_checks c join quality_tables t on t.id=c.table_id where c.id=?", cid)
+    return _row(r[0]) if r else None
+
+
+def find(pid: str, catalog: str, schema: str, table: str) -> dict | None:
+    r = db.q("select * from quality_tables where project_id=? and catalog=? and schema_name=? and table_name=?", pid, catalog, schema, table)
+    if not r:
+        return None
+    cs = with_results(r[0]["id"])
+    return {**r[0], "checks": cs, "score": score(cs), "name": f"{catalog}.{schema}.{table}"}
+
+
+def _result(h: dict) -> dict:
+    h = dict(h)
+    for k in ("slices", "extra"):
+        h[k] = json.loads(h[k]) if h.get(k) else ([] if k == "slices" else {})
+    h["has_sample"] = bool(h.pop("sample", None))
+    return h
+
+
+def with_results(tid: int, n: int = 30) -> list[dict]:
+    """A table's checks with their last results, newest first (each with its %, target and sentence)."""
+    out = _checks(tid)
+    for c in out:
+        c["text"] = describe(c)
+        c["target"] = qr.target(c)
+        c["history"] = [_result(h) for h in db.q(
+            "select id, run, at, ok, value, text, via, who, in_scope, passed, pct, slices, extra, snapshot, sample is not null as sample "
+            "from quality_results where check_id=? order by id desc limit ?", c["id"], n)]
+        c["last"] = c["history"][0] if c["history"] else None
+        c["pct"] = c["last"]["pct"] if c["last"] else None
+        c["trend"] = [h["pct"] for h in reversed(c["history"]) if h["pct"] is not None]
+    return out
+
+
+def state(checks: list[dict]) -> str:
+    if not checks:
+        return ""
+    last = [(c["severity"], c["last"]["ok"]) for c in checks if c["last"]]
+    if not last:
+        return "new"
+    return "failing" if any(not ok and s == "fail" for s, ok in last) else "warning" if any(not ok for _, ok in last) else "ok"
+
+
+def score(checks: list[dict]) -> dict:
+    """A table's headline: how many checks pass (n of m) and its quality score, the checks' last % averaged, weighted
+    (1 low, 2 medium, 3 high); and the same per dimension. Rows of different checks are never pooled."""
+    ran = [c for c in checks if c.get("last")]
+    passing = sum(1 for c in ran if c["last"]["ok"])
+    with_pct = [c for c in ran if c["last"]["pct"] is not None]
+    w = sum(c["weight"] for c in with_pct)
+    dims: dict[str, list] = {}
+    for c in with_pct:
+        dims.setdefault(c["dimension"], []).append(c)
+    return {"checks": len(checks), "ran": len(ran), "passing": passing,
+            "score": round(sum(c["last"]["pct"] * c["weight"] for c in with_pct) / w, 2) if w else None,
+            "dimensions": {d: round(sum(c["last"]["pct"] * c["weight"] for c in cs) / sum(c["weight"] for c in cs), 2)
+                           for d, cs in sorted(dims.items(), key=lambda x: list(qr.DIMENSIONS).index(x[0]))}}
+
+
+def list_for(pid: str, catalog: str = "") -> list[dict]:
+    rows = db.q("select * from quality_tables where project_id=?" + (" and catalog=?" if catalog else "") + " order by catalog, schema_name, table_name",
+                pid, *([catalog] if catalog else []))
+    out = []
+    for r in rows:
+        cs = with_results(r["id"])
+        out.append({**r, "checks": cs, "state": state(cs), "score": score(cs), "name": f"{r['catalog']}.{r['schema_name']}.{r['table_name']}"})
+    return sorted(out, key=lambda t: ({"failing": 0, "warning": 1, "new": 2, "ok": 3, "": 4}[t["state"]], t["name"]))
+
+
+def portable(c: dict) -> dict:
+    """A check as workspace definitions keep it (git, deployments): what it says, not what it found."""
+    return {k: c[k] for k in ("kind", "columns", "params", "severity", "dimension", "weight", "name") if c.get(k) is not None}
+
+
+def _key(c: dict) -> str:
+    return json.dumps([c["kind"], c["columns"], c["params"]], sort_keys=True)
+
+
+async def validate(user, pid: str, catalog: str, schema: str, table: str, want: list[dict]):
+    """The columns are there and fit, the SQL of a check reads this workspace's lakehouses only, a connection is a database's."""
+    from . import connections
+    types = {c["name"]: c["type"] for c in await svc.describe(user, catalog, schema, table)}
+    check_columns(want, types)
+    ref = _q(catalog, schema, table)
+    for x in want:
+        o = x["params"].get("other") or {}
+        if o.get("connection"):
+            conn = connections.get(pid, o["connection"])
+            if conn["kind"] not in connections.QUERY_KINDS:
+                raise ApiError(f"{describe(x)}: {o['connection']} isn't a database connection (Postgres, MySQL, SQL Server).")
+        if x["kind"] in ("reconcile", "aggregate") and o.get("connection") and x["params"].get("where"):
+            await _checked(user, pid, f"SELECT count(*) FROM {ref} WHERE ({x['params']['where']})")
+        if has_own_sql(x) and probe(x, ref, types):
+            try:
+                await _checked(user, pid, probe(x, ref, types))
+            except ApiError as e:
+                raise ApiError(f"{describe(x)}: {e}") from None
+    return types
+
+
+async def save(user, pid: str, catalog: str, schema: str, table: str, checks, schedule: str = "", emails="", webhook: str = "",
+               keep_templates: bool = True) -> dict:
+    """A table's checks, all of them (none: they're removed). Checks that stay the same keep their history.
+    Checks that come from a template (qualitytemplates.py) stay unless keep_templates is off."""
+    if not (await nbstore.access(user, pid))[1]:
+        raise Forbidden("You're a viewer in this workspace; ask an admin or contributor.")
+    if lakefiles.project_of(catalog) != pid:
+        raise ApiError("Not a lakehouse of this workspace.")
+    if isinstance(checks, str):
+        try:
+            checks = json.loads(checks or "[]")
+        except ValueError:
+            raise ApiError("Checks as a list.") from None
+    if not isinstance(checks, list) or len(checks) > MAX_CHECKS:
+        raise ApiError(f"Checks as a list, {MAX_CHECKS} at most.")
+    want = [clean(c) for c in checks if not (isinstance(c, dict) and c.get("template_id"))]
+    keys = [_key(c) for c in want]
+    if len(set(keys)) != len(keys):
+        raise ApiError("The same check is there twice.")
+    cron = schedules.validate(schedule)
+    if cron:
+        from . import pipelines as pl
+        if pl.identity(pid) is None:
+            raise ApiError("Scheduled checks run as the workspace identity: turn pipelines on first (a pipeline's page, or Settings).")
+    to = mailer.addresses(emails)
+    if to:
+        if not mailer.enabled():
+            raise ApiError("Email isn't set up on this platform.")
+        await mailer.check(pid, to)
+    webhook = (webhook or "").strip()
+    if webhook and (not re.match(r"^https?://[^\s]+$", webhook) or len(webhook) > 1000):
+        raise ApiError("Webhook: an http(s) address.")
+    if want:
+        await validate(user, pid, catalog, schema, table, want)
+    with db.conn() as c:
+        r = c.execute("select id from quality_tables where catalog=? and schema_name=? and table_name=?", (catalog, schema, table)).fetchone()
+        templated = r and keep_templates and c.execute("select 1 from quality_checks where table_id=? and template_id is not null", (r[0],)).fetchone()
+        if not want and not templated:
+            if r:
+                for x, k in (("quality_results", "table_id"), ("quality_checks", "table_id"), ("quality_tables", "id")):
+                    c.execute(f"delete from {x} where {k}=?", (r[0],))
+            return {"checks": []}
+        if r:
+            tid = r[0]
+            c.execute("update quality_tables set project_id=?, schedule=?, emails=?, webhook=?, changed_by=?, changed=? where id=?",
+                      (pid, cron, ", ".join(to), webhook, user.username, time.time(), tid))
+        else:
+            tid = c.execute("insert into quality_tables (project_id, catalog, schema_name, table_name, schedule, emails, webhook, changed_by, changed) values (?,?,?,?,?,?,?,?,?)",
+                            (pid, catalog, schema, table, cron, ", ".join(to), webhook, user.username, time.time())).lastrowid
+        have = {json.dumps([o[1], json.loads(o[2]), json.loads(o[3])], sort_keys=True): o[0]
+                for o in c.execute("select id, kind, columns, params from quality_checks where table_id=?" + (" and template_id is null" if keep_templates else ""), (tid,)).fetchall()}
+        for x, k in zip(want, keys):
+            if k in have:
+                c.execute("update quality_checks set severity=?, dimension=?, weight=?, name=? where id=?",
+                          (x["severity"], x["dimension"], x["weight"], x.get("name"), have.pop(k)))
+            else:
+                c.execute("insert into quality_checks (table_id, kind, columns, params, severity, dimension, weight, name) values (?,?,?,?,?,?,?,?)",
+                          (tid, x["kind"], json.dumps(x["columns"]), json.dumps(x["params"]), x["severity"], x["dimension"], x["weight"], x.get("name")))
+        for old in have.values():
+            c.execute("delete from quality_results where check_id=?", (old,))
+            c.execute("delete from quality_checks where id=?", (old,))
+    return find(pid, catalog, schema, table)
+
+
+def remove(pid: str, catalog: str, schema: str, table: str, check: int):
+    """One check less (also when the table itself is gone); the last one takes the table's settings along."""
+    q = find(pid, catalog, schema, table)
+    if not q or not any(c["id"] == check for c in q["checks"]):
+        raise ApiError("That check isn't there any more.")
+    if next(c for c in q["checks"] if c["id"] == check).get("template_id"):
+        raise ApiError("A template's check: take the template off this table on Data Governance › Data quality.")
+    if len(q["checks"]) == 1:
+        return _forget(q["id"])
+    db.x("delete from quality_results where check_id=?", check)
+    db.x("delete from quality_checks where id=?", check)
+
+
+# ── checking ──────────────────────────────────────────────────────────────
+async def _reader(pid: str, user):
+    """Who reads the table: the workspace identity, else the person."""
+    from . import pipelines as pl
+    from .auth import User
+    if pl.identity(pid) is None:
+        if user is None:
+            raise ApiError("The workspace has no identity to check as.")
+        return user
+    tok = (await pl.identity_token(pid))["access_token"]
+    return User(sid="", sub="", username="workspace identity", name="", token=tok)
+
+
+def _n(x) -> str:
+    return f"{int(x):,}"
+
+
+def outcome(c: dict, in_scope, passed, unit: str = "rows") -> dict:
+    """The result of a check that counts: its %, whether it meets the target, and a sentence."""
+    p = qr.pct(in_scope, passed)
+    if p is None:
+        return {"ok": True, "in_scope": in_scope or 0, "passed": passed or 0, "pct": None, "value": 0.0,
+                "text": f"no {unit}" + (" to check" if unit != "rows" else "")}
+    failed = int(in_scope) - int(passed)
+    text = f"all {_n(in_scope)} {unit} pass" if not failed else f"{_n(failed)} of {_n(in_scope)} {unit} fail ({qr.fmt_pct(100 - p)})"
+    return {"ok": p >= qr.target(c) - 1e-9, "in_scope": int(in_scope), "passed": int(passed), "pct": round(p, 4), "value": float(failed), "text": text}
+
+
+def _sla(cid: int, ok_now: bool, now: float) -> tuple[int, int]:
+    """Runs of a fresh or row-count check in the last SLA_DAYS (this one included), and how many were fine: its %."""
+    rows = db.q("select ok from quality_results where check_id=? and at >= ?", cid, now - SLA_DAYS * 86400) if cid else []
+    return len(rows) + 1, sum(1 for r in rows if r["ok"]) + (1 if ok_now else 0)
+
+
+def band(values: list[float]) -> tuple[float, float] | None:
+    """The usual range of a number from its earlier values: median ± 4 robust deviations (at least ± 20%)."""
+    if len(values) < LEARN_RUNS:
+        return None
+    m = statistics.median(values)
+    mad = statistics.median(abs(v - m) for v in values) * 1.4826
+    spread = max(4 * mad, 0.2 * abs(m), 1)
+    return max(0.0, m - spread), m + spread
+
+
+async def _snapshot(user, names: tuple) -> str | None:
+    try:
+        _, rows = await svc.run_sql(user, f"SELECT snapshot_id FROM {_q(*names[:2], names[2] + '$snapshots')} ORDER BY committed_at DESC LIMIT 1",
+                                    catalog=names[0], limit=1)
+        return str(rows[0][0]) if rows else None
+    except ApiError:                                    # (a view: no snapshots; its failing rows are shown as they are now)
+        return None
+
+
+async def _slices(user, c: dict, ref: str, types: dict, catalog: str) -> list[dict]:
+    q = qr.slices(c, ref, types)
+    if not q:
+        return []
+    try:
+        _, rows = await svc.run_sql(user, q, catalog=catalog, limit=5000)
+    except ApiError as e:
+        log.info("slices of check %s: %s", c.get("id"), e)
+        return []
+    out = [{"slice": r[0] if r[0] is not None else "(empty)", "in_scope": int(r[1] or 0), "passed": int(r[2] or 0),
+            "pct": qr.pct(r[1], r[2])} for r in rows if r[1]]
+    return sorted(out, key=lambda s: (-(s["in_scope"] - s["passed"]), s["pct"] or 0))[:20]
+
+
+async def _sample(user, c: dict, ref: str, types: dict, catalog: str) -> dict | None:
+    """Up to 100 failing rows of a check over other datasets, kept with the run (for the workspace's writers)."""
+    q = qr.failures(c, ref, types, 100)
+    if not q:
+        return None
+    try:
+        cols, rows = await svc.run_sql(user, q, catalog=catalog, limit=100)
+    except ApiError:
+        return None
+    return {"columns": cols, "rows": [[None if v is None else str(v) for v in r] for r in rows]} if rows else None
+
+
+async def measure_one(user, pid: str, t: dict, c: dict, types: dict, prior: dict | None = None) -> dict:
+    """One check, now: {ok, in_scope, passed, pct, value, text, slices, extra, sample}. Raises ApiError when it can't run."""
+    names = (t["catalog"], t["schema_name"], t["table_name"])
+    ref, cat, kind, p = _q(*names), t["catalog"], c["kind"], c["params"]
+    now = time.time()
+    if has_own_sql(c) and probe(c, ref, types):
+        await _checked(user, pid, probe(c, ref, types))
+    if kind in qr.ROW_KINDS:
+        _, rows = await svc.run_sql(user, qr.scan([c], types, ref), catalog=cat, limit=1)
+        out = outcome(c, rows[0][1], rows[0][2])
+    elif kind == "fresh":
+        if c["columns"]:
+            _, rows = await svc.run_sql(user, f"SELECT {_newest(c, types)} FROM {ref}", catalog=cat, limit=1)
+        else:
+            try:
+                _, rows = await svc.run_sql(user, f"SELECT to_unixtime(max(committed_at) FILTER (WHERE operation <> 'replace')) FROM {_q(*names[:2], names[2] + '$snapshots')}",
+                                            catalog=cat, limit=1)
+            except ApiError as e:
+                raise ApiError(("it's a view: freshness needs a column. " if "$snapshots" in str(e) else "") + str(e)[:300]) from None
+        v = rows[0][0]
+        if v is None:
+            ok, text = False, "there's nothing in it" if c["columns"] else "it never changed"
+        else:
+            h = (now - float(v)) / 3600
+            ok, text = h <= p["hours"], f"{_hours(max(h, 0))} old"
+        n, good = _sla(c.get("id"), ok, now)
+        out = {"ok": ok, "in_scope": n, "passed": good, "pct": round(100 * good / n, 4), "value": None if v is None else float(v),
+               "text": text + f"; on time in {good} of {n} runs (last {SLA_DAYS} days)" if n > 1 else text}
+    elif kind == "volume":
+        if p["what"] == "added":
+            since = (prior or {}).get("at") or (now - 86400)
+            try:
+                _, rows = await svc.run_sql(user, f"SELECT coalesce(sum(cast(summary['added-records'] AS bigint)), 0) FROM {_q(*names[:2], names[2] + '$snapshots')} "
+                                                  f"WHERE committed_at > from_unixtime({float(since)}) AND operation <> 'replace'", catalog=cat, limit=1)
+            except ApiError as e:
+                raise ApiError(("it's a view: rows added need a table. " if "$snapshots" in str(e) else "") + str(e)[:300]) from None
+        else:
+            _, rows = await svc.run_sql(user, f"SELECT count(*) FROM {ref}" + (f" WHERE ({p['where']})" if p.get("where") else ""), catalog=cat, limit=1)
+        v = int(rows[0][0] or 0)
+        lo, hi = p.get("min"), p.get("max")
+        learned = ""
+        if p.get("learned") and lo is None and hi is None:
+            past = [r["value"] for r in db.q("select value from quality_results where check_id=? and value is not null order by id desc limit 30", c.get("id") or 0)]
+            b = band(past)
+            if b is None:
+                learned = f"; learning what's usual ({len(past)} of {LEARN_RUNS} runs)"
+            else:
+                lo, hi = b
+                learned = f"; usual {int(lo):,} to {int(hi):,}"
+        ok = (lo is None or v >= lo) and (hi is None or v <= hi)
+        n, good = _sla(c.get("id"), ok, now)
+        what = "rows added since the last run" if p["what"] == "added" else "rows"
+        out = {"ok": ok, "in_scope": n, "passed": good, "pct": round(100 * good / n, 4), "value": float(v),
+               "text": f"{v:,} {what}{learned}", "extra": {"value": v, "low": lo, "high": hi}}
+    elif kind in ("reconcile", "aggregate") and p["other"].get("connection"):
+        from . import qualitycompare
+        got = await qualitycompare.measure(user, pid, c, ref, cat)
+        unit = "keys" if kind == "reconcile" else ("groups" if c["columns"] else "totals")
+        out = outcome(c, got["in_scope"], got["passed"], unit)
+        out["extra"] = {k: got[k] for k in ("only_here", "only_there", "different")}
+        out["text"] += _breakdown(out["extra"])
+        if got["sample"]:
+            out["sample"] = {"columns": got["columns"], "rows": got["sample"]}
+    else:
+        cols, rows = await svc.run_sql(user, qr.measure(c, ref), catalog=cat, limit=10_000 if kind == "ratio" else 1)
+        if kind == "ratio":
+            out = _ratio(c, cols, rows)
+        elif kind == "sql" and rows[0][0] is None:            # failures only: a count, no %
+            n = int(rows[0][1] or 0)
+            out = {"ok": not n, "in_scope": None, "passed": None, "pct": None, "value": float(n), "text": f"{n:,} row{'s' if n != 1 else ''}" if n else "no rows"}
+        elif kind == "sql":
+            out = outcome(c, rows[0][0], max(0, int(rows[0][0] or 0) - int(rows[0][1] or 0)))
+        elif kind in ("reconcile", "aggregate"):
+            unit = "keys" if kind == "reconcile" else ("groups" if c["columns"] else "totals")
+            out = outcome(c, rows[0][0], rows[0][1], unit)
+            out["extra"] = {"only_here": int(rows[0][2] or 0), "only_there": int(rows[0][3] or 0), "different": int(rows[0][4] or 0)}
+            out["text"] += _breakdown(out["extra"])
+        else:
+            unit = {"group_rule": "groups", "unique": "rows", "reference": "rows", "query_rule": "rows"}[kind]
+            out = outcome(c, rows[0][0], rows[0][1], unit)
+            if kind == "unique" and out["value"]:
+                out["text"] = out["text"].replace(" rows fail (", " rows are there again (", 1)
+    if kind in qr.TABLE_KINDS + ("reference", "query_rule") and p.get("slice"):
+        out["slices"] = await _slices(user, c, ref, types, cat)
+    if not out.get("ok") and kind in ("query_rule", "reconcile", "aggregate", "sql") and "sample" not in out:
+        s = await _sample(user, c, ref, types, cat)
+        if s:
+            out["sample"] = s
+    return out
+
+
+def _breakdown(x: dict) -> str:
+    parts = [f"{x[k]:,} {w}" for k, w in (("only_here", "only here"), ("only_there", "only there"), ("different", "different")) if x.get(k)]
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def _ratio(c: dict, cols: list[str], rows) -> dict:
+    low = [x.lower() for x in cols]
+    if "total" not in low or not ({"passed", "failed"} & set(low)):
+        raise ApiError("The query returns the columns total and passed (or failed); a column slice for the % per slice.")
+    ti = low.index("total")
+    total = sum(int(r[ti] or 0) for r in rows)
+    if "passed" in low:
+        good = sum(int(r[low.index("passed")] or 0) for r in rows)
+    else:
+        good = total - sum(int(r[low.index("failed")] or 0) for r in rows)
+    out = outcome(c, total, good)
+    if "slice" in low and len(rows) > 1:
+        si = low.index("slice")
+        out["slices"] = sorted(({"slice": str(r[si]), "in_scope": int(r[ti] or 0),
+                                 "passed": int(r[low.index("passed")] or 0) if "passed" in low else int(r[ti] or 0) - int(r[low.index("failed")] or 0)}
+                                for r in rows if r[ti]), key=lambda s: -(s["in_scope"] - s["passed"]))[:20]
+        for s in out["slices"]:
+            s["pct"] = qr.pct(s["in_scope"], s["passed"])
+    return out
+
+
+def _newest(c: dict, types: dict) -> str:
+    n = c["columns"][0]
+    x, t = qr.col(n), types[n]
+    if t.lower().startswith("date"):
+        return f"to_unixtime(with_timezone(cast(date_add('day', 1, max({x})) AS timestamp(3)), 'UTC'))"
+    return f"to_unixtime(max({x}))" if "with time zone" in t.lower() else f"to_unixtime(with_timezone(cast(max({x}) AS timestamp(3)), 'UTC'))"
+
+
+def _hours(h: float) -> str:
+    return f"{h * 60:.0f} minutes" if h < 2 else f"{h:.1f} hours" if h < 48 else f"{h / 24:.1f} days"
+
+
+async def _measure(user, t: dict, checks: list[dict]) -> list[dict]:
+    """Each check's result; {"ok": None, "text": why} when it couldn't be checked. The row checks share one pass."""
+    names = (t["catalog"], t["schema_name"], t["table_name"])
+    ref, cat = _q(*names), t["catalog"]
+    types = {c["name"]: c["type"] for c in await svc.describe(user, *names)}
+    out: dict[int, dict] = {}
+    rows_checks = []
+    for i, c in enumerate(checks):
+        why = problem(c, types)
+        if why:
+            out[i] = {"ok": None, "text": why}
+        elif c["kind"] in qr.ROW_KINDS and not has_own_sql(c):
+            rows_checks.append(i)
+    if rows_checks:                                     # one pass over the table for the plain row checks
+        try:
+            _, rows = await svc.run_sql(user, qr.scan([checks[i] for i in rows_checks], types, ref), catalog=cat, limit=1)
+            for k, i in enumerate(rows_checks):
+                out[i] = outcome(checks[i], rows[0][1 + 2 * k], rows[0][2 + 2 * k])
+                if checks[i]["params"].get("slice"):
+                    out[i]["slices"] = await _slices(user, checks[i], ref, types, cat)
+        except ApiError as e:
+            for i in rows_checks:
+                out[i] = {"ok": None, "text": str(e)[:300]}
+    last = {r["check_id"]: r for r in db.q("select check_id, max(at) as at from quality_results where table_id=? group by check_id", t["id"])}
+    for i, c in enumerate(checks):
+        if i in out:
+            continue
+        try:
+            out[i] = await measure_one(user, t["project_id"], t, c, types, last.get(c.get("id")))
+        except ApiError as e:
+            out[i] = {"ok": None, "text": str(e)[:300]}
+    return [out[i] for i in range(len(checks))]
+
+
+async def preview(user, pid: str, catalog: str, schema: str, table: str, raw: dict, leaving=None) -> dict:
+    """A check as it would come out now, without saving it: its %, what it found, the % per slice and up to 20 failing
+    rows (read as the person: their row and column security hold). leaving: as failing_rows' (the rows leave the platform:
+    refused, failing_rows has none and says why in "withheld")."""
+    if not (await nbstore.access(user, pid))[1]:
+        raise Forbidden("You're a viewer in this workspace; ask an admin or contributor.")
+    if lakefiles.project_of(catalog) != pid:
+        raise ApiError("Not a lakehouse of this workspace.")
+    c = clean(raw)
+    types = await validate(user, pid, catalog, schema, table, [c])
+    t = {"id": 0, "project_id": pid, "catalog": catalog, "schema_name": schema, "table_name": table}
+    got = await measure_one(user, pid, t, c, types)
+    rows = {"columns": [], "rows": []}
+    q = qr.failures(c, _q(catalog, schema, table), types, 20)
+    held: dict = {}
+    if leaving and (got.get("sample") or (q and got.get("pct") is not None and got["pct"] < 100)) and not await _may_leave(
+            held, leaving, q or f"SELECT {', '.join(_q(x) for x in got['sample']['columns'])} FROM {_q(catalog, schema, table)}", catalog):
+        rows["withheld"] = held["rows_withheld"]
+    elif q and not got.get("sample") and got.get("pct") is not None and got["pct"] < 100:
+        try:
+            cols, rs = await svc.run_sql(user, q, catalog=catalog, limit=20)
+            rows = {"columns": cols, "rows": [[None if v is None else str(v) for v in r] for r in rs]}
+        except ApiError as e:
+            rows["error"] = str(e)[:300]
+    elif got.get("sample"):
+        rows = {"columns": got["sample"]["columns"], "rows": got["sample"]["rows"][:20]}
+    return {"check": describe(c), "kind": c["kind"], "dimension": c["dimension"], "target": qr.target(c), "ok": got["ok"], "pct": got.get("pct"),
+            "in_scope": got.get("in_scope"), "passed": got.get("passed"), "found": got["text"], "slices": got.get("slices", [])[:10],
+            "failing_rows": rows, "definition": c, **({"warning": held["warning"]} if held.get("warning") else {})}
+
+
+async def run(pid: str, tid: int, user=None, via: str = "manual", who: str = "") -> dict:
+    """Check one table now: {"state", "checks", "failed", "score"}."""
+    lock = _running.setdefault(tid, asyncio.Lock())
+    if lock.locked() and via != "pipeline":
+        raise ApiError("This table is being checked already.")
+    async with lock:
+        r = db.q("select * from quality_tables where id=? and project_id=?", tid, pid)
+        if not r:
+            raise ApiError("This table has no checks any more.")
+        t, checks = r[0], _checks(tid)
+        snap = None
+        try:
+            reader = await _reader(pid, user)
+            found, error = await asyncio.wait_for(_measure(reader, t, checks), LIMIT), ""
+            snap = await _snapshot(reader, (t["catalog"], t["schema_name"], t["table_name"]))
+        except (ApiError, asyncio.TimeoutError) as e:
+            error = str(e)[:500] or f"it took longer than {LIMIT // 60} minutes"
+            found = [{"ok": None, "text": error}] * len(checks)
+        now, rid = time.time(), f"{int(time.time() * 1000)}-{tid}"
+        with db.conn() as c:
+            for x, f in zip(checks, found):
+                if not c.execute("select 1 from quality_checks where id=?", (x["id"],)).fetchone():
+                    continue                             # (removed meanwhile)
+                c.execute("insert into quality_results (table_id, check_id, run, at, ok, value, text, via, who, in_scope, passed, pct, snapshot, slices, sample, extra) "
+                          "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (tid, x["id"], rid, now, 1 if f["ok"] else 0, f.get("value"), f["text"][:500], via, who, f.get("in_scope"), f.get("passed"),
+                           f.get("pct"), snap if x["kind"] in qr.TABLE_KINDS + ("reference",) else None,
+                           json.dumps(f["slices"]) if f.get("slices") else None, json.dumps(f["sample"]) if f.get("sample") else None,
+                           json.dumps(f["extra"]) if f.get("extra") else None))
+                c.execute("delete from quality_results where check_id=? and id not in (select id from quality_results where check_id=? order by id desc limit ?)",
+                          (x["id"], x["id"], KEEP_EACH))
+            failing = any(not f["ok"] and x["severity"] == "fail" for x, f in zip(checks, found))
+            was = c.execute("select failing from quality_tables where id=?", (tid,)).fetchone()
+            c.execute("update quality_tables set failing=?, checked=?, error=? where id=?", (1 if failing else 0, now, error, tid))
+        results = [{"id": x["id"], "check": describe(x), "severity": x["severity"], "dimension": x["dimension"], "ok": bool(f["ok"]),
+                    "pct": f.get("pct"), "target": qr.target(x), "found": f["text"]} for x, f in zip(checks, found)]
+        from . import qualityincidents
+        try:
+            qualityincidents.after_run(pid, t, checks, found, now)
+        except Exception as e:                           # noqa: BLE001 — a run's results stand whatever the incidents do
+            log.warning("quality incidents of table %s: %s", tid, e)
+        if was and failing != bool(was[0]):
+            job = asyncio.create_task(_tell(t, failing, [x for x in results if not x["ok"] and x["severity"] == "fail"]))
+            _tasks.add(job)
+            job.add_done_callback(_tasks.discard)
+        bad = [x for x in results if not x["ok"]]
+        cs = with_results(tid, 1)
+        return {"table": f"{t['catalog']}.{t['schema_name']}.{t['table_name']}", "failing": failing,
+                "state": "failing" if failing else "warning" if bad else "ok", "score": score(cs), "checks": results}
+
+
+async def quarantine(user, pid: str, catalog: str, target: str) -> dict:
+    """A pipeline's quality step in quarantine mode: the rows failing a "fail" check on each row (not empty, range, pattern,
+    one of, rule) move from the table to <table>_quarantine (with the check and when), so what flows on passes; then the
+    checks run again. Checks over groups, other tables or time can't single out rows: they fail the step as before.
+    {"moved": {check text: rows}, "table": "<lh>.<schema>.<table>_quarantine"}"""
+    schema, _, table = target.partition(".")
+    t = find(pid, catalog, schema, table)
+    if not t:
+        raise ApiError(f"{catalog}.{target} has no checks.")
+    types = {x["name"]: x["type"] for x in await svc.describe(user, catalog, schema, table)}
+    ref, qref = _q(catalog, schema, table), _q(catalog, schema, f"{table}_quarantine")
+    moved = {}
+    for c in t["checks"]:
+        if c["kind"] not in qr.ROW_KINDS or c["severity"] != "fail" or not c["last"] or c["last"]["ok"]:
+            continue
+        if qr.problem(c, types):
+            continue
+        scope, test = qr.scope_and_test(c, types)
+        bad = f"({scope}) AND NOT coalesce(({test}), FALSE)"
+        await svc.run_sql(user, f'CREATE TABLE IF NOT EXISTS {qref} AS SELECT *, CAST(NULL AS varchar) AS "quality_check", '
+                                f'CAST(NULL AS timestamp(6) with time zone) AS "quarantined_at" FROM {ref} WITH NO DATA', catalog=catalog)
+        _, got = await svc.run_sql(user, f'INSERT INTO {qref} SELECT *, {qr.lit(describe(c))}, current_timestamp FROM {ref} WHERE {bad}', catalog=catalog)
+        n = int(got[0][0]) if got and got[0] else 0
+        if n:
+            await svc.run_sql(user, f"DELETE FROM {ref} WHERE {bad}", catalog=catalog)
+        moved[describe(c)] = n
+    return {"moved": moved, "table": f"{catalog}.{schema}.{table}_quarantine"}
+
+
+class NoChecks(ApiError):
+    """Nothing to check: no table of the lakehouse (or not the one named) has checks."""
+
+
+async def run_lakehouse(pid: str, catalog: str, target: str = "", user=None, via: str = "pipeline", who: str = "") -> list[dict]:
+    """The tables of a lakehouse that have checks (or the one named schema.table)."""
+    ts = [t for t in list_for(pid, catalog) if not target or f"{t['schema_name']}.{t['table_name']}" == target]
+    if not ts:
+        raise NoChecks(f"{catalog}.{target} has no quality checks." if target else f"No table of {catalog} has quality checks.")
+    return [await run(pid, t["id"], user, via, who) for t in ts]
+
+
+# ── failing rows ──────────────────────────────────────────────────────────
+async def _may_leave(out: dict, leaving, sql: str, catalog: str) -> bool:
+    """leaving (async (sql, catalog) -> warning; raises to refuse): may these rows leave the platform? A refusal is said in
+    out["rows_withheld"], a warning in out["warning"]."""
+    try:
+        if warned := await leaving(sql, catalog):
+            out["warning"] = warned
+    except ApiError as e:
+        out["rows_withheld"] = f"{e} The failing rows are left out; what the check found is above."
+        return False
+    return True
+
+
+async def failing_rows(user, pid: str, cid: int, result_id: int | None = None, limit: int = 200, leaving=None) -> dict:
+    """The rows a check found failing: on its own table as they were at that run (time travel to the run's snapshot), read
+    as the person, so their row and column security hold; checks over other datasets show the sample kept with the run
+    to the workspace's writers, and the rows failing now (read as the person) to everyone. leaving: the rows leave the
+    platform (MCP, REST): the private data policy (dlp.check_download_now, as (sql, catalog)) on what they're read by,
+    before they are; refused, none come (rows_withheld)."""
+    c = check(cid)
+    if not c or c["project_id"] != pid:
+        raise ApiError("That check isn't there any more.")
+    writer = (await nbstore.access(user, pid))[1]
+    res = db.q("select * from quality_results where check_id=? and id=?", cid, result_id) if result_id else \
+        db.q("select * from quality_results where check_id=? order by id desc limit 1", cid)
+    r = res[0] if res else None
+    names = (c["catalog"], c["schema_name"], c["table_name"])
+    types = {x["name"]: x["type"] for x in await svc.describe(user, *names)}
+    ref = _q(*names)
+    out = {"check": describe(c), "at": r["at"] if r else None, "found": r["text"] if r else "", "pct": r["pct"] if r else None,
+           "columns": [], "rows": [], "as_of": "now", "query": ""}
+    if r and r["sample"] and writer:
+        s = json.loads(r["sample"])
+        if leaving and not await _may_leave(out, leaving, qr.failures(c, ref, types, limit) or
+                                          f"SELECT {', '.join(_q(x) for x in s['columns'])} FROM {ref}", c["catalog"]):
+            return out
+        out.update(columns=s["columns"], rows=s["rows"][:limit], as_of="run")
+        return out
+    if c["kind"] in ("reconcile", "aggregate") and c["params"]["other"].get("connection"):
+        out["note"] = "Rows that differ from a connection's database are kept with each run for the workspace's writers."
+        return out
+    if r and r["snapshot"] and c["kind"] in qr.TABLE_KINDS + ("reference",):
+        ref_then = f"{ref} FOR VERSION AS OF {int(r['snapshot'])}"
+        q = qr.failures(c, ref_then, types, limit)
+        out["as_of"] = "run"
+    else:
+        q = qr.failures(c, ref, types, limit)
+    if not q:
+        out["note"] = "This kind of check has no rows to show: its history is what it found."
+        return out
+    if has_own_sql(c):
+        await _checked(user, pid, qr.failures(c, ref, types, limit))     # (as it reads now; time travel doesn't change what it reads)
+    if leaving and not await _may_leave(out, leaving, qr.failures(c, ref, types, limit), c["catalog"]):   # (what it reads: as now)
+        return out
+    try:
+        cols, rows = await svc.run_sql(user, q, catalog=c["catalog"], limit=limit)
+    except ApiError as e:
+        if out["as_of"] == "run":                       # (the snapshot was expired by maintenance: show them as they are now)
+            cols, rows = await svc.run_sql(user, qr.failures(c, ref, types, limit), catalog=c["catalog"], limit=limit)
+            out["as_of"], out["note"] = "now", "That run's snapshot is gone (table maintenance); these are the rows failing now."
+        else:
+            raise ApiError(str(e)[:300]) from None
+    out.update(columns=cols, rows=[[None if v is None else str(v) for v in x] for x in rows], query=qr.failures(c, ref, types, 1000))
+    return out
+
+
+async def _tell(t: dict, failing: bool, bad: list[dict]):
+    from . import notify
+    name = f"{t['catalog']}.{t['schema_name']}.{t['table_name']}"
+    link = f"{config.PUBLIC_URL}/w/{t['project_id']}/lh/{t['catalog']}?schema={t['schema_name']}&table={t['table_name']}#quality"
+    title = f"{name}: data quality {'checks fail' if failing else 'is fine again'}"
+    lines = [f"{x['check']}: {x['found']}" for x in bad[:20]] or ["All serious checks pass."]
+    if t["emails"]:
+        try:
+            await mailer.send(t["project_id"], mailer.addresses(t["emails"]), title, title + "\n\n" + "\n".join(lines) + f"\n\n{link}\n", f"quality-{t['id']}-{int(time.time())}")
+        except Exception as e:                           # noqa: BLE001 — the webhook still goes out
+            log.warning("quality email for %s: %s", name, e)
+    if t["webhook"]:
+        try:
+            msg = {"title": title, "text": "\n".join(lines), "link": link, "ok": not failing}
+            await notify._post(t["webhook"], msg, {"table": name, "failing": failing, "checks": bad, "url": link})
+        except Exception as e:                           # noqa: BLE001
+            log.warning("quality webhook for %s: %s", name, notify.error_text(e, t["webhook"]))
+
+
+# ── the schedule ──────────────────────────────────────────────────────────
+def _field(f: str, v: int, lo: int, hi: int) -> bool:
+    for part in f.split(","):
+        base, _, step = part.partition("/")
+        a, _, b = base.partition("-")
+        first, last = (lo, hi) if base == "*" else (int(a), int(b or (hi if step else a)))
+        if first <= v <= last and (v - first) % int(step or 1) == 0:
+            return True
+    return False
+
+
+def due(cron: str, t: dt.datetime) -> bool:
+    """Does a (valid) cron fall in this minute?"""
+    mi, h, dom, mon, dow = cron.split()
+    wd = (t.weekday() + 1) % 7
+    day, week = _field(dom, t.day, 1, 31), _field(dow, wd, 0, 7) or (wd == 0 and _field(dow, 7, 0, 7))
+    either = (day or week) if dom != "*" and dow != "*" else (day and week)
+    return _field(mi, t.minute, 0, 59) and _field(h, t.hour, 0, 23) and _field(mon, t.month, 1, 12) and either
+
+
+async def tick(since: float, now: float):
+    """Check the tables whose schedule fell in the minutes after `since`, up to `now` (at most the last hour)."""
+    minutes = range(max(int(since // 60) + 1, int(now // 60) - 59), int(now // 60) + 1)
+    when = [dt.datetime.fromtimestamp(m * 60, ZoneInfo(schedules.TZ)) for m in minutes]
+    from . import recycle
+    gone = recycle.workspaces()
+    for t in db.q("select id, project_id, schedule from quality_tables where schedule <> ''"):
+        try:
+            if t["project_id"] not in gone and any(due(t["schedule"], w) for w in when):
+                await run(t["project_id"], t["id"], via="schedule")
+        except Exception as e:                           # noqa: BLE001 — the other tables still get theirs
+            log.warning("quality checks of table %s: %s", t["id"], e)
+
+
+async def loop():
+    last = time.time()
+    while True:
+        await asyncio.sleep(20)
+        now = time.time()
+        if int(now // 60) == int(last // 60):
+            continue
+        since, last = last, now
+        try:
+            await tick(since, now)
+        except Exception as e:                           # noqa: BLE001
+            log.warning("quality schedule: %s", e)

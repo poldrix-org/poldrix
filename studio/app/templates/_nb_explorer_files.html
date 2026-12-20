@@ -1,0 +1,14 @@
+{% from "_macros.html" import icon %}
+{% set base = "/w/" ~ pid ~ "/nb/" ~ (name | urlencode) %}
+{% for e in entries %}
+  {% if e.dir %}
+  <li><details hx-get="{{ base }}/explorer/files?lakehouse={{ lakehouse | urlencode }}&path={{ e.path | urlencode }}&default={{ default | urlencode }}"
+               hx-trigger="toggle once" hx-target="find ul" hx-swap="innerHTML"><summary>{{ icon('folder', 'sm') }} {{ e.name }}</summary>
+    <ul><li class="muted"><small>Loading…</small></li></ul></details></li>
+  {% else %}
+  <li class="nbx-item"><a href="#" data-nb="insert" data-code="{{ e.code }}" title="Add the code that reads Files/{{ e.path }}">{{ icon('file', 'sm') }} {{ e.name }}</a>
+    <small class="muted">{{ e.size | bytes if e.size else '' }}</small></li>
+  {% endif %}
+{% else %}
+  <li class="muted"><small>No files</small></li>
+{% endfor %}

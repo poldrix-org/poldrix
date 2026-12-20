@@ -1,0 +1,62 @@
+{% from "_canvas.html" import canvas %}
+<div id="run" {% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %}hx-get="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ run_id }}" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
+  <div class="page-head"><div><h1>Run <code>{{ run_id[:8] }}</code> <span class="status {{ (status or 'unknown') | lower }}" role="status">{{ status | run_word }}{% if status == 'SUCCESS' and handled %} · {{ handled }} step{{ 's' if handled != 1 }} failed (handled){% endif %}</span></h1>
+    <div class="sub"><a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}">{{ p.name }}</a>
+      {% if info.start %} · started {{ info.start | ts }}{% if info.by and info.by != 'schedule' %} by {{ info.by }}{% endif %}{% if info.trigger %} ({{ info.trigger }}){% endif %}{% endif %}
+      {% if info.start and info.end %} · took {{ (info.end - info.start) | dur }}{% endif %}
+      {% for k, v in info.params.items() %} · <code>{{ k }}={{ v }}</code>{% endfor %}
+      {% if info.continues %} · continues run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ info.continues }}"><code>{{ info.continues[:8] }}</code></a>{% endif %}
+      {% if not hidden %}· click a step for its log{% endif %}{% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %} · updates live{% endif %}</div>
+      {% if status == 'WAITING' %}<p class="muted"><small>It waits for an answer to its Approval step (below) without holding a place in the queue: once somebody answers, or the time is up, it goes on from that step as a new run.</small></p>{% endif %}
+      {% if status == 'CONTINUED' and went_on %}<p class="muted"><small>It paused at its Approval step; after the answer it went on as run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ went_on }}"><code>{{ went_on[:8] }}</code></a>.</small></p>{% endif %}</div>
+    {% if status in ('FAILURE', 'CANCELED') and can_write and can_resume %}<div class="actions">
+      <form method="post" action="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ run_id }}/resume">
+        <button type="submit" title="Keeps the steps that finished, with their outputs; uses the pipeline as it is now{{ '. A For each runs only its items that failed, with their values then' if failed_items }}">{{ 'Rerun the failed items' if failed_items else 'Rerun from the failed step' }}</button></form></div>{% endif %}
+    {% if status in ('STARTED', 'STARTING', 'QUEUED', 'NOT_STARTED', 'WAITING') %}<div class="actions">
+      <form method="post" action="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ run_id }}/cancel" data-confirm="Stop this run? Steps that already finished keep what they did." data-confirm-yes="Stop the run" data-confirm-no="Keep running">
+        <button class="danger small" type="submit">Cancel run</button></form></div>{% endif %}</div>
+  {% if status in ('FAILURE', 'CANCELED') and failed_items %}<div class="card" id="failed-items">{% for name, f in failed_items.items() %}
+    <h4>For each <code>{{ name }}</code>: {{ f.failed | length + f.more }} of {{ f.count }} items failed{% if f.rerun > f.failed | length + f.more %} ({{ f.rerun - f.failed | length - f.more }} more not started){% endif %}</h4>
+    <ul class="failed-items">{% for x in f.failed %}<li>item {{ x.index }}: <code>{{ x.value }}</code></li>{% endfor %}{% if f.more %}<li>and {{ f.more }} more</li>{% endif %}</ul>
+    {% endfor %}<p class="muted small">{% if can_write %}<b>Rerun the failed items</b> runs only these again, with the values they had, and keeps the steps that finished.{% else %}A writer of the workspace can rerun only these items.{% endif %}</p></div>{% endif %}
+  {% if hidden %}<div class="card" id="run-hidden">{% if summary %}<div class="notice error"><b>Error:</b> {{ summary }}</div>{% endif %}
+    <p class="muted" style="margin:0"><small>{{ hidden }}</small></p></div>{% endif %}
+  {% if status == 'FAILURE' and ai_model %}{% from "_macros.html" import ai_explain %}<div class="card ai-card">{{ ai_explain(ws['project-id'], p.id, run_id, ai_model) }}</div>{% endif %}
+  {{ canvas(p, ws['project-id'], states=states, run_id=run_id, setup=setup, status=status) }}
+  {% if advice %}{% set t = advice.totals %}<section class="card spark-advice" style="padding:10px 14px;margin:12px 0">
+    <h3 style="margin:0 0 6px">{{ 'Spark advisor' if t.jobs else 'Memory' }}</h3>
+    <p class="muted" style="margin:0 0 6px"><small>{% if t.jobs %}{{ '{:,}'.format(t.jobs or 0) }} Spark job{{ 's' if t.jobs != 1 }} · read {{ '{:,}'.format(t.read_rows or 0) }} rows ({{ (t.read_bytes or 0) | filesizeformat }})
+      · wrote {{ '{:,}'.format(t.written_rows or 0) }} rows ({{ (t.written_bytes or 0) | filesizeformat }}){% if t.shuffle_bytes %} · shuffled {{ t.shuffle_bytes | filesizeformat }}{% endif %}{% if t.spill_bytes %} · spilled {{ t.spill_bytes | filesizeformat }}{% endif %}{% if advice.memory %} · {% endif %}{% endif %}{% if advice.memory %}the run's memory peak {{ advice.memory.bytes | filesizeformat }}{% if advice.memory.limit %} of {{ advice.memory.limit | filesizeformat }}{% endif %}, reached by {{ advice.memory.where }}{% endif %}</small></p>
+    {% if advice.hints %}<ul style="margin:0;padding-left:18px">{% for h in advice.hints %}<li><small class="muted">{{ h.where }}:</small> {{ h.text }}</li>{% endfor %}</ul>
+    {% else %}<p style="margin:0"><small>Nothing stands out.</small></p>{% endif %}
+  </section>{% endif %}
+  {% if not hidden %}<details class="pl-full-log"><summary>Full log ({{ events | length }} lines)</summary>
+  <pre class="runlog">{% for e in events %}{{ e.level | lower }}  {{ e.message }}
+{% endfor %}</pre></details>{% endif %}
+<script>
+// The run refreshes itself every few seconds (the whole #run is replaced): keep what the person
+// opened (the full log), where they are in each log (at the bottom: follow new lines) and where the focus was.
+(function () {
+  const run = document.currentScript.closest('#run');
+  const all = window.__runUi || (window.__runUi = {});
+  const ui = all[{{ run_id | tojson }}] || (all[{{ run_id | tojson }}] = {open: false, scroll: {}});
+  if (!window.__runFocus) {
+    window.__runFocus = true;
+    document.body.addEventListener('htmx:beforeSwap', (e) => { if (e.detail.target && e.detail.target.id === 'run') { const a = document.activeElement;
+      window.__runAt = a && e.detail.target.contains(a) ? (a.dataset.step !== undefined ? '[data-step="' + a.dataset.step + '"]' : a.matches('summary') ? 'details.pl-full-log > summary' : a.matches('pre.runlog') ? null : null) : null; } });
+    document.body.addEventListener('htmx:afterSettle', () => { if (window.__runAt) { const n = document.querySelector('#run ' + window.__runAt); if (n) n.focus({preventScroll: true}); window.__runAt = null; } });
+  }
+  const full = run.querySelector('details.pl-full-log');
+  if (full) { full.open = ui.open; full.addEventListener('toggle', () => { ui.open = full.open; }); }
+  run.querySelectorAll('pre.runlog').forEach((pre) => {
+    const sec = pre.closest('[data-for]');
+    const key = sec ? 'step-' + sec.dataset.for + '-' + [...sec.querySelectorAll('pre.runlog')].indexOf(pre) : 'full';
+    const s = ui.scroll[key];
+    if (s) pre.scrollTop = s.bottom ? pre.scrollHeight : s.top;
+    pre.addEventListener('scroll', () => {
+      ui.scroll[key] = {top: pre.scrollTop, bottom: pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4};
+    }, {passive: true});
+  });
+})();
+</script>
+</div>

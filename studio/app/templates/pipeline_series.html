@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}Run series · {{ p.name }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ P }}/pipelines/{{ p.id }}">{{ p.name }}</a><span class="sep">/</span><span class="here">Run series</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Run series</h1>
+  <div class="sub">{{ p.name }}: its last {{ '{:,}'.format(s.runs | length) }} runs, oldest first. Runs far from the usual are marked: twice the median time or reading, or under half the rows it usually writes{% if s.finished < 3 %} (after 3 runs that succeeded){% endif %}.</div></div></div>
+{% set top = (s.runs | map(attribute='seconds') | select | max) if (s.runs | map(attribute='seconds') | select | list) else 0 %}
+{% if top %}<svg class="series-chart" viewBox="0 0 {{ [s.runs | length, 1] | max * 14 }} 60" preserveAspectRatio="none" role="img" aria-label="How long each run took" style="width:100%;height:90px;display:block;margin:8px 0 14px">
+  {% for r in s.runs %}{% if r.seconds %}{% set h = 56 * r.seconds / top %}<rect x="{{ loop.index0 * 14 + 2 }}" y="{{ 58 - h }}" width="10" height="{{ h }}" rx="1.5"
+    fill="{{ 'var(--danger, #c0392b)' if r.outliers or r.status == 'FAILURE' else 'var(--accent, #2f6fdf)' }}"><title>{{ r.start | ts }}: {{ '%.0f' | format(r.seconds) }} s</title></rect>{% endif %}{% endfor %}
+  {% if s.median.seconds %}<line x1="0" x2="{{ s.runs | length * 14 }}" y1="{{ 58 - 56 * s.median.seconds / top }}" y2="{{ 58 - 56 * s.median.seconds / top }}" stroke="currentColor" stroke-dasharray="2 2" stroke-width="0.6" opacity="0.6"/>{% endif %}
+</svg>
+<p class="muted"><small>Bars: how long each run took (the dashed line: the median, {{ '%.0f' | format(s.median.seconds or 0) }} s); red: failed or unusual.</small></p>{% endif %}
+<table class="items panel">
+  <thead><tr><th>Run</th><th>Started</th><th>Status</th><th>Took</th><th>Rows read</th><th>Read</th><th>Rows written</th><th>Written</th><th>Advisor</th><th></th></tr></thead>
+  <tbody>{% for r in s.runs | reverse %}
+    <tr{% if r.outliers %} class="outlier"{% endif %}><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
+      <td><small>{{ r.start | ts if r.start else '' }}</small></td><td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span></td>
+      <td>{{ ('%.0f s' | format(r.seconds)) if r.seconds is not none else '' }}</td>
+      <td>{{ '{:,}'.format(r.read_rows) if r.read_rows is not none else '' }}</td><td>{{ r.read_bytes | filesizeformat if r.read_bytes is not none else '' }}</td>
+      <td>{{ '{:,}'.format(r.written_rows) if r.written_rows is not none else '' }}</td><td>{{ r.written_bytes | filesizeformat if r.written_bytes is not none else '' }}</td>
+      <td>{% if r.hints %}{{ '{:,}'.format(r.hints) }} hint{{ 's' if r.hints != 1 }}{% elif r.measured %}<small class="muted">—</small>{% endif %}</td>
+      <td>{% if r.outliers %}<b>{{ r.outliers | join('; ') }}</b>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="10" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
+</table>
+<p class="muted"><small>Rows and bytes come from the Spark work of its notebooks and Spark job definitions (the Spark advisor); other steps aren't measured.</small></p>
+{% endblock %}

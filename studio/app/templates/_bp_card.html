@@ -1,0 +1,16 @@
+{# A workspace's best-practice score in short (bestpractice.score), on its Settings › Governance tab; the whole list is
+   /w/<pid>/best-practices. #}
+{% set shown = checks | selectattr('total') | list %}
+{% set off = shown | rejectattr('pct', 'ge', 100) | list %}
+<div class="bp-card">
+  <div class="bp-big {{ 'bp-none' if score is none else 'bp-ok' if score >= 90 else 'bp-warn' if score >= 70 else 'bp-bad' }}">
+    <b>{{ '—' if score is none else score ~ '%' }}</b><span>best-practice score</span></div>
+  <div class="bp-sum">
+    {% if score is none %}<p class="muted">Nothing to count yet: the checks count tables, products, pipelines and names once there are some.</p>
+    {% else %}<p><b>{{ shown | length - off | length }} of {{ shown | length }}</b> checks pass fully{% if off %}; {{ off | length }} {{ 'has' if off | length == 1 else 'have' }} something to fix{% endif %}.</p>
+    <ul class="plain bp-list">{% for c in shown | sort(attribute='pct') %}
+      <li><span class="bp-bar" aria-hidden="true"><i style="width:{{ c.pct }}%" class="{{ 'ok' if c.pct >= 100 else 'warn' if c.pct >= 70 else 'bad' }}"></i></span>
+        <span class="bp-label">{{ c.label }}</span> <small class="muted">{{ c.passed }} of {{ c.total }}</small></li>{% endfor %}</ul>{% endif %}
+    <p><a href="/w/{{ pid }}/best-practices">{{ 'See what to fix' if off else 'See the checks' }}</a> <small class="muted">· <a href="/best-practices">the best practices</a></small></p>
+  </div>
+</div>

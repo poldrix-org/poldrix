@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Excel add-in{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>The Poldrix add-in for Excel</h1>
+  <div class="sub">A panel in Excel (<b>Data › Poldrix</b>): find the tables and semantic models you can see, with their owner, steward,
+  certification and quality; insert one at the selection as a range that refreshes; and <code>=POLDRIX.MEASURE(…)</code> formulas.
+  Everything runs as you: your row rules and masks hold, and reads are in the audit log.</div></div></div>
+<div class="panel pad">
+  <h2 style="margin-top:0">Install it</h2>
+  <p><a role="button" href="/excel-addin/manifest.xml?download=1" download>Download the manifest</a>
+    <small class="muted">poldrix-excel-addin.xml: it names this Poldrix ({{ manifest | replace('/excel-addin/manifest.xml', '') }}); everything else comes from here.</small></p>
+  <ul>
+    <li><b>For yourself</b>, Excel on the web: <b>Home › Add-ins › More Add-ins › My Add-ins › Upload My Add-in</b>, and pick the file.
+      Excel for Windows and Mac: the same, where your organization allows it.</li>
+    <li><b>For everyone</b> (a Microsoft 365 admin): <b>admin center › Settings › Integrated apps › Upload custom apps</b>, the manifest file
+      (or its address: <code>{{ manifest }}</code>). Excel shows it under <b>Data › Poldrix</b> for the people chosen.</li>
+  </ul>
+  <h2>Use it</h2>
+  <ol>
+    <li><b>Data › Poldrix</b> opens the panel. <b>Sign in</b> opens a window here: it makes a personal access token named
+      <i>{{ label }}</i> ({{ days }} days) for the add-in; it's listed, and can be revoked, under <a href="/tokens">Access tokens</a>.</li>
+    <li>Search, pick a table or a model's question, and <b>Insert</b>: a table on the sheet, up to 100,000 rows (more: <i>Open in Excel</i>, Power Query).
+      <b>Refresh all</b> in the panel reads them again.</li>
+    <li>In a cell: <code>=POLDRIX.MEASURE("Sales/sm_sales", "revenue", "customers.region=West", "month&gt;=2026-01-01")</code>.</li>
+  </ol>
+  <p class="muted"><small>Rows reach Excel through the OData feed, so they're a download: the downloads switch and the private data policy apply.
+    A measure's value is one number worked out by Poldrix, as an agent's answer is.</small></p>
+</div>
+{% endblock %}

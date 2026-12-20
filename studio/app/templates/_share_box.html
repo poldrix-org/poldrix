@@ -1,0 +1,25 @@
+{# The Share box of a model or report (web/semantic.py _share_box): sharing, for the workspace's admins. #}
+{% if sharing %}
+<details class="card share-box" id="share"{{ ' open' if sharing.shares }}><summary><b>Shared with other workspaces</b>
+  <small class="muted">{{ sharing.shares | length or 'none' }}</small></summary>
+  <p class="muted"><small>People there can open it, read-only{{ ' and ask it, from Studio, data agents and MCP' if sharing.kind == 'model' }}.
+    What it shows still depends on their own access: its tables must be readable there too (a table's Security tab shares it).</small></p>
+  {% if sharing.shares %}<ul class="plain">{% for sh in sharing.shares %}
+    <li><b>{{ sh.name }}</b> <small class="muted">by {{ sh.by }}, {{ sh.at | rel }}</small>
+      <form method="post" action="/w/{{ ws['project-id'] }}/shares/{{ sh.id }}/stop" class="inline"><button class="small secondary" type="submit" aria-label="Stop sharing with {{ sh.name }}">Stop sharing</button></form>
+      {% set own = (sh.unreadable or []) | rejectattr('source') | map(attribute='table') | list %}
+      {% if own %}<div><small class="error">They can't read {{ own | join(', ') }}: share {{ 'that table' if own | length == 1 else 'those tables' }} with {{ sh.name }} too, or it shows nothing from {{ 'it' if own | length == 1 else 'them' }} there.</small></div>{% endif %}
+      {% for u in (sh.unreadable or []) | selectattr('source') %}{% set it = 'chart' if sharing.kind == 'report' else 'model' %}
+      <div><small class="error">They can't read {{ u.table }}: it's a shortcut to {{ u.owner }}'s {{ u.source }}, which isn't this workspace's to share.
+        {% if u.source_readable %}They can read {{ u.source }} itself: point the {{ it }} at it instead of the shortcut.
+        {% else %}{{ u.owner }} decides: ask them to share {{ u.source }} with {{ sh.name }}, then point the {{ it }} at it instead of the shortcut.{% endif %}</small></div>
+      {% endfor %}</li>
+  {% endfor %}</ul>{% endif %}
+  {% if sharing.others %}<form method="post" action="/w/{{ ws['project-id'] }}/shares" class="gov-row">
+    <input type="hidden" name="kind" value="{{ sharing.kind }}"><input type="hidden" name="ref" value="{{ sharing.ref }}">
+    <label>Share with <select name="to" required><option value="">Choose a workspace…</option>{% for p, n in sharing.others %}<option value="{{ p }}">{{ n }}</option>{% endfor %}</select></label>
+    <button type="submit" class="small">Share</button></form>
+  {% else %}<p><small class="muted">It's shared with every other workspace you're in.</small></p>{% endif %}
+</details>
+{% endif %}
+{% if shared_from %}<p class="notice" role="status">Shared from <b>{{ shared_from }}</b>: you can look{{ ' and ask' if x is defined and x }}, not change it here.</p>{% endif %}

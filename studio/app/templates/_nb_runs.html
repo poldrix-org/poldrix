@@ -1,0 +1,20 @@
+{# Recent runs of a notebook (Run now, schedules, pipelines with this notebook as a step). #}
+<div class="nb-runs">
+  {% if runs %}
+  <table class="items">
+    <thead><tr><th>Started</th><th>Status</th><th>How</th></tr></thead>
+    <tbody>{% for r in runs %}
+      <tr><td class="name"><a href="/w/{{ pid }}/pipelines/{{ r.pipeline_id }}/runs/{{ r.id }}">{{ r.start | ts if r.start else 'queued' }}</a></td>
+          <td><span class="status {{ r.status | lower }}">{{ r.status | lower }}</span></td>
+          <td><small>{% if r.pipeline.startswith('Run: ') %}Run now{% elif r.trigger == 'schedule' %}schedule{% else %}{{ r.pipeline }}{% endif %}{% if r.by and r.by != 'schedule' %} · {{ r.by }}{% endif %}</small></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}
+  <p class="muted" style="margin:0">No runs yet. <b>Run now</b> runs the saved notebook as the workspace identity; its output appears here.</p>
+  {% endif %}
+  {% set scheduled = pipelines | selectattr('schedule') | list %}
+  {% if scheduled %}
+  <p style="margin:8px 0 0"><small class="muted">Scheduled:
+    {% for p in scheduled %}<a href="/w/{{ pid }}/pipelines/{{ p.id }}">{{ p.name }}</a> <code>{{ p.schedule }}</code>{% if not (pl_schedules(p) | select('switched_on') | list) %} <b>schedule off</b>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</small></p>
+  {% endif %}
+</div>

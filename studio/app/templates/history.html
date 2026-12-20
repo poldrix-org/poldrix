@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}History{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if path or c %}<a href="/w/{{ P }}/history">History</a><span class="sep">/</span><span class="here">{{ name or c.subject | truncate(60) }}</span>{% else %}<span class="here">History</span>{% endif %}{% endblock %}
+{% block content %}
+{% if c %}
+<div class="page-head"><div><h1>{{ c.version or c.subject }}</h1><div class="sub">{{ c.who }}{% for p in c.people %}, {{ p }}{% endfor %} · <span title="{{ c.at | ts }}">{{ c.at | rel }}</span> · <code>{{ c.sha[:8] }}</code></div></div></div>
+{% else %}
+<div class="page-head"><div><h1>History{% if name %} of {{ name }}{% endif %}</h1><div class="sub">{% if name %}What changed in it, newest first.{% else %}Every change to this workspace's items, kept by itself. Not in it: data, connections' secrets, notebook outputs.{% endif %}</div></div>
+  <div class="actions">{% if path and admin %}<a role="button" class="small secondary" href="/w/{{ P }}/settings/history?path={{ path | urlencode }}">Remove its past…</a>{% endif %}{% if not path %}{% if can_write %}<form method="post" action="/w/{{ P }}/history/version" class="inline" style="margin:0"><input name="name" required maxlength="200" placeholder="Version name" aria-label="Version name"><button type="submit" class="small">Save version</button></form>
+    <a role="button" class="small secondary" href="/w/{{ P }}/git">External repository</a>{% endif %}{% endif %}</div></div>
+{% endif %}
+{% if not c and not path %}<details><summary><small>Clone it (read-only)</small></summary><pre>git clone {{ clone }}</pre><p class="muted"><small>Any user name; the password is one of <a href="/tokens">your access tokens</a>. Everyone who can read this workspace can. Push to an external repository instead of here.</small></p></details>{% endif %}
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if log %}<section class="notice"><b>Restored.</b><ul>{% for x in log %}<li>{{ 'Failed: ' if not x.ok }}{{ x.path }}: {{ x.message }}</li>{% endfor %}</ul></section>{% endif %}
+{% if held and can_write %}<section class="notice error"><b>Not kept in the history</b>, or kept only by a wipe and not pushed, because the text looks like it holds a secret, and what's in a history can't be taken out again easily. Better move it to a connection or a secret; if it isn't one, keep it.
+  <table class="items panel" style="margin-top:8px"><tbody>{% for h in held %}<tr><td class="name">{{ h.name }} <small class="muted">{{ h.label }}</small></td><td>{{ h.what }}, line {{ h.line }}{% if h.kept %} <small class="muted">(in the history since the wipe)</small>{% endif %}</td><td style="text-align:right"><form method="post" action="/w/{{ P }}/history/keep" data-confirm="Keep {{ h.name }} in the history as it is now?"><input type="hidden" name="path" value="{{ h.path }}"><button type="submit" class="small secondary">{{ "It's fine" if h.kept else "It's fine, keep it" }}</button></form></td></tr>{% endfor %}</tbody></table></section>{% endif %}
+{% if c %}
+<h2>What it changed</h2>
+<table class="items panel" id="changed"><tbody>{% for r in rows %}<tr><td class="name">{% if r.label %}<a href="/w/{{ P }}/history?path={{ r.path | urlencode }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</td><td><small>{{ r.label }}</small></td><td><small>{{ r.how }}</small></td>
+  <td style="text-align:right"><a href="#" hx-get="/w/{{ P }}/history/{{ c.sha }}/diff?path={{ r.path | urlencode }}" hx-target="#diff" hx-swap="innerHTML show:top">Show the difference</a></td></tr>{% else %}<tr><td class="muted">Nothing.</td></tr>{% endfor %}</tbody></table>
+<div id="diff" aria-live="polite"></div>
+{% if can_write %}<h2>Back to this</h2>
+{% if since %}<p class="muted"><small>How the workspace differs from what it was then. Picked items are made as they were (deleted ones go to the recycle bin); what's there now stays in the history.</small></p>
+<form method="post" action="/w/{{ P }}/history/{{ c.sha }}/restore" data-confirm="Make the picked items as they were then?">
+<table class="items panel" id="since"><thead><tr><th></th><th>Item</th><th>Type</th><th>Restoring</th><th></th></tr></thead><tbody>{% for r in since %}<tr><td><input type="checkbox" name="path" value="{{ r.path }}" aria-label="{{ r.name }}" {{ 'checked' if r.path in touched }}></td><td class="name">{{ r.name }}</td><td><small>{{ r.label }}</small></td><td><small>{{ {'add': 'brings it back', 'delete': 'deletes it', 'change back': 'changes it back'}[r.how] }}</small></td>
+  <td style="text-align:right"><a href="#" hx-get="/w/{{ P }}/history/{{ c.sha }}/diff?to=now&path={{ r.path | urlencode }}" hx-target="#diff" hx-swap="innerHTML show:top">Show the difference</a></td></tr>{% endfor %}</tbody></table>
+<button type="submit">Restore the picked items</button> <button type="button" class="small secondary" onclick="this.form.querySelectorAll('[name=path]').forEach(x => x.checked = true)">Pick all</button></form>
+{% else %}<p class="muted">The workspace's items are as they were then.</p>{% endif %}{% endif %}
+{% if can_write %}<h2>Try it apart</h2>
+<form method="post" action="/w/{{ P }}/history/{{ c.sha }}/branch" class="card" style="padding:14px"><p class="muted" style="margin-top:0"><small>A new workspace with the items as they were here, and lakehouses of its own. Not taken along: data, connections and secrets, members; schedules are off.</small></p>
+<div class="grid"><label>New workspace <input name="name" required maxlength="100" value="{{ ws['project-name'] }} branch"></label><label>Lakehouses end in <input name="suffix" required maxlength="20" pattern="[a-z0-9][a-z0-9_]*" value="b{{ c.sha[:4] }}"></label>
+<label>Their tables <select name="data"><option value="shortcuts">read-only shortcuts to today's data</option><option value="empty">none: empty lakehouses</option></select></label></div><button type="submit" class="secondary">Branch out to a new workspace</button></form>{% endif %}
+{% else %}
+{% if versions and not path %}<h2>Versions</h2><table class="items panel" id="versions"><tbody>{% for v in versions %}<tr><td class="name"><a href="/w/{{ P }}/history/{{ v.sha }}">{{ v.name }}</a></td><td><small>{{ v.who }}</small></td><td><small title="{{ v.at | ts }}">{{ v.at | rel }}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if rows %}{% if not path %}<h2>Changes</h2>{% endif %}<table class="items panel" id="commits"><thead><tr><th>Change</th><th>By</th><th>When</th></tr></thead><tbody>{% for r in rows %}<tr><td class="name"><a href="/w/{{ P }}/history/{{ r.sha }}">{{ r.subject }}</a>{% if r.version %} <span class="badge mark-certified">{{ r.version }}</span>{% endif %}</td><td><small>{{ r.who }}{% for p in r.people %}, {{ p }}{% endfor %}</small></td><td><small title="{{ r.at | ts }}">{{ r.at | rel }}</small></td></tr>{% endfor %}</tbody></table>
+{% if more %}<p><a href="/w/{{ P }}/history?skip={{ skip + 50 }}{% if path %}&path={{ path | urlencode }}{% endif %}">Older</a></p>{% endif %}
+{% else %}<div class="empty">{{ 'Nothing kept of this item yet.' if path else 'Nothing kept yet.' }} Changes are kept a minute or so after they're made.</div>{% endif %}
+{% endif %}
+{% endblock %}

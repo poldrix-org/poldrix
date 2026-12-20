@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% set P = ws['project-id'] %}
+{% block item_meta %}{% if x %}<meta name="poldrix-item" content='{{ {"type": 'scorecard', "title": x.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endif %}{% endblock %}
+{% block title %}{{ x.name if x else 'New scorecard' }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'scorecard:' ~ x.id) }}{% endif %}{{ icon('scorecard', 'sm') }}<span class="here">{{ x.name if x else 'New scorecard' }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('scorecard', 'lg') }}<div><h1 style="margin:0">{{ x.name if x else 'New scorecard' }}</h1>
+  <div class="sub">{% if x and x.description %}{{ x.description }} · {% endif %}Goals with a target, an owner and a due date, measured every day{% if no_identity %} <span class="status started">once the workspace identity is on (Settings → pipelines); until then only Measure now</span>{% endif %}.{% if own %} Measured goals show <b>your</b> numbers: measured as you when you open this page (once a day), so your row and column rules apply.{% else %} Measured as the workspace: what contributors and admins see; viewers see their own numbers (their row and column rules apply).{% endif %}</div></div></div>
+  {% if x and own %}<div class="actions"><form method="post" action="/w/{{ P }}/scorecards/{{ x.id }}/refresh"><button type="submit" class="small">Measure again</button></form></div>{% endif %}
+  {% if x and can_write %}<div class="actions"><form method="post" action="/w/{{ P }}/scorecards/{{ x.id }}/refresh"><button type="submit" class="small">Measure now</button></form>
+    {{ item_menu(P, 'scorecard:' ~ x.id, x.name, 'scorecard', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+{% if message %}<p class="notice">{{ message }}</p>{% endif %}{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if x %}
+<p>{% for s, l in states.items() %}{% set n = goals | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(s, '') }}">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
+{% if goals %}
+<div class="table-scroll"><table class="items panel" id="goals"><thead><tr><th>Goal</th><th>Owner</th><th>Value</th><th>Target</th><th>State</th><th>Last 90 values</th><th>Due</th></tr></thead><tbody>
+{% for g in goals %}<tr>
+  <td><details><summary><b>{{ g.name }}</b></summary>
+    <small class="muted">{% if g.model_id %}<code>{{ g.measure }}</code> of {% if g.model == 'a deleted model' %}{{ g.model }}{% else %}<a href="/w/{{ P }}/models/{{ g.model_id }}">{{ g.model }}</a>{% endif %}{% for f in g.filters %}, {{ f.field }} {{ f.op }} {{ f.value }}{% endfor %}{% else %}filled in by hand{% endif %} · {{ g.direction }} is better · at risk within {{ '%g' % g.margin }}% of the target</small>
+    {% if can_write %}<form method="post" action="/w/{{ P }}/scorecards/{{ x.id }}/checkin" class="inline" style="margin:8px 0"><input type="hidden" name="goal" value="{{ g.id }}">
+      {% if not g.model_id %}<input name="value" inputmode="decimal" placeholder="today's value" aria-label="Value of {{ g.name }}" style="width:9rem">{% endif %}
+      <input name="note" maxlength="500" placeholder="note" aria-label="Note on {{ g.name }}"> <button type="submit" class="small secondary">Check in</button></form>{% endif %}
+    {% if g.history %}<table class="panel" style="max-width:640px"><thead><tr><th>Day</th><th>Value</th><th>Note</th></tr></thead><tbody>{% for h in g.history[-30:] | reverse %}<tr><td>{{ h.day }}</td><td class="n">{{ show(h.value, g.unit) }}</td><td><small>{{ h.note }}{% if h.error %} <span class="error">{{ h.error }}</span>{% endif %}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
+    </details>{% if g.note %}<small class="muted">{{ g.note }}</small>{% endif %}{% if g.error %}<div><small class="error">{{ g.error }}</small></div>{% endif %}</td>
+  <td>{{ g.owner }}</td>
+  <td class="n"><b>{{ g.text }}</b>{% if g.change is not none %}<div><small class="muted">{{ '+' if g.change >= 0 else '−' }}{{ show(g.change | abs, g.unit) }}</small></div>{% endif %}</td>
+  <td class="n">{{ '≥' if g.direction == 'higher' else '≤' }}&nbsp;{{ g.target_text }}</td>
+  <td><span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(g.state, '') }}">{{ g.label }}</span></td>
+  <td>{% if g.spark %}<svg class="goal-line" width="{{ g.spark.w }}" height="{{ g.spark.h }}" viewBox="0 0 {{ g.spark.w }} {{ g.spark.h }}" role="img" aria-label="{{ g.name }}: {{ g.spark.points[0].text }} on {{ g.spark.points[0].day }} to {{ g.spark.points[-1].text }} on {{ g.spark.points[-1].day }}; target {{ g.target_text }}">
+      <line x1="3" x2="{{ g.spark.w - 3 }}" y1="{{ g.spark.target }}" y2="{{ g.spark.target }}" class="t"><title>target {{ g.target_text }}</title></line><polyline points="{{ g.spark.line }}"/>
+      {% for p in g.spark.points %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="6" class="hit"><title>{{ p.day }}: {{ p.text }}</title></circle>{% endfor %}<circle cx="{{ g.spark.points[-1].x }}" cy="{{ g.spark.points[-1].y }}" r="3" class="end"/></svg>{% else %}<small class="muted">{{ 'one value so far' if g.value is not none }}</small>{% endif %}</td>
+  <td>{% if g.due %}<span {% if g.overdue %}class="status failure"{% endif %}>{{ g.due }}{{ ' overdue' if g.overdue }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="empty">No goals yet.</div>{% endif %}
+{% endif %}
+{% if can_write %}
+<details class="card" {{ 'open' if not x or not x.goals }} style="margin-top:14px"><summary>{{ 'Edit' if x else 'Name and goals' }}</summary>
+<form id="sc-form" data-url="/w/{{ P }}/scorecards{{ '/' ~ x.id if x }}" style="margin-top:12px">
+  <div class="grid"><label>Name <input name="name" required maxlength="100" value="{{ x.name if x }}" placeholder="Sales 2026"></label>
+    <label>Description <input name="description" maxlength="500" value="{{ x.description if x }}"></label></div>
+  <div id="sc-goals"></div>
+  <p class="notice error" id="sc-error" hidden></p>
+  <button type="button" class="small secondary" id="sc-add">+ Goal</button> <button type="submit" class="small">{{ 'Save' if x else 'Create' }}</button>
+</form>
+<script type="application/json" id="sc-data">{{ {"goals": x.goals if x else [], "models": models} | tojson }}</script>
+<script src="/static/scorecard.js?v={{ static_v }}" defer></script></details>
+{% endif %}
+{% endblock %}

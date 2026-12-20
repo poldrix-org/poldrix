@@ -1,0 +1,7 @@
+.env
+__pycache__/
+.venv/
+tests/.mcp-dev-token
+.poldrix/
+# your own site folder (POLDRIX_SITE; scripts/lib/site.sh): keep it in a repository of its own
+deploy/sites/*/

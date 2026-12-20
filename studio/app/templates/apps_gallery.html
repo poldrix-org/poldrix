@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Apps{% endblock %}
+{% block crumbs %}<span class="here">Apps</span>{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Apps</h1>
+  <p class="sub">Every app you may open, in all your workspaces; the most used first. Each shows you only the data you may read.</p></div>
+{% if items %}
+<label class="sr-only" for="ag-q">Filter apps</label>
+<input id="ag-q" type="search" class="ag-filter" placeholder="Filter by name, workspace or what it's for" autocomplete="off">
+<ul class="ag-grid" id="ag-list">{% for a in items %}
+  <li class="ag-card" data-text="{{ (a.name ~ ' ' ~ a.workspace ~ ' ' ~ (a.description or '')) | lower }}">
+    <a class="ag-open" href="/w/{{ a.pid }}/apps/{{ a.id }}"><span class="ag-tile" aria-hidden="true">{{ a.name | initial }}</span>
+      <span class="ag-name">{{ a.name }}</span></a>
+    <div class="ag-where">{{ icon('workspace', 'sm flat') }} {{ a.workspace }}</div>
+    <p class="ag-desc">{{ a.description or 'No description yet.' }}</p>
+    <div class="ag-meta"><small class="muted">{% if a.people %}{{ a.people }} {{ 'person' if a.people == 1 else 'people' }} in 30 days{% else %}not opened lately{% endif %}
+      {% if a.published_at %} · updated {{ a.published_at | rel }}{% endif %}</small></div>
+  </li>{% endfor %}</ul>
+<p class="muted" id="ag-none" hidden>No app matches.</p>
+<script>
+(() => {
+  const q = document.getElementById("ag-q"), cards = [...document.querySelectorAll(".ag-card")], none = document.getElementById("ag-none");
+  q.addEventListener("input", () => {
+    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0;
+    for (const c of cards) { const ok = w.every(x => c.dataset.text.includes(x)); c.hidden = !ok; n += ok; }
+    none.hidden = n > 0;
+  });
+})();
+</script>
+{% else %}
+<p class="empty">No apps yet. Contributors make one in a workspace: <b>New → App</b>, then describe it to the AI builder.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,117 @@
+{% from "_macros.html" import schedule_picker, people_pick %}
+{% from "_quality_macros.html" import pct_text, pct_class, sparkline, headline %}
+{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/table/quality" %}
+{% macro names() %}<input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}">{% endmacro %}
+{% if error %}<p class="notice error">{{ error }}</p>{% elif message %}<p class="notice">{{ message }}</p>{% endif %}
+{% if q %}
+<div class="dq-top">
+  {{ headline(q.score, dimensions) }}
+  <div class="dq-run">{% if state == 'failing' %}<span class="status failure">failing</span>{% elif state == 'warning' %}<span class="status started">warning</span>{% elif state == 'ok' %}<span class="status success">ok</span>{% else %}<span class="status">not checked yet</span>{% endif %}
+    {% if q.checked %}<small class="muted">checked <span title="{{ q.checked | ts }}">{{ q.checked | rel }}</span></small>{% endif %}
+    {% if can_write %}<button type="button" class="small" hx-post="{{ base }}/run" hx-vals='{{ {"schema": schema, "table": table} | tojson }}' hx-target="#tab-quality" hx-disabled-elt="this">Check now</button>{% endif %}</div>
+</div>
+{% for i in incidents %}<p class="notice {{ 'warning' if i.state == 'accepted' else 'error' }} dq-incident">{% if i.state == 'accepted' %}Accepted until {{ i.accepted_until }}: {% endif %}Incident #{{ i.id }}: {{ i.title }}{% if i.table_id != q.id %} <small>(this table is affected: it's written from {{ i.catalog }}.{{ i.schema_name }}.{{ i.table_name }})</small>{% endif %}
+  <small class="muted">· open since <span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% if i.owner_name %} · {{ i.owner_name }}{% endif %}</small> <a href="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}">Open it</a></p>{% endfor %}
+<table class="items panel" id="quality-checks"><thead><tr><th>Check</th><th>Dimension</th><th class="n">% correct</th><th class="n">Target</th><th>Trend</th><th>Found</th><th></th></tr></thead><tbody>
+{% for c in q.checks %}{% set last = c.last %}
+<tr data-check="{{ c.id }}"><td>{{ c.text }}{% if c.severity == 'warn' %} <span class="badge">warning only</span>{% endif %}{% if c.template_id %} <span class="badge" title="From a template: change it there">template</span>{% endif %}
+    <div><small class="muted">{{ kinds[c.kind] }}{% if c.weight != 2 %} · {{ {1: 'low', 3: 'high'}[c.weight] }} weight{% endif %}</small></div></td>
+  <td><small>{{ dimensions[c.dimension] }}</small></td>
+  <td class="n"><span class="dq-pct {{ pct_class(c.pct, c.target, last.ok if last else none, c.severity) }}">{% if last %}{{ pct_text(c.pct) }}{% else %}–{% endif %}</span>
+    {% if last and last.in_scope is not none and c.pct is not none %}<div><small class="muted">{{ '{:,}'.format(last.passed) }} of {{ '{:,}'.format(last.in_scope) }}</small></div>{% endif %}</td>
+  <td class="n"><small>{% if c.kind in ('fresh', 'volume') %}on time{% elif c.params.target == 'learned' %}<span title="What's usual for this check, learned from its last runs">as usual{% if c.learned_target is not none %} (≥ {{ pct_text(c.learned_target) }}){% else %} (learning){% endif %}</span>{% else %}{{ pct_text(c.target) }}{% endif %}</small></td>
+  <td>{{ sparkline(c.trend, c.target if c.kind not in ('fresh', 'volume') else 100) }}</td>
+  <td><small>{{ last.text if last }}</small></td>
+  <td style="text-align:right;white-space:nowrap">{% if last %}<button type="button" class="small secondary" hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ c.id }}" hx-target="#quality-detail">{{ 'Why' if not last.ok else 'Details' }}</button>{% endif %}
+    {% if can_write and not c.template_id %}<button type="button" class="small secondary" hx-post="{{ base }}/remove" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#tab-quality" hx-confirm="Remove this check and its history?">Remove</button>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<div id="quality-detail"></div>
+<p class="muted"><small><a href="{{ base }}/odcs?schema={{ schema | urlencode }}&table={{ table | urlencode }}" download>Export as an ODCS data contract</a> (YAML: other tools read the rules they know)</small></p>
+{% else %}<p class="muted">No checks on this table yet. A check says what its data must keep to, and shows the % of it that does: no empty values, unique keys, values in a range or a pattern, a rule on every row or group, keys found in another table, the rows or totals matching another dataset (also a source database), fresh data, the usual number of rows, or a query of your own.</p>{% endif %}
+{% if can_write %}
+<form class="card dq-ai" hx-post="{{ base }}/suggest" hx-target="#quality-suggest" hx-disabled-elt="find button" style="padding:12px 14px">{{ names() }}
+  <b>✦ Suggest checks</b> <small class="muted">(AI drafts them; each is measured on the data before you add it)</small>
+  <div class="gov-row"><label class="grow"><span class="sr-only">What must hold</span><input name="ask" maxlength="1000" placeholder="Every invoice has a customer, and its total is the sum of its lines (empty: what matters most for this table)"></label>
+  <button type="submit" class="small">Suggest</button></div>
+  <div id="quality-suggest"><span class="htmx-indicator muted"><small>Drafting and measuring…</small></span></div>
+</form>
+<details class="card dq-odcs" style="padding:8px 14px"><summary>Import checks from an ODCS data contract</summary>
+  <form hx-post="{{ base }}/odcs" hx-target="#tab-quality">{{ names() }}
+    <textarea name="text" rows="6" required placeholder="apiVersion: v3.0.2&#10;kind: DataContract&#10;schema:&#10;  - name: {{ table }}&#10;    properties:&#10;      - name: id&#10;        quality:&#10;          - metric: nullValues&#10;            mustBe: 0" style="width:100%;font-family:var(--mono, monospace)"></textarea>
+    <button type="submit" class="small">Import</button> <small class="muted">Library metrics (nullValues, duplicateValues, invalidValues, rowCount), SQL counts that must be 0 and Poldrix's own come in; the rest is listed.</small></form>
+</details>
+<form class="card dq-add" hx-post="{{ base }}/add" hx-target="#tab-quality" style="padding:12px 14px" id="quality-add">{{ names() }}
+  <b>Add a check</b>
+  <div class="grid">
+    <label>Check <select name="kind" onchange="dqKind(this)">
+      <optgroup label="Each row of this table"><option value="not_null">no empty values</option><option value="unique">unique</option><option value="range">in a range</option>
+        <option value="pattern">matches a pattern</option><option value="in_list">one of a list</option><option value="rule">a rule (any condition)</option></optgroup>
+      <optgroup label="Groups of rows"><option value="group_rule">a rule on each group</option></optgroup>
+      <optgroup label="Across tables and sources"><option value="reference">found in another table</option><option value="reconcile">matches another dataset, row by row</option>
+        <option value="aggregate">totals match another dataset</option><option value="query_rule">a rule over a query (several tables)</option></optgroup>
+      <optgroup label="Time and size"><option value="fresh">fresh</option><option value="volume">row count</option></optgroup>
+      <optgroup label="Your own SQL"><option value="sql">a query that finds the failing rows</option><option value="ratio">a query that returns total and passed</option></optgroup></select></label>
+    <label data-k="not_null unique range pattern in_list fresh group_rule reference reconcile aggregate">Column <small class="muted" data-k="unique reference reconcile group_rule aggregate" hidden>(hold Ctrl for several{% raw %}: the key{% endraw %})</small><small class="muted" data-k="not_null">(hold Ctrl for several)</small><small class="muted" data-k="fresh" hidden>(none: the table's last change)</small><small class="muted" data-k="aggregate" hidden>(group by; none: the whole table)</small>
+      <select name="columns" multiple size="{{ [columns | length, 6] | min if columns | length > 1 else 2 }}">{% for c in columns %}<option value="{{ c.name }}">{{ c.name }} ({{ c.type }})</option>{% endfor %}</select></label>
+    <label data-k="not_null unique">Or an expression <small class="muted">(instead of columns)</small> <input name="expression" placeholder="lower(trim(name))"></label>
+    <label data-k="range" hidden>Minimum <input name="min" placeholder="0 or 2026-01-01"></label>
+    <label data-k="range" hidden>Maximum <input name="max" placeholder="100 or 2026-12-31"></label>
+    <label data-k="pattern" hidden>Pattern <small class="muted">(a regular expression)</small> <input name="pattern" placeholder="^[A-Z]{2}[0-9]{8,12}$"></label>
+    <label data-k="in_list" hidden style="grid-column:1/-1">Allowed values <small class="muted">(comma separated)</small> <input name="values" placeholder="open, paid, cancelled"></label>
+    <label data-k="rule query_rule group_rule" hidden style="grid-column:1/-1">Condition <small class="muted" data-k="rule">(each row must meet it)</small><small class="muted" data-k="group_rule" hidden>(each group must meet it: sums, counts, min, max)</small><small class="muted" data-k="query_rule" hidden>(each row of the query must meet it)</small>
+      <input name="condition" placeholder="ship_date >= order_date"></label>
+    <label data-k="reference" hidden>Other table <small class="muted">(lakehouse.schema.table)</small> <input name="ref_table" placeholder="{{ catalog }}.dbo.customers"></label>
+    <label data-k="reference" hidden>Its columns <small class="muted">(same order; empty: the same names)</small> <input name="ref_columns" placeholder="customer_id"></label>
+    <label data-k="reconcile aggregate" hidden>Compare with <select name="source" onchange="const k = this.form.kind.value; this.form.querySelectorAll('[data-src]').forEach(e => e.hidden = e.dataset.src !== this.value || !e.dataset.k.split(' ').includes(k))">
+      <option value="table">a lakehouse table</option>{% if connections %}<option value="connection">a source database (connection)</option>{% endif %}</select></label>
+    <label data-k="reconcile aggregate" data-src="table" hidden>Other table <small class="muted">(lakehouse.schema.table)</small> <input name="other_table" placeholder="{{ catalog }}.bronze.orders"></label>
+    <label data-k="reconcile aggregate" data-src="connection" hidden>Connection <select name="connection">{% for n in connections %}<option>{{ n }}</option>{% endfor %}</select></label>
+    <label data-k="reconcile aggregate" data-src="connection" hidden style="grid-column:1/-1">Query on it <small class="muted">(in its own SQL; name the columns as here: SELECT OrderID AS order_id, …)</small>
+      <textarea name="other_sql" rows="2" placeholder="SELECT OrderID AS order_id, CustomerID AS customer_id FROM Sales.Orders"></textarea></label>
+    <label data-k="reconcile" hidden>Columns to compare <small class="muted">(comma separated)</small> <input name="compare" placeholder="amount, status"></label>
+    <label data-k="aggregate" hidden>Totals <small class="muted">(; separated)</small> <input name="measures" value="count(*)" placeholder="sum(amount); count(*)"></label>
+    <label data-k="reconcile aggregate" hidden>Tolerance <small class="muted">(for numbers)</small> <input name="tolerance" inputmode="decimal" placeholder="0.01"></label>
+    <label data-k="query_rule" hidden style="grid-column:1/-1">Query <small class="muted">(the rows that are counted: joins, several tables)</small>
+      <textarea name="sql" rows="3" placeholder="SELECT o.order_id, o.total, sum(l.amount) AS lines FROM {{ catalog }}.dbo.orders o JOIN {{ catalog }}.dbo.order_lines l USING (order_id) GROUP BY 1, 2"></textarea></label>
+    <label data-k="sql ratio" hidden style="grid-column:1/-1"><span data-k="sql">Query <small class="muted">(every row it returns fails the check)</small></span><span data-k="ratio" hidden>Query <small class="muted">(returns the columns total and passed, or failed; optionally slice)</small></span>
+      <textarea name="sql" rows="3" disabled placeholder="SELECT * FROM {{ catalog }}.{{ schema }}.{{ table }} WHERE amount &lt; 0 AND status = 'paid'"></textarea></label>
+    <label data-k="sql" hidden style="grid-column:1/-1">Out of <small class="muted">(optional: the rows that count, for a %)</small> <input name="population" placeholder="SELECT * FROM {{ catalog }}.{{ schema }}.{{ table }} WHERE status = 'paid'"></label>
+    <label data-k="fresh" hidden>At most so many hours old <input name="hours" value="24" inputmode="decimal"></label>
+    <label data-k="volume" hidden>Count <select name="what"><option value="rows">rows in the table</option><option value="added">rows added since the last run</option></select></label>
+    <label data-k="volume" hidden>At least <small class="muted">(empty: learn what's usual)</small> <input name="min" inputmode="numeric" disabled></label>
+    <label data-k="volume" hidden>At most <input name="max" inputmode="numeric" disabled></label>
+    <label data-k="not_null unique range pattern in_list rule group_rule reference reconcile aggregate volume">Only rows where <small class="muted">(optional filter)</small> <input name="where" placeholder="status <> 'cancelled'"></label>
+    <label data-k="not_null unique range pattern in_list rule group_rule reference query_rule">% per <small class="muted">(optional: a column to slice by)</small>
+      <select name="slice"><option value="">—</option>{% for c in columns %}<option>{{ c.name }}</option>{% endfor %}</select></label>
+    <label data-k="not_null unique range pattern in_list rule group_rule reference reconcile aggregate query_rule sql ratio">Target <small class="muted">(% that must pass)</small> <input name="target" value="100" inputmode="decimal">
+      <span class="check"><input type="checkbox" name="target_learned" value="1"> or learn what's usual from its history</span></label>
+    <label>Dimension <select name="dimension"><option value="">as the kind says</option>{% for k, v in dimensions.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <label>Weight <small class="muted">(in the table's score)</small> <select name="weight"><option value="2">medium</option><option value="3">high</option><option value="1">low</option></select></label>
+    <label>If it fails <select name="severity"><option value="fail">fail: alert, open an incident, fail the pipeline step</option><option value="warn">warn: show it here only</option></select></label>
+    <label>Name <small class="muted">(optional)</small> <input name="name" placeholder="Every order has a customer"></label>
+  </div>
+  <button type="submit" class="small">Add</button>
+  <button type="button" class="small secondary" hx-post="{{ base }}/preview" hx-include="#quality-add" hx-target="#quality-preview" hx-disabled-elt="this">Preview</button>
+  <div id="quality-preview"></div>
+</form>
+<script>
+function dqKind(sel) {
+  const f = sel.form, k = sel.value;
+  f.querySelectorAll('[data-k]').forEach(e => { const on = e.dataset.k.split(' ').includes(k); e.hidden = !on; e.querySelectorAll('input,select,textarea').forEach(x => { if (!x.closest('[data-k]') || x.closest('[data-k]') === e) x.disabled = !on; }); });
+  const src = f.querySelector('[name=source]'); if (src) src.dispatchEvent(new Event('change'));
+}
+dqKind(document.querySelector('#quality-add [name=kind]'));
+</script>
+{% if q %}
+<form class="card" hx-post="{{ base }}/settings" hx-target="#tab-quality" style="padding:12px 14px" id="quality-settings">{{ names() }}
+  <b>When, and who hears of it</b>
+  {{ schedule_picker(q.schedule, allow_none=true, label="Check") }}
+  <div class="grid">
+    {{ people_pick("quality-emails", "Email", "emails", src="/people/suggest?ws=" ~ pid, value=q.emails or "", multi=true, only="Only members of this workspace can be mailed.", hint="(members of this workspace)", disabled=not mail) }}
+    <label>Webhook <small class="muted">(ntfy, Slack, Teams, Discord, …)</small> <input name="webhook" type="url" value="{{ q.webhook }}" placeholder="https://…"></label>
+  </div>
+  <small class="muted">They hear it once when a serious check starts failing, and once when all are fine again. A pipeline checks tables with its <b>Quality checks</b> step.</small>
+  <div style="margin-top:8px"><button type="submit" class="small">Save</button></div>
+</form>
+{% endif %}
+{% elif q and q.schedule %}<p class="muted"><small>Schedule: {{ q.schedule | schedule }}</small></p>{% endif %}

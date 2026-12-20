@@ -1,0 +1,34 @@
+{% from "_macros.html" import icon, sql_ai, query_history %}
+{% from "_qstudio.html" import qstudio %}
+{% set P = ws['project-id'] if ws is defined else pid %}
+<div class="page-head">
+  <div><h1>Query <code>{{ catalog }}</code></h1>
+    <div class="sub">As blocks or SQL (Trino), as you. Tables are <code>schema.table</code>; other lakehouses are <code>lakehouse.schema.table</code>.</div></div>
+  <div class="actions">
+    <details class="dropdown" style="margin:0"><summary role="button" class="secondary">Save as query…</summary>
+      <form method="post" action="/w/{{ P }}/queries" class="card" id="lhq-save" style="position:absolute;right:0;z-index:5;padding:10px;min-width:280px">
+        <label>Name <input name="name" required maxlength="100" placeholder="e.g. Revenue per month"></label>
+        <input type="hidden" name="target" value="lakehouse:{{ catalog }}"><input type="hidden" name="mode" id="lhq-mode" value="sql"><input type="hidden" name="spec" id="lhq-spec">
+        <small class="muted">A query item of the workspace, with what's in the editor (blocks or SQL).</small>
+        <button type="submit">Save</button></form></details>
+    <button type="button" class="small secondary" id="lh-sql-link" title="A link that opens this editor on {{ catalog }} with this SQL (nothing runs until Run): for people who can open this workspace">Copy link</button>
+  </div>
+</div>
+{% set model = ai if ai is defined else ai_for(user, "sql") %}
+{% call qstudio(P, target='lakehouse:' ~ catalog, sql=(query if query is defined and query else "SHOW SCHEMAS"), field='query',
+                run_url='/w/' ~ P ~ '/lh/' ~ catalog ~ '/sql', form='lhq-save', visual=true, mode=(lens if lens is defined and lens and not query else 'sql'),
+                mode_field='#lhq-mode', spec_field='#lhq-spec', rows=8, promote=promote) %}
+  {% if model %}{{ sql_ai(P, model, 'textarea[name=query][form=lhq-save]', 'lakehouse:' ~ catalog) }}{% endif %}
+  {{ query_history(P, 'textarea[name=query][form=lhq-save]', 'lakehouse:' ~ catalog) }}
+{% endcall %}
+<script>
+(function () {
+  const b = document.getElementById("lh-sql-link");
+  if (!b) return;
+  b.onclick = () => {
+    const sql = document.querySelector("textarea[name=query][form=lhq-save]").value;
+    const link = location.origin + "/w/{{ P }}/lh/{{ catalog | urlencode }}?pane=sql&sql=" + encodeURIComponent(sql.slice(0, 6000));
+    navigator.clipboard.writeText(link).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy link"; }, 1500); });
+  };
+})();
+</script>

@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, when, mark_badges %}
+{% block title %}{{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span>{% if crumbs_path %}<a href="/w/{{ ws['project-id'] }}" data-drop="0" data-drop-name="{{ ws['project-name'] }} (top level)">{{ ws['project-name'] }}</a>{% for f in crumbs_path %}<span class="sep">/</span>{% if loop.last %}<span class="here">{{ icon('folder', 'sm') }} {{ f.name }}</span>{% else %}<a href="/w/{{ ws['project-id'] }}?folder={{ f.id }}" data-drop="{{ f.id }}" data-drop-name="{{ f.name }}">{{ f.name }}</a>{% endif %}{% endfor %}{% else %}<span class="here">{{ ws['project-name'] }}</span>{% endif %}{% endblock %}
+{% block content %}
+{% if member is defined and not member %}<div class="notice error">You can see this workspace as a platform admin, but you're not a member,
+  so its data is closed to you (charts and queries will say "Access Denied").
+  <a href="/w/{{ ws['project-id'] }}/settings">Add yourself under Settings → Members</a> (viewer to read, contributor to change things).</div>{% endif %}
+<div class="page-head">
+  <div style="display:flex;gap:14px;align-items:center">{{ icon('folder' if crumbs_path else 'workspace', 'lg') }}
+    <div><h1>{% if crumbs_path %}{{ crumbs_path[-1].name }}{% else %}{{ ws['project-name'] }}{% endif %}</h1>
+      <div class="sub">{% if crumbs_path %}Folder in {{ ws['project-name'] }} · {% endif %}{{ items | length }} item{{ '' if items | length == 1 else 's' }}{% if subfolders %}, {{ subfolders | length }} folder{{ '' if subfolders | length == 1 else 's' }}{% endif %} here{% if crumbs_path or subfolders %} · {{ all_count }} in the workspace{% endif %}{% if not can_write %} · you're a viewer here{% endif %}</div></div></div>
+  <div class="actions">
+    {% if can_write %}
+    <details class="menu new-menu" id="new-menu">
+      <summary role="button">+ New item</summary>
+      <div class="menu-list">
+        <input type="search" id="new-q" placeholder="Search: notebook, alert, copy a database…" aria-label="Search item types" autocomplete="off">
+        {% for g, types in item_groups.items() %}<section data-group><h3>{{ g }}</h3><div class="new-grid">
+        {% for t in types %}{% set label, desc = item_types[t] %}<a href="/w/{{ ws['project-id'] }}/new/{{ t }}" data-words="{{ (label ~ ' ' ~ desc ~ ' ' ~ g) | lower }}">{{ icon(t) }}<span>{{ label }}<small>{{ desc }}</small></span></a>
+        {% endfor %}</div></section>{% endfor %}
+        <p class="muted" id="new-none" hidden><small>Nothing of that name.</small></p>
+      </div>
+    </details>
+    <details class="menu"><summary role="button" class="secondary" aria-label="More" title="More">⋯</summary>
+      <div class="menu-list" style="padding:12px;min-width:280px">
+        <form method="post" action="/w/{{ ws['project-id'] }}/folders">
+          <input type="hidden" name="parent" value="{{ folder or 0 }}">
+          <label>New folder <input name="name" required maxlength="100" placeholder="Bronze" autocomplete="off"></label>
+          <button type="submit" class="small">Create folder</button>
+          <small class="muted" style="display:block;margin-top:6px">Folders only organize the list: access stays per workspace.{% if folder %} New items you make while this folder is open go into it.{% endif %}</small>
+        </form></div></details>
+    {% endif %}
+  </div>
+</div>
+
+{% if crumbs_path %}
+{% set up_url = "/w/" ~ ws['project-id'] ~ ("?folder=" ~ crumbs_path[-2].id if crumbs_path | length > 1 else "") %}
+{% set up_name = crumbs_path[-2].name if crumbs_path | length > 1 else ws['project-name'] %}
+<a class="up-link" href="{{ up_url }}" title="Up one level">{{ icon('arrow-up', 'sm flat') }} Up to {{ up_name }}</a>
+{% endif %}
+{% set present = items | map(attribute='type') | unique | list %}
+{% if present | length > 1 or tree %}<div class="list-tools">
+{% if present | length > 1 %}<div class="chips" id="filters">
+  <button class="chip active" data-types="">All</button>
+  {% for g, types in (list_groups or item_groups).items() if types | select('in', present) | list %}<button class="chip" data-types="{{ types | join(' ') }}">{{ g }}</button>
+  {% endfor %}
+</div>{% endif %}
+{% if tree %}<button type="button" class="small secondary" id="expand-all" aria-pressed="false">Expand all</button>{% endif %}
+</div>{% endif %}
+
+{% if items or subfolders %}
+<table class="items panel" id="items">
+  <thead><tr><th>Name</th><th>Type</th><th>Details</th><th>Modified</th>{% if can_write %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% if crumbs_path %}
+    <tr data-type="folder" class="folder-row up-row" data-drop="{{ crumbs_path[-2].id if crumbs_path | length > 1 else 0 }}" data-drop-name="{{ up_name }}">
+      <td class="name" colspan="{{ 5 if can_write else 4 }}"><a href="{{ up_url }}" title="Up to {{ up_name }}">{{ icon('folder') }} ..</a>
+        <small class="muted">up to {{ up_name }}</small></td>
+    </tr>
+  {% endif %}
+  {% set marks = marks_for(ws['project-id']) %}
+  {# one item's row; depth > 0: inside a folder shown folded (static/style.css .nested) #}
+  {% macro item_row(it, marks, depth=0, parent=none, anc=[]) %}
+    <tr data-type="{{ it.type }}"{% if depth %} class="nested" data-parent="{{ parent }}" data-anc="{{ anc | join(' ') }} {{ parent }}" style="--depth:{{ depth }}" hidden{% endif %}{% if can_write and it.ref %} draggable="true" data-ref="{{ it.ref }}" data-name="{{ it.name }}"{% endif %}>
+      <td class="name">{% if it.url and is_item(it.url) %}{% set on = item_key(it.url) in starred_items %}<button type="button" class="row-star" data-url="{{ it.url }}" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Favorite: {{ it.name }}" title="{{ 'A favorite: on your home page' if on else 'Favorite: keep it on your home page' }}">{{ '★' if on else '☆' }}</button>{% else %}<span class="row-star-gap"></span>{% endif %}{% if it.url %}<a href="{{ it.url }}">{{ icon(it.type) }} {{ it.name }}</a>{% else %}{{ icon(it.type) }} {{ it.name }}{% endif %} {{ mark_badges(marks.get(it.ref)) }}</td>
+      <td>{{ item_types[it.type][0] }}</td>
+      <td><small>{{ it.detail }}</small></td>
+      <td style="white-space:nowrap"><small>{{ when(it.modified) }}</small></td>
+      {% if can_write %}<td class="item-actions">{% if it.ref %}{% set tl = item_types[it.type][0] %}{{ item_menu(ws['project-id'], it.ref, it.name, tl if tl[1:2].isupper() else tl | lower,
+          can_rename=it.type in renamable, can_delete=it.type in deletable or it.type == 'lakehouse', move_targets=move_targets, here=folder) }}{% endif %}</td>{% endif %}
+    </tr>
+  {% endmacro %}
+  {# a folder's row: ▸ shows what's in it here, its name opens it #}
+  {% macro folder_row(f, depth=0, anc=[]) %}
+    <tr data-type="folder" class="folder-row{{ ' nested' if depth }}" data-folder="{{ f.id }}" data-drop="{{ f.id }}" data-drop-name="{{ f.name }}"{% if depth %} data-parent="{{ anc[-1] }}" data-anc="{{ anc | join(' ') }}" style="--depth:{{ depth }}" hidden{% endif %}{% if can_write %} draggable="true" data-ref="folder:{{ f.id }}" data-name="{{ f.name }}"{% endif %}>
+      <td class="name"><button type="button" class="ftoggle" data-toggle="{{ f.id }}" aria-expanded="false" aria-label="Show what's in {{ f.name }} here" title="Show what's in it here">▸</button><a href="/w/{{ ws['project-id'] }}?folder={{ f.id }}" title="Open the folder">{{ icon('folder') }} {{ f.name }}</a></td>
+      <td>Folder</td><td><small>{{ folder_counts.get(f.id, 0) }} inside</small></td><td></td>
+      {% if can_write %}<td class="item-actions">
+        <details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="More actions for folder {{ f.name }}" title="More actions">⋯</summary>
+          <div class="menu-list im">
+            <div class="im-buttons"><a class="btn small secondary" href="/w/{{ ws['project-id'] }}?folder={{ f.id }}">Open</a></div>
+            <form method="post" action="/w/{{ ws['project-id'] }}/folders/{{ f.id }}/rename" class="im-sec">
+              <label class="im-label">Rename</label>
+              <div class="im-inline"><input name="name" value="{{ f.name }}" required maxlength="100" aria-label="New name"><button type="submit" class="small">Save</button></div></form>
+            <form method="post" action="/w/{{ ws['project-id'] }}/items/move" class="im-sec">
+              <input type="hidden" name="ref" value="folder:{{ f.id }}"><input type="hidden" name="back" value="{{ folder or 0 }}">
+              <label class="im-label">Move to</label>
+              <div class="im-inline"><select name="to" aria-label="Folder"><option value="0" {{ 'selected' if not folder }}>Top level</option>
+                {% for fid, label in move_targets if fid != f.id %}<option value="{{ fid }}" {{ 'selected' if folder == fid }}>{{ label }}</option>{% endfor %}</select>
+              <button type="submit" class="small secondary">Move</button></div></form>
+            <form method="post" action="/w/{{ ws['project-id'] }}/folders/{{ f.id }}/delete" class="im-sec im-danger" data-confirm="Delete the folder {{ f.name }}? What's in it moves up a level; nothing is deleted.">
+              <button type="submit" class="small danger im-wide">Delete folder…</button></form>
+          </div></details></td>{% endif %}
+    </tr>
+  {% endmacro %}
+  {% for n in tree recursive %}
+    {{ folder_row(n.f, loop.depth0, n.anc) }}
+    {{ loop(n.children) }}
+    {% for it in n['items'] %}{{ item_row(it, marks, n.anc | length + 1, n.f.id, n.anc) }}{% endfor %}
+  {% endfor %}
+  {% for it in items | sort(attribute='name') %}{{ item_row(it, marks) }}{% endfor %}
+  </tbody>
+</table>
+{% else %}
+{% if folder %}<div class="empty">This folder is empty.{% if can_write %} Move items here with their <b>⋯</b> menu → Move to, or make a <b>New item</b> while the folder is open.{% endif %}</div>
+{% else %}<div class="empty">This workspace is empty.{% if can_write %} Start with a <a href="/w/{{ ws['project-id'] }}/new/lakehouse">lakehouse</a>.{% endif %}</div>{% endif %}
+{% endif %}
+
+{% if can_write %}
+<script>
+// Drag an item or folder row onto a folder row, the ".." row or a breadcrumb link to move it
+// there (the same /items/move as the ⋯ menu's Move to…, which stays for keyboard and touch).
+(function () {
+  const pid = {{ ws['project-id'] | tojson }}, here = {{ (folder or 0) | tojson }};
+  let dragging = null;
+  document.querySelectorAll('[draggable="true"][data-ref]').forEach(row => {
+    row.addEventListener('dragstart', (e) => {
+      dragging = row;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', row.dataset.name || '');
+      row.classList.add('dragging'); document.body.classList.add('drag-active');
+    });
+    row.addEventListener('dragend', () => {
+      row.classList.remove('dragging'); document.body.classList.remove('drag-active');
+      document.querySelectorAll('.drop-over').forEach(x => x.classList.remove('drop-over'));
+      dragging = null;
+    });
+  });
+  // a row with its ⋯ menu open isn't draggable: in a draggable row the browser won't let the mouse
+  // select text in the menu's inputs (Rename), it'd start a drag (or nothing) instead
+  document.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains('item-menu')) return;
+    const row = d.closest('[data-ref]');
+    if (row && row.hasAttribute('draggable')) row.draggable = !d.open;
+  }, true);
+  const ok = (t) => dragging && !(dragging.dataset.ref === 'folder:' + t.dataset.drop);
+  document.querySelectorAll('[data-drop]').forEach(t => {
+    t.addEventListener('dragover', (e) => { if (!ok(t)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; t.classList.add('drop-over'); });
+    t.addEventListener('dragleave', (e) => { if (!t.contains(e.relatedTarget)) t.classList.remove('drop-over'); });
+    t.addEventListener('drop', async (e) => {
+      e.preventDefault(); t.classList.remove('drop-over');
+      if (!ok(t)) return;
+      const body = new URLSearchParams({ref: dragging.dataset.ref, to: t.dataset.drop, back: here});
+      dragging.classList.add('moving');
+      try {
+        await fetch(`/w/${pid}/items/move`, {method: 'POST', body, credentials: 'same-origin', redirect: 'manual'});
+      } finally {
+        location.reload();          // the list as it is now, with the "Moved to …" (or error) toast
+      }
+    });
+  });
+})();
+</script>
+{% endif %}
+<p class="muted bin-link"><a href="/w/{{ ws['project-id'] }}/recycle">Recycle bin{% if binned %} ({{ binned }}){% endif %}</a></p>
+<script>
+// folders open in place (▸), remembered per browser and workspace; Expand all opens every one. A type filter shows what's
+// of that type wherever it is (folders aside); All goes back to the folders as they were.
+(function () {
+  const key = 'poldrix.ws.open.' + {{ ws['project-id'] | tojson }};
+  let open;
+  try { open = new Set(JSON.parse(localStorage.getItem(key) || '[]').map(String)); } catch (e) { open = new Set(); }
+  const rows = () => [...document.querySelectorAll('#items tbody tr')];
+  const save = () => { try { localStorage.setItem(key, JSON.stringify([...open])); } catch (e) {} };
+  let want = [];
+  function show() {
+    for (const r of rows()) {
+      if (want.length) { r.hidden = false; r.style.display = want.includes(r.dataset.type) || r.classList.contains('up-row') ? '' : 'none'; continue; }
+      r.style.display = '';
+      if (r.classList.contains('nested')) r.hidden = !(r.dataset.anc || '').trim().split(/\s+/).every(id => open.has(id));
+    }
+    document.querySelectorAll('[data-toggle]').forEach(b => { const on = open.has(b.dataset.toggle);
+      b.setAttribute('aria-expanded', String(on)); b.textContent = on ? '▾' : '▸'; });
+    const all = document.querySelectorAll('[data-toggle]'), ea = document.getElementById('expand-all');
+    if (ea) { const every = all.length && [...all].every(b => open.has(b.dataset.toggle));
+      ea.textContent = every ? 'Collapse all' : 'Expand all'; ea.setAttribute('aria-pressed', String(!!every)); ea.hidden = !!want.length; }
+  }
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest && e.target.closest('[data-toggle]');
+    if (t) { const id = t.dataset.toggle; open.has(id) ? open.delete(id) : open.add(id); save(); show(); return; }
+    if (e.target.id === 'expand-all') {
+      const ids = [...document.querySelectorAll('[data-toggle]')].map(b => b.dataset.toggle);
+      if (ids.every(id => open.has(id))) ids.forEach(id => open.delete(id)); else ids.forEach(id => open.add(id));
+      save(); show();
+    }
+  });
+  document.querySelectorAll('#filters .chip').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#filters .chip').forEach(x => x.classList.toggle('active', x === b));
+    want = (b.dataset.types || '').split(' ').filter(Boolean);
+    show();
+  }));
+  show();
+})();
+(function () {                         // + New item: searched as you type, Enter takes the first
+  const m = document.getElementById('new-menu'), q = document.getElementById('new-q');
+  if (!m) return;
+  const shown = () => [...m.querySelectorAll('a[data-words]')].filter(a => !a.hidden);
+  const filter = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    m.querySelectorAll('a[data-words]').forEach(a => a.hidden = !words.every(w => a.dataset.words.includes(w)));
+    m.querySelectorAll('[data-group]').forEach(g => g.hidden = !g.querySelector('a[data-words]:not([hidden])'));
+    document.getElementById('new-none').hidden = shown().length > 0;
+  };
+  q.addEventListener('input', filter);
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const a = shown()[0]; if (a && q.value.trim()) location.href = a.href; } });
+  m.addEventListener('toggle', () => { if (m.open) { q.value = ''; filter(); q.focus(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.open) { m.open = false; m.querySelector('summary').focus(); } });
+  document.addEventListener('click', (e) => { if (m.open && !m.contains(e.target)) m.open = false; });
+})();
+</script>
+{% endblock %}

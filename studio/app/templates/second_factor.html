@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up your second factor · Poldrix</title>
+  <link rel="icon" href="/static/poldrix.svg?v={{ static_v }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
+  <style>
+    .sf { max-width: 640px; margin: 48px auto; padding: 0 16px; }
+    .sf .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 24px; }
+    .sf .brand img { border-radius: 5px; }
+    .sf-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0; }
+    .sf-options form { display: contents; }
+    /* (Studio's buttons don't wrap and turn the accent colour on hover: these are cards) */
+    .sf-option { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; padding: 18px;
+                 width: 100%; min-width: 0; white-space: normal; border: 1px solid var(--border); border-radius: 10px;
+                 background: var(--panel); color: var(--text); cursor: pointer; font: inherit; font-weight: 400; }
+    .sf-option:hover, .sf-option:focus-visible { background: var(--panel-2); border-color: var(--accent); color: var(--text); }
+    .sf-option strong { font-size: 16px; }
+    .sf-option span { color: var(--muted); font-size: 14px; }
+    @media (max-width: 560px) { .sf-options { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<main class="sf">
+  <div class="brand"><img src="/static/poldrix.svg?v={{ static_v }}" alt="" width="24" height="24"> Poldrix</div>
+  <h1>Set up your second factor</h1>
+  <p>Hello {{ user.name or user.username }}. Before you start, add a second way to prove it's you, besides your password.
+    Poldrix asks for it when you sign in on a new device or after a while. Choose one; you can add the other later in
+    your account.</p>
+  {% if cancelled %}<p class="notice">The setup was cancelled. Choose one to continue.</p>{% endif %}
+  <div class="sf-options">
+    <form method="post" action="/second-factor/start">
+      <input type="hidden" name="method" value="passkey">
+      <button type="submit" class="sf-option">
+        <strong>A passkey</strong>
+        <span>Your fingerprint, face or device PIN: Touch ID, Windows Hello, your phone, or a security key.
+          Nothing to type.</span>
+      </button>
+    </form>
+    <form method="post" action="/second-factor/start">
+      <input type="hidden" name="method" value="app">
+      <button type="submit" class="sf-option">
+        <strong>An authenticator app</strong>
+        <span>A six-digit code from an app on your phone, such as Google Authenticator, Microsoft Authenticator or
+          1Password.</span>
+      </button>
+    </form>
+  </div>
+  <p class="muted">Not now? <form method="post" action="/logout" class="signout"><button type="submit" class="as-link">Sign out</button></form></p>
+</main>
+</body>
+</html>

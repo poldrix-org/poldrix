@@ -1,0 +1,6 @@
+{% macro form(d) %}<form method="post" action="/deployments{{ '/' ~ d.id if d }}">
+  <label>Name <input name="name" required maxlength="100" value="{{ d.name if d }}" placeholder="Sales"></label>
+  {% for i in range(5) %}{% set s = d.stages[i] if d and i < d.stages | length else none %}<div class="grid"><label>{{ ['Workspace of the first stage', 'of the next', 'of the next (optional)', 'of the next (optional)', 'of the last (optional)'][i] }}
+    <select name="pid" {{ 'required' if i < 2 }}><option value="">{{ 'choose' if i < 2 else 'none' }}</option>{% for w in workspaces | sort(attribute='project-name', case_sensitive=false) %}<option value="{{ w['project-id'] }}" {{ 'selected' if s and s.pid == w['project-id'] }}>{{ w['project-name'] }}</option>{% endfor %}{% if s and not s.name %}<option value="{{ s.pid }}" selected>(a workspace you can't see)</option>{% endif %}</select></label>
+    <label>Called <input name="label" maxlength="30" value="{{ s.label if s }}" placeholder="{{ ['Development', 'Test', 'Production', '', ''][i] }}"></label></div>{% endfor %}
+  <button type="submit">{{ 'Save' if d else 'Create' }}</button></form>{% endmacro %}

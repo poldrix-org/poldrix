@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'shortcuts', "title": 'Shortcuts', "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}Shortcuts · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon('shortcuts', 'sm') }}<span class="here">Shortcuts</span>{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block content %}
+{# A workspace's shortcuts on one page (the item list shows them as one Shortcuts item), grouped by where they point, with whether
+   each still works as you read it (checked after the page loads, kept 10 minutes; Check now checks again). #}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('shortcuts', 'lg') }}
+  <div><h1>Shortcuts</h1><div class="sub">{{ count }} shortcut{{ '' if count == 1 else 's' }}{% if into %} into {{ into | join(', ') }}{% endif %}:
+    tables and folders that live elsewhere, shown in this workspace's lakehouses without copying. Each person reads them with their own access
+    to the source.</div></div></div>
+  <div class="actions">
+    {% if count %}<button type="button" class="secondary" id="sc-check" title="Check every shortcut again, as you read it">Check now</button>{% endif %}
+    {% if can_write %}<a class="btn" href="/w/{{ P }}/new/shortcut">+ New shortcut</a>{% endif %}
+  </div>
+</div>
+{% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+{% if not count %}
+<div class="empty">No shortcuts here yet.{% if can_write %} <a href="/w/{{ P }}/new/shortcut">Make one</a> to a table of another lakehouse, or to one
+  another workspace shares with this one; a Files shortcut is made in a lakehouse's Files.{% endif %}</div>
+{% else %}
+<div class="list-tools sc-tools" role="search" aria-label="Filter the shortcuts">
+  <div class="sc-filters">
+    <input type="search" id="sc-q" placeholder="Find: a table, folder or source…" aria-label="Find a shortcut" autocomplete="off">
+    <select id="sc-ws" aria-label="Source workspace"><option value="">Every source</option>{% for s in sources %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select>
+    <select id="sc-kind" aria-label="Kind"><option value="">Tables and files</option><option value="table">Tables</option><option value="files">Files</option></select>
+    <select id="sc-state" aria-label="Status"><option value="">Any status</option><option value="problem">Needs attention</option>
+      {% for k, (label, _) in states.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select>
+  </div>
+  <div class="sc-bulk">
+    <small class="muted" id="sc-shown" aria-live="polite">{{ count }} shown</small>
+    <button type="button" class="small secondary" id="sc-fold" aria-pressed="false">Fold all</button>
+    {% if can_write %}<form method="post" action="/w/{{ P }}/shortcuts/remove" id="sc-remove" data-confirm="Remove the chosen shortcuts? Only the shortcuts go: the data they point to is not touched." data-confirm-yes="Remove">
+      <button type="submit" class="small danger" id="sc-remove-btn" disabled>Remove selected</button></form>{% endif %}
+  </div>
+</div>
+<p class="muted" id="sc-checking" role="status">{% if checked %}{% else %}Checking each shortcut…{% endif %}</p>
+
+{% for g, rows in groups.items() %}
+<details class="sc-group panel" open data-ws="{{ rows[0].to.workspace }}">
+  <summary><span class="sc-gname">{% if rows[0].to.s3 %}{{ rows[0].to.workspace }} › bucket <b>{{ rows[0].to.lakehouse }}</b>{% else %}{{ rows[0].to.workspace }} › <b>{{ rows[0].to.lakehouse }}</b>{% endif %}</span>
+    <span class="badge" data-count>{{ rows | length }}</span> <span class="badge gov-issue bad" data-problems hidden></span></summary>
+  <table class="items sc-table">
+    <thead><tr>{% if can_write %}<th class="sc-pick"><input type="checkbox" data-all aria-label="Choose every shortcut shown in {{ g }}"></th>{% endif %}
+      <th>Shortcut</th><th>Points at</th><th>Kind</th><th>Created</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{% for r in rows %}{% set h = r.health %}
+    <tr data-key="{{ r.key }}" data-ws="{{ r.to.workspace }}" data-kind="{{ r.kind }}" data-state="{{ h.state if h else '' }}"
+        data-name="{{ (r.here ~ ' ' ~ r.group ~ ' ' ~ r.to.what ~ ' ' ~ r.created_by) | lower }}">
+      {% if can_write %}<td class="sc-pick"><input type="checkbox" name="ref" value="{{ r.ref }}" form="sc-remove" aria-label="Choose {{ r.here }}"></td>{% endif %}
+      <td class="name"><a href="{{ r.url }}" title="Open it in its lakehouse">{{ icon('shortcut', 'sm') }} {{ r.here }}</a></td>
+      <td><small>{% if r.to.s3 %}s3://{{ r.to.lakehouse }}/{{ r.to.what if r.to.what != '(the whole bucket)' }}{% else %}{{ r.to.workspace }} › {{ r.to.lakehouse }} › {{ r.to.what }}{% endif %}</small></td>
+      <td>{{ 'Table' if r.kind == 'table' else 'Files' }}</td>
+      <td><small>{% if r.created_at %}{{ r.created_at | ts }}{% endif %}{% if r.created_by %} · {{ r.created_by }}{% endif %}</small></td>
+      <td class="sc-health"><span class="badge sc-state {{ 'sc-' ~ h.state if h }}">{{ states[h.state][0] if h else '…' }}</span>
+        <small class="muted sc-note">{{ h.note if h }}</small></td>
+      <td class="item-actions">
+        <details class="menu item-menu right"><summary role="button" class="btn small secondary" aria-label="More actions for {{ r.here }}" title="More actions">⋯</summary>
+          <div class="menu-list im">
+            <div class="im-buttons"><a class="btn small secondary" href="{{ r.url }}">Open</a></div>
+            {% if can_write and r.kind == 'table' %}
+            <form method="post" action="/w/{{ P }}/shortcuts/heal" class="im-sec" data-heal {{ 'hidden' if not (h and h.state == 'stale') }}>
+              <input type="hidden" name="ref" value="{{ r.ref }}">
+              <button type="submit" class="small im-wide">Heal: make it again with its source's columns</button></form>{% endif %}
+            {% if can_write %}
+            <form method="post" action="/w/{{ P }}/shortcuts/remove" class="im-sec im-danger" data-confirm="Remove the shortcut {{ r.here }}? Only the shortcut goes: the data it points to is not touched." data-confirm-yes="Remove">
+              <input type="hidden" name="ref" value="{{ r.ref }}">
+              <button type="submit" class="small danger im-wide">Remove shortcut…</button></form>{% endif %}
+          </div></details></td>
+    </tr>{% endfor %}</tbody>
+  </table>
+</details>
+{% endfor %}
+<p class="empty" id="sc-none" hidden>No shortcut matches.</p>
+<script>
+(function () {
+  const pid = {{ P | tojson }}, PROBLEM = ["stale", "unshared", "unreadable", "gone", "missing"];
+  const rows = [...document.querySelectorAll(".sc-table tbody tr")], groups = [...document.querySelectorAll(".sc-group")];
+  const $ = (id) => document.getElementById(id), q = $("sc-q"), ws = $("sc-ws"), kind = $("sc-kind"), state = $("sc-state");
+  const tone = (s) => s === "ok" ? "sc-ok" : (s === "stale" || s === "unknown") ? "sc-warn" : s ? "sc-bad" : "";
+  rows.forEach((r) => { const b = r.querySelector(".sc-state"); b.className = "badge sc-state " + tone(r.dataset.state); });
+  const apply = () => {
+    const words = (q.value || "").toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const r of rows) {
+      const s = r.dataset.state;
+      const ok = (!ws.value || r.dataset.ws === ws.value) && (!kind.value || r.dataset.kind === kind.value)
+        && (!state.value || (state.value === "problem" ? PROBLEM.includes(s) : s === state.value))
+        && words.every((w) => r.dataset.name.includes(w));
+      r.hidden = !ok; shown += ok;
+      if (!ok) { const c = r.querySelector("input[name=ref]"); if (c) c.checked = false; }
+    }
+    for (const g of groups) {
+      const mine = [...g.querySelectorAll("tbody tr")], vis = mine.filter((r) => !r.hidden);
+      g.hidden = !vis.length;
+      g.querySelector("[data-count]").textContent = vis.length === mine.length ? mine.length : `${vis.length} of ${mine.length}`;
+      const bad = mine.filter((r) => PROBLEM.includes(r.dataset.state)).length, p = g.querySelector("[data-problems]");
+      p.hidden = !bad; p.textContent = `${bad} need${bad === 1 ? "s" : ""} attention`;
+    }
+    $("sc-shown").textContent = shown === rows.length ? `${rows.length} shown` : `${shown} of ${rows.length} shown`;
+    $("sc-none").hidden = shown > 0;
+    picked();
+  };
+  const picked = () => {
+    const btn = $("sc-remove-btn");
+    if (!btn) return;
+    const n = rows.filter((r) => { const c = r.querySelector("input[name=ref]"); return c && c.checked; }).length;
+    btn.disabled = !n; btn.textContent = n ? `Remove ${n} selected` : "Remove selected";
+  };
+  [q, ws, kind, state].forEach((x) => x.addEventListener(x === q ? "input" : "change", apply));
+  q.addEventListener("keydown", (e) => { if (e.key === "Escape" && q.value) { q.value = ""; apply(); } });
+  document.querySelectorAll("input[name=ref]").forEach((c) => c.addEventListener("change", picked));
+  document.querySelectorAll("[data-all]").forEach((a) => a.addEventListener("change", () => {
+    a.closest("table").querySelectorAll("tbody tr").forEach((r) => { const c = r.querySelector("input[name=ref]"); if (c && !r.hidden) c.checked = a.checked; });
+    picked();
+  }));
+  const fold = $("sc-fold");
+  fold.addEventListener("click", () => {
+    const folding = fold.getAttribute("aria-pressed") !== "true";
+    groups.forEach((g) => { g.open = !folding; });
+    fold.setAttribute("aria-pressed", folding ? "true" : "false"); fold.textContent = folding ? "Unfold all" : "Fold all";
+  });
+  const show = (got) => {
+    for (const r of rows) {
+      const h = got[r.dataset.key];
+      if (!h) continue;
+      r.dataset.state = h.state;
+      const b = r.querySelector(".sc-state"), n = r.querySelector(".sc-note");
+      b.textContent = h.label; b.className = "badge sc-state " + tone(h.state); b.title = h.todo || "";
+      n.textContent = h.note || "";
+      const heal = r.querySelector("[data-heal]");
+      if (heal) heal.hidden = h.state !== "stale";
+    }
+    apply();
+  };
+  const check = (fresh) => {
+    const msg = $("sc-checking"), btn = $("sc-check");
+    msg.textContent = "Checking each shortcut…"; btn.disabled = true;
+    fetch(`/w/${pid}/shortcuts/status${fresh ? "?fresh=1" : ""}`, {credentials: "same-origin"})
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status)))
+      .then((got) => {
+        show(got);
+        const bad = Object.values(got).filter((h) => PROBLEM.includes(h.state)).length;
+        msg.textContent = bad ? `${bad} shortcut${bad === 1 ? "" : "s"} need${bad === 1 ? "s" : ""} attention (Status: Needs attention).` : "Every shortcut works for you.";
+      })
+      .catch(() => { msg.textContent = "Couldn't check the shortcuts just now: Check now tries again."; })
+      .finally(() => { btn.disabled = false; });
+  };
+  $("sc-check").addEventListener("click", () => check(true));
+  check(false);        // (what was checked in the last 10 minutes comes back at once; the rest is checked now)
+  apply();
+})();
+</script>
+{% endif %}
+{% endblock %}

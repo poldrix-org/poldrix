@@ -1,0 +1,29 @@
+{% from "_macros.html" import schedule_picker, people_pick %}
+{# Create or change an alert: `a` has the current values (name, lakehouse, sql, mode, webhook, email, pipeline, …) #}
+{% if a.note %}<p class="notice">{{ a.note }}</p>{% endif %}
+<form method="post" action="{{ action_url }}">
+  <label>Name <input name="name" required {{ 'autofocus' if not a.name }} placeholder="Low stock" value="{{ a.name or a.name_hint or '' }}"></label>
+  <label>Watch lakehouse <select name="lakehouse">{% for e in endpoints %}<option {{ 'selected' if e == a.lakehouse }}>{{ e }}</option>{% endfor %}</select></label>
+  <label>Condition <small>(SQL; the alert fires when it returns rows; the first rows go along)</small>
+    <textarea name="sql" rows="5" required spellcheck="false" placeholder="SELECT item, qty FROM dbo.stock WHERE qty &lt; 10">{{ a.sql or '' }}</textarea></label>
+  {{ schedule_picker(a.schedule if a.schedule is not none and a.schedule is defined else "*/15 * * * *", label="Check", allow_none=true) }}
+  <label>Act <select name="mode"><option value="change" {{ 'selected' if a.mode == 'change' }}>once when it starts, again after it was over</option>
+    <option value="" {{ 'selected' if not a.mode }}>at every check while it holds</option></select></label>
+  <h3>When it fires</h3>
+  <label>Call a webhook <small>(gets the rows; Slack, Discord, ntfy, Home Assistant or any URL)</small><input name="webhook" type="url" placeholder="https://ntfy.sh/my-topic" value="{{ a.webhook or '' }}"></label>
+  {% if mail %}{{ people_pick("alert-email", "Email", "email", src="/people/suggest?ws=" ~ P, value=a.email or "", multi=true, only="Only members of this workspace can be mailed.", hint="(members of this workspace)") }}{% endif %}
+  <div class="grid">
+    <label>Run a pipeline <select name="pipeline"><option value="">none</option>{% for p in pipelines %}<option value="{{ p.id }}" {{ 'selected' if p.id == a.pipeline }}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>Its parameters <small>(name = value, one per line)</small><textarea name="pipeline_params" rows="2" spellcheck="false" placeholder="product = {{ '{{ row.item }}' }}">{{ a.pipeline_params or '' }}</textarea></label>
+  </div>
+  <div class="grid">
+    <label>Run a notebook <select name="notebook"><option value="">none</option>{% for n in notebooks %}<option value="{{ n }}" {{ 'selected' if n == a.notebook }}>{{ n | replace('.ipynb', '') }}</option>{% endfor %}</select></label>
+    <label>Its parameters <small>(name = value, one per line)</small><textarea name="notebook_params" rows="2" spellcheck="false">{{ a.notebook_params or '' }}</textarea></label>
+  </div>
+  <p class="muted"><small>Pick at least one. Parameters may use <code>{{ '{{ alert }}' }}</code>, <code>{{ '{{ count }}' }}</code> and the first row's <code>{{ '{{ row.<column> }}' }}</code>. Pipelines and notebooks run as the workspace identity.</small></p>
+  <div style="display:flex;gap:10px;align-items:center">
+    <button type="submit">{{ 'Save' if a.name else 'Create alert' }}</button>
+    <button type="button" class="secondary" hx-post="/w/{{ P }}/alerts/test" hx-include="closest form" hx-target="#alert-test">Test condition</button>
+  </div>
+  <div id="alert-test" style="margin-top:12px"></div>
+</form>

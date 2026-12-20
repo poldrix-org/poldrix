@@ -1,0 +1,25 @@
+<h2>Alerts</h2>
+{% if not mail_on %}<p class="notice warn"><small>Email isn't set up (SMTP_HOST in .env): alerts are kept here but not sent.</small></p>{% endif %}
+<p class="muted" style="margin-top:0"><small>Problems are emailed to the platform admins once they've lasted {{ lasts.bad // 60 }} minutes
+({{ lasts.warn // 60 }} for warnings), with a reminder while they last and a note when they're resolved.
+</small></p>
+{% if admins %}<p style="margin:4px 0"><small>To the platform admins who used Poldrix in the last 30 days:
+  {% for a in admins %}{{ a.name }} <span class="muted">({{ a.email }}, seen {{ a.seen | ts }})</span>{{ ', ' if not loop.last }}{% endfor %}</small></p>
+{% else %}<p style="margin:4px 0"><small>Nobody to email yet: platform admins are added when they next use Poldrix.</small></p>{% endif %}
+{% if open %}<ul class="st-alerts">{% for a in open %}
+  <li class="{{ a.level }}"><b>{{ a.level }}</b> {{ a.text }} <small class="muted">· for {{ ((now - a.first_seen) // 60 * 60) | dur }}{% if a.notified_at %} · emailed{% else %} · not emailed yet{% endif %}</small></li>
+{% endfor %}</ul>{% else %}<p><small>Nothing wrong now.</small></p>{% endif %}
+{% if resolved %}<details><summary class="muted"><small>Resolved lately ({{ resolved | length }})</small></summary><ul class="st-alerts">
+  {% for a in resolved %}<li><small>{{ a.text }} · {{ a.resolved_at | ts }}</small></li>{% endfor %}</ul></details>{% endif %}
+{% if mails %}<details><summary class="muted"><small>Last emails</small></summary><ul class="st-alerts">
+  {% for m in mails %}<li><small>{{ m.at | ts }} · {{ m.subject }} · to {{ m.to_n }}{% if m.failed %} · <b>{{ m.failed }} didn't go out</b>{% endif %}{% if m.kind == 'test' %} · test{% endif %}</small></li>{% endfor %}</ul></details>{% endif %}
+<button type="button" class="secondary small" id="st-alert-test" {{ 'disabled' if not (mail_on and to) }}>Send a test email</button> <small class="muted" id="st-alert-said" role="status"></small>
+<script>
+document.getElementById("st-alert-test").onclick = async (e) => {
+  e.target.disabled = true;
+  const r = await fetch("/admin/status/alerts/test", {method: "POST"}), b = await r.json().catch(() => ({}));
+  document.getElementById("st-alert-said").textContent = r.ok ? `Sent to ${b.sent}.` : (b.error || "It didn't go out: try again.");
+  e.target.disabled = false;
+};
+</script>
+<style>.st-alerts { margin: 6px 0; padding-left: 18px; font-size: 13px; } .st-alerts li.bad b { color: var(--danger); } .st-alerts li.warn b { color: var(--warn); }</style>

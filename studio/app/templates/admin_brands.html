@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Brands{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ icon('brand') }} Brands</h1>
+  <div class="sub">One look for every report and app of a company or brand on the platform: colours, font, a palette for charts,
+  a logo, and the brand's rules for reports and numbers (the app builder follows them). A domain's owners give their domain a brand
+  (Data Governance › the domain); its workspaces' apps carry it the next time they're opened, and their reports get its colours and
+  logo. Workspaces without a brand keep the company theme (Configuration › AI apps).</div></div></div>
+
+<section class="card" id="brands">
+  {% if brands %}<table class="items">
+    <thead><tr><th>Brand</th><th>Colours</th><th>Logo</th><th>Domains</th><th>Changed</th><th></th></tr></thead>
+    <tbody>{% for b in brands %}<tr>
+      <td class="name"><a href="/admin/brands?brand={{ b.id }}">{{ b.name }}</a></td>
+      <td><span class="swatch" style="background:{{ b.primary }}" title="Primary {{ b.primary }}"></span>
+        {% for c in b.palette %}<span class="swatch small" style="background:{{ c }}" title="{{ c }}"></span>{% endfor %}</td>
+      <td>{% if b.logo %}<img class="brand-logo" alt="{{ b.name }} logo" src="{{ data_uri(b.logo) }}">{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td><small>{% for d in b.domains %}{{ domain_names.get(d, '?') }}{{ ', ' if not loop.last }}{% else %}<span class="muted">none yet</span>{% endfor %}</small></td>
+      <td><small>{{ b.by }} {{ b.at | rel }}</small></td>
+      <td><form method="post" action="/admin/brands/{{ b.id }}/delete" data-confirm="Delete the brand {{ b.name }}? {{ 'Its domains go back to the company theme.' if b.domains }}">
+        <button type="submit" class="small danger" aria-label="Delete {{ b.name }}">Delete</button></form></td></tr>{% endfor %}</tbody></table>{% endif %}
+  {% if not brands and edit_brand is none %}<p class="muted">No brands yet.</p>{% endif %}
+  {% if edit_brand is none %}<p style="margin-top:10px"><a role="button" class="secondary small" href="/admin/brands?brand=new">New brand</a></p>
+  {% else %}{% set b = edit_brand %}
+  <form method="post" action="/admin/brands" class="brand-form" style="margin-top:12px">
+    <h3 style="margin:0 0 8px">{{ ('Change ' ~ b.name) if b.id else 'New brand' }}</h3>
+    {% if b.id %}<input type="hidden" name="id" value="{{ b.id }}">{% endif %}
+    <div class="filters" style="align-items:end">
+      <label>Name <input name="name" required maxlength="60" value="{{ b.name or '' }}" placeholder="Wide World Importers"></label>
+      <label>Primary colour <input type="color" name="primary" value="{{ b.primary or '#0f7b6c' }}"></label>
+      <label>Light or dark <select name="base">
+        <option value="" {{ 'selected' if not b.base }}>As the viewer's browser has it</option>
+        <option value="light" {{ 'selected' if b.base == 'light' }}>Light</option>
+        <option value="dark" {{ 'selected' if b.base == 'dark' }}>Dark</option></select></label>
+      <label>Font <select name="font">{% for f in brand_fonts %}<option {{ 'selected' if (b.font or 'sans serif') == f }}>{{ f }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="filters" style="align-items:end">
+      {% for key, label in [('background', 'Background'), ('secondary_background', 'Secondary background'), ('text', 'Text')] %}
+      <label><span><input type="checkbox" name="use_{{ key }}" value="1" {{ 'checked' if b[key] }}> {{ label }}</span>
+        <input type="color" name="{{ key }}" value="{{ b[key] or ('#262730' if key == 'text' else '#ffffff' if key == 'background' else '#f0f2f6') }}"></label>{% endfor %}
+    </div>
+    <label>Chart palette <small class="muted">(3 to 10 colours, #RRGGBB, in order)</small>
+      <input name="palette" class="code" required value="{{ (b.palette or []) | join(', ') }}" placeholder="#1f4e79, #2e86c1, #f39c12, #27ae60, #c0392b"></label>
+    <div class="brand-swatches" aria-hidden="true"></div>
+    <div class="brand-svgs">
+      {% for key, label in [('logo', 'Logo'), ('icon', 'Icon (small, square)')] %}
+      <div><label>{{ label }} <small class="muted">(SVG, up to 50 KB: shapes, text and gradients only)</small>
+        <textarea name="{{ key }}" rows="7" class="code brand-svg" data-what="{{ key }}" spellcheck="false">{{ b[key] or '' }}</textarea></label>
+        <div class="brand-preview"><img alt="{{ label }} preview" hidden><small class="muted" role="status"></small></div></div>{% endfor %}
+    </div>
+    <label>Rules for reports and numbers <small class="muted">(Markdown, up to 5,000 characters; the app builder follows them)</small>
+      <textarea name="rules" rows="8" maxlength="5000" class="code">{{ b.rules or '' }}</textarea></label>
+    <div class="actions" style="justify-content:flex-start"><button type="submit">Save</button>
+      <a role="button" class="secondary" href="/admin/brands">Cancel</a></div>
+  </form>{% endif %}
+</section>
+
+<style>
+.swatch { display: inline-block; width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); vertical-align: middle; }
+.swatch.small { width: 12px; height: 12px; margin-left: 2px; }
+.brand-logo { max-height: 28px; max-width: 140px; vertical-align: middle; }
+.brand-form > label, .brand-svgs label { display: block; margin: 8px 0; } .brand-form textarea, .brand-form input[name=palette] { width: 100%; font-size: 13px; }
+.brand-svgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.brand-preview { min-height: 52px; border: 1px dashed var(--border); border-radius: var(--radius); padding: 8px; display: flex; align-items: center; gap: 8px; }
+.brand-preview img { max-height: 48px; max-width: 100%; }
+.brand-swatches { display: flex; gap: 4px; margin: -2px 0 6px; } .brand-swatches span { width: 22px; height: 22px; border-radius: 4px; border: 1px solid var(--border); }
+</style>
+<script>
+(() => {
+  const el = (t, text) => { const e = document.createElement(t); if (text !== undefined) e.textContent = text; return e; };
+  // brands: swatches of the palette; the logo and icon as they'd be saved (Studio sanitizes them: what's refused says why)
+  const pal = document.querySelector(".brand-form input[name=palette]"), sw = document.querySelector(".brand-swatches");
+  if (pal && sw) {
+    const draw = () => sw.replaceChildren(...pal.value.split(/[\s,;]+/).filter((c) => /^#[0-9a-fA-F]{6}$/.test(c)).map((c) => {
+      const e = el("span"); e.style.background = c; return e; }));
+    pal.addEventListener("input", draw); draw();
+  }
+  document.querySelectorAll(".brand-svg").forEach((ta) => {
+    const box = ta.closest("div").querySelector(".brand-preview"), img = box.querySelector("img"), say = box.querySelector("small");
+    let timer = null;
+    const check = async () => {
+      if (!ta.value.trim()) { img.hidden = true; say.textContent = "No " + ta.dataset.what + "."; return; }
+      try {
+        const r = await fetch("/admin/brands/svg", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+                                                   body: JSON.stringify({svg: ta.value, what: ta.dataset.what})});
+        const d = await r.json();
+        if (d.error) { img.hidden = true; say.textContent = d.error; say.classList.add("error"); }
+        else { img.src = d.uri; img.hidden = false; say.textContent = ""; say.classList.remove("error"); }
+      } catch (e) { say.textContent = "Couldn't check it just now."; }
+    };
+    ta.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(check, 400); });
+    check();
+  });
+})();
+</script>
+{% endblock %}

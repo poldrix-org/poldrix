@@ -1,0 +1,24 @@
+{# "Use in Excel": an OData feed's address to copy, and how to connect (docs/excel.md). #}
+{% macro feed_box(url, id='xl-url') -%}
+<div class="xl-feed inline" style="flex-wrap:wrap;gap:6px;align-items:center">
+  <input id="{{ id }}" class="xl-url" value="{{ url }}" readonly aria-label="The feed's address" style="min-width:min(560px,100%);flex:1;font-family:var(--mono, monospace)">
+  <button type="button" class="small" data-xl-copy="#{{ id }}">Copy</button>
+</div>
+{%- endmacro %}
+{% macro how_to(downloads=true) -%}
+<ol class="xl-steps">
+  <li><a href="/tokens" target="_blank" rel="noopener">Make an access token</a> (once; it's shown once, keep it in your password manager).</li>
+  <li>In Excel: <b>Data › Get Data › From Other Sources › From OData Feed</b>, paste the address. (Power BI Desktop: <b>Get Data › OData feed</b>.)</li>
+  <li>Sign in with <b>Basic</b>: any user name, and the token as the password.</li>
+  <li>Pick the tables in the Navigator and <b>Load</b>. <b>Data › Refresh All</b> reads them again.</li>
+</ol>
+<p class="muted"><small>Excel reads it as you: your row rules and masks hold, and every read is in the audit log. It's a download, so the
+private data policy applies{% if not downloads %}; <b>downloads are turned off on this platform</b>, so the feed's rows are refused until a platform admin turns them on (Admin › Tenant settings){% endif %}.
+A feed stops at 1,000,000 rows: filter in Power Query, or use a gold table or a model's question.</small></p>
+<p class="muted"><small>Or the <a href="/excel-addin">Poldrix add-in for Excel</a>: find and insert tables and models from a panel in Excel, and <code>=POLDRIX.MEASURE()</code>.</small></p>
+{%- endmacro %}
+
+{% macro open_note() -%}
+<small class="muted">A workbook with the query in it, no rows: Excel reads the feed when it opens (<b>Enable Content</b>, then sign in as in step 3). Made for Excel for Windows.
+Columns are headed by their display names where the table has them (<code>?heads=technical</code> on the link: by the columns' own names).</small>
+{%- endmacro %}

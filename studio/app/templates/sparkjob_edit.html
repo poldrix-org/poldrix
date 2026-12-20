@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, schedule_picker, schedule_switch, schedule_switch_form %}
+{% set P = ws['project-id'] %}
+{% block title %}{{ 'Edit ' ~ p.name if p else 'New Spark job definition' }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if p %}<a href="/w/{{ P }}/pipelines/{{ p.id }}">{{ p.name }}</a><span class="sep">/</span><span class="here">Edit</span>{% else %}<span class="here">New Spark job definition</span>{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('sparkjob', 'lg') }}
+  <div><h1>{{ 'Edit ' ~ p.name if p else 'New Spark job definition' }}</h1>
+  <div class="sub">A Python file of this workspace, run with Spark: <code>spark</code> works on the lakehouse you choose (every lakehouse you can see is
+    a catalog, and <code>Files/…</code> and <code>Tables/…</code> paths work, as in a notebook), <code>sys.argv</code> holds its arguments.
+    It runs as the workspace identity, on its own, on a schedule, or from a pipeline's Run pipeline step.</div></div></div></div>
+{% if error %}<p class="notice error" role="alert" tabindex="-1" id="sj-error">{{ error }}</p><script>document.getElementById("sj-error").focus();</script>{% endif %}
+{% if not scripts %}
+<p>Add a <code>.py</code> file to the workspace first: <a href="/w/{{ P }}">the workspace's files</a> (New item → File, or upload one), or with JupyterLab.</p>
+{% elif not endpoints %}
+<p><a href="/w/{{ P }}/new/lakehouse">Create a lakehouse</a> first.</p>
+{% else %}
+<form method="post" action="/w/{{ P }}/sparkjobs{{ '/' ~ p.id if p }}" class="card sj-form">
+  <div class="grid">
+    <label>Name <input name="name" required maxlength="120" value="{{ v.name }}" placeholder="Nightly aggregates" {{ 'autofocus' if not p }}></label>
+    <label>Main file <select name="script">{% if v.script and v.script not in scripts %}<option value="{{ v.script }}" selected>{{ v.script }} (not in the workspace any more)</option>{% endif %}{% for f in scripts %}<option {{ 'selected' if f == v.script }}>{{ f }}</option>{% endfor %}</select></label>
+  </div>
+  <label>Lakehouse <small class="muted">(spark's default catalog, and lh in the file)</small>
+    <select name="lakehouse">{% if v.lakehouse and v.lakehouse not in endpoints %}<option value="{{ v.lakehouse }}" selected>{{ v.lakehouse }} (not in the workspace any more)</option>{% endif %}{% for e in endpoints %}<option {{ 'selected' if e == v.lakehouse }}>{{ e }}</option>{% endfor %}</select></label>
+  <label>Arguments <small class="muted">(one per line: sys.argv[1], sys.argv[2], …; taken as written, empty lines left out)</small>
+    <textarea name="args" rows="3" spellcheck="false" placeholder="--day&#10;2026-11-01">{{ v.args | join('\n') }}</textarea></label>
+  <label>Spark settings <small class="muted">(one per line, name = value; the platform's own, for the lakehouses and their files, can't be changed)</small>
+    <textarea name="conf" rows="3" spellcheck="false" placeholder="spark.sql.shuffle.partitions = 8&#10;spark.driver.memory = 2g">{% if v.conf_text is defined %}{{ v.conf_text }}{% else %}{% for k, x in v.conf.items() %}{{ k }} = {{ x }}
+{% endfor %}{% endif %}</textarea></label>
+  <fieldset class="sj-mode"><legend>Kind</legend>
+    <label><input type="radio" name="mode" value="batch" {{ 'checked' if v.mode != 'streaming' }}> Batch <small class="muted">(runs, ends)</small></label>
+    <label><input type="radio" name="mode" value="streaming" {{ 'checked' if v.mode == 'streaming' }}> Streaming <small class="muted">(always on once started: Spark structured streaming)</small></label>
+  </fieldset>
+  <div class="sj-streaming" {{ 'hidden' if v.mode != 'streaming' }}>
+    <label>Eventstreams it reads <small class="muted">(one per line; in the file: <code>poldrix.read_eventstream(spark, "name")</code>)</small>
+      <textarea name="eventstreams" rows="2" spellcheck="false" placeholder="orders">{{ v.eventstreams | join('
+') }}</textarea></label>
+    <div class="grid">
+      <label>Failures before it gives up <input type="number" name="max_failures" min="1" max="20" value="{{ v.max_failures }}"></label>
+      <label>Within minutes <input type="number" name="failure_window" min="5" max="1440" value="{{ v.failure_window }}"></label>
+    </div>
+    <p class="muted"><small>Give each query a name (<code>.queryName("orders")</code>): its checkpoint is then Files/_checkpoints/&lt;job&gt;/&lt;name&gt;, and a restart
+      resumes where it was. At most 2 GB of memory and 2 cores.</small></p>
+  </div>
+  <div class="grid sj-batch" {{ 'hidden' if v.mode == 'streaming' }}>
+    <label>Tries again when it fails <input type="number" name="retries" min="0" max="5" value="{{ v.retries }}"></label>
+    <label>Minutes it may take <small class="muted">(0: no limit)</small><input type="number" name="timeout" min="0" max="1440" value="{{ v.timeout }}"></label>
+  </div>
+  <div class="sj-batch" {{ 'hidden' if v.mode == 'streaming' }}><h2>When</h2>
+  {{ schedule_picker(v.schedule, allow_none=true, label="Run") }}
+  {% if p %}{% set es = pl_schedules(p) %}{% if es %}{{ schedule_switch(P, p.id, 1, es[0], back='/w/' ~ P ~ '/sparkjobs/' ~ p.id ~ '/edit', form_id='sched-sw') }}{% endif %}{% endif %}</div>
+  <div class="actions" style="margin-top:14px"><button type="submit">{{ 'Save' if p else 'Create Spark job' }}</button>
+    <a href="{{ '/w/' ~ P ~ '/pipelines/' ~ p.id if p else '/w/' ~ P }}">Cancel</a></div>
+</form>
+{% if p and pl_schedules(p) %}{{ schedule_switch_form(P, p.id, 1, 'sched-sw') }}{% endif %}
+<script>
+document.querySelectorAll('.sj-mode input[name=mode]').forEach(r => r.addEventListener('change', () => {
+  const streaming = document.querySelector('.sj-mode input[name=mode]:checked').value === 'streaming';
+  document.querySelectorAll('.sj-streaming').forEach(e => e.hidden = !streaming);
+  document.querySelectorAll('.sj-batch').forEach(e => e.hidden = streaming);
+}));
+</script>
+<details class="card"><summary>An example streaming file</summary>
+<pre class="code">from pyspark.sql import functions as F
+events = poldrix.read_eventstream(spark, "orders")          # key, value (text), eventstream, partition, offset, timestamp
+orders = events.select(F.from_json("value", "id long, amount double, region string").alias("o"), "timestamp").select("o.*", "timestamp")
+(orders.writeStream.queryName("orders")                   # the name keeps its checkpoint: a restart resumes there
+   .trigger(processingTime="30 seconds")
+   .toTable("bronze.orders_stream"))                      # an Iceberg table in the lakehouse you chose
+# end the file here: the job keeps the queries running</pre></details>
+<details class="card"><summary>An example main file</summary>
+<pre class="code">import sys
+from datetime import date
+day = date.fromisoformat(sys.argv[1] if len(sys.argv) > 1 else "2026-11-01")     # (a date, or it stops here)
+df = spark.sql(f"SELECT region, sum(amount) AS total FROM silver.orders WHERE order_date = DATE '{day.isoformat()}' GROUP BY region")
+df.writeTo("gold.daily_totals").createOrReplace()     # a table in the lakehouse you chose
+print(df.count(), "regions")</pre></details>
+{% endif %}
+{% endblock %}

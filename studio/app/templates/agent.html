@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% set P = ws['project-id'] %}
+{% block item_meta %}{% if a %}<meta name="poldrix-item" content='{{ {"type": 'agent', "title": a.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endif %}{% endblock %}
+{% block title %}{{ a.name if a else 'New data agent' }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if a %}{{ folder_crumbs(P, 'agent:' ~ a.id) }}{% endif %}{{ icon('agent', 'sm') }}<span class="here">{{ a.name if a else 'New data agent' }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('agent', 'lg') }}<div><h1 style="margin:0">{{ a.name if a else 'New data agent' }}</h1>
+  <div class="sub">{% if a %}Answers questions from {% if a.model_id %}{% for m in models if m.id == a.model_id %}the semantic model <a href="/w/{{ P }}/models/{{ m.id }}">{{ m.name }}</a>{% endfor %}{{ ' and ' if a.tables }}{% endif %}{% if a.tables or not a.model_id %}{{ a.tables | length }} table{{ 's' if a.tables | length != 1 }}{% endif %}, with queries that run as you.{% else %}Questions in plain language about the tables you pick, answered with data.{% endif %}</div></div></div>
+  {% if a and can_write %}<div class="actions">{{ item_menu(P, 'agent:' ~ a.id, a.name, 'agent', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+{% if a %}
+{% if model %}
+<div id="agent" class="sql-ai agent" data-url="/w/{{ P }}/agents/{{ a.id }}/ask">
+  <div class="agent-log" role="log" aria-live="polite" aria-label="Conversation"></div>
+  {% if a.examples %}<div class="sql-ai-row">{% for x in a.examples %}<button type="button" class="small secondary" data-example>{{ x }}</button>{% endfor %}</div>{% endif %}
+  <form class="sql-ai-row"><b aria-hidden="true">✦</b><input aria-label="Your question" placeholder="Ask about the data, e.g. which region sold most last month" autocomplete="off" maxlength="2000" required>
+    <button type="submit" class="small">Ask</button><button type="button" class="small secondary" data-stop hidden>Stop</button><button type="button" class="small secondary" data-clear>Clear</button></form>
+  <small class="sql-ai-state" aria-live="polite"></small>
+  <small class="muted">{{ model }} gets your question, the tables' columns and the results of its queries. Check the numbers that matter. The conversation isn't kept.</small>
+</div>
+<script src="/static/agent.js?v={{ static_v }}" defer></script>
+{% else %}<p class="notice">AI isn't available to you: a platform admin sets that up in Admin, AI.</p>{% endif %}
+{% endif %}
+{% if can_write %}
+<details class="card" {{ 'open' if not a }}><summary>{{ 'Settings' if a else 'What it answers from' }}</summary>
+<form method="post" action="/w/{{ P }}/agents{{ '/' ~ a.id if a }}" style="margin-top:12px">
+  <label>Name <input name="name" required maxlength="100" value="{{ a.name if a }}" placeholder="Sales questions"></label>
+  {% if models %}<label>Semantic model <small class="muted">its measures are what numbers mean here; tables are optional then</small><select name="model_id"><option value="0">none</option>{% for m in models %}<option value="{{ m.id }}" {{ 'selected' if a and a.model_id == m.id }}>{{ m.name }}</option>{% endfor %}</select></label>{% endif %}
+  <fieldset><legend>Tables</legend>{% if tables %}<div class="agent-tables">{% for t in tables %}<label class="check"><input type="checkbox" name="tables" value="{{ t }}" {{ 'checked' if a and t in a.tables }}> <code>{{ t }}</code></label>{% endfor %}</div>
+    {% else %}<p class="muted">No tables in this workspace's lakehouses yet.</p>{% endif %}</fieldset>
+  <label>Instructions <small class="muted">what columns mean, which rows count, how to say numbers</small><textarea name="instructions" rows="5" maxlength="6000" placeholder="Revenue is amount minus discount. Leave out canceled orders (status = 'X').">{{ a.instructions if a }}</textarea></label>
+  <label>Example questions <small class="muted">one per line, shown as buttons</small><textarea name="examples" rows="3">{{ a.examples | join('\n') if a }}</textarea></label>
+  <button type="submit">{{ 'Save' if a else 'Create' }}</button>
+</form></details>
+{% elif a %}<details class="card"><summary>Tables and instructions</summary><ul>{% for t in a.tables %}<li><code>{{ t }}</code></li>{% endfor %}</ul>{% if a.instructions %}<p style="white-space:pre-wrap">{{ a.instructions }}</p>{% endif %}</details>{% endif %}
+{% endblock %}

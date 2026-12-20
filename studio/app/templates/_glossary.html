@@ -1,0 +1,30 @@
+{# The glossary (Data Governance's Glossary tab): terms, domains (all), q, dom_filter, editable, shared_ok, uses. #}
+<div class="list-head"><p class="muted"><small>The words the business uses, what they mean, and which columns hold them. A domain's terms are kept by its owners and stewards; shared terms by domain owners.</small></p>
+  {% if editable or shared_ok %}<a role="button" href="#new-term" onclick="const d = document.getElementById('new-term'); d.open = true; d.querySelector('input[name=name]').focus(); return false">+ New term</a>{% endif %}</div>
+<form class="inline" method="get" action="/governance#glossary">
+  <input type="search" name="gq" value="{{ q }}" placeholder="Find a term, a definition or a synonym" aria-label="Find a term">
+  <select name="gdomain" aria-label="Domain" onchange="this.form.submit()"><option value="">All domains</option><option value="shared" {{ 'selected' if dom_filter == 'shared' }}>Shared by all</option>
+    {% for d in domains %}<option value="{{ d.id }}" {{ 'selected' if dom_filter == d.id | string }}>{{ d.name }}</option>{% endfor %}</select>
+  <button type="submit" class="secondary">Find</button>
+</form>
+<div class="table-scroll"><table class="items panel" id="terms" data-tour="terms">
+  <caption class="sr-only">Glossary terms</caption>
+  <thead><tr><th>Term</th><th>Definition</th><th>Domain</th><th>Used in</th></tr></thead>
+  <tbody>{% set dn = {} %}{% for d in domains %}{% set _ = dn.update({d.id: d.name}) %}{% endfor %}
+  {% for t in terms %}
+    <tr><td class="name"><a href="/governance/glossary/{{ t.id }}">{{ t.name }}</a>{% if t.status == 'draft' %} <span class="badge">draft</span>{% endif %}
+        {% if t.synonyms %}<div><small class="muted">also: {{ t.synonyms | join(', ') }}</small></div>{% endif %}</td>
+      <td><small>{{ t.definition | truncate(200) }}</small></td>
+      <td><small>{{ dn.get(t.domain_id, 'shared') }}</small></td><td>{{ uses[t.id] }} column{{ 's' if uses[t.id] != 1 }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">{{ 'Nothing matches.' if q or dom_filter else ('No terms yet.' if editable or shared_ok else 'No terms yet. Domain owners and stewards add them.') }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if editable or shared_ok %}
+<details class="panel gov-new" id="new-term" data-tour="new-term" {{ 'open' if not terms and not q }}><summary>New term</summary>
+  <form method="post" action="/governance/glossary">
+    <div class="gov-row"><label>Term <input name="name" required maxlength="80" placeholder="Net revenue"></label>
+      <label>Domain <select name="domain_id">{% if shared_ok %}<option value="">Shared by all</option>{% endif %}{% for d in editable %}<option value="{{ d.id }}" {{ 'selected' if dom_filter == d.id | string }}>{{ d.name }}</option>{% endfor %}</select></label>
+      <label>Status <select name="status"><option value="draft">draft</option><option value="approved">approved</option></select></label></div>
+    <label>Definition <textarea name="definition" rows="3" maxlength="4000" placeholder="Revenue after discounts and returns, without VAT."></textarea></label>
+    <div class="gov-row"><label class="grow">Synonyms <input name="synonyms" maxlength="600" placeholder="net sales, netto omzet"></label><button type="submit">Add term</button></div>
+  </form></details>
+{% endif %}

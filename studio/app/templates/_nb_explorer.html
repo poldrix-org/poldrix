@@ -1,0 +1,41 @@
+{# The notebook shell's lakehouse pane: the notebook's lakehouses (default first, then the ones
+   added with + Add lakehouse), each with its tables and Files, loaded when opened. Click inserts
+   code into the notebook (notebook.html sends it to JupyterLab); Make default / + Add / Remove
+   change the notebook's metadata through JupyterLab, so it's saved with the notebook: `lh`,
+   `spark` and %%sql use the default, and Spark can read every attached lakehouse's Files (from
+   the next kernel start). #}
+{% from "_macros.html" import icon %}
+{% set base = "/w/" ~ pid ~ "/nb/" ~ (name | urlencode) %}
+<div id="nb-explorer" class="nbx" data-default="{{ default }}" data-attached="{{ attached }}">
+  <div class="nbx-head">
+    <span class="nbx-title muted">{% if shown %}{{ shown | length }} attached{% endif %}</span>
+    {% if can_write and addable %}
+    <details class="menu nbx-add"><summary role="button" class="btn small secondary" title="Attach another lakehouse to this notebook">+ Add</summary>
+      <div class="menu-list" style="padding:8px 10px;min-width:240px;max-height:50vh;overflow:auto">
+        <small class="muted">{{ 'The first one becomes the default' if not shown else 'Attach (its tables and Files for this notebook)' }}</small>
+        {% for l in addable %}<a href="#" data-nb="add-lakehouse" data-lakehouse="{{ l.name }}" data-workspace="{{ l.workspace }}">{{ icon('lakehouse', 'sm') }} {{ l.name }}{% if not l.here %} <small class="muted">· {{ l.workspace }}</small>{% endif %}</a>{% endfor %}
+      </div></details>
+    {% endif %}
+  </div>
+  {% if not shown %}
+  <p class="muted nbx-empty">No lakehouse attached{% if can_write %}: <b>+ Add</b> one{% endif %}. The default one makes <code>lh</code>, <code>spark</code> and <code>%%sql</code> work without setup.</p>
+  {% endif %}
+  {% for m in missing %}<p class="notice nbx-empty"><small>{{ m }} is attached but gone (or you can't read it).</small>
+    {% if can_write %}<a href="#" data-nb="remove-lakehouse" data-lakehouse="{{ m }}">Remove</a>{% endif %}</p>{% endfor %}
+  {% for l in shown %}
+  {% set is_default = l.name == default %}
+  <details class="nbx-lh" {{ 'open' if is_default or loop.length < 3 }}>
+    <summary>{{ icon('lakehouse', 'sm') }} <span class="nbx-lh-name" title="{{ l.name }} · {{ l.workspace }}">{{ l.name }}</span>
+      {% if is_default %}<span class="badge" title="lh, spark and %%sql use this lakehouse; Files/… paths are its Files">default</span>{% endif %}
+      {% if can_write %}<span class="nbx-lh-act">
+        {% if not is_default %}<a href="#" data-nb="set-lakehouse" data-lakehouse="{{ l.name }}" data-workspace="{{ l.workspace }}"
+            title="Make it the default: lh, spark and %%sql use it (from the next kernel start)">Make default</a>{% endif %}
+        <a href="#" data-nb="remove-lakehouse" data-lakehouse="{{ l.name }}" title="Detach it from this notebook (nothing is deleted)" aria-label="Remove {{ l.name }}">✕</a></span>{% endif %}
+    </summary>
+    <div hx-get="{{ base }}/explorer/tree?lakehouse={{ l.name | urlencode }}&default={{ default | urlencode }}"
+         hx-trigger="{{ 'load' if is_default or loop.length < 3 else 'toggle from:closest details once' }}" hx-swap="outerHTML">
+      <p class="muted nbx-empty"><small>Loading…</small></p></div>
+  </details>
+  {% endfor %}
+  {% if shown %}<p class="muted nbx-hint"><small>Click a table or file to add the code that reads it, below the current cell (or drag it into a cell).{% if attached %} Other lakehouses' Files: <code>&lt;lakehouse&gt;/Files/…</code> in Spark, after a kernel restart.{% endif %}</small></p>{% endif %}
+</div>

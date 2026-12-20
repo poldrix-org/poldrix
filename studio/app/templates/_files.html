@@ -1,0 +1,132 @@
+{% from "_macros.html" import icon, when, size %}
+{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
+<div class="page-head">
+  <div style="display:flex;gap:10px;align-items:center">{{ icon('folder', 'lg') }}
+    <div><h1>Files</h1>
+      <div class="sub"><a href="#" hx-get="{{ base }}/files" hx-target="#pane">Files</a>
+        {% set acc = namespace(p='') %}{% for part in path.split('/') if part %}{% set acc.p = (acc.p ~ '/' ~ part).strip('/') %}
+        / <a href="#" hx-get="{{ base }}/files?path={{ acc.p | urlencode }}" hx-target="#pane">{{ part }}</a>{% endfor %}</div></div></div>
+</div>
+{% if message %}<p class="notice">{{ message }}</p>{% endif %}
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if job %}{% with j=job, elapsed=job_elapsed %}{% include "_job.html" %}{% endwith %}{% endif %}
+<details class="card files-desktop" id="files-desktop"><summary><b>On your computer</b> <small class="muted">these files as a folder, or with rclone and other S3 tools</small></summary>
+  <ol class="api-steps">
+    <li><a href="/api#cli">Get the <code>poldrix</code> command line</a> and sign in with <code>poldrix login</code> (once).</li>
+    <li>Set up this lakehouse:
+      <pre class="code" aria-label="Command">poldrix desktop {{ catalog }}{{ ' --write' if can_write }}</pre>
+      <small class="muted">{% if can_write %}Without <code>--write</code> it only reads. {% endif %}It adds a remote <code>poldrix-{{ catalog }}:</code> for
+        <a href="https://rclone.org/install/" rel="noopener" target="_blank">rclone</a> and a profile <code>poldrix-{{ catalog }}</code> for the <code>aws</code> command.
+        They get credentials from <code>poldrix</code> when they need them, six hours at a time, with your access.</small></li>
+    <li>Use it:
+      <pre class="code" aria-label="rclone commands">rclone ls poldrix-{{ catalog }}:
+rclone copy ./data poldrix-{{ catalog }}:landing
+rclone mount poldrix-{{ catalog }}: ~/{{ catalog }}-files</pre>
+      <small class="muted"><code>rclone mount</code> shows the files as a folder (macOS needs macFUSE; Windows needs WinFsp and a drive letter: <code>rclone mount poldrix-{{ catalog }}: X:</code>).
+        Shortcut folders don't show there: open their source.
+        Any S3 tool works with <code>poldrix creds {{ catalog }} --env</code>: the address, bucket and keys, for six hours.</small></li>
+  </ol>
+</details>
+{% if in_shortcut %}{% set src = in_shortcut.source %}
+<p class="notice">{{ icon('shortcut', 'sm') }} <b>Files/{{ in_shortcut.path }}</b> is a shortcut to
+  {% if src.lakehouse %}<code>{{ src.lakehouse }}/Files/{{ src.path }}</code> (read with your own access to it){% else %}<code>s3://{{ src.bucket }}/{{ src.prefix }}</code> through the connection <b>{{ src.connection }}</b>{% endif %}.
+  Read-only here: notebooks, Load to table and downloads read it like this lakehouse's own files.
+  {% if not src.lakehouse %}<button class="small secondary" hx-post="{{ base }}/files/shortcut/sync" hx-vals='{{ {"path": in_shortcut.path} | tojson }}' hx-target="#pane">Sync now</button>
+  <small class="muted">(new files in the bucket show up after a sync; Studio syncs every 15 minutes)</small>{% endif %}</p>
+{% endif %}
+{% if can_write %}
+<form class="inline" hx-post="{{ base }}/files/upload" hx-target="#pane" hx-encoding="multipart/form-data">
+  <input type="hidden" name="path" value="{{ path }}">
+  <input type="file" name="files" multiple required aria-label="Files to upload">
+  <button type="submit">Upload</button>
+  <span class="htmx-indicator muted">uploading…</span>
+</form>
+<form class="inline" hx-post="{{ base }}/files/upload" hx-target="#pane" hx-encoding="multipart/form-data" id="upload-folder">
+  <input type="hidden" name="path" value="{{ path }}">
+  <input type="file" name="files" aria-label="Folder to upload" webkitdirectory multiple required title="A folder: its files and subfolders keep their structure">
+  <button type="submit" class="secondary">Upload folder</button>
+</form>
+<form class="inline" hx-post="{{ base }}/files/from-url" hx-target="#pane" id="upload-url">
+  <input type="hidden" name="path" value="{{ path }}">
+  <input name="url" type="url" placeholder="https://… (a public file)" required style="flex:1 1 22rem">
+  <button type="submit" class="secondary">Get from link</button>
+  <span class="htmx-indicator muted">downloading…</span>
+</form>
+<form class="inline" hx-post="{{ base }}/files/mkdir" hx-target="#pane">
+  <input type="hidden" name="path" value="{{ path }}">
+  <input name="name" placeholder="new folder" required style="flex:0 1 14rem">
+  <button class="secondary" type="submit">New folder</button>
+</form>
+<details class="card" id="new-shortcut" style="margin:8px 0 12px;padding:10px 14px"><summary><b>New shortcut</b> <small class="muted">a folder that shows data from elsewhere, without copying</small></summary>
+  <form hx-post="{{ base }}/files/shortcut" hx-target="#pane" style="margin-top:10px" id="sc-form">
+    <input type="hidden" name="path" value="{{ path }}">
+    <div class="grid">
+      <label>Folder name <input name="name" required placeholder="sales_raw" pattern="[^/\\]{1,200}"></label>
+      <label>Points to <select name="target" id="sc-target"><option value="lakehouse">a folder in another lakehouse</option>
+        <option value="s3" {{ 'disabled' if not s3_connections }}>an S3 bucket{{ ' (add an S3 connection first)' if not s3_connections }}</option></select></label>
+    </div>
+    <div class="grid" data-sc="lakehouse">
+      <label>Lakehouse <select name="source_lakehouse">{% for l in other_lakehouses %}<option>{{ l }}</option>{% endfor %}</select></label>
+      <label>Folder <small class="muted">(under its Files; empty = all)</small><input name="source_path" placeholder="raw/2026"></label>
+    </div>
+    <div class="grid" data-sc="s3" hidden>
+      <label>Connection <select name="connection">{% for c in s3_connections %}<option>{{ c }}</option>{% endfor %}</select></label>
+      <label>Bucket <input name="bucket" placeholder="my-bucket"></label>
+      <label>Prefix <small class="muted">(optional)</small><input name="prefix" placeholder="exports/"></label>
+    </div>
+    <small class="muted" data-sc="lakehouse">Readers need their own access to the source lakehouse.</small>
+    <small class="muted" data-sc="s3" hidden>Everyone who can read this lakehouse can read the bucket's files through it; the keys stay on the server.</small>
+    <div style="margin-top:8px"><button type="submit">Create shortcut</button> <span class="htmx-indicator muted">creating…</span></div>
+  </form>
+  <script>(function () {
+    const t = document.getElementById("sc-target");
+    const show = () => document.querySelectorAll("#sc-form [data-sc]").forEach(e => e.hidden = e.dataset.sc !== t.value);
+    t.addEventListener("change", show); show();
+  })();</script>
+</details>
+{% endif %}
+<table class="items panel">
+  <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead>
+  <tbody>{% for f in files if f.name != '.keep' %}
+    <tr><td class="name">{% if f.dir %}<a href="#" hx-get="{{ base }}/files?path={{ f.path | urlencode }}" hx-target="#pane">{{ icon('folder', 'sm') }} {{ f.name }}</a>{% if f.shortcut %} <span class="badge" title="Shortcut to {{ f.shortcut }}">↗ {{ f.shortcut }}</span>{% endif %}
+        {% else %}<a href="{{ base }}/files/download?path={{ f.path | urlencode }}">{{ icon('file', 'sm') }} {{ f.name }}</a>{% endif %}</td>
+      <td class="nowrap"><small>{{ size(f.size) if not f.dir }}</small></td>
+      <td class="nowrap"><small>{{ when(f.modified) }}</small></td>
+      <td class="file-actions">
+        {% if f.dir or f.name.lower().endswith(('.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.parquet', '.xlsx')) %}<button type="button" class="small secondary" hx-get="{{ base }}/files-sql?path={{ (f.path ~ ('/' if f.dir else '')) | urlencode }}" hx-target="#pane" title="Query it with SQL">SQL</button>{% endif %}
+        {% if can_manage and (f.dir or f.name.lower().endswith(('.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.parquet', '.xlsx'))) %}
+        <details class="load-to-table"><summary role="button" class="small secondary">Load to table{{ ' (all files)' if f.dir }}</summary>
+          <form hx-post="{{ base }}/files/load" hx-target="#pane" style="min-width:320px">
+            <input type="hidden" name="path" value="{{ f.path }}">
+            <div class="grid">
+              <label>Schema <input name="schema" value="dbo" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+              <label>Table <input name="table" value="{{ f.name.rsplit('.', 1)[0] | lower | replace('-', '_') | replace(' ', '_') }}" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+            </div>
+            <label>If the table exists <select name="mode"><option value="append">append</option><option value="overwrite">overwrite</option></select></label>
+            {% if f.dir or f.name.lower().endswith(('.csv', '.tsv')) %}<label>Values with leading zeros (007) <select name="leading_zeros">
+              <option value="text">keep as text: codes, like postcodes</option><option value="number">read as numbers</option></select></label>{% endif %}
+            {% if f.dir %}<label class="check"><input type="checkbox" name="watch" value="1"> Keep loading: new files that land here go into the table by themselves</label>
+            <small class="muted" style="display:block;margin:-4px 0 8px">A pipeline does it (started by new files, about a minute after the last one), as the workspace identity; each file once.</small>{% endif %}
+            <button type="submit">Load</button> <span class="htmx-indicator muted">loading…</span>
+          </form></details>
+        {% endif %}
+        {% if can_manage and f.dir and ai_model %}
+        <details class="load-to-table"><summary role="button" class="small secondary">AI transform</summary>
+          <form hx-post="{{ base }}/files/ai-transform" hx-target="#pane" style="min-width:340px">
+            <input type="hidden" name="path" value="{{ f.path }}">
+            <label>AI function <select name="function"><option value="summarize">summarize</option><option value="classify">classify (labels)</option><option value="sentiment">sentiment</option><option value="extract">extract (fields)</option><option value="translate">translate (to a language)</option><option value="fix_grammar">fix grammar</option><option value="generate">generate (your prompt)</option></select></label>
+            <label>Labels, fields, language or prompt <input name="what" placeholder="question, complaint, praise"></label>
+            <label>Text column <small>(empty: each file's whole text; a column: each row of CSV, JSON lines, Parquet, Excel)</small><input name="column" placeholder="body"></label>
+            <div class="grid">
+              <label>Schema <input name="schema" value="dbo" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+              <label>Table <input name="table" value="{{ f.name | lower | replace('-', '_') | replace(' ', '_') | replace('.', '_') }}_ai" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+            </div>
+            <small class="muted" style="display:block;margin:0 0 8px">A pipeline does it as the workspace identity, on {{ ai_model }}: started by new files (a shortcut to another lakehouse: every 15 minutes), each file once, at most 1,000 texts a run. Under a blocking private data policy, e-mail addresses, phone numbers, IBANs, cards and IP addresses are replaced before a text goes to the model.</small>
+            <button type="submit">Start</button> <span class="htmx-indicator muted">starting…</span>
+          </form></details>
+        {% endif %}
+        {% if f.shortcut and can_manage %}<button class="small secondary" hx-post="{{ base }}/files/delete" hx-vals='{{ {"path": f.path, "parent": path} | tojson }}' hx-target="#pane" hx-confirm="Remove the shortcut {{ f.name }}? (Its source's files stay.)">Remove shortcut</button>
+        {% elif can_write %}<button class="small danger" hx-post="{{ base }}/files/delete" hx-vals='{{ {"path": f.path, "parent": path} | tojson }}' hx-target="#pane" hx-confirm="Delete {{ f.name }}?">Delete</button>{% endif %}
+      </td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No files here yet{% if can_write %}: upload CSV, Parquet or JSON and load them into tables{% endif %}.</td></tr>{% endfor %}</tbody>
+</table>

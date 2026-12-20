@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Status{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Platform status</h1>
+  <div class="sub">The host, every service of the stack and who's working, live. Platform admins only; nothing on this page changes anything.</div></div>
+  <div class="actions auto-refresh">
+    <label class="check"><input type="checkbox" id="status-live-toggle" checked> Live</label>
+    <small class="muted" aria-live="polite" id="status-note">host and services every 5 s · activity every 30 s · storage every 5 min</small>
+  </div></div>
+<div class="st-layout">
+  <div class="st-main">{% include "_status_live.html" %}</div>
+  <aside class="st-side">
+    <section id="status-alerts" class="card" hx-get="/admin/status/alerts" hx-trigger="load, every 60s [poldrixStatusLive()]"><h2>Alerts</h2><small class="muted">Loading…</small></section>
+    <section id="status-activity" class="card" hx-get="/admin/status/activity" hx-trigger="load, every 30s [poldrixStatusLive()]"><h2>Activity</h2><small class="muted">Loading…</small></section>
+    <section id="status-storage" class="card" hx-get="/admin/status/storage" hx-trigger="load, every 300s [poldrixStatusLive()]"><h2>Storage</h2><small class="muted">Loading…</small></section>
+  </aside>
+</div>
+<script>
+// Polling (hx-trigger filters above and in _status_live.html): paused while the tab is hidden or
+// "Live" is off (remembered in this browser).
+(function () {
+  const box = document.getElementById("status-live-toggle"), KEY = "poldrix.status.live";
+  try { if (localStorage.getItem(KEY) === "off") box.checked = false; } catch (e) {}
+  window.poldrixStatusLive = () => box.checked && !document.hidden;
+  box.addEventListener("change", () => { try { localStorage.setItem(KEY, box.checked ? "on" : "off"); } catch (e) {} });
+})();
+</script>
+{% endblock %}

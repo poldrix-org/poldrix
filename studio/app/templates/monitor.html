@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, ai_explain %}{% set ai_model = ai_for(user, "whyfailed") %}
+{% block title %}Monitor{% endblock %}
+{% block content %}
+{% set type_icon = {'pipeline': 'pipeline', 'notebook': 'notebook', 'mirror': 'mirror', 'alert': 'alert', 'lakeview': 'view', 'job': 'lakehouse'} %}
+<div class="page-head"><div><h1>Monitor</h1>
+  <div class="sub">Runs across your workspaces (pipelines, scheduled notebooks, mirrors, alerts, lake view refreshes, background jobs), how each pipeline is doing, what's scheduled next, and what's running now.</div></div>
+  <div class="actions auto-refresh">
+    <label class="check"><input type="checkbox" id="auto-refresh" checked> Auto-refresh</label>
+    <small class="muted" id="refresh-state" aria-live="polite"></small>
+  </div></div>
+
+{% if unseen %}<p class="notice error">{{ unseen }} run{{ '' if unseen == 1 else 's' }} failed since you last looked.
+  {% if view != 'runs' or f.status != 'failed' %}<a href="/monitor?{{ qs(f, view='runs', status='failed', range='7d') }}">Show failures</a>{% endif %}</p>{% endif %}
+
+<div class="tabs" role="tablist">
+  {% for v, label in [('runs', 'Runs'), ('health', 'Pipeline health'), ('upcoming', 'Upcoming'), ('sessions', 'Active sessions')] %}
+  <a role="tab" class="{{ 'active' if view == v }}" aria-selected="{{ 'true' if view == v else 'false' }}" href="/monitor?{{ qs({'ws': f.ws}, view=v) }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+{% if view != 'sessions' %}
+<form class="filters" method="get" action="/monitor">
+  <input type="hidden" name="view" value="{{ view }}">
+  <label>Workspace <select name="ws" onchange="this.form.submit()">
+    <option value="">All workspaces</option>
+    {% for pid, name in workspaces | dictsort(by='value') %}<option value="{{ pid }}" {{ 'selected' if f.ws == pid }}>{{ name }}</option>{% endfor %}
+  </select></label>
+  {% if view == 'runs' %}
+  <input type="hidden" name="status" value="{{ f.status }}">
+  <label>Item type <select name="type" onchange="this.form.submit()">
+    <option value="">Any type</option>
+    {% for k, label in types.items() %}<option value="{{ k }}" {{ 'selected' if f.type == k }}>{{ label }}</option>{% endfor %}
+  </select></label>
+  <label>Time <select name="range" onchange="this.form.submit()">
+    {% for k, (label, _) in ranges.items() %}<option value="{{ k }}" {{ 'selected' if f.range == k }}>{{ label }}</option>{% endfor %}
+  </select></label>
+  <label>Started by <select name="by" onchange="this.form.submit()">
+    <option value="">Anyone</option>
+    <option value="mine" {{ 'selected' if f.by == 'mine' }}>Me</option>
+    <option value="schedule" {{ 'selected' if f.by == 'schedule' }}>Schedule</option>
+  </select></label>
+  <label class="grow">Name <input type="search" name="q" value="{{ f.q }}" placeholder="Pipeline, notebook, workspace…"></label>
+  {% endif %}
+  <noscript><button type="submit" class="small">Apply</button></noscript>
+  {% if f.ws or f.status or f.type or f.by or f.q or f.range != '7d' %}<a class="small clear" href="/monitor?view={{ view }}">Clear filters</a>{% endif %}
+</form>
+{% endif %}
+
+<div id="monitor-body">
+{% if view == 'runs' %}
+{% set sel = (f.status or '').split(',') | select | list %}
+<div class="chips status-chips" role="group" aria-label="Status (pick one or more)">
+  <a class="chip {{ 'active' if not sel }}" href="/monitor?{{ qs(f, view='runs', status='') }}">All {{ counts.values() | sum }}</a>
+  {% for k, label in statuses.items() %}
+  {% set on = k in sel %}
+  {% set next = (sel | reject('equalto', k) | list) if on else (sel + [k]) %}
+  <a class="chip toggle st-{{ k }} {{ 'active' if on }}" role="button" aria-pressed="{{ 'true' if on else 'false' }}"
+     title="{{ 'Hide' if on else 'Also show' }} {{ label | lower }} runs" href="/monitor?{{ qs(f, view='runs', status=next | join(',')) }}">{% if on %}✓ {% endif %}{{ label }} {{ counts[k] }}</a>
+  {% endfor %}
+</div>
+<table class="items panel monitor-runs">
+  <thead><tr><th>Name</th><th>Type</th><th>Workspace</th><th>Status</th><th>Started</th><th>Duration</th><th>Started by</th><th></th></tr></thead>
+  <tbody>{% for r in runs %}
+    {% set open = mine is not defined or r.pid in mine %}
+    {% set why = r.status == 'failed' and (r.message or (open and r.run_id and r.pipeline_id)) %}
+    {% if why %}<tr class="why-row" id="why-{{ loop.index }}" hidden><td colspan="8">
+      <div class="why-panel"{% if not r.message %} hx-get="/monitor/error?pid={{ r.pid }}&pipeline_id={{ r.pipeline_id }}&run_id={{ r.run_id }}" hx-trigger="why-open once" hx-target="find .why-body"{% endif %}>
+        <div class="why-head"><b>Why {{ r.name }} failed</b>{% if r.start %} <small class="muted">· run started {{ r.start | ts }}</small>{% endif %}
+          <button type="button" class="small secondary why-close" data-why="why-{{ loop.index }}" aria-label="Close why {{ r.name }} failed">Close</button></div>
+        {% if r.message %}<pre class="run-error">{{ r.message }}</pre>{% if ai_model and r.explain %}{{ ai_explain('', '', '', ai_model, '/monitor/explain/' ~ r.explain) }}{% endif %}
+        {% else %}<div class="why-body"><small class="muted">Loading…</small></div>{% endif %}
+      </div></td></tr>{% endif %}
+    <tr class="st-{{ r.status }}">
+      <td class="name">{% if r.url and open %}<a href="{{ r.url }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}</a>{% else %}{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}{% if r.kind == 'pipeline' and not r.exists %} <small class="muted">(deleted)</small>{% endif %}{% endif %}
+        {% if why %}<button type="button" class="why-toggle" data-why="why-{{ loop.index }}" aria-expanded="false" aria-controls="why-{{ loop.index }}">Why it failed</button>{% endif %}</td>
+      <td><small>{{ types.get(r.type, r.type) }}</small></td>
+      <td>{% if open %}<a href="/w/{{ r.pid }}">{{ r.workspace }}</a>{% else %}{{ r.workspace }}<div><small class="muted">not your workspace</small></div>{% endif %}</td>
+      <td><span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(r.status, r.status) }}">{{ statuses.get(r.status, r.status) | lower }}</span></td>
+      <td><small title="{{ r.start | ts if r.start else '' }}">{{ r.start | ts if r.start else '' }}</small></td>
+      <td><small>{% if r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.status == 'running' and r.start %}{{ r.start | rel | replace(' ago', '') }} so far{% endif %}</small></td>
+      <td><small>{% if r.trigger == 'schedule' %}schedule{% elif r.trigger == 'pipeline' %}after {{ r.by }}{% elif r.trigger == 'alert' %}alert {{ r.by }}{% elif r.trigger == 'stream' %}{{ r.by }}{% elif r.trigger == 'file' %}file arrival{% else %}{{ r.by }}{% endif %}</small></td>
+      <td class="item-actions">{% if r.pid in writable and r.kind == 'pipeline' and r.exists %}
+        {% if r.status == 'running' %}
+        <form method="post" action="/monitor/cancel" data-confirm="Stop this run of {{ r.name }}? Steps that already finished keep what they did." data-confirm-yes="Stop the run" data-confirm-no="Keep running">
+          <input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}">
+          <input type="hidden" name="run_id" value="{{ r.run_id }}"><input type="hidden" name="back" value="{{ back }}">
+          <button type="submit" class="small secondary">Cancel</button></form>
+        {% else %}
+        {% if r.run_id in resumable %}<form method="post" action="/w/{{ r.pid }}/pipelines/{{ r.pipeline_id }}/runs/{{ r.run_id }}/resume">
+          <button type="submit" class="small secondary" title="Keeps the steps that finished, with their outputs">Rerun from the failed step</button></form>{% endif %}
+        <form method="post" action="/monitor/rerun">
+          <input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}">
+          <input type="hidden" name="back" value="{{ back }}">
+          <button type="submit" class="small secondary" title="Run {{ r.name }} again now">Rerun</button></form>
+        {% endif %}{% endif %}</td></tr>
+  {% else %}<tr><td colspan="8" class="muted">No runs match.{% if f.status or f.type or f.by or f.q %} <a href="/monitor?view=runs&ws={{ f.ws }}">Clear the filters</a>{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+{% if total > runs | length %}<p class="muted"><small>Showing the latest {{ runs | length }} of {{ total }}: narrow the filters to see older ones.</small></p>{% endif %}
+
+{% elif view == 'health' %}
+<table class="items panel monitor-health">
+  <thead><tr><th>Pipeline</th><th>Workspace</th><th>Last 10 runs</th><th>Success</th><th>Typical</th><th>Last failure</th><th>Schedule</th></tr></thead>
+  <tbody>{% for h in health %}
+    {% set open = mine is not defined or h.pid in mine %}
+    <tr><td class="name">{% if open %}<a href="{{ h.url }}">{{ icon(type_icon.get(h.type, 'pipeline'), 'sm') }} {{ h.name }}</a>{% else %}{{ icon(type_icon.get(h.type, 'pipeline'), 'sm') }} {{ h.name }}{% endif %}<div><small class="muted">{{ types[h.type] }}</small></div></td>
+      <td>{% if open %}<a href="/w/{{ h.pid }}">{{ h.workspace }}</a>{% else %}{{ h.workspace }}<div><small class="muted">not your workspace</small></div>{% endif %}</td>
+      <td class="dots">{% for r in h.recent %}<{{ 'a' if open else 'span' }} class="dot st-{{ r.status }}"{% if open %} href="{{ r.url }}"{% endif %} title="{{ statuses.get(r.status, r.status) }} · {{ r.start | ts }}{% if r.end and r.start %} · {{ (r.end - r.start) | dur }}{% endif %}"></{{ 'a' if open else 'span' }}>{% else %}<small class="muted">no runs in 30 days</small>{% endfor %}</td>
+      <td>{% if h.rate is not none %}<span class="rate {{ 'good' if h.rate >= 90 else ('warn' if h.rate >= 60 else 'bad') }}">{{ h.rate }}%</span>{% endif %}</td>
+      <td><small>{{ h.typical | dur }}</small></td>
+      <td>{% if h.last_failure %}{% if open %}<a href="{{ h.last_failure.url }}"><small>{{ h.last_failure.start | rel }}</small></a>{% else %}<small>{{ h.last_failure.start | rel }}</small>{% endif %}{% endif %}</td>
+      <td><small>{% if h.schedule %}{{ h.schedule }}{% if h.next %}<br><span class="muted">next {{ h.next | rel }}</span>{% endif %}{% else %}<span class="muted">on demand</span>{% endif %}</small></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No pipelines{% if f.ws %} in this workspace{% endif %} yet.</td></tr>{% endfor %}</tbody>
+</table>
+<p class="muted"><small>Over the last 30 days. Pipelines whose latest run failed come first, then the least reliable.</small></p>
+
+{% elif view == 'upcoming' %}
+<table class="items panel">
+  <thead><tr><th>When</th><th>Pipeline</th><th>Workspace</th><th>Schedule</th></tr></thead>
+  <tbody>{% for u in upcoming %}
+    {% set open = mine is not defined or u.pid in mine %}
+    <tr><td><strong>{{ u.at | rel }}</strong><div><small class="muted">{{ u.at | ts }}</small></div></td>
+      <td class="name">{% if open %}<a href="{{ u.url }}">{{ icon(type_icon.get(u.type, 'pipeline'), 'sm') }} {{ u.name }}</a>{% else %}{{ icon(type_icon.get(u.type, 'pipeline'), 'sm') }} {{ u.name }}{% endif %}</td>
+      <td>{% if open %}<a href="/w/{{ u.pid }}">{{ u.workspace }}</a>{% else %}{{ u.workspace }}<div><small class="muted">not your workspace</small></div>{% endif %}</td>
+      <td><small>{{ u.schedule }}</small></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing scheduled in the next 7 days. Give a pipeline, notebook or lake view a schedule to see it here.</td></tr>{% endfor %}</tbody>
+</table>
+<p class="muted"><small>The next 7 days (up to three runs per pipeline), in the pipelines' time zone.</small></p>
+
+{% else %}
+<h3>Notebooks</h3>
+<table class="items panel">
+  <thead><tr><th>Notebook</th><th>Workspace</th>{% if account_kind == 'admin' %}<th>Person</th>{% endif %}<th>State</th><th>Last activity</th><th></th></tr></thead>
+  <tbody>{% for k in kernels %}
+    <tr><td class="name">{% if k.url %}<a href="{{ k.url }}">{{ icon('notebook', 'sm') }} {{ k.name }}</a>{% else %}{{ icon('notebook', 'sm') }} {{ k.path }}{% endif %}</td>
+      <td>{% if k.pid %}<a href="/w/{{ k.pid }}">{{ k.workspace }}</a>{% endif %}</td>
+      {% if account_kind == 'admin' %}<td><small>{{ k.who }}{% if k.mine %} (you){% endif %}</small></td>{% endif %}
+      <td><span class="status {{ 'started' if k.state == 'busy' else 'idle' }}">{{ 'running code' if k.state == 'busy' else k.state }}</span></td>
+      <td><small>{{ k.last_activity | rel }}</small></td>
+      <td class="item-actions"><form method="post" action="/monitor/kernels/stop" data-confirm="Stop {{ k.name }}'s kernel{{ ' (it is running code)' if k.state == 'busy' }}? Its variables are lost; the notebook file stays.">
+        <input type="hidden" name="who" value="{{ k.who }}"><input type="hidden" name="session_id" value="{{ k.id }}"><input type="hidden" name="back" value="{{ back }}">
+        <button type="submit" class="small secondary">Stop</button></form></td></tr>
+  {% else %}<tr><td colspan="6" class="muted">No notebooks running{% if account_kind != 'admin' %} in your JupyterLab{% endif %}.</td></tr>{% endfor %}</tbody>
+</table>
+<p class="muted"><small>{% if account_kind == 'admin' %}Everyone's notebook kernels (you're a platform admin). {% endif %}Idle kernels stop by themselves after 30 minutes.</small></p>
+<h3>SQL queries</h3>
+<table class="items panel">
+  <thead><tr><th>Query</th><th>State</th><th>Started</th><th>From</th><th></th></tr></thead>
+  <tbody>{% for q in queries %}
+    <tr><td><code class="sql-snippet">{{ q.sql }}</code></td>
+      <td><span class="status started">{{ q.state | lower }}</span></td>
+      <td><small>{{ q.created | rel }}</small></td>
+      <td><small>{{ q.source or '' }}</small></td>
+      <td class="item-actions"><form method="post" action="/monitor/queries/stop" data-confirm="Stop this query?">
+        <input type="hidden" name="query_id" value="{{ q.id }}"><input type="hidden" name="back" value="{{ back }}">
+        <button type="submit" class="small secondary">Stop</button></form></td></tr>
+  {% else %}<tr><td colspan="5" class="muted">None of your queries are running.</td></tr>{% endfor %}</tbody>
+</table>
+<p class="muted"><small>Your own queries in the SQL engine (from Studio, notebooks, reports' SQL lab, BI tools).</small></p>
+{% endif %}
+</div>
+<script>
+// "Why it failed": the message and the AI explanation open full width, in a row just above the run they're about
+// (the runs table's name cell is too narrow for them). Delegated: the table is swapped on each refresh.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("#monitor-body [data-why]");
+  if (!b) return;
+  const row = document.getElementById(b.dataset.why);
+  if (!row) return;
+  const open = row.hidden;
+  row.hidden = !open;
+  document.querySelectorAll(`#monitor-body .why-toggle[data-why="${b.dataset.why}"]`).forEach((t) => {
+    t.setAttribute("aria-expanded", String(open));
+    t.textContent = open ? "Hide why it failed" : "Why it failed";
+  });
+  if (open) {
+    const panel = row.querySelector(".why-panel");
+    if (panel) panel.dispatchEvent(new Event("why-open"));    // (loads the error the first time, for runs that need it)
+    row.scrollIntoView({block: "nearest"});
+  } else {
+    const t = document.querySelector(`#monitor-body .why-toggle[data-why="${b.dataset.why}"]`);
+    if (t && b.classList.contains("why-close")) t.focus();
+  }
+});
+// Auto-refresh: re-fetch this view 15 s after the previous refresh *finished* (never overlapping a
+// slow one), and swap the results in place. Paused while you read an error, have a menu or
+// dialog open, or are typing in a filter; skipped while the tab is hidden. Off = remembered.
+(function () {
+  const box = document.getElementById("auto-refresh"), state = document.getElementById("refresh-state");
+  const DELAY = 15000, KEY = "poldrix.monitor.autorefresh";
+  let timer = null, busy = false, nextAt = 0, note = "";
+  try { if (localStorage.getItem(KEY) === "off") box.checked = false; } catch (e) {}
+  const say = (t) => { state.textContent = t; };
+  function tick() {                       // the countdown, every second
+    if (!box.checked) return say("off");
+    if (busy) return say("refreshing…");
+    const s = Math.max(0, Math.ceil((nextAt - Date.now()) / 1000));
+    const why = paused();
+    say(why ? `${why} · checking again in ${s} s` : `${note}next refresh in ${s} s`);
+  }
+  setInterval(tick, 1000);
+  function paused() {
+    if (document.querySelector("#monitor-body details[open], #monitor-body tr.why-row:not([hidden]), details.item-menu[open], dialog[open]")) return "paused while a panel is open";
+    const a = document.activeElement;
+    if (a && a.closest && a.closest("form.filters") && a.matches("input, select")) return "paused while you edit the filters";
+    return "";
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (box.checked) { nextAt = Date.now() + DELAY; timer = setTimeout(refresh, DELAY); }
+    tick();
+  }
+  async function refresh() {
+    if (!box.checked || busy) return;
+    if (document.hidden) { schedule(); return; }
+    if (paused()) { schedule(); return; }
+    busy = true; tick();
+    try {
+      const r = await fetch(location.href, {credentials: "same-origin", headers: {"X-Monitor-Refresh": "1"}});
+      if (!r.ok) throw new Error(r.status);
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      const fresh = doc.getElementById("monitor-body"), cur = document.getElementById("monitor-body");
+      if (!fresh || !cur) throw new Error("page changed");      // e.g. signed out: stop quietly
+      if (!paused()) {                                          // (something may have opened meanwhile)
+        cur.replaceWith(fresh);
+        if (window.htmx) htmx.process(fresh);
+      }
+      note = "";
+    } catch (e) {
+      note = `couldn't refresh (${e.message}) · `;
+    } finally {
+      busy = false;
+      schedule();                                               // 15 s after this one ended
+    }
+  }
+  box.addEventListener("change", () => {
+    try { localStorage.setItem(KEY, box.checked ? "on" : "off"); } catch (e) {}
+    if (box.checked) schedule(); else { clearTimeout(timer); tick(); }
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && box.checked && !busy) schedule(); });
+  schedule();
+})();
+</script>
+{% endblock %}

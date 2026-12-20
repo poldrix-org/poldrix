@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs, sql_ai, query_history %}
+{% from "_qstudio.html" import qstudio %}
+{% from "_macros.html" import schedule_picker, schedule_switch %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'query', "title": q.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ q.name }}{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'query:' ~ q.id) }}{{ icon('query', 'sm') }}<span class="here">{{ q.name }}</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}
+{# The fields belong to form #qf by id: the item's ⋯ menu has forms of its own, and a form inside a
+   form closes the outer one early (the SQL then wasn't sent with Save). #}
+<div class="page-head">
+  <div style="flex:1"><input form="qf" name="name" aria-label="Query name" value="{{ q.name }}" style="font-size:18px;font-weight:650;margin:0" {{ 'readonly' if not can_write }}></div>
+  <div class="actions">
+    <select form="qf" name="target" aria-label="Runs on" style="width:auto;margin:0">
+      {% for e in endpoints %}<option value="lakehouse:{{ e }}" {{ 'selected' if q.target == 'lakehouse:' ~ e }}>Lakehouse {{ e }}</option>{% endfor %}
+      {% if realtime %}<option value="eventhouse" {{ 'selected' if q.target == 'eventhouse' }}>Eventhouse {{ realtime.database }}</option>{% endif %}
+    </select>
+    {% if qs %}<button type="button" class="secondary" onclick="poldrixQs.run()">Run tab</button>
+    <button type="button" class="secondary" onclick="poldrixQs.runAll()">Run all</button>{% endif %}
+    {% if can_write %}{{ item_menu(P, 'query:' ~ q.id, q.name, 'query', can_rename=false, move=true, return_to=request.url.path) }}{% endif %}
+    <button type="button" class="secondary" id="q-link" title="Its link, with what it runs on ({{ q.target.split(':', 1)[-1] }}): for people who can open this workspace">Copy link</button>
+    {% if can_write %}<details class="dropdown" style="margin:0"><summary role="button" class="secondary">Copy…</summary>
+      <form method="post" action="/w/{{ P }}/queries/{{ q.id }}/copy" class="card" style="position:absolute;z-index:5;padding:10px;min-width:280px">
+        <label>Name <input name="name" value="{{ q.name }} (copy)" maxlength="100"></label>
+        <label>Workspace <select name="to_workspace">{% for w in copy_to %}<option value="{{ w.id }}"{{ ' selected' if w.id == P }}>{{ w.name }}</option>{% endfor %}</select></label>
+        <label>Runs on <input name="lakehouse" placeholder="{{ q.target.split(':', 1)[-1] }} (the same)" aria-label="Lakehouse of that workspace"></label>
+        <small class="muted">The SQL, its parameters and what it runs on; in another workspace, name its lakehouse.</small>
+        <button type="submit">Copy</button></form></details>{% endif %}
+    {% if can_write %}<button type="submit" form="qf" id="q-save">Save</button>{% endif %}
+  </div>
+</div>
+<script>document.getElementById("q-link").onclick = (e) => navigator.clipboard.writeText(location.origin + location.pathname).then(() => { e.target.textContent = "Copied"; });</script>
+<form id="qf" method="post" action="/w/{{ P }}/queries/{{ q.id }}" class="editor"{% if qs %} onsubmit="poldrixQs.compose()"{% endif %}>
+  {% if qs %}<textarea name="sql" aria-label="SQL" rows="12" spellcheck="false" hidden>{{ q.sql }}</textarea>
+  {% else %}<input type="hidden" name="mode" id="q-mode" value="{{ mode }}"><input type="hidden" name="spec" id="q-spec" value="">{% endif %}
+</form>
+{% if qs %}
+{# A KQL queryset (querysets.py): its tabs are lines "-- tab: <name>" in the saved text; each tab is edited and run on its own. #}
+<div id="qs" class="qs">
+  <div class="qs-strip" role="tablist" aria-label="Queries of this queryset" style="display:flex;gap:4px;flex-wrap:wrap;margin:4px 0">
+    {% for t in qs %}<button type="button" role="tab" class="small {{ '' if loop.first else 'secondary' }} qs-tab" data-i="{{ loop.index0 }}" aria-selected="{{ 'true' if loop.first else 'false' }}" onclick="poldrixQs.show({{ loop.index0 }})">{{ t.name }}</button>{% endfor %}
+    {% if can_write %}<button type="button" class="small secondary" onclick="poldrixQs.add()" title="A new query in this queryset">+ Tab</button>{% endif %}
+  </div>
+  {% for t in qs %}<div class="qs-panel editor" data-i="{{ loop.index0 }}" role="tabpanel"{{ ' hidden' if not loop.first }}>
+    <div style="display:flex;gap:6px;align-items:center"><input class="qs-name" aria-label="Tab name" value="{{ t.name }}" maxlength="60" style="margin:0;max-width:320px" {{ 'readonly' if not can_write }} oninput="poldrixQs.rename(this)">
+      {% if can_write %}<button type="button" class="small secondary" onclick="poldrixQs.remove(this)" title="Remove this tab (Save to keep it so)">Remove tab</button>{% endif %}</div>
+    <textarea class="qs-sql" aria-label="SQL of {{ t.name }}" rows="10" spellcheck="false">{{ t.sql }}</textarea>
+  </div>{% endfor %}
+  <label class="check"><input type="checkbox" id="qs-chart" checked> Chart results when they have a label or time column and numbers</label>
+</div>
+<form id="qs-run" hx-post="/w/{{ P }}/queries/{{ q.id }}/run" hx-target="#results" hx-indicator="#busy" hidden><input type="hidden" name="target" value="eventhouse"><input type="hidden" name="chart" value=""><textarea name="sql"></textarea></form>
+<form id="qs-all" hx-post="/w/{{ P }}/queries/{{ q.id }}/run-all" hx-target="#results" hx-indicator="#busy" hidden><textarea name="sql"></textarea></form>
+<script>
+window.poldrixQs = (function () {
+  const box = document.getElementById("qs");
+  const panels = () => [...box.querySelectorAll(".qs-panel")], tabs = () => [...box.querySelectorAll(".qs-tab")];
+  const active = () => panels().find(p => !p.hidden) || panels()[0];
+  function show(i) {
+    panels().forEach(p => { p.hidden = String(p.dataset.i) !== String(i); });
+    tabs().forEach(t => { const on = String(t.dataset.i) === String(i); t.classList.toggle("secondary", !on); t.setAttribute("aria-selected", on); });
+  }
+  function compose() {
+    document.querySelector("#qf textarea[name=sql]").value = panels().map((p, k) =>
+      "-- tab: " + (p.querySelector(".qs-name").value.trim() || ("Query " + (k + 1))) + "\n" + p.querySelector(".qs-sql").value.trim()).join("\n\n") + "\n";
+    return document.querySelector("#qf textarea[name=sql]").value;
+  }
+  function run() {
+    const f = document.getElementById("qs-run");
+    f.querySelector("textarea").value = active().querySelector(".qs-sql").value;
+    f.querySelector("[name=chart]").value = document.getElementById("qs-chart").checked ? "1" : "";
+    htmx.trigger(f, "submit");
+  }
+  function runAll() { const f = document.getElementById("qs-all"); f.querySelector("textarea").value = compose(); htmx.trigger(f, "submit"); }
+  function add() {
+    const n = panels().length, src = active(), p = src.cloneNode(true), strip = box.querySelector(".qs-strip");
+    p.dataset.i = n; p.querySelector(".qs-name").value = "Query " + (n + 1); p.querySelector(".qs-sql").value = "SELECT ";
+    box.insertBefore(p, box.querySelector("label.check"));
+    const t = tabs()[0].cloneNode(true); t.dataset.i = n; t.textContent = "Query " + (n + 1); t.setAttribute("onclick", "poldrixQs.show(" + n + ")");
+    strip.insertBefore(t, strip.lastElementChild);
+    show(n); p.querySelector(".qs-name").focus();
+  }
+  function rename(input) { const i = input.closest(".qs-panel").dataset.i; const t = tabs().find(x => x.dataset.i === i); if (t) t.textContent = input.value || "…"; }
+  function remove(btn) {
+    if (panels().length < 2) return;
+    const p = btn.closest(".qs-panel"), i = p.dataset.i;
+    p.remove(); const t = tabs().find(x => x.dataset.i === i); if (t) t.remove();
+    show(panels()[0].dataset.i);
+  }
+  return {show, compose, run, runAll, add, rename, remove};
+})();
+</script>
+{% else %}
+{% set editor = 'textarea[name=sql][form=qf]' %}
+{% call qstudio(P, target=q.target, sql=q.sql, field='sql', run_url='/w/' ~ P ~ '/queries/' ~ q.id ~ '/run', target_from='select[form=qf][name=target]',
+                include='#qf', form='qf', visual=q.target.startswith('lakehouse:'), mode=mode, spec=spec, mode_field='#q-mode', spec_field='#q-spec',
+                explorer=true, readonly=not can_write, promote=promote, save=('#qf' if can_write else ''), save_button='#q-save') %}
+  {% set model = ai_for(user, "sql") %}{% if model %}{{ sql_ai(P, model, editor, target_from="select[form=qf][name=target]") }}{% endif %}
+  {{ query_history(P, editor, q.target) }}
+{% endcall %}
+{% endif %}
+{% if not qs and q.target == 'eventhouse' and can_write %}<p><small class="muted">Several queries in one item (a KQL queryset)?</small> <button type="button" class="small secondary" onclick="const t = document.querySelector('textarea[name=sql][form=qf]'); t.value = '-- tab: Query 1\n' + t.value.trim() + '\n\n-- tab: Query 2\nSELECT 1\n'; document.getElementById('qf').requestSubmit()">Make it a queryset (tabs)</button></p>
+{% endif %}
+{% if sched is not none and can_write %}
+{# The query on a schedule (queryschedule.py): the workspace's pipeline runs it; saved with the query. #}
+<section class="card q-sched" aria-label="Schedule">
+  <h3>Schedule</h3>
+  {{ schedule_picker(sched.schedule, allow_none=true, label="Run", form="qf") }}
+  {% if sched.entry %}{{ schedule_switch(P, sched.pipeline_id, 1, sched.entry, back='/w/' ~ P ~ '/queries/' ~ q.id) }}{% endif %}
+  <div class="q-sched-how" {{ 'hidden' if not sched.schedule }}>
+    <span>Each run</span>
+    <label class="check"><input type="radio" name="sched_mode" value="run" form="qf" {{ 'checked' if sched.mode != 'table' }}> runs it as it is <small class="muted">(queries and procedures that change data)</small></label>
+    <label class="check"><input type="radio" name="sched_mode" value="table" form="qf" {{ 'checked' if sched.mode == 'table' }}> writes its result to a table</label>
+    <span class="q-sched-table" {{ 'hidden' if sched.mode != 'table' }}><input name="sched_table" form="qf" value="{{ sched.table }}" placeholder="gold.revenue_per_month" aria-label="The table it writes" pattern="[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*">
+      <select name="sched_write" form="qf" aria-label="How it writes"><option value="overwrite" {{ 'selected' if sched.write != 'append' }}>replaces it</option><option value="append" {{ 'selected' if sched.write == 'append' }}>adds to it</option></select></span>
+  </div>
+  <small class="muted">Saved with the query. It runs as the workspace's pipeline{% if sched.pipeline_id %} <a href="/w/{{ P }}/pipelines/{{ sched.pipeline_id }}">Query: {{ q.name }}</a>: its runs and failures are there{% endif %}.</small>
+  <script>
+  (function () {
+    const box = document.currentScript.closest(".q-sched"), out = box.querySelector("[data-sched-out]");
+    const show = () => { box.querySelector(".q-sched-how").hidden = !out.value;
+      box.querySelector(".q-sched-table").hidden = !box.querySelector("input[value=table]").checked; };
+    box.addEventListener("change", () => setTimeout(show));
+  })();
+  </script>
+</section>
+{% endif %}
+<details class="card" id="q-params" style="padding:10px 14px;margin:8px 0"{% if params %} open{% endif %}>
+  <summary><b>Parameters</b> <small class="muted">{% if params %}{{ params | length }}: a stored procedure{% else %}none: write <code>{{ '{{ name }}' }}</code> in the SQL for one{% endif %}</small></summary>
+  {% if params %}<table class="items" style="margin-top:6px"><thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Value for Run</th></tr></thead><tbody>
+  {% for p in params %}<tr><td><code>{{ p.name }}</code></td>
+    <td><select form="qf" name="ptype.{{ p.name }}" aria-label="Type of {{ p.name }}" style="margin:0"{{ ' disabled' if not can_write }}>{% for k, v in types.items() %}<option value="{{ k }}"{{ ' selected' if p.type == k }}>{{ v }}</option>{% endfor %}</select></td>
+    <td><input form="qf" name="pdefault.{{ p.name }}" aria-label="Default of {{ p.name }}" value="{{ p.default }}" style="margin:0" placeholder="(none: a value is needed)"{{ ' readonly' if not can_write }}></td>
+    <td><input form="qf" name="pvalue.{{ p.name }}" aria-label="Value of {{ p.name }} for Run" style="margin:0" placeholder="{{ p.default or 'value' }}"></td></tr>{% endfor %}</tbody></table>{% endif %}
+  <small class="muted" style="display:block;margin-top:6px">Values go in as values of their type (never as SQL). From SQL on {{ q.target.split(':', 1)[-1] }}: <code>EXEC {{ q.name | replace(' ', '_') }}({% for p in params %}{{ ', ' if not loop.first }}{% if p.type in ('integer', 'number') %}12{% elif p.type == 'date' %}DATE '2024-01-31'{% elif p.type == 'boolean' %}true{% else %}'…'{% endif %}{% endfor %})</code>, also in a pipeline's SQL step, where values may be <code>{{ '{{ … }}' }}</code>. Added or removed a <code>{{ '{{ name }}' }}</code>? Save to see it here.</small>
+</details>
+{% if qs %}
+{% set editor = '#qs .qs-panel:not([hidden]) .qs-sql' %}
+{% set model = ai_for(user, "sql") %}{% if model %}{{ sql_ai(P, model, editor, target_from="select[form=qf][name=target]") }}{% endif %}
+{{ query_history(P, editor, q.target) }}
+<span id="busy" class="htmx-indicator muted">running…</span>
+<div id="results"></div>
+{% endif %}
+{% endblock %}

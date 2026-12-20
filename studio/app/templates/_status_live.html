@@ -1,0 +1,100 @@
+{# Host + containers: replaced every 5 s (status.live). #}
+{% set pill = {'ok': 'success', 'warn': 'started', 'bad': 'failure', 'info': 'idle'} %}
+{% set h = live.host %}
+<div id="status-live" hx-get="/admin/status/live" hx-trigger="every 5s [poldrixStatusLive()]" hx-swap="outerHTML">
+{% for e in live.errors %}<p class="notice error">Can't show everything: {{ e }}.</p>{% endfor %}
+
+{% if live.problems %}
+<ul class="st-problems" aria-label="Needs attention">
+  {% for level, text in live.problems %}<li class="lvl-{{ level }}"><span class="status {{ pill[level] }}">{{ 'problem' if level == 'bad' else 'check' }}</span> {{ text }}</li>{% endfor %}
+</ul>
+{% elif not live.errors %}
+<p class="st-allgood"><span class="status success">all good</span> Every service is up and healthy{% if h %}, disks and memory have room, the last backup is recent{% endif %}.</p>
+{% endif %}
+
+{% if h %}
+{% set mem_pct = (100 * h.mem.used / h.mem.total) if h.mem.total else 0 %}
+<div class="st-tiles">
+  <div class="card st-tile">
+    <div class="st-k">CPU</div>
+    <div class="st-v">{{ '—' if h.cpu.pct is none else '%.0f' | format(h.cpu.pct) ~ '%' }}</div>
+    <div class="st-sub">{{ h.cpu.n }} cores{% if h.cpu.iowait is not none %} · IO wait {{ '%.1f' | format(h.cpu.iowait) }}%{% endif %}</div>
+    <svg class="spark" viewBox="0 0 220 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ spark(h.history.cpu, vmax=100) }}"/></svg>
+    <div class="st-cores" title="Per core">{% for c in h.cpu.cores %}<i style="height: {{ [c or 0, 100] | min }}%" title="core {{ loop.index0 }}: {{ '—' if c is none else c ~ '%' }}"></i>{% endfor %}</div>
+  </div>
+  <div class="card st-tile">
+    <div class="st-k">Memory</div>
+    <div class="st-v">{{ '%.0f' | format(mem_pct) }}%</div>
+    <div class="st-sub">{{ h.mem.used | bytes }} of {{ h.mem.total | bytes }} · {{ h.mem.available | bytes }} free</div>
+    <svg class="spark" viewBox="0 0 220 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ spark(h.history.mem, vmax=100) }}"/></svg>
+    <div class="st-sub">{% if h.mem.swap_total %}Swap {{ h.mem.swap_used | bytes }} of {{ h.mem.swap_total | bytes }}{% else %}No swap{% endif %}</div>
+  </div>
+  <div class="card st-tile">
+    <div class="st-k">Load</div>
+    <div class="st-v">{{ '%.2f' | format(h.load[0]) }}</div>
+    <div class="st-sub">5 min {{ '%.2f' | format(h.load[1]) }} · 15 min {{ '%.2f' | format(h.load[2]) }} · {{ h.cpu.n }} cores</div>
+    <svg class="spark" viewBox="0 0 220 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ spark(h.history.load, vmax=[h.cpu.n, (h.history.load | max) if h.history.load else 0] | max) }}"/></svg>
+  </div>
+  <div class="card st-tile">
+    <div class="st-k">Disk IO</div>
+    {% set rd = h.disks | sum(attribute='read_bps') if h.disks and h.disks[0].read_bps is not none else none %}
+    {% set wr = h.disks | sum(attribute='write_bps') if h.disks and h.disks[0].write_bps is not none else none %}
+    <div class="st-v st-v2"><span title="read">R {{ rd | bytes(true) }}</span> <span title="written">W {{ wr | bytes(true) }}</span></div>
+    <div class="st-sub">{% for d in h.disks %}{{ d.name }}{% if d.util is not none %} {{ '%.0f' | format(d.util) }}% busy{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</div>
+    {% set top = [(h.history.read | max) if h.history.read else 0, (h.history.write | max) if h.history.write else 0, 1] | max %}
+    <svg class="spark two" viewBox="0 0 220 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ spark(h.history.read, vmax=top) }}"/><polyline class="b" points="{{ spark(h.history.write, vmax=top) }}"/></svg>
+  </div>
+  <div class="card st-tile">
+    <div class="st-k">Network</div>
+    {% set rx = h.net | sum(attribute='rx_bps') if h.net and h.net[0].rx_bps is not none else none %}
+    {% set tx = h.net | sum(attribute='tx_bps') if h.net and h.net[0].tx_bps is not none else none %}
+    <div class="st-v st-v2"><span title="received">↓ {{ rx | bytes(true) }}</span> <span title="sent">↑ {{ tx | bytes(true) }}</span></div>
+    <div class="st-sub">{{ h.net | map(attribute='name') | join(', ') or 'no interfaces' }}</div>
+    {% set top = [(h.history.rx | max) if h.history.rx else 0, (h.history.tx | max) if h.history.tx else 0, 1] | max %}
+    <svg class="spark two" viewBox="0 0 220 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ spark(h.history.rx, vmax=top) }}"/><polyline class="b" points="{{ spark(h.history.tx, vmax=top) }}"/></svg>
+  </div>
+  <div class="card st-tile">
+    <div class="st-k">Host</div>
+    <div class="st-v st-v2">{{ h.hostname or 'host' }}</div>
+    <div class="st-sub">Up {{ h.uptime | dur }}</div>
+    <div class="st-sub">{% if h.backup %}Last backup stored {{ h.backup | rel }}{% else %}No backup recorded yet{% endif %}</div>
+    <div class="st-sub muted">History: last {{ ((h.history.t | length) * 5 / 60) | round | int }} min</div>
+  </div>
+</div>
+
+<table class="items panel st-fs">
+  <thead><tr><th>Filesystem</th><th>Used</th><th class="st-barcol"></th><th>Free</th><th>Inodes</th></tr></thead>
+  <tbody>{% for fs in h.fs %}
+    {% set pct = fs.pct or 0 %}
+    {% set lv = 'bad' if pct >= 95 else ('warn' if pct >= 85 else '') %}
+    <tr><td>{% for p in fs.paths %}<code>{{ p }}</code>{{ ' ' if not loop.last }}{% endfor %}</td>
+      <td style="white-space:nowrap">{{ fs.used | bytes }} of {{ fs.total | bytes }}</td>
+      <td class="st-barcol"><div class="st-barwrap"><div class="st-bar {{ lv }}"><i style="width: {{ pct }}%"></i></div><small>{{ '%.0f' | format(pct) }}%</small></div></td>
+      <td>{{ fs.free | bytes }}</td><td><small>{{ '—' if fs.inodes_pct is none else '%.0f' | format(fs.inodes_pct) ~ '%' }}</small></td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No filesystems reported.</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+
+{% for g in live.groups %}
+<section class="st-group lvl-{{ g.level }}">
+  <h3><span class="st-dot {{ g.level }}"></span>{{ g.title }} <small class="muted">{{ g.running }} of {{ g.count }} running{% if g.cpu %} · CPU {{ g.cpu }}%{% endif %}{% if g.mem %} · {{ g.mem | bytes }}{% endif %}</small></h3>
+  <table class="items panel st-ctr">
+    <thead><tr><th>{{ 'Person' if g.key == 'notebooks' else 'Service' }}</th><th>State</th><th>Up</th><th title="Restarts since the container was created">Restarts</th><th>CPU</th><th>Memory</th><th>Network ↓ ↑</th><th>Disk R W</th></tr></thead>
+    <tbody>{% for c in g.rows %}
+      <tr class="lvl-{{ c.level }}">
+        <td class="name" title="{{ c.name }}{% if c.image %} · {{ c.image }}{% endif %}">{{ c.label }}{% if c.name.startswith('poldrix-nb-') %} <small class="muted">server</small>{% endif %}</td>
+        <td title="{{ c.note }}"><span class="status {{ pill[c.level] }}">{{ c.note }}</span></td>
+        <td><small>{% if c.state == 'running' and c.up_since %}{{ (live.now - c.up_since) | dur }}{% elif c.finished_at and c.state == 'exited' %}<span title="Exited {{ c.finished_at[:19] | replace('T', ' ') }} UTC">exited {{ c.finished_at[5:16] | replace('T', ' ') }}</span>{% endif %}</small></td>
+        <td>{% if c.restarts and c.startup %}<small class="muted st-startup" title="In the first two minutes after the machine booted, waiting for other services; none since">{{ c.restarts }} while starting up</small>{% elif c.restarts %}<b class="{{ 'error' if c.state == 'restarting' }}">{{ c.restarts }}</b>{% else %}<small class="muted">0</small>{% endif %}</td>
+        <td class="st-cpu">{{ '' if c.cpu is none else ('%.0f' if c.cpu >= 100 else '%.1f') | format(c.cpu) ~ '%' }}</td>
+        <td class="st-mem">{% if c.mem is not none %}
+          {% if c.mem_pct is not none %}<div class="st-bar {{ 'warn' if c.mem_pct >= 90 }}"><i style="width: {{ [c.mem_pct, 100] | min }}%"></i></div>{% endif %}
+          <small>{{ c.mem | bytes }}{% if c.mem_limit %} / {{ c.mem_limit | bytes }}{% endif %}</small>{% endif %}</td>
+        <td><small>{% if c.net_rx_bps is not none %}{{ c.net_rx_bps | bytes(true) }} · {{ c.net_tx_bps | bytes(true) }}{% endif %}</small></td>
+        <td><small>{% if c.blk_read_bps is not none %}{{ c.blk_read_bps | bytes(true) }} · {{ c.blk_write_bps | bytes(true) }}{% endif %}</small></td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endfor %}
+<p class="muted"><small>Updated {{ live.now | ts }}{% if h %} · CPU % of one core (100% = a whole core) · memory without the page cache, against the container's limit{% endif %}.</small></p>
+</div>

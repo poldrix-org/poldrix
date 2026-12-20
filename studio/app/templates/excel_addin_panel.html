@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poldrix</title>
+<script src="{{ office_js }}"></script>
+<link rel="stylesheet" href="/static/excel-addin/addin.css?v={{ static_v }}">
+<script src="/static/excel-addin/addin.js?v={{ static_v }}"></script>
+</head>
+<body>
+<header class="px-head"><img src="/static/poldrix.svg" alt="" width="22"> <b>Poldrix</b>
+  <span id="px-who" class="px-muted"></span><button id="px-refresh" class="px-small" hidden title="Read every inserted table again">Refresh all</button></header>
+<main>
+  <section id="px-signin" hidden>
+    <p>Your Poldrix tables and semantic models, as you: insert them as ranges that refresh, and use <code>=POLDRIX.MEASURE()</code>.</p>
+    <button id="px-signin-btn">Sign in</button>
+    <p class="px-muted"><small>A window opens at <span data-studio></span>; the add-in gets a token you can revoke there (Access tokens).</small></p>
+  </section>
+  <section id="px-find" hidden>
+    <input id="px-q" type="search" placeholder="Find tables and models…" aria-label="Find tables and models" autocomplete="off">
+    <div id="px-results" aria-live="polite"></div>
+  </section>
+  <section id="px-item" hidden></section>
+  <p id="px-status" role="status" class="px-muted"></p>
+</main>
+<footer class="px-foot"><a href="#" id="px-studio" target="_blank" rel="noopener">Open Studio</a> · <a href="#" id="px-signout" hidden>Sign out</a></footer>
+</body></html>

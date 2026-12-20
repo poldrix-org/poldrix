@@ -1,0 +1,271 @@
+{# A table's governance information (datagov.py): the table page's About tab, and /governance/t/... for people who look after
+   it without opening the data. Each section saves on its own and only it is swapped (with the facts at the top), so what's
+   typed elsewhere stays; what happened is said next to its button (a live region that's always there).
+   split (the table page): the columns, their AI drafts and the contract go to its Columns tab (#tab-columns, out of band);
+   everything else is the About tab. Not split (/governance/t/...): the page's own tabs (page-tabs.js): About, Columns,
+   Contract, Copied data; the facts stay above them. #}
+{% from "_macros.html" import people_pick, uncertified_badge %}
+{% set base = '/governance/t/' ~ pid ~ '/' ~ catalog ~ '/' ~ schema ~ '/' ~ table %}
+{% set certifiers = (facts.certifiers | join(', ')) if facts.certifiers else '' %}
+{% macro hx(part, also='') %}hx-target="#gov-{{ part }}" hx-select="#gov-{{ part }}" hx-swap="outerHTML" hx-select-oob="#gov-facts,#gov-said-sr:innerHTML{{ also }}"{% endmacro %}
+{% macro said(part) %}<span class="gov-said{{ ' error' if saved == part and error }}">{% if saved == part %}{% if error %}{{ error }}{% elif message %}{{ message }}{% if note %} <small class="muted">({{ note }})</small>{% endif %}{% endif %}{% endif %}</span>{% endmacro %}
+{% macro draft_button(label, where) %}{% if may_draft and not drafts %}<button type="button" class="ai small gov-draft-btn" hx-post="{{ base }}/draft" {{ hx('drafts') }}
+  hx-indicator="#gov-draft-busy-{{ where }}" hx-disabled-elt=".gov-draft-btn" data-tour="gov-draft-{{ where }}"
+  hx-on::after-request="if (event.detail.successful) { document.querySelectorAll('.gov-draft-btn').forEach(b => b.hidden = true); const t = document.querySelector('.table-tabs [data-tab=columns], .page-tabs [href=&quot;#columns&quot;]'); if (t) t.click(); setTimeout(() => document.getElementById('gov-drafts')?.scrollIntoView({block: 'nearest'}), 60) }"
+  title="The AI model drafts the description and the columns nobody described yet, from their names, types and a few sample values (never of private columns). Nothing changes until the owner or steward accepts.">✦ {{ label }}</button>
+  <span id="gov-draft-busy-{{ where }}" class="htmx-indicator muted" role="status">Drafting… (up to a minute)</span>{% endif %}{% endmacro %}
+{% set copies_part %}
+  {% if copies %}
+  <section class="gov-part" id="gov-copies" data-tour="gov-copies" aria-labelledby="gov-copies-h">
+    <h3 id="gov-copies-h">Copied data</h3>
+    <p class="gov-said-line">{{ said('copies') }}</p>
+    <p class="muted"><small>Something writes this table from another domain's data, or from data whose row and column rules this table
+      doesn't have. Rules, quality checks and freshness don't follow a copy: read it through a view instead (a table shortcut, or the
+      product's views), carry the rules over (the Security tab), or say why the copy is fine.</small></p>
+    <ul class="gov-copies">
+    {% for f in copies %}
+      <li><b>{{ f.what }}</b> <small class="muted">({% if f.across %}{{ f.source_domain }}{% else %}same domain{% endif %}; written by {{ f.via | join(', ') }})</small>
+        {% if f.lost %}<br><span class="badge gov-issue bad">lost {% if f.lost.rows %}its row rules{% endif %}{% if f.lost.rows and f.lost.masks %} and {% endif %}{% if f.lost.masks %}the mask on {{ f.lost.masks | join(', ') }}{% endif %}</span>{% endif %}
+        {% if f.dismissed %}<br><small class="muted">Dismissed by {{ f.dismissed.by }} {{ f.dismissed.at | rel }}: “{{ f.dismissed.reason }}”</small>
+        {% elif may_dismiss %}
+        <form hx-post="{{ base }}/copies" {{ hx('copies') }} class="gov-row">
+          <input type="hidden" name="source" value="{{ f.source }}">
+          <label class="grow">Why the copy is fine <input name="reason" required maxlength="1000" placeholder="An aggregate above every rule's grain"></label>
+          <button type="submit" class="small secondary">Dismiss</button>
+        </form>{% endif %}</li>
+    {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+{% endset %}
+<div id="gov-table" class="gov-table" data-tour="gov-table">
+  {% if error and not saved %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  <p id="gov-said-sr" class="sr-only" role="status" aria-live="polite">{% if saved %}{{ error or message }}{% endif %}</p>
+
+  <dl id="gov-facts" class="gov-facts">
+    <div><dt>Domain</dt><dd>{% if p.domain %}<a href="/governance/domains/{{ p.domain.id }}">{{ p.domain.name }}</a>{% else %}<span class="muted">none</span>{% if p.admin %} · <a href="/w/{{ pid }}/settings#domain">choose one</a>{% endif %}{% endif %}
+      {% if info.domain_id %}<small class="muted">(given to this table; the workspace's domain is {{ p.ws_domain.name if p.ws_domain else 'none' }})</small>{% endif %}</dd></div>
+    <div><dt>Owner</dt><dd>{% if info.owner_name %}<b>{{ info.owner_name }}</b>{% if facts.owner_left %} <span class="badge gov-issue">left</span>{% endif %}{% else %}<span class="muted">nobody yet</span>{% endif %}</dd></div>
+    <div><dt>Steward</dt><dd>{% if info.steward_name %}<b>{{ info.steward_name }}</b>{% else %}<span class="muted">nobody yet</span>{% endif %}</dd></div>
+    <div><dt>Contact</dt><dd>{% if info.contact %}{{ info.contact }}{% else %}<span class="muted">—</span>{% endif %}</dd></div>
+    <div><dt>Endorsement</dt><dd>
+      {% if mark.state == 'certified' %}<span class="badge mark-certified{{ ' expired' if mark.expired }}">{{ '✗ certification ran out' if mark.expired else '✓ certified' }}</span>
+        <small class="muted">by {{ mark.who }}{% if mark.until %} · until {{ mark.until }}{% endif %}{% if mark.reason %} · “{{ mark.reason }}”{% endif %}</small>
+      {% elif mark.state %}<span class="badge mark-promoted">promoted</span> <small class="muted">by {{ mark.who }}</small>
+      {% else %}<span class="muted">not endorsed</span>{% endif %}{% if uncertified %} {{ uncertified_badge('This table') }} <small class="muted">others rely on it (shared, or in a data product)</small>{% endif %}</dd></div>
+    {% if facts.quality in ('failing', 'warning') %}<div><dt>Quality</dt><dd><span class="badge gov-issue{{ ' bad' if facts.quality == 'failing' }}">{{ 'checks fail' if facts.quality == 'failing' else 'warnings' }}</span>{% if p.member %} <a href="/w/{{ pid }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}#quality">see the checks</a>{% endif %}</dd></div>{% endif %}
+    {% if contract.contract %}<div><dt>Contract</dt><dd>{% if contract.broken %}<span class="badge gov-issue bad">broken</span>{% else %}<span class="badge mark-certified">kept</span>{% endif %} <a href="#gov-contract">see it</a></dd></div>{% endif %}
+    {% if facts.private %}<div><dt>Private data</dt><dd><span class="badge gov-issue bad">not masked</span> <small class="muted">{{ facts.private | join(', ') }}</small></dd></div>{% endif %}
+    {% if facts.admins %}<div><dt>Workspace admins</dt><dd><small>{{ facts.admins | join(', ') }}</small></dd></div>{% endif %}
+  </dl>
+  {% if not split %}
+  <nav class="tabs page-tabs" role="tablist" aria-label="{{ schema }}.{{ table }}">
+    <a role="tab" href="#about" aria-controls="tab-about">About</a>
+    <a role="tab" href="#columns" aria-controls="tab-columns">Columns <small class="muted">({{ cols | length }})</small>{% if drafts %} <span class="ai-mark" title="AI drafts waiting">✦</span>{% endif %}</a>
+    <a role="tab" href="#contract" aria-controls="tab-contract">Contract{% if contract.broken %} <span class="badge gov-issue bad">broken</span>{% endif %}</a>
+    {% if copies %}<a role="tab" href="#copied" aria-controls="tab-copied">Copied data <small class="muted">({{ copies | length }})</small></a>{% endif %}
+  </nav>
+  <section role="tabpanel" id="tab-about" aria-label="About">
+  {% endif %}
+
+  <section class="gov-part" id="gov-about" data-tour="gov-about">
+    <div class="gov-head"><h3>Description</h3>{{ draft_button('Draft with AI', 'about') }}</div>
+    {% if drafts %}<p class="gov-ai-note"><small><span class="ai-mark" aria-hidden="true">✦</span> AI drafts are waiting{% if drafts | selectattr('col', 'none') | list %}, this description among them{% endif %}:
+      <a href="#gov-drafts">review them</a>.</small></p>{% endif %}
+    {% if may_describe %}
+    <form hx-post="{{ base }}/about" {{ hx('about') }}>
+      <label class="sr-only" for="gov-desc">Description of {{ schema }}.{{ table }}</label>
+      <textarea id="gov-desc" data-tour="gov-desc" name="description" rows="4" maxlength="20000" placeholder="What's in it, one row per what, where it comes from, how often it changes, what to watch out for.">{{ info.description }}</textarea>
+      <div class="gov-row">
+        {{ people_pick("gov-contact", "Contact", "contact", value=info.contact, hidden=false, outside="someone outside the platform", placeholder="#sales-data, a name, or an e-mail address", tour="gov-contact") }}
+        <button type="submit" class="small" id="gov-about-save" data-tour="gov-about-save">Save description</button> {{ said('about') }}
+      </div>
+      <small class="muted">Also written into the table, so SQL tools show it.</small>
+    </form>
+    {% elif info.description %}<p class="description">{{ info.description }}</p>
+    {% else %}<p class="muted">No description yet.</p>{% endif %}
+    {% if info.at %}<small class="muted">Last changed by {{ info.by }} {{ info.at | rel }}.</small>{% endif %}
+  </section>
+
+  <section class="gov-part" id="gov-people" data-tour="gov-people">
+    <h3>Owner and steward</h3>
+    {% if may_assign %}
+    <form hx-post="{{ base }}/people" {{ hx('people') }} class="gov-row">
+      {% for role, label, hint, cur in [('owner', 'Owner', 'answers for it', info.owner_name), ('steward', 'Steward', 'keeps it documented', info.steward_name)] %}
+      {{ people_pick("gov-" ~ role, label, role, value=cur or "", hint="(" ~ hint ~ ")", only="Pick a person from the list, or leave it empty for nobody.", placeholder="Type a name", tour="gov-" ~ role) }}
+      {% endfor %}
+      <button type="submit" class="small secondary" id="gov-people-save" data-tour="gov-people-save">Save people</button> {{ said('people') }}
+    </form>
+    <small class="muted">Pick anyone on the platform. Leave a field empty for nobody.</small>
+    {% else %}
+    <p class="muted"><small>Workspace admins{% if certifiers %} and {{ certifiers }} ({{ p.domain.name }}){% endif %} name a table's owner and steward.</small></p>
+    {% endif %}
+  </section>
+
+  {% if facts.domains %}
+  <section class="gov-part" id="gov-domain" data-tour="gov-domain">
+    <h3>Domain of this table</h3>
+    <form hx-post="{{ base }}/domain" {{ hx('domain') }} class="gov-row">
+      <label>Domain <select name="domain_id" id="gov-domain-select" data-tour="gov-domain-select">
+        <option value="">The workspace's{% if p.ws_domain %} ({{ p.ws_domain.name }}){% else %} (none){% endif %}</option>
+        {% for d in facts.domains %}{% if not (p.ws_domain and d.id == p.ws_domain.id) %}<option value="{{ d.id }}" {{ 'selected' if info.domain_id == d.id }}>{{ d.name }}</option>{% endif %}{% endfor %}</select></label>
+      <button type="submit" class="small secondary" id="gov-domain-save">Save domain</button> {{ said('domain') }}
+    </form>
+    <small class="muted">For a workspace that holds data of several business areas: this table's domain's owners and stewards look after it (describe, name owners, certify), not the workspace's other tables. A domain's owners let a table go, as for a workspace.</small>
+  </section>
+  {% endif %}
+
+  {% if split %}{{ copies_part }}{% endif %}
+
+  <section class="gov-part" id="gov-endorse" data-tour="gov-endorse">
+    <h3>Endorsement</h3>
+    <p class="gov-said-line">{{ said('endorse') }}</p>
+    {% set certified_now = mark.state == 'certified' and not mark.expired %}
+    {% set can_ask = may_describe and not certified_now and not req %}
+    {% if req %}
+    <div class="gov-request" id="gov-request" data-tour="gov-request">
+      <p><b>{{ req.by_name }}</b> asked for certification {{ req.at | rel }}{% if req.note %}: “{{ req.note }}”{% endif %}</p>
+      {% if may_assign %}
+      <form hx-post="{{ base }}/answer" {{ hx('endorse') }} class="gov-row">
+        <label class="grow">Why <small class="muted">(they read this)</small><input name="reason" required maxlength="300" placeholder="Checked against the ledger; columns described" onkeydown="if (event.key === 'Enter') event.preventDefault()"></label>
+        <label>Certified until <input type="date" name="until" value="{{ facts.year_on }}"></label>
+        <button type="submit" class="small" name="answer" value="certify" id="gov-answer-certify" data-tour="gov-answer-certify">Certify</button>
+        <button type="submit" class="small secondary" name="answer" value="decline" id="gov-answer-decline">Decline</button>
+      </form>
+      {% elif req.by_sub == me %}
+      <form hx-post="{{ base }}/withdraw" {{ hx('endorse') }} class="gov-row"><small class="muted">Waiting for {{ certifiers or 'a workspace admin' }}.</small>
+        <button type="submit" class="small secondary">Take the request back</button></form>
+      {% else %}<p class="muted"><small>Waiting for {{ certifiers or 'a workspace admin' }}.</small></p>{% endif %}
+    </div>
+    {% elif last_req and last_req.status == 'declined' and not certified_now %}
+    <p class="muted"><small>{{ last_req.by_name }} asked {{ last_req.at | rel }}; {{ last_req.decided_by }} declined: “{{ last_req.answer }}”.</small></p>
+    {% endif %}
+    {% if can_ask and not may_assign %}
+    <form hx-post="{{ base }}/ask" {{ hx('endorse') }} class="gov-row" id="gov-ask" data-tour="gov-ask">
+      <label class="grow">Ask for certification <small class="muted">(goes to {{ certifiers or 'the workspace admins' }})</small><input name="note" maxlength="1000" placeholder="Described and checked; used for the monthly sales report"></label>
+      <button type="submit" class="small" id="gov-ask-save" data-tour="gov-ask-save">Ask</button>
+    </form>
+    {% endif %}
+    {% if not may_endorse %}
+    {% if not req and not can_ask %}<p class="muted"><small>{{ certifiers or 'Workspace admins' }}{% if certifiers %} or a workspace admin{% endif %} can certify it.</small></p>{% endif %}
+    {% elif req and may_assign %}
+    {# (the request's answer is the way to certify now) #}
+    {% elif mark.state == 'certified' and not may_assign %}
+    <p class="muted"><small>Certified. To change it, ask {{ certifiers or 'a workspace admin' }}{% if certifiers %} or a workspace admin{% endif %}.</small></p>
+    {% else %}
+    <form hx-post="{{ base }}/certify" {{ hx('endorse') }} class="gov-row gov-endorse">
+      <label>State <select name="state" id="gov-state" data-tour="gov-state" onchange="this.form.querySelectorAll('.if-certified input').forEach(i => i.disabled = this.value !== 'certified')">
+        <option value="">not endorsed</option><option value="promoted" {{ 'selected' if mark.state == 'promoted' }}>promoted</option>
+        {% if may_assign %}<option value="certified" {{ 'selected' if mark.state == 'certified' }}>certified</option>{% endif %}</select></label>
+      {% if may_assign %}<label class="if-certified">Why <input name="reason" value="{{ mark.reason }}" maxlength="300" placeholder="Reconciled with the finance ledger" {{ 'disabled' if mark.state != 'certified' }}></label>
+      <label class="if-certified">Until <input type="date" name="until" value="{{ mark.until }}" {{ 'disabled' if mark.state != 'certified' }}></label>{% endif %}
+      <button type="submit" class="small secondary" id="gov-endorse-save" data-tour="gov-endorse-save">Save endorsement</button>
+      {% if may_assign and mark.state == 'certified' and facts.renew %}<button type="submit" class="small" name="renew" value="1" id="gov-renew" data-tour="gov-renew">Certify again for a year</button>{% endif %}
+    </form>
+    <small class="muted">{% if may_assign %}Certified until the date you set: after that it shows that it ran out until someone certifies it again.{% else %}{{ certifiers or 'Workspace admins' }}{% if certifiers %} or a workspace admin{% endif %} can certify it: ask them.{% endif %}</small>
+    {% endif %}
+  </section>
+
+{% if split %}</div>
+<div id="tab-columns" hx-swap-oob="innerHTML"><div class="gov-table gov-table-columns">{% else %}</section>
+  <section role="tabpanel" id="tab-columns" aria-label="Columns" hidden>{% endif %}
+  <section class="gov-part" id="gov-columns" data-tour="gov-columns">
+    <div class="gov-head"><h3>Columns <small class="muted">({{ cols | length }}{% if cols %}, {{ cinfo.values() | selectattr('description') | list | length }} described{% endif %})</small></h3>
+      {% if cols %}{{ draft_button('Draft descriptions with AI', 'columns') }}{% endif %}</div>
+    {% if not cols %}<p class="muted">Columns show here once a workspace member opens the table (or within ten minutes).</p>
+    {% else %}
+    <form {% if may_describe %}hx-post="{{ base }}/columns" {{ hx('columns') }}{% endif %}>
+    <div class="table-scroll"><table class="items gov-cols">
+      <caption class="sr-only">Columns of {{ schema }}.{{ table }}</caption>
+      <thead><tr><th>Column</th><th>Type</th><th title="A header for people: in Excel (the add-in, Open in Excel) where they choose friendly names">Display name</th><th>Description</th><th>Glossary term</th><th title="How the numbers are shown in Excel (the feed, the add-in, Open in Excel)">Shown as</th></tr></thead>
+      <tbody>{% for name, typ in cols %}{% set c = cinfo.get(name, {}) %}
+        <tr><td><code>{{ name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}</td><td><small class="muted">{{ typ }}</small></td>
+          {% if may_describe %}
+          <td><input name="l:{{ name }}" value="{{ c.label or '' }}" maxlength="80" aria-label="Display name of {{ name }}" placeholder="{{ name | replace('_', ' ') | capitalize }}"></td>
+          <td><input name="d:{{ name }}" value="{{ c.description or '' }}" maxlength="2000" aria-label="Description of {{ name }}" placeholder="What it holds"></td>
+          <td><select name="t:{{ name }}" aria-label="Glossary term of {{ name }}"><option value="">—</option>
+            {% for t in terms %}<option value="{{ t.id }}" {{ 'selected' if c.term_id == t.id }}>{{ t.name }}{{ ' · ' ~ t.domain_name if t.domain_name and (not p.domain or t.domain_id != p.domain.id) }}{{ ' (draft)' if t.status == 'draft' }}</option>{% endfor %}</select></td>
+          <td>{% if typ.split('(')[0] in number_types %}<select name="f:{{ name }}" aria-label="How {{ name }} is shown"><option value="">as it is</option>
+            {% for k, v in col_formats.items() %}<option value="{{ k }}" {{ 'selected' if c.format == k }}>{{ v }}</option>{% endfor %}</select>{% else %}<span class="muted">—</span>{% endif %}</td>
+          {% else %}
+          <td>{{ c.label or '—' }}</td>
+          <td>{{ c.description or '—' }}</td>
+          <td>{% if c.term %}<a href="/governance/glossary/{{ c.term.id }}" title="{{ c.term.definition }}">{{ c.term.name }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td>{% if c.format %}{{ col_formats.get(c.format, c.format) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+          {% endif %}</tr>
+      {% endfor %}</tbody></table></div>
+    {% if may_describe %}<div class="gov-row"><button type="submit" class="small" id="gov-columns-save" data-tour="gov-columns-save">Save columns</button> {{ said('columns') }}
+      {% if not terms %}<small class="muted">No glossary terms yet: <a href="/governance/glossary">add some</a>.</small>{% endif %}</div>{% endif %}
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="gov-part gov-ai" id="gov-drafts" data-tour="gov-drafts" aria-labelledby="gov-drafts-h" {{ 'hidden' if not drafts and saved != 'drafts' }}>
+    <h3 id="gov-drafts-h"><span class="ai-mark" aria-hidden="true">✦</span> AI drafts {% if drafts %}<small class="muted">({{ drafts | length }} waiting)</small>{% endif %}</h3>
+    {% if not drafts %}<p class="gov-said-line">{{ said('drafts') }}</p>
+    {% else %}
+    {# (accepted drafts are the description and the columns' now: those sections are drawn again too) #}
+    <form {% if may_decide %}hx-post="{{ base }}/drafts" {{ hx('drafts', ',#gov-about,#gov-columns') }}{% endif %}>
+      <p class="muted"><small>Drafted by {{ drafts[0].model }} for {{ drafts[0].by_name }} {{ drafts[0].at | rel }}.
+        {% if may_decide %}Edit what's not right, then accept or reject each.{% else %}The table's owner or steward accepts or rejects them.{% endif %}</small></p>
+      <div class="table-scroll"><table class="items gov-drafts">
+        <caption class="sr-only">AI drafts for {{ schema }}.{{ table }}</caption>
+        <thead><tr><th>For</th><th>Draft <span class="badge" title="Written by an AI model">AI</span></th><th>Glossary term</th>{% if may_decide %}<th>Decision</th>{% endif %}</tr></thead>
+        <tbody>{% for d in drafts %}
+          <tr><td>{% if d.col %}<code>{{ d.col }}</code>{% else %}<b>The table</b>{% endif %}</td>
+            <td>{% if may_decide %}{% if d.col %}<input name="d:{{ d.id }}" value="{{ d.description }}" maxlength="2000" aria-label="Draft for {{ d.col }}">
+                {% else %}<textarea name="d:{{ d.id }}" rows="3" maxlength="20000" aria-label="Draft description of the table">{{ d.description }}</textarea>{% endif %}
+              {% else %}{{ d.description }}{% endif %}</td>
+            <td>{% if d.col %}{% if may_decide %}<select name="t:{{ d.id }}" aria-label="Glossary term for {{ d.col }}"><option value="">—</option>
+                {% for t in terms %}<option value="{{ t.id }}" {{ 'selected' if d.term_id == t.id }}>{{ t.name }}{{ ' · ' ~ t.domain_name if t.domain_name and (not p.domain or t.domain_id != p.domain.id) }}</option>{% endfor %}</select>
+              {% else %}{{ (terms | selectattr('id', 'equalto', d.term_id) | map(attribute='name') | first) or '—' }}{% endif %}{% endif %}</td>
+            {% if may_decide %}<td><fieldset class="gov-decide"><legend class="sr-only">Decision for {{ d.col or 'the table' }}</legend>
+              <label><input type="radio" name="do:{{ d.id }}" value="accept"> accept</label>
+              <label><input type="radio" name="do:{{ d.id }}" value="reject"> reject</label></fieldset></td>{% endif %}</tr>
+        {% endfor %}</tbody></table></div>
+      {% if may_decide %}<div class="gov-row"><button type="submit" class="small" id="gov-drafts-save">Save decisions</button>
+        <button type="button" class="small secondary" onclick="this.form.querySelectorAll('input[value=accept]').forEach(r => r.checked = true)">Accept all</button> {{ said('drafts') }}</div>{% endif %}
+    </form>
+    {% endif %}
+  </section>
+
+  {% if not split %}</section>
+  <section role="tabpanel" id="tab-contract" aria-label="Contract" hidden>{% endif %}
+  <section class="gov-part" id="gov-contract" data-tour="gov-contract" aria-labelledby="gov-contract-h">
+    {% set k = contract.contract %}
+    <h3 id="gov-contract-h">Contract
+      {% if k and contract.broken %}<span class="badge gov-issue bad">broken</span>{% elif k %}<span class="badge mark-certified">kept</span>{% endif %}</h3>
+    {% if k %}
+      {% if contract.broken %}<p class="notice error" role="alert">Broken{% if contract.since %} since {{ contract.since | rel }}{% endif %}: {{ contract.broken | join('; ') }}.
+        Undo the change, or update the contract{% if readers %} and tell the readers ({{ readers | join(', ') }}){% endif %}.</p>{% endif %}
+      <p class="muted"><small>The owner promises these {{ k.columns | length }} column{{ 's' if k.columns | length != 1 }} with these types to the table's readers{% if readers %}
+        ({{ readers | join(', ') }}){% endif %}; added columns never break it. Set by {{ k.by }} {{ k.at | rel }}.{% if k.note %} “{{ k.note }}”{% endif %}</small></p>
+      <p class="gov-promised"><small>Promised: {% for n, t in k.columns %}<code>{{ n }}</code> {{ t }}{% if contract.off[n] %} <span class="badge gov-issue bad">{{ contract.off[n] }}</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</small></p>
+    {% else %}
+      <p class="muted"><small>No contract. With one, the owner promises the table's readers its columns and types: a change that breaks it is
+        stopped in the SQL editor until it's confirmed, and mailed to the owner and the owners of the tables built from it.</small></p>
+    {% endif %}
+    {% if may_contract and cols %}
+    <form hx-post="{{ base }}/contract" {{ hx('contract') }}>
+      <fieldset class="gov-contract-cols"><legend>{{ 'Columns in the contract' if k else 'Make a contract of these columns, with their types as they are now' }}</legend>
+        {% set inn = (k.columns | map('first') | list) if k else [] %}
+        {% for name, typ in cols %}<label><input type="checkbox" name="c:{{ name }}" {{ 'checked' if not k or name in inn }}> <code>{{ name }}</code> <small class="muted">{{ typ }}</small></label>{% endfor %}
+      </fieldset>
+      <div class="gov-row"><label class="grow">Note <small class="muted">(for the readers)</small><input name="note" maxlength="500" value="{{ k.note if k else '' }}" placeholder="Feeds the monthly sales report; ask before changing"></label>
+        <button type="submit" class="small" id="gov-contract-save">{{ 'Update the contract' if k else 'Make the contract' }}</button>
+        {% if k %}<button type="submit" name="remove" value="1" class="small secondary">Take it off</button>{% endif %} {{ said('contract') }}</div>
+    </form>
+    {% endif %}
+    {% if changes %}
+    <details class="gov-history"><summary>Schema changes ({{ changes | length }})</summary>
+      <ul>{% for c in changes %}<li><small>{{ c.at | rel }}:
+        {% if c.added %}added {{ c.added | join(', ') }}{% endif %}{% if c.removed %}{{ '; ' if c.added }}removed {{ c.removed | join(', ') }}{% endif %}
+        {% for n, was, now in c.retyped %}{{ '; ' if c.added or c.removed or not loop.first }}{{ n }} {{ was }} → {{ now }}{% endfor %}
+        {% if c.breaks %} <span class="badge gov-issue bad">broke the contract</span> <span class="muted">({{ c.breaks | join('; ') }})</span>{% endif %}</small></li>{% endfor %}</ul>
+    </details>{% endif %}
+  </section>
+  {% if not split %}</section>
+  {% if copies %}<section role="tabpanel" id="tab-copied" aria-label="Copied data" hidden>
+{{ copies_part }}  </section>{% endif %}
+  {% endif %}
+</div>

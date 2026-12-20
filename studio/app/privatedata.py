@@ -1,0 +1,218 @@
+"""Columns that look like private data (Fabric: sensitive information types): email addresses, phone numbers, bank accounts,
+Dutch citizen numbers, card numbers, IP addresses, postcodes, and columns called like names, addresses or birthdays.
+
+Looked for in a sample of each table, once and again after it changed, nightly and by hand, as the workspace identity (or the
+person). Only what kind it looks like is kept, never a value. It's a hint, not a guarantee: values are recognised by their
+form, and somebody can say a column isn't."""
+import asyncio
+import datetime as dt
+import json
+import logging
+import re
+import time
+from zoneinfo import ZoneInfo
+
+from . import db, maintenance, nbstore, quality, schedules, services as svc
+from .services import ApiError, Forbidden, _q
+
+log = logging.getLogger("studio.privatedata")
+KINDS = {"email": "email addresses", "phone": "phone numbers", "iban": "bank accounts (IBAN)", "card": "card numbers", "bsn": "citizen numbers (BSN)", "ip": "IP addresses",
+         "postcode": "postcodes", "name": "people's names", "address": "addresses", "birth": "birthdays"}
+SAMPLE, SHARE, MIN_VALUES, HOUR, PER_NIGHT = 500, 0.7, 3, 5, 300
+
+SCHEMA = """
+create table if not exists private_scans (catalog text, schema_name text, table_name text, changed real, at real, error text, primary key (catalog, schema_name, table_name));
+create table if not exists private_columns (catalog text, schema_name text, table_name text, column_name text, kind text, share real, dismissed_by text default '', at real,
+  primary key (catalog, schema_name, table_name, column_name));
+"""
+_busy: set[str] = set()
+
+
+def init():
+    with db.conn() as c:
+        c.executescript(SCHEMA)
+
+
+def forget_lakehouse(catalog: str):
+    for t in ("private_scans", "private_columns"):
+        db.x(f"delete from {t} where catalog=?", catalog)
+
+
+# ── what a value looks like ───────────────────────────────────────────────
+def _digits(v: str) -> str:
+    return re.sub(r"\D", "", v)
+
+
+def luhn(v: str) -> bool:
+    d = [int(x) for x in _digits(v)][::-1]
+    return sum(x if i % 2 == 0 else sum(divmod(x * 2, 10)) for i, x in enumerate(d)) % 10 == 0
+
+
+def iban(v: str) -> bool:
+    s = re.sub(r"\s", "", v).upper()
+    if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", s):
+        return False
+    return int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1
+
+
+def bsn(v: str) -> bool:
+    s = v.strip()
+    if not re.fullmatch(r"\d{8,9}", s) or not int(s):
+        return False
+    s = s.zfill(9)
+    return (sum(int(c) * w for c, w in zip(s, (9, 8, 7, 6, 5, 4, 3, 2, -1)))) % 11 == 0
+
+
+def ip(v: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(v.strip())
+        return "." in v or ":" in v
+    except ValueError:
+        return False
+
+
+# North American numbers as written nationally: (314) 555-0100, 314-555-0100, 314.555.0100, +1 314 555 0100. The separators are
+# required, so 10-digit codes don't count, and 3-2-4 (SSN) or 5-4 (ZIP+4) shapes don't match.
+NANP = re.compile(r"(\+?1[\s.-]?)?(\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}")
+
+VALUES = {
+    "email": lambda v: bool(re.fullmatch(r"[^@\s,;<>\"]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}", v.strip())),
+    "iban": iban,
+    "card": lambda v: bool(re.fullmatch(r"(\d[ -]?){12,18}\d", v.strip())) and 13 <= len(_digits(v)) <= 19 and _digits(v)[0] in "3456" and luhn(v),
+    "ip": ip,
+    "phone": lambda v: (bool(re.fullmatch(r"(\+|00?)[\d\s().-]{8,18}", v.strip())) and 9 <= len(_digits(v)) <= 15 and not re.fullmatch(r"\d+\.\d+", v.strip()))
+    or bool(NANP.fullmatch(v.strip())),
+    "postcode": lambda v: bool(re.fullmatch(r"[1-9]\d{3}\s?[A-Z]{2}", v.strip())),
+    "bsn": bsn,
+}
+NAMES = {
+    "email": r"e?_?mail", "phone": r"phone|mobile|telefoon|mobiel|gsm|\btel\b|\bfax", "iban": r"\biban\b|bank_?account|rekening", "card": r"card_?(number|no)|creditcard", "bsn": r"\bbsn\b|\bssn\b|burgerservice|social_security",
+    "name": r"^(first|last|middle|full|sur|given|family|voor|achter|maiden)_?name?s?$|^(firstname|lastname|fullname|surname|voornaam|achternaam|naam|customer_name|contact_name|person_name|employee_name)$",
+    "address": r"\baddress\b|street|straat|huisnummer|house_?number|woonplaats", "birth": r"birth|geboort|\bdob\b", "ip": r"\bip(_?addr(ess)?)?\b",
+}
+
+
+def _named(column: str) -> str:
+    n = re.sub(r"([a-z])([A-Z])", r"\1_\2", column).lower()
+    words = n.replace("_", " ")
+    return next((k for k, p in NAMES.items() if re.search(p, n) or re.search(p, words)), "")
+
+
+def looks_like(column: str, typ: str, values: list) -> tuple[str, float]:
+    """(kind, share of the sample that has its form) of a column; ("", 0): nothing."""
+    vals = [str(v) for v in values if v is not None and str(v).strip()]
+    named, text = _named(column), bool(re.match(r"^(varchar|char)\b", typ, re.I))
+    number = bool(re.match(r"^(integer|bigint|decimal)\b", typ, re.I))
+    if named == "birth":
+        return ("birth", 1.0) if re.match(r"^(date|timestamp)\b", typ, re.I) or (text and vals and sum(bool(re.match(r"^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}", v)) for v in vals) / len(vals) >= SHARE) else ("", 0)
+    if not (text or number):
+        return "", 0
+    best = ("", 0.0)
+    for kind, f in VALUES.items():
+        if number and kind not in ("bsn", "card", "phone"):
+            continue
+        if len(vals) < MIN_VALUES:
+            break
+        share = sum(f(v) for v in vals) / len(vals)
+        # one in eleven numbers passes for a citizen number, and codes look like phone numbers: those need a name or near certainty
+        need = SHARE if kind in ("email", "iban", "ip", "postcode") or named == kind else 0.95 if kind != "phone" else 0.98
+        if number and named != kind:
+            need = 1.01 if kind == "phone" else 0.98
+        if kind == "bsn" and named != "bsn" and len(vals) < 20:
+            continue
+        if share >= need and share > best[1]:
+            best = (kind, share)
+    if best[0]:
+        return best
+    if text and named in ("name", "address", "email", "phone", "iban", "bsn") and vals:
+        return named, 0.0                                # (by its name only)
+    return "", 0
+
+
+# ── scanning ──────────────────────────────────────────────────────────────
+async def scan(user, catalog: str, schema: str, table: str, changed=None) -> list[dict]:
+    """Look at one table; what was dismissed stays so."""
+    cols = [c for c in await svc.describe(user, catalog, schema, table) if re.match(r"^(varchar|char|integer|bigint|decimal|date|timestamp)\b", c["type"], re.I)][:200]
+    found = []
+    if cols:
+        _, rows = await svc.run_sql(user, f"SELECT {', '.join(chr(34) + c['name'].replace(chr(34), chr(34) * 2) + chr(34) for c in cols)} FROM {_q(catalog, schema, table)} LIMIT {SAMPLE}", catalog=catalog, limit=SAMPLE)
+        for i, c in enumerate(cols):
+            kind, share = looks_like(c["name"], c["type"], [r[i] for r in rows])
+            if kind:
+                found.append({"column": c["name"], "kind": kind, "share": share})
+    with db.conn() as c:
+        old = {r[0]: (r[1], r[2]) for r in c.execute("select column_name, kind, dismissed_by from private_columns where catalog=? and schema_name=? and table_name=?", (catalog, schema, table))}
+        c.execute("delete from private_columns where catalog=? and schema_name=? and table_name=?", (catalog, schema, table))
+        for f in found:
+            was = old.get(f["column"])
+            c.execute("insert into private_columns values (?,?,?,?,?,?,?,?)", (catalog, schema, table, f["column"], f["kind"], f["share"], was[1] if was and was[0] == f["kind"] else "", time.time()))
+        c.execute("insert or replace into private_scans values (?,?,?,?,?,'')", (catalog, schema, table, changed, time.time()))
+    return found
+
+
+def columns_of(catalog: str, schema: str, table: str, all_=False) -> list[dict]:
+    return [{**r, "label": KINDS.get(r["kind"], r["kind"])} for r in db.q("select column_name, kind, share, dismissed_by from private_columns where catalog=? and schema_name=? and table_name=? order by column_name", catalog, schema, table)
+            if all_ or not r["dismissed_by"]]
+
+
+def tables_all() -> list[str]:
+    """lakehouse.schema.table of every table with private columns (not dismissed), on the whole platform."""
+    return sorted({f"{r['catalog']}.{r['schema_name']}.{r['table_name']}" for r in db.q("select catalog, schema_name, table_name from private_columns where dismissed_by=''")})
+
+
+def tables_with(pid: str) -> dict[str, list[str]]:
+    """{lakehouse.schema.table: [kinds]} of a workspace."""
+    out: dict[str, list[str]] = {}
+    for r in db.q("select p.* from private_columns p join lakehouses l on l.catalog=p.catalog where l.project_id=? and p.dismissed_by=''", pid):
+        ks = out.setdefault(f"{r['catalog']}.{r['schema_name']}.{r['table_name']}", [])
+        if r["kind"] not in ks:
+            ks.append(r["kind"])
+    return out
+
+
+async def dismiss(user, pid: str, catalog: str, schema: str, table: str, column: str, yes: bool):
+    if not (await nbstore.access(user, pid))[1]:
+        raise Forbidden("You're a viewer in this workspace; ask an admin or contributor.")
+    db.x("update private_columns set dismissed_by=? where catalog=? and schema_name=? and table_name=? and column_name=?", user.username if yes else "", catalog, schema, table, column)
+
+
+async def now(user, pid: str, catalog: str, schema: str, table: str) -> list[dict]:
+    """Look at a table now, by hand."""
+    if not (await nbstore.access(user, pid))[1]:
+        raise Forbidden("You're a viewer in this workspace; ask an admin or contributor.")
+    return await scan(await quality._reader(pid, user), catalog, schema, table)
+
+
+async def nightly(t: dt.datetime | None = None):
+    """The tables that changed since they were looked at (as the last maintenance saw them), longest waiting first."""
+    from . import pipelines as pl, recycle
+    t = t or dt.datetime.now(ZoneInfo(schedules.TZ))
+    if t.hour != HOUR:
+        return
+    gone = recycle.workspaces()
+    seen = {(r["catalog"], r["schema_name"], r["table_name"]): r for r in db.q("select * from private_scans")}
+    todo = []
+    for lh in db.q("select catalog, project_id from lakehouses"):
+        if lh["project_id"] in gone or pl.identity(lh["project_id"]) is None:
+            continue
+        for k, f in maintenance.facts([lh["catalog"]]).items():
+            s = seen.get(k)
+            if s is None or (f.get("changed") or 0) > (s["changed"] or 0):
+                todo.append((s["at"] if s else 0, lh["project_id"], k, f.get("changed")))
+    for _, pid, (cat, schema, table), changed in sorted(todo, key=lambda x: x[0])[:PER_NIGHT]:
+        try:
+            await asyncio.wait_for(scan(await quality._reader(pid, None), cat, schema, table, changed), 300)
+        except Exception as e:                           # noqa: BLE001 — the others still get their look
+            db.x("insert or replace into private_scans values (?,?,?,?,?,?)", cat, schema, table, changed, time.time(), str(e)[:300] or type(e).__name__)
+    if todo:
+        log.info("private data: looked at %s tables", min(len(todo), PER_NIGHT))
+
+
+async def loop():
+    while True:
+        await asyncio.sleep(900)
+        try:
+            await nightly()
+        except Exception as e:                           # noqa: BLE001
+            log.warning("private data: %s", e)

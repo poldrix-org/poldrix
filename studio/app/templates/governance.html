@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, gov_badges, gov_chips, people_pick %}
+{% block title %}Data Governance{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Data Governance</h1>
+    <div class="sub">Domains, who looks after which data, and what needs attention. Descriptions, owners and terms are kept here; data stays with each workspace's members.</div></div>
+  <div class="actions"><a role="button" class="secondary" href="/best-practices" id="principles-link">Principles and best practices</a>{% if account_kind == 'admin' %} <a role="button" href="#new-domain" id="new-domain-button" onclick="document.querySelector('.page-tabs [href=\'#domains\']').click(); const d = document.getElementById('new-domain'); d.open = true; d.querySelector('input[name=name]').focus(); return false">+ New domain</a>{% endif %}</div>
+</div>
+
+<nav class="tabs page-tabs" role="tablist" aria-label="Data governance"{% if glossary.q or glossary.dom_filter %} data-default="glossary"{% endif %}>
+  <a role="tab" href="#todo" aria-controls="tab-todo">Your to-do{% if todo_all %} <small class="muted">{{ todo_all | length }}</small>{% endif %}</a>
+  <a role="tab" href="#domains" aria-controls="tab-domains">Domains <small class="muted">{{ domains | length }}</small></a>
+  <a role="tab" href="#glossary" aria-controls="tab-glossary">Glossary <small class="muted">{{ glossary.count }}</small></a>
+</nav>
+
+<section role="tabpanel" id="tab-todo" aria-labelledby="todo">
+
+<h2 id="todo" data-tour="todo">Your to-do {% if todo_all %}<small class="muted">({{ todo_all | length }})</small>{% endif %}</h2>
+{% if todo_all %}
+{{ gov_chips(counts, issue, '/governance', 'todo') }}
+<div class="scroll-list table-scroll"><table class="items panel">
+  <caption class="sr-only">Tables that need you</caption>
+  <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th><th>Your role</th></tr></thead>
+  <tbody>{% for t in todo %}
+    <tr><td class="name"><a href="/governance/t/{{ t.pid }}/{{ t.catalog }}/{{ t.schema }}/{{ t.table }}">{{ icon('table', 'sm') }} {{ t.schema }}.{{ t.table }}</a> <small class="muted">{{ t.catalog }}</small></td>
+      <td>{{ t.workspace }}</td>
+      <td>{{ gov_badges(t.pid, t, t.pid in visible) }}</td>
+      <td><small class="muted">{{ 'Owner or steward' if t.why == 'yours' else ('Workspace admin' if t.role == 'admin' else 'Domain ' ~ (t.role or 'steward')) }}</small></td></tr>
+  {% endfor %}</tbody></table></div>
+{% elif mine or owns_any %}<p class="muted">Nothing needs you right now.</p>
+{% else %}<p class="muted">Nothing yet: you see a to-do here once you're a domain's owner or steward, or a table's owner or steward.</p>{% endif %}
+
+{% if owns_any %}<p><a href="/catalog?owner=me">All tables you own or steward →</a></p>{% endif %}
+
+{% if share_todo %}<h3 id="share-todo">Table shares ending <small class="muted">({{ share_todo | length }})</small></h3>
+<div class="scroll-list table-scroll"><table class="items panel" id="share-todo-list">
+  <caption class="sr-only">Table shares across domains that end soon or ended lately</caption>
+  <thead><tr><th>Table</th><th>Shared by</th><th>With</th><th>Ends</th><th></th></tr></thead>
+  <tbody>{% for s in share_todo %}
+    <tr><td class="name">{{ icon('table', 'sm') }} {{ s.schema_name }}.{{ s.table_name }} <small class="muted">{{ s.catalog }}</small></td>
+      <td>{{ s.workspace }}</td><td>{{ s.with }}</td>
+      <td>{% if s.state == 'ended' %}<span class="badge gov-issue bad">ended</span> <small class="muted">after {{ s.until }}</small>{% else %}<span class="badge gov-issue">{{ 'today' if s.days_left == 0 else 'in ' ~ s.days_left ~ ' day' ~ ('s' if s.days_left != 1) }}</span> <small class="muted">{{ s.until }}</small>{% endif %}{% if s.reason %}<br><small class="muted">{{ s.reason }}</small>{% endif %}</td>
+      <td style="text-align:right">{% if s.side == 'owner' %}<a href="/w/{{ s.project_id }}/lh/{{ s.catalog }}?schema={{ s.schema_name | urlencode }}&table={{ s.table_name | urlencode }}#security">{{ 'Share again' if s.state == 'ended' else 'Renew' }}</a>{% else %}<small class="muted">{{ 'ask its admins to share it again, or subscribe to a data product' if s.state == 'ended' else 'ask its admins to renew it, or subscribe to a data product' }}</small>{% endif %}</td></tr>
+  {% endfor %}</tbody></table></div>{% endif %}
+
+{% if product_hints %}<h3 id="product-hints">Make these a data product <small class="muted">({{ product_hints | length }})</small></h3>
+<p class="muted"><small>Tables your workspaces share with three or more workspaces, or across domains: a data product gives their readers a warranty, versions and subscriptions instead. Only a hint: nothing changes by itself.</small></p>
+<div class="scroll-list table-scroll"><table class="items panel" id="product-hints-list">
+  <caption class="sr-only">Shared tables that could be data products</caption>
+  <tbody>{% for h in product_hints %}
+    <tr><td class="name">{{ icon('table', 'sm') }} {{ h.schema }}.{{ h.table }} <small class="muted">{{ h.catalog }}</small></td><td>{{ h.workspace }}</td>
+      <td><small>{{ h.why | join(', ') }}</small></td>
+      <td style="text-align:right">{% if h.product %}<a href="/products/{{ h.product.id }}">In {{ h.product.name }}</a> <small class="muted">readers can subscribe</small>{% else %}<a href="/products/new?ws={{ h.pid }}&lakehouse={{ h.catalog | urlencode }}&table={{ (h.schema ~ '.' ~ h.table) | urlencode }}">Draft a data product</a>{% endif %}</td></tr>
+  {% endfor %}</tbody></table></div>{% endif %}
+
+<p class="muted dlp-note"><small>The platform's private data policy: <b>{{ {'off': 'off', 'warn': 'warn', 'block': 'block until masked'}[dlp_p.level] }}</b>{% if user.kind == 'admin' %} (<a href="/admin/governance#policy">Configuration › Governance</a>){% else %}, set by the platform admins{% endif %}; a domain's owners may set a stricter one on the domain's page.</small></p>
+
+</section>
+
+<section role="tabpanel" id="tab-domains" aria-labelledby="domains" hidden>
+<div class="list-head"><h2 id="domains" data-tour="domains">Domains</h2><span><a href="/governance/quality" class="small">Data quality scores and rule templates</a> · <a href="/governance/demand" class="small">Demand map</a></span></div>
+{% if domains %}
+<div class="table-scroll"><table class="items panel">
+  <caption class="sr-only">Domains</caption>
+  <thead><tr><th>Domain</th><th>Owners</th><th>Stewards</th><th>Workspaces</th><th>Tables</th><th>Described</th><th>With an owner</th><th>Certified</th><th>Needs attention</th></tr></thead>
+  <tbody>{% for d in domains %}{% set h = health.get(d.id) %}
+    <tr><td class="name"><a href="/governance/domains/{{ d.id }}">{{ icon('governance', 'sm') }} {{ d.name }}</a>{% if mine.get(d.id) %} <span class="badge">you: {{ mine[d.id] | sort | join(', ') }}</span>{% endif %}</td>
+      <td><small>{{ d.owners | map(attribute='name') | join(', ') }}</small></td>
+      <td><small>{{ d.stewards | map(attribute='name') | join(', ') or '—' }}</small></td>
+      <td>{{ d.workspaces }}</td>
+      {% if h %}<td>{{ h.tables }}</td>
+      <td>{% if h.tables %}{{ h.described }} of {{ h.tables }}{% endif %}</td><td>{% if h.tables %}{{ h.owned }} of {{ h.tables }}{% endif %}</td>
+      <td>{{ h.certified }}{% if h.expired %} <span class="badge gov-issue bad">{{ h.expired }} ran out</span>{% endif %}</td>
+      <td>{% if h.problems %}<a href="/governance/domains/{{ d.id }}#attention">{{ h.problems }} table{{ 's' if h.problems != 1 }}</a>{% elif h.tables %}<span class="status success">all good</span>{% endif %}</td>
+      {% else %}<td colspan="5"><small class="muted">Numbers shown to its owners and stewards</small></td>{% endif %}</tr>
+  {% endfor %}</tbody></table></div>
+{% else %}<div class="empty">No domains yet.{% if account_kind == 'admin' %} A domain groups the workspaces of a business area (Sales, Finance) under owners who answer for them.{% else %} Platform admins make them.{% endif %}</div>{% endif %}
+
+{% if account_kind == 'admin' %}
+<details class="panel gov-new" id="new-domain" {{ 'open' if not domains }}><summary>New domain</summary>
+  <form method="post" action="/governance/domains" class="gov-row">
+    <label>Name <input name="name" required maxlength="80" placeholder="Sales"></label>
+    {{ people_pick("new-domain-owner", "Owner", "owner", hint="(you, if empty)", only=true, placeholder="Type a name") }}
+    <label class="grow">Description <input name="description" maxlength="2000" placeholder="Orders, customers and the sales pipeline"></label>
+    <button type="submit">Make domain</button>
+  </form></details>
+<p><small class="muted">The governance catalog (OpenMetadata) gets a copy of descriptions through the tables themselves: <a href="{{ om }}" target="_blank" rel="noopener">open it ↗</a></small></p>
+{% endif %}
+</section>
+
+<section role="tabpanel" id="tab-glossary" aria-labelledby="h-glossary" hidden>
+<h2 id="h-glossary" class="sr-only">Glossary</h2>
+{% with terms=glossary.terms, domains=glossary.domains, q=glossary.q, dom_filter=glossary.dom_filter, editable=glossary.editable, shared_ok=glossary.shared_ok, uses=glossary.uses %}{% include "_glossary.html" %}{% endwith %}
+</section>
+<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>
+{% endblock %}

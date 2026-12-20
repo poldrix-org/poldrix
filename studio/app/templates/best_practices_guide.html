@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Principles and best practices{% endblock %}
+{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span><span class="here">Principles and best practices</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Principles and best practices</h1>
+  <div class="sub">How to build on Poldrix the way it's designed to be used, per component. AI agents read the same guide over MCP (<code>best_practices</code>).</div></div></div>
+<nav class="panel pad bp-toc" aria-label="Sections"><ul class="plain bp-toc-list">{% for slug, h in toc %}<li><a href="#{{ slug }}">{{ h }}</a></li>{% endfor %}</ul></nav>
+<article class="panel bp-guide">{{ body | safe }}</article>
+{% endblock %}

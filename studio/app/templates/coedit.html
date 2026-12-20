@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Co-editing · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Co-editing</span>{% endblock %}
+{% block content %}
+<div class="card" style="max-width:640px">
+  <h1>Co-editing <code>{{ nb }}</code></h1>
+  <p>The workspace's shared notebook server is starting (about a minute the first time). Everyone who opens a notebook there
+    sees the others' edits, cursors and outputs as they happen; contributors edit and run, viewers watch. It runs as the
+    workspace identity and stops after an hour without use.</p>
+  <div hx-get="/w/{{ ws['project-id'] }}/coedit/status?nb={{ nb | urlencode }}" hx-trigger="load, every 2s" aria-live="polite"><p class="muted">Starting…</p></div>
+</div>
+{% endblock %}

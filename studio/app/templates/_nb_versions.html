@@ -1,0 +1,32 @@
+{# Version history of a notebook (nbversions.py): newest first. View renders it read-only;
+   Changes compares it with the saved notebook; Restore makes it the saved notebook again. #}
+{% set base = "/w/" ~ pid ~ "/nb/" ~ (name | urlencode) %}
+<div class="nb-versions" id="nb-versions">
+  {% if can_write %}
+  <form class="nb-version-name" hx-post="{{ base }}/versions" hx-target="#nb-versions" hx-swap="outerHTML">
+    <input name="label" placeholder="Name the saved notebook, e.g. Before refactor" maxlength="100" required autocomplete="off">
+    <button type="submit" class="small secondary">Save version</button>
+  </form>
+  {% endif %}
+  {% if versions %}
+  <ul class="nb-version-list">
+    {% for v in versions %}
+    <li>
+      <span class="nb-v-when">{{ v.at | ts }}{% if loop.first %} <span class="badge">current</span>{% endif %}</span>
+      <span class="nb-v-who muted"><small>{{ v.by or 'unknown' }}{% if v.label %} · <b>{{ v.label }}</b>{% endif %}</small></span>
+      <span class="nb-v-act">
+        <a href="{{ base }}/versions/{{ v.id }}" target="_blank" rel="noopener" title="Open this version read-only">View</a>
+        {% if not loop.first %}
+        <a href="#" hx-get="{{ base }}/versions/{{ v.id }}/diff" hx-target="#nb-version-diff" title="What changed since this version">Changes</a>
+        {% if can_write %}<a href="#" hx-post="{{ base }}/versions/{{ v.id }}/restore" hx-target="#nb-versions" hx-swap="outerHTML"
+           hx-confirm="Restore this version? It becomes the saved notebook (the current one stays in the history). Unsaved edits in the editor are lost.">Restore</a>{% endif %}
+        {% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  <div id="nb-version-diff"></div>
+  {% else %}
+  <p class="muted" style="margin:0"><small>No versions yet: every save from now on keeps one (autosaves a few minutes apart count as one).</small></p>
+  {% endif %}
+</div>

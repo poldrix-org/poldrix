@@ -1,0 +1,19 @@
+{# A query's plan (main.sql_explain, sqltools.py): what it reads, then the engine's steps as a tree, the last one first. #}
+{% macro node(n, depth=0) -%}
+<li><details{{ ' open' if depth < 6 }}><summary><b>{{ n.what }}</b>{% if n.what != n.name %} <small class="muted">{{ n.name }}</small>{% endif %}
+  {% if n.rows is not none %}<span class="chip">~{{ '{:,.0f}'.format(n.rows) }} row{{ '' if n.rows | round == 1 else 's' }}</span>{% endif %}{% if n.bytes is not none %} <span class="chip">~{{ size(n.bytes) }}</span>{% endif %}</summary>
+  {% if n.details %}<ul class="qs-plan-d">{% for d in n.details %}<li><code>{{ d | truncate(300) }}</code></li>{% endfor %}</ul>{% endif %}
+  {% if n.children %}<ul class="qs-plan">{% for c in n.children %}{{ node(c, depth + 1) }}{% endfor %}</ul>{% endif %}</details></li>
+{%- endmacro %}
+<div class="qs-explain">
+  <h3>What it reads</h3>
+  {% if io.tables %}<table class="items"><thead><tr><th>Table</th><th>Filters given to the table</th><th>Estimated rows read</th><th>Data files</th><th>Stored</th></tr></thead><tbody>
+  {% for t in io.tables %}<tr><td><code>{{ t.table }}</code></td><td>{% for c in t.constraints %}<div><small>{{ c }}</small></div>{% else %}<small class="muted">none: every row</small>{% endfor %}</td>
+    <td>{{ '{:,.0f}'.format(t.rows) if t.rows is not none else '?' }}</td><td>{{ '{:,}'.format(t.files) if t.files is defined and t.files is not none else '' }}</td>
+    <td>{{ size(t.stored) if t.stored is defined and t.stored is not none else '' }}{% if t.records is defined and t.records %} <small class="muted">· {{ '{:,}'.format(t.records) }} rows</small>{% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% if io.rows is not none %}<p class="muted"><small>The result: about {{ '{:,.0f}'.format(io.rows) }} row{{ '' if io.rows | round == 1 else 's' }}{% if io.bytes is not none %}, {{ size(io.bytes) }}{% endif %}.</small></p>{% endif %}
+  {% else %}<p class="muted"><small>The engine didn't say what it reads (a view or a statement that writes).</small></p>{% endif %}
+  <h3>How it runs <small class="muted">(the result at the top; what it starts from below)</small></h3>
+  {% if tree %}<ul class="qs-plan root">{{ node(tree) }}</ul>{% else %}<p class="muted">No plan came back.</p>{% endif %}
+  <p class="muted"><small>Estimates come from the tables' statistics: “?” means the engine has none (run maintenance's Analyze to give it some).</small></p>
+</div>

@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: cla
+
+# Every person whose work is in a pull request signs the Poldrix Contributor License Agreement (CLA.md) before it can be
+# merged: the author of each commit and each Co-authored-by, not only whoever opened the pull request.
+#
+# How it works (CONTRIBUTING.md):
+# - The gate is the commit status named `CLA` on the pull request's newest commit; make that the required check on main.
+#   The `cla / cla-check` job fails along with it, and is run again once the last missing signature is in, so it
+#   doesn't stay red.
+# - Signatures are kept in .github/cla-signatures.json on the branch `cla-signatures`, which must stay unprotected: this
+#   job writes there with the workflow's own token, which a protected main would refuse. The branch is made from main
+#   the first time someone signs. The exemptions (the maintainer, bots, tools' co-author addresses) are read from
+#   main's copy of the file, which only a reviewed change alters.
+# - It runs on pull_request_target (with write rights, for forks too), so it never checks out or runs the pull request's
+#   code: it only reads the pull request through the API. Comment text is read as data, never put into a shell.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+# (one run per pull request at a time; two pull requests signing at once are handled by the retry below)
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  cla-check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # the signatures on the cla-signatures branch
+      pull-requests: write   # the reminder and thank-you comments
+      statuses: write        # the CLA commit status
+      actions: write         # running this job again for the pull request once it's signed
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null &&
+       (contains(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA') ||
+        github.event.comment.body == 'recheck'))
+    steps:
+      - name: Verify or record CLA signatures
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            const SIGN_PHRASE = 'I have read the CLA Document and I hereby sign the CLA';
+            const SIG_PATH = '.github/cla-signatures.json';
+            const SIG_BRANCH = 'cla-signatures';
+            const { owner, repo } = context.repo;
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            const claUrl = `https://github.com/${owner}/${repo}/blob/main/CLA.md`;
+
+            const prNumber = context.eventName === 'issue_comment'
+              ? context.payload.issue.number
+              : context.payload.pull_request.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+            const headSha = pr.head.sha;
+
+            // ── the ledger: exemptions from main (reviewed), signatures from the cla-signatures branch ──
+            async function readFile(ref) {
+              try {
+                const { data } = await github.rest.repos.getContent({ owner, repo, path: SIG_PATH, ref });
+                return { sha: data.sha, json: JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')) };
+              } catch (e) {
+                if (e.status === 404) return null;
+                throw e;
+              }
+            }
+            const main = await readFile(pr.base.repo.default_branch || 'main');
+            if (!main) throw new Error(`${SIG_PATH} is missing on the default branch`);
+            const config = main.json;
+            const claVersion = config.cla_version || '1.0';
+            const exemptLogins = new Set((config.owner_exempt || []).map((l) => l.toLowerCase()));
+            const exemptEmails = new Set((config.exempt_coauthor_emails || []).map((e) => e.toLowerCase()));
+
+            async function signatures() {
+              const onBranch = await readFile(SIG_BRANCH);
+              const all = [...(config.signatures || []), ...((onBranch && onBranch.json.signatures) || [])];
+              return { file: onBranch, signed: new Set(all.map((s) => String(s.login).toLowerCase())) };
+            }
+
+            // ── who has to sign: every commit's author and co-authors ──
+            const bot = (login, type) => type === 'Bot' || /\[bot\]$/i.test(login || '');
+            const loginOfEmail = (email) => {
+              const m = /^(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email || '');
+              return m ? m[1] : null;
+            };
+            const people = new Map();      // login (lower case) -> login as GitHub spells it
+            const unmatched = new Map();   // email -> name: work by someone with no GitHub account we can tie it to
+            const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: prNumber, per_page: 100 });
+            for (const c of commits) {
+              if (c.author && c.author.login) {
+                if (!bot(c.author.login, c.author.type)) people.set(c.author.login.toLowerCase(), c.author.login);
+              } else {
+                const a = c.commit.author || {};
+                if (!exemptEmails.has((a.email || '').toLowerCase())) unmatched.set(a.email || '(no email)', a.name || '');
+              }
+              for (const m of (c.commit.message || '').matchAll(/^co-authored-by:\s*(.*?)\s*<([^>]+)>\s*$/gim)) {
+                const email = m[2].trim();
+                if (exemptEmails.has(email.toLowerCase())) continue;
+                const login = loginOfEmail(email);
+                if (!login) { unmatched.set(email, m[1]); continue; }
+                if (bot(login)) continue;
+                try {
+                  const { data: u } = await github.rest.users.getByUsername({ username: login });
+                  if (!bot(u.login, u.type)) people.set(u.login.toLowerCase(), u.login);
+                } catch (e) {
+                  if (e.status !== 404) throw e;
+                  unmatched.set(email, m[1]);
+                }
+              }
+            }
+            if (people.size === 0 && unmatched.size === 0 && !bot(pr.user.login, pr.user.type)) {
+              people.set(pr.user.login.toLowerCase(), pr.user.login);
+            }
+
+            // ── a signature in this comment: recorded on the cla-signatures branch, retried when two runs write at once ──
+            let { file, signed } = await signatures();
+            if (context.eventName === 'issue_comment') {
+              const commenter = context.payload.comment.user;
+              const body = (context.payload.comment.body || '').trim();
+              const key = commenter.login.toLowerCase();
+              if (body.includes(SIGN_PHRASE) && people.has(key) && !signed.has(key)) {
+                const entry = {
+                  login: commenter.login,
+                  github_id: commenter.id,
+                  pr: prNumber,
+                  comment_url: context.payload.comment.html_url,
+                  signed_at: new Date().toISOString(),
+                  cla_version: claVersion,
+                };
+                for (let attempt = 1; ; attempt++) {
+                  if (!file) {
+                    // the first signature: the branch starts from the default branch's head
+                    const { data: ref } = await github.rest.git.getRef({ owner, repo, ref: `heads/${pr.base.repo.default_branch || 'main'}` });
+                    try {
+                      await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${SIG_BRANCH}`, sha: ref.object.sha });
+                    } catch (e) {
+                      if (e.status !== 422) throw e;   // (made by another run meanwhile)
+                    }
+                    ({ file, signed } = await signatures());
+                    if (!file) throw new Error(`${SIG_PATH} is missing on the ${SIG_BRANCH} branch`);
+                  }
+                  if (signed.has(key)) break;
+                  const ledger = file.json;
+                  ledger.signatures = [...(ledger.signatures || []), entry];
+                  try {
+                    await github.rest.repos.createOrUpdateFileContents({
+                      owner, repo, path: SIG_PATH, branch: SIG_BRANCH, sha: file.sha,
+                      message: `Record @${commenter.login}'s CLA v${claVersion} signature (#${prNumber})`,
+                      content: Buffer.from(JSON.stringify(ledger, null, 2) + '\n', 'utf8').toString('base64'),
+                    });
+                    signed.add(key);
+                    break;
+                  } catch (e) {
+                    // 409: the file changed since it was read (another signature); read it again and add to that
+                    if (![409, 422].includes(e.status) || attempt >= 6) throw e;
+                    await sleep(1000 * attempt + Math.floor(Math.random() * 1000));
+                    ({ file, signed } = await signatures());
+                  }
+                }
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: prNumber,
+                  body: `Thank you @${commenter.login}! Your CLA v${claVersion} signature is recorded.`,
+                });
+              }
+            }
+
+            // ── the result ──
+            const missing = [...people.entries()].filter(([k]) => !exemptLogins.has(k) && !signed.has(k)).map(([, l]) => l);
+            const ok = missing.length === 0 && unmatched.size === 0;
+            const names = [...missing.map((l) => '@' + l), ...[...unmatched.keys()]];
+            await github.rest.repos.createCommitStatus({
+              owner, repo, sha: headSha, context: 'CLA',
+              state: ok ? 'success' : 'failure',
+              description: (ok ? 'Everyone in this pull request has signed the Poldrix CLA.'
+                                : `Still to sign: ${names.join(', ')}`).slice(0, 140),
+              target_url: claUrl,
+            });
+
+            if (ok) {
+              // a signature made in a comment: the pull request's own failed run goes green too
+              if (context.eventName === 'issue_comment') {
+                const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
+                  { owner, repo, event: 'pull_request_target', head_sha: headSha, per_page: 100 });
+                for (const run of runs) {
+                  if (run.path === '.github/workflows/cla.yml' && run.conclusion === 'failure') {
+                    await github.rest.actions.reRunWorkflow({ owner, repo, run_id: run.id });
+                  }
+                }
+              }
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: prNumber, per_page: 100 });
+            const marker = `<!-- cla-reminder: ${names.join(',')} -->`;
+            if (!comments.some((c) => (c.body || '').includes(marker))) {
+              const lines = [
+                marker,
+                'Thank you for your contribution!',
+                '',
+                `Before this pull request can be merged, everyone whose work is in it signs the [Poldrix Contributor License Agreement](${claUrl}).`,
+              ];
+              if (missing.length) {
+                lines.push('', `${missing.map((l) => '@' + l).join(', ')}: please read it and reply here with this exact sentence:`,
+                           '', '```', SIGN_PHRASE, '```');
+              }
+              if (unmatched.size) {
+                lines.push('', 'These commit authors or co-authors can\'t be matched to a GitHub account, so they can\'t sign:',
+                           ...[...unmatched.entries()].map(([e, n]) => `- ${n ? n + ' ' : ''}\`${e}\``),
+                           '', 'Use an email address that belongs to your GitHub account (its noreply address works) and push again.');
+              }
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: lines.join('\n') });
+            }
+            core.setFailed(`Still to sign CLA.md: ${names.join(', ')}`);

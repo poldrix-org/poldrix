@@ -1,0 +1,17 @@
+[Unit]
+Description=poldrix: keep notebook and pipeline containers off the LAN and the host
+# Before docker, so the rules exist before any container starts (they match bridge names, so
+# they don't need the networks to exist); re-run whenever docker restarts. Docker creates
+# DOCKER-USER if missing but never flushes it.
+Before=docker.service
+After=network-pre.target systemd-resolved.service
+Wants=network-pre.target
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/poldrix-egress.sh
+
+[Install]
+WantedBy=multi-user.target docker.service

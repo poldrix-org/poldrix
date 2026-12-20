@@ -1,0 +1,6 @@
+# weed filer.backup (service seaweed-backup): a live file-level mirror of the filer, which the
+# hourly backup copies off the host (docs/backup.md).
+[sink.local]
+enabled = true
+directory = "/mirror"
+is_incremental = false

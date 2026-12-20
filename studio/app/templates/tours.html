@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Tours{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Guided tours</h1>
+    <div class="sub">Microsoft Fabric's own tutorials, done here step by step, by you. Each tour makes a fresh workspace,
+      then a panel walks you through the real pages: what to do and why, what to click, a check that sees when a step is
+      done, and <b>Do this step for me</b> when you'd rather watch.</div></div>
+</div>
+{% if runs %}
+<h2>Your tours</h2>
+<table class="items panel">
+  <thead><tr><th>Tour</th><th>Workspace</th><th>Progress</th><th>Status</th><th></th></tr></thead>
+  <tbody>{% for r in runs %}
+    <tr><td class="name">{{ r.tour.title }}</td>
+      <td><a href="/w/{{ r.pid }}">{{ r.ws_name }}</a></td>
+      <td><small>{{ r.done | length }} of {{ r.tour.steps | length }} steps</small></td>
+      <td><span class="status {{ 'success' if r.status == 'finished' else ('started' if r.status == 'active' else '') }}">{{ {'active': 'in progress', 'paused': 'paused', 'finished': 'finished'}.get(r.status, r.status) }}</span></td>
+      <td style="text-align:right"><form method="post" action="/tours/run/{{ r.id }}/resume" style="margin:0">
+        <button type="submit" class="small{{ ' secondary' if r.status == 'finished' }}">{{ 'Open again' if r.status == 'finished' else 'Resume' }}</button></form></td></tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
+<h2>Tours</h2>
+{% if not can_create %}<p class="notice">Each tour makes a workspace of its own, and you can't create more workspaces: ask a platform admin.</p>{% endif %}
+<div class="tour-grid">
+  {% for t in tours %}
+  <article class="tour-tile">
+    <div class="tour-tile-head"><h3>{{ t.title }}</h3><span class="badge">{{ t.level }}</span></div>
+    <p>{{ t.summary }}</p>
+    <div class="chips">{% for x in t.tools %}<span class="chip static">{{ x }}</span>{% endfor %}</div>
+    <div class="tour-tile-foot">
+      <small class="muted">{{ t.steps | length }} steps · ~{{ t.minutes }} min · <a href="{{ t.fabric_url }}" target="_blank" rel="noopener">Fabric's tutorial ↗</a><br>
+        <span class="tour-credit">{{ t | tourcredit }}</span></small>
+      {% if can_create %}
+      <form method="post" action="/tours/{{ t.slug }}/start" style="margin:0" data-confirm="Start the {{ t.title }} tour? It creates a new workspace for you{{ (' (' ~ quota_left ~ ' left)') if quota_left is not none }}.">
+        <button type="submit" class="small" data-tour-start="{{ t.slug }}">Start tour</button></form>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+<p class="muted" style="margin-top:20px"><small>The same tutorials as written guides, with the MCP prompts an agent can follow:
+  <code>docs/tutorials</code> in the repository. Microsoft Fabric and other Microsoft product names are trademarks of the
+  Microsoft group of companies; Poldrix is not affiliated with Microsoft.</small></p>
+{% endblock %}

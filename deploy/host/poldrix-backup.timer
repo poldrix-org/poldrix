@@ -1,0 +1,10 @@
+[Unit]
+Description=poldrix: backups (scripts/install-host-backup.sh sets OnCalendar from BACKUP_SCHEDULE)
+
+[Timer]
+OnCalendar=*-*-* *:05:00
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

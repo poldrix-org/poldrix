@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ schema }}.{{ table }} · Data Governance{% endblock %}
+{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span>{% if member %}<a href="/w/{{ pid }}">{{ workspace }}</a>{% else %}{{ workspace }}{% endif %}<span class="sep">/</span><span class="here">{{ schema }}.{{ table }}</span>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ schema }}.{{ table }}</h1>
+    <div class="sub">In lakehouse <code>{{ catalog }}</code> of {{ workspace }}.
+      {% if member %}<a href="/w/{{ pid }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Open the table</a>{% else %}You look after its description and people here; its data stays with the workspace's members.{% endif %}</div></div>
+</div>
+{{ part | safe }}
+<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>
+{% endblock %}

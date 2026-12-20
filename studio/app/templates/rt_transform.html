@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Transform events · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon('eventhouse', 'sm') }}<a href="/w/{{ ws['project-id'] }}/eventhouse">Eventhouse</a><span class="sep">/</span><span class="here">transform</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}
+<div class="page-head"><div><h1>Transform events</h1>
+  <div class="sub">Combine streams (union, expand, join), filter, pick and rename fields, and aggregate per time window, without SQL.
+    The result is a materialized view of the eventhouse: it stays up to date as events arrive, and reports, alerts and sinks
+    can use it like any table.</div></div></div>
+{% if not rels %}<p class="empty">The eventhouse has no tables yet: bring an eventstream in first (Eventhouse → Get data from an eventstream).</p>
+{% else %}
+{% set un, ex, jn = combine.union or [], combine.expand or {}, combine.join or {} %}
+<form method="get" action="/w/{{ P }}/eventhouse/transform" class="card rtx" id="rtx-combine">
+  <label>From <select name="source" onchange="this.form.submit()">{% for r in rels %}<option {{ 'selected' if r == source }}>{{ r }}</option>{% endfor %}</select></label>
+  <details {{ 'open' if combine }}><summary>Combine <small class="muted">(optional: union, expand, join; then Apply, and the fields below are the combined ones)</small></summary>
+  <fieldset><legend>Union: add the events of <small class="muted">(the fields they all have, of the same type)</small></legend>
+    <div class="rtx-fields">{% for r in rels if r != source %}<label><input type="checkbox" name="union" value="{{ r }}" {{ 'checked' if r in un }}> <code>{{ r }}</code></label>{% endfor %}</div>
+  </fieldset>
+  <fieldset><legend>Expand: a row per element of a list field <small class="muted">(a JSON array or an array)</small></legend>
+    <div class="rtx-row"><select name="ex_col" aria-label="Field to expand"><option value="">—</option>{% for c in source_cols if c.type in ('jsonb', 'character varying') or c.type.endswith('[]') %}<option value="{{ c.name }}" {{ 'selected' if ex.column == c.name }}>{{ c.name }}</option>{% endfor %}</select>
+      <input name="ex_as" placeholder="element name (as…)" value="{{ ex.as or '' }}" aria-label="Name of the element"></div>
+    {% for i in range(4) %}{% set k = (ex.fields or [])[i] if (ex.fields or []) | length > i else {} %}<div class="rtx-row">
+      <input name="ex{{ i }}_key" placeholder="key of each element" value="{{ k.key or '' }}" aria-label="Key {{ i + 1 }}">
+      <input name="ex{{ i }}_as" placeholder="as…" value="{{ k.as or '' }}" aria-label="Key {{ i + 1 }}: name">
+      <select name="ex{{ i }}_type" aria-label="Key {{ i + 1 }}: type">{% for t in key_types %}<option {{ 'selected' if k.type == t }}>{{ t }}</option>{% endfor %}</select></div>{% endfor %}
+  </fieldset>
+  <fieldset><legend>Join with a table or view <small class="muted">(a lookup; or another stream, within a time)</small></legend>
+    <div class="rtx-row"><select name="jn_with" aria-label="Join with"><option value="">—</option>{% for r in rels if r != source %}<option {{ 'selected' if jn.with == r }}>{{ r }}</option>{% endfor %}</select>
+      <select name="jn_kind" aria-label="Kind of join"><option value="inner">only events that match</option><option value="left" {{ 'selected' if jn.kind == 'left' }}>every event (empty if none matches)</option></select></div>
+    {% for i in range(2) %}{% set p = (jn.on or [])[i] if (jn.on or []) | length > i else {} %}<div class="rtx-row">
+      <input name="jn{{ i }}_left" placeholder="field here" value="{{ p.left or '' }}" aria-label="Match {{ i + 1 }}: field here"><span>=</span>
+      <input name="jn{{ i }}_right" placeholder="its field" value="{{ p.right or '' }}" aria-label="Match {{ i + 1 }}: its field"></div>{% endfor %}
+    <div class="rtx-row"><input name="jn_cols" placeholder="its fields to take (comma-separated; empty: all)" value="{{ (jn.columns or []) | join(', ') }}" aria-label="Fields to take"></div>
+    <div class="rtx-row"><label>Within <select name="jn_within"><option value="">any time (a lookup)</option>{% for w in windows %}<option {{ 'selected' if jn.within == w }}>{{ w }}</option>{% endfor %}</select></label>
+      <input name="jn_time" placeholder="time field here" value="{{ jn.time or '' }}" aria-label="Time field here">
+      <input name="jn_other_time" placeholder="its time field" value="{{ jn.other_time or '' }}" aria-label="Its time field"></div>
+  </fieldset>
+  <button type="submit" class="secondary small">Apply</button>
+  {% if combine_error %}<p class="notice error" role="alert">{{ combine_error }}</p>{% elif combine %}<p class="muted"><small>Combined: {{ cols | length }} fields.</small></p>{% endif %}
+  </details>
+</form>
+<form method="post" action="/w/{{ P }}/eventhouse/transform" class="card rtx" id="rtx">
+  <input type="hidden" name="source" value="{{ source }}"><input type="hidden" name="combine" value="{{ combine_json }}">
+  <fieldset><legend>Keep only events where <small class="muted">(all of these hold)</small></legend>
+    {% for i in range(4) %}<div class="rtx-row">
+      <select name="f{{ i }}_col" aria-label="Filter {{ i + 1 }}: column"><option value="">—</option>{% for c in cols %}<option value="{{ c.name }}">{{ c.name }}</option>{% endfor %}</select>
+      <select name="f{{ i }}_op" aria-label="Filter {{ i + 1 }}: comparison">{% for o in ops %}<option>{{ o }}</option>{% endfor %}</select>
+      <input name="f{{ i }}_val" aria-label="Filter {{ i + 1 }}: value" placeholder="value"></div>{% endfor %}
+  </fieldset>
+  <fieldset><legend>Fields <small class="muted">(none ticked: all; a name to rename)</small></legend>
+    <div class="rtx-fields">{% for c in cols %}<label><input type="checkbox" name="fd_{{ c.name }}"> <code>{{ c.name }}</code> <small class="muted">{{ c.type }}</small>
+      <input name="as_{{ c.name }}" placeholder="as…" aria-label="New name for {{ c.name }}"></label>{% endfor %}</div>
+  </fieldset>
+  <fieldset><legend><label><input type="checkbox" name="agg" value="1" id="rtx-agg"> Aggregate</label></legend>
+    <div id="rtx-agg-body">
+      <div class="rtx-row"><label>Per <select name="window"><option value="">all time</option>{% for w in windows %}<option>{{ w }}</option>{% endfor %}</select></label>
+        <label>of <select name="time">{% for c in cols if c.type.startswith(('timestamp', 'date')) %}<option>{{ c.name }}</option>{% else %}<option value="">(no time column)</option>{% endfor %}</select></label></div>
+      <div class="rtx-fields"><span class="muted"><small>Group by:</small></span>{% for c in cols %}<label><input type="checkbox" name="gb_{{ c.name }}"> <code>{{ c.name }}</code></label>{% endfor %}</div>
+      {% for i in range(3) %}<div class="rtx-row">
+        <select name="m{{ i }}_fn" aria-label="Measure {{ i + 1 }}"><option value="">{{ 'count' if i == 0 else '—' }}</option>{% for f in fns %}<option {{ 'selected' if i == 0 and f == 'count' }}>{{ f }}</option>{% endfor %}</select>
+        <select name="m{{ i }}_col" aria-label="Measure {{ i + 1 }}: column"><option value="">{{ '(events)' if i == 0 else '—' }}</option>{% for c in cols %}<option value="{{ c.name }}">{{ c.name }}</option>{% endfor %}</select>
+        <input name="m{{ i }}_as" placeholder="as…" aria-label="Measure {{ i + 1 }}: name"></div>{% endfor %}
+    </div>
+  </fieldset>
+  <div class="rtx-row"><label>Name of the result <input name="name" required pattern="[a-z][a-z0-9_]{0,62}" placeholder="big_orders_per_minute"></label>
+    <button type="button" class="secondary" hx-post="/w/{{ P }}/eventhouse/transform/preview" hx-include="#rtx" hx-target="#rtx-preview">Preview</button>
+    <button type="submit">Create</button></div>
+  <div id="rtx-preview" aria-live="polite"></div>
+</form>
+<script>
+(() => { const a = document.getElementById("rtx-agg"), b = document.getElementById("rtx-agg-body");
+  const f = () => { b.hidden = !a.checked; }; a.addEventListener("change", f); f(); })();
+</script>
+{% endif %}
+{% endblock %}

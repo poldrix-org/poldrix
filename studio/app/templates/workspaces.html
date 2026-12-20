@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Workspaces{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Workspaces</h1><div class="sub">Each workspace has its own members, items and identity.</div></div>
+  <div class="actions"><a role="button" class="secondary" href="/deployments">Deployment</a>{% if can_create %}<a role="button" href="/workspaces/new">+ New workspace</a>{% endif %}</div>
+</div>
+{% if new and not can_create %}
+<div class="notice">{% if account_kind == 'guest' %}Your account can join workspaces but not create them: ask a platform admin to make you a creator.{% else %}You've reached your workspace limit: delete one, or ask a platform admin for a higher limit.{% endif %}</div>
+{% elif new %}
+<h2 style="margin-top:0">New workspace</h2>
+<p class="muted">You become its admin; a workspace identity (pipelines, streams) and its real-time resources are set up with it.{% if quota_left is not none %} You can create {{ quota_left }} more.{% endif %}</p>
+{% include "_templates.html" %}
+{% endif %}
+{% if workspaces | length > 6 %}<div class="list-head" style="margin-top:14px"><input type="search" class="list-filter" data-filter="#ws-rows" data-filter-items="tr[data-name]" placeholder="Filter {{ workspaces | length }} workspaces…" aria-label="Filter workspaces by name"></div>{% endif %}
+<div class="scroll-list table-scroll" style="margin-top:{{ '8px' if workspaces | length > 6 else '14px' }}">
+<table class="items panel ws-list">
+  <thead><tr><th>Name</th><th>Your role</th><th>Members</th><th>Contents</th><th>Last run</th><th>Failed (7 days)</th></tr></thead>
+  <tbody id="ws-rows">{% for w in workspaces | sort(attribute='project-name', case_sensitive=false) %}
+    {% set d = info.get(w['project-id'], {}) %}
+    {% set on = w['project-id'] in (pinned_ids or []) %}
+    <tr data-name="{{ w['project-name'] }}"><td class="name"><form method="post" action="/workspaces/{{ w['project-id'] }}/pin" class="inline pin-form"><input type="hidden" name="on" value="{{ '' if on else '1' }}">
+        <button type="submit" class="star" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Star {{ w['project-name'] }} (pinned in the menu)" title="{{ 'Starred: pinned in the menu' if on else 'Star: pin it in the menu' }}">{{ '★' if on else '☆' }}</button></form>
+      <a href="/w/{{ w['project-id'] }}">{{ icon('workspace', 'sm') }} {{ w['project-name'] }}</a></td>
+      <td>{% if d.role %}<span class="badge">{{ d.role }}</span>{% elif account_kind == 'admin' %}<small class="muted" title="You see it as a platform admin; its data stays closed to you">not a member</small>{% endif %}</td>
+      <td><small>{{ d.members if d.members is not none else '' }}</small></td>
+      <td class="contents">{% set c = (d.contents or []) | join(' · ') %}<small title="{{ c }}">{{ c or ('empty' if d.contents is not none else '') }}</small></td>
+      <td>{% if d.last %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(d.last.status, d.last.status) }}">{{ {'success': 'succeeded'}.get(d.last.status, d.last.status) }}</span> <small title="{{ d.last.name }} · {{ d.last.start | ts if d.last.start else '' }}">{{ d.last.start | rel if d.last.start else '' }}</small>{% endif %}</td>
+      <td>{% if d.failed %}<a href="/monitor?view=runs&status=failed&range=7d&ws={{ w['project-id'] }}">{{ d.failed }}</a>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">No workspaces.</td></tr>{% endfor %}
+  <tr class="list-none" hidden><td colspan="6" class="muted">No workspace matches.</td></tr></tbody>
+</table></div>
+{% if deleted %}
+<section class="ws-deleted" id="deleted"><h2>Deleted <small class="muted">({{ deleted | length }})</small></h2>
+<details><summary>Show {{ 'it' if deleted | length == 1 else 'them' }}</summary>
+<p class="muted">Kept for {{ bin_days }} days with everything in them; only their admins see them here.</p>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Name</th><th>Deleted</th><th>Gone for good</th><th></th></tr></thead><tbody>
+{% for r in deleted %}<tr><td class="name">{{ icon('workspace', 'sm') }} {{ r.name }}{% if r.error %} <span class="badge warn" title="Couldn't be deleted for good yet: {{ r.error }}">not yet gone</span>{% endif %}</td>
+  <td><small>{{ r.at | rel }}{% if r.by %} by {{ r.by }}{% endif %}</small></td><td><small>{{ r.expires | ts }}</small></td>
+  <td class="item-actions ws-bin"><div class="ws-bin-actions"><form method="post" action="/workspaces/{{ r.project_id }}/restore" class="inline"><button class="small secondary" aria-label="Restore {{ r.name }}">Restore</button></form>
+    <button type="button" class="small danger" data-purge="{{ r.project_id }}" data-name="{{ r.name }}" aria-label="Delete {{ r.name }} for good">Delete for good…</button></div></td></tr>
+{% endfor %}</tbody></table></div>
+</details></section>
+<dialog id="purge-dlg" class="confirm" aria-labelledby="purge-title">
+  <form method="post" id="purge-form">
+    <h3 id="purge-title">Delete <span id="purge-name"></span> for good?</h3>
+    <p class="muted">Everything in it goes: its lakehouses with their tables and files, notebooks, pipelines, reports and the rest. This can't be undone.</p>
+    <label>Type its name to confirm <input name="confirm_name" id="purge-confirm" required autocomplete="off"></label>
+    <div class="confirm-row"><button type="button" class="secondary" id="purge-cancel">Cancel</button><button type="submit" class="danger" id="purge-go" disabled>Delete for good</button></div>
+  </form>
+</dialog>
+<script>
+(function () {                  // "Delete for good…": a dialog that asks for the workspace's name
+  const dlg = document.getElementById('purge-dlg'), form = document.getElementById('purge-form'), input = document.getElementById('purge-confirm');
+  const go = document.getElementById('purge-go');
+  document.querySelectorAll('[data-purge]').forEach(b => b.addEventListener('click', () => {
+    form.action = '/workspaces/' + encodeURIComponent(b.dataset.purge) + '/purge';
+    document.getElementById('purge-name').textContent = b.dataset.name;
+    form.dataset.want = b.dataset.name; input.value = ''; go.disabled = true;
+    dlg.showModal(); input.focus();
+  }));
+  input.addEventListener('input', () => { go.disabled = input.value.trim() !== form.dataset.want; });
+  document.getElementById('purge-cancel').addEventListener('click', () => dlg.close());
+})();
+</script>
+{% endif %}
+{% endblock %}

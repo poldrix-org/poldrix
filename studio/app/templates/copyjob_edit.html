@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, schedule_picker, schedule_switch, schedule_switch_form %}
+{% set P = ws['project-id'] %}
+{% block title %}{{ 'Edit ' ~ p.name if p else 'New copy job' }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if p %}<a href="/w/{{ P }}/pipelines/{{ p.id }}">{{ p.name }}</a><span class="sep">/</span><span class="here">Edit</span>{% else %}<span class="here">New copy job</span>{% endif %}{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('copyjob', 'lg') }}
+  <div><h1>{{ 'Edit ' ~ p.name if p else 'New copy job' }}</h1>
+  <div class="sub">Chosen tables of one database into a lakehouse. Each table is copied whole every time, or only its new rows, or its new and
+    changed rows. Tables are copied side by side, and one that fails doesn't stop the others.</div></div></div></div>
+{% if error %}<p class="notice error" role="alert" tabindex="-1" id="copyjob-error">{{ error }}</p>
+<script>document.getElementById("copyjob-error").focus();</script>{% endif %}
+{% if not connections %}
+<p>A copy job reads a database. <a href="/w/{{ P }}/connections">Add a connection</a> to a Postgres, MySQL/MariaDB or SQL Server database first.</p>
+{% elif not endpoints %}
+<p><a href="/w/{{ P }}/new/lakehouse">Create a lakehouse</a> to copy into first.</p>
+{% else %}
+<form method="post" action="/w/{{ P }}/copyjobs{{ '/' ~ p.id if p }}" class="copyjob-form" id="copyjob-form">
+  <div class="grid">
+    <label>Name <input name="name" required maxlength="120" value="{{ job.name or (p.name if p else '') }}" placeholder="CRM tables" {{ 'autofocus' if not p }}></label>
+    <label>From connection <select name="connection" hx-post="/w/{{ P }}/copyjobs/tables" hx-target="#copyjob-tables" hx-include="#copyjob-tables" hx-trigger="change"
+      hx-on::before-request="cjLoading(this.value)">
+      {% for c in connections %}<option value="{{ c.name }}" {{ 'selected' if c.name == job.connection }}>{{ c.name }} ({{ {'postgres': 'Postgres', 'mysql': 'MySQL', 'mssql': 'SQL Server'}[c.kind] }}{% if c.shared_by %} · shared by {{ c.shared_by_name }}{% endif %})</option>{% endfor %}</select></label>
+  </div>
+  <div class="grid">
+    <label>Into lakehouse <select name="lakehouse">{% for e in endpoints %}<option {{ 'selected' if e == job.lakehouse }}>{{ e }}</option>{% endfor %}</select></label>
+    <label>Schema there <input name="schema" required pattern="[a-z][a-z0-9_]{0,62}" value="{{ job.schema or 'copy' }}" title="lowercase letters, digits and _"></label>
+  </div>
+
+  <h2 id="tables">Tables</h2>
+  <p class="sr-only" role="status" id="copyjob-status"></p>
+  <div id="copyjob-tables" hx-post="/w/{{ P }}/copyjobs/tables" hx-trigger="load" hx-include="#copyjob-form" aria-busy="true"
+       hx-on::after-swap="this.removeAttribute('aria-busy')" hx-on::after-request="this.removeAttribute('aria-busy')">
+    <p class="muted">Looking up the tables of {{ job.connection }}…</p>
+    <input type="hidden" name="for_connection" value="{{ job.connection }}">
+    {% for t in job.tables %}<input type="hidden" name="table" value="{{ t.source }}">{% for k in ('target', 'mode', 'watermark', 'keys', 'deleted', 'columns', 'where', 'sql') %}<input type="hidden" name="t.{{ t.source }}.{{ k }}" value="{{ t[k] or '' }}">{% endfor %}{% endfor %}
+  </div>
+
+  <h2>When</h2>
+  {{ schedule_picker(schedule, allow_none=true, label="Copy") }}
+  {% if p %}{% set es = pl_schedules(p) %}{% if es %}{{ schedule_switch(P, p.id, 1, es[0], back='/w/' ~ P ~ '/copyjobs/' ~ p.id ~ '/edit', form_id='sched-sw') }}{% endif %}{% endif %}
+  <label class="cj-parallel">Tables at the same time <input type="number" name="parallel" min="1" max="{{ max_parallel }}" value="{{ parallel }}" aria-describedby="cj-parallel-hint">
+    <small class="muted" id="cj-parallel-hint">More is faster, and puts more load on the source database.</small></label>
+  <div class="actions" style="margin-top:14px"><button type="submit">{{ 'Save' if p else 'Create copy job' }}</button>
+    <a href="{{ '/w/' ~ P ~ '/pipelines/' ~ p.id if p else '/w/' ~ P }}">Cancel</a></div>
+</form>
+{% if p and pl_schedules(p) %}{{ schedule_switch_form(P, p.id, 1, 'sched-sw') }}{% endif %}
+<script>
+document.getElementById("copyjob-form").addEventListener("invalid", () => {       // a field the filter hid: show every row again
+  document.querySelectorAll("#copyjob-tables input.list-filter").forEach((f) => { if (f.value) { f.value = ""; f.dispatchEvent(new Event("input")); } });
+}, true);
+function cjLoading(name) {
+  const box = document.getElementById("copyjob-tables");
+  box.setAttribute("aria-busy", "true");
+  box.querySelectorAll("table, .list-head, .notice").forEach((el) => { el.style.opacity = ".4"; });
+  document.getElementById("copyjob-status").textContent = "Looking up the tables of " + name + "…";
+}
+</script>
+{% endif %}
+{% endblock %}

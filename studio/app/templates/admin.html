@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}People{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>People</h1>
+  <div class="sub">{% if directory %}From {{ directory.name }}.{% else %}Invite-only.{% endif %} <b>Creators</b> create workspaces (up to {{ default_quota }} unless you set a limit);
+  <b>guests</b> work in the workspaces they're added to. Platform admins (Keycloak group <code>poldrix-admins</code>)
+  are managed in Keycloak and aren't listed here. {% if not mail %}Email isn't set up yet: invitations show a
+  temporary password to pass on (docs/onboarding.md).{% endif %}</div></div></div>
+{% if invite %}
+<div class="notice">{% if invite.added %}Added.{% elif invite.emailed %}Invitation sent to <b>{{ invite.invited }}</b>.
+{% else %}<b>{{ invite.invited }}</b> has an account now. Pass this on: sign in at <code>{{ request.base_url }}</code> with
+their email and the temporary password <code>{{ invite.temporary_password }}</code> (shown only now); they choose their own
+password and set up 2FA at the first sign-in.{% endif %}</div>
+{% endif %}
+{% if scim_token %}
+<div class="notice" role="status">The directory's new SCIM token (shown only now; Poldrix keeps only a fingerprint of it):
+  <code style="user-select:all">{{ scim_token.token }}</code><br>In your directory's provisioning settings: the tenant or base
+  URL <code>{{ scim_token.endpoint }}</code>, and this as the bearer (secret) token. {{ scim_token.note }}</div>
+{% endif %}
+{% if directory %}
+<div class="card" style="max-width:860px" id="directory">
+  <h2 style="margin-top:0">Directory</h2>
+  <p>{% if directory.source == 'sim' %}The <b>test directory</b> (the simulator) is this platform's directory: its people,
+    groups and roles are made on its own page and pushed here.{% else %}Your directory pushes its people and groups here by SCIM.{% endif %}
+    People get their account when the directory sends them, and sign in through it (then Poldrix's own second factor). The directory decides
+    who is disabled, who's a <b>creator</b> and who's a <b>platform admin</b> (role <code>Poldrix.Creator</code> / <code>Poldrix.Admin</code>,
+    or the groups named in <code>DIRECTORY_CREATOR_GROUPS</code> / <code>DIRECTORY_ADMIN_GROUPS</code>), and the members of the groups
+    brought in (<a href="/admin/groups">Groups</a>).</p>
+  <p class="muted"><small>Local accounts (without a directory id) are for emergencies only: <code>/login?local=1</code>, audited and mailed to
+    the platform admins. No source ever changes them.</small></p>
+  <p>{% if directory.error %}<span class="error">The last round failed: {{ directory.error }}</span>{% elif directory.last_ok %}Applied
+    {{ directory.last_ok | ts }}{% if directory.counts %}: {{ directory.counts.people }} people in the directory ({{ directory.counts.enabled }} enabled),
+    {{ directory.counts.groups }} groups, {{ directory.counts.admins }} platform admins, {{ directory.counts.creators }} creators{% endif %}.{% else %}Not applied yet.{% endif %}
+    {% if directory.scim %}{% if directory.scim.last_request %} The last SCIM request: {{ directory.scim.last_request | ts }}.{% else %} No SCIM request yet.{% endif %}{% endif %}</p>
+  <form method="post" action="/admin/directory/sync" class="inline"><button class="small secondary">Apply the directory now</button></form>
+  {% if directory.scim %}
+  <h3>SCIM</h3>
+  <p>Endpoint: <code>{{ directory.scim.endpoint }}</code>. Tokens that work now:
+    {% for t in directory.scim.tokens %}<span><code>{{ t.hint }}</code> · made by {{ t.made_by }} {{ t.at | ts }}{% if t.last_used %} · used {{ t.last_used | ts }}{% endif %}</span>
+    <form method="post" action="/admin/directory/scim-token/{{ t.id }}/retire" class="inline" data-confirm="Retire the token {{ t.hint }}? A directory that still uses it gets refused."><button class="small danger">Retire</button></form>
+    {% else %}none yet.{% endfor %}</p>
+  <form method="post" action="/admin/directory/scim-token" class="inline" {% if directory.scim.tokens %}data-confirm="Make a new token? The newest one now stays valid until you retire it; any older one stops working."{% endif %}>
+    <button class="small">{{ 'Make a new SCIM token' if directory.scim.tokens else 'Make a SCIM token' }}</button></form>
+  {% endif %}
+  {% if directory.clashes %}<h3>Not made</h3><ul>{% for c in directory.clashes %}<li><b>{{ c.username }}</b>: {{ c.why }}</li>{% endfor %}</ul>{% endif %}
+  {% if directory.todos %}<h3>To do</h3><ul>{% for t in directory.todos %}<li>{{ t.text }} <small class="muted">{{ t.at | ts }}</small>
+    <form method="post" action="/admin/directory/todos/done" class="inline"><input type="hidden" name="key" value="{{ t.key }}"><button class="small secondary">Done</button></form></li>{% endfor %}</ul>{% endif %}
+</div>
+{% else %}
+<div class="card" style="max-width:720px">
+  <h2 style="margin-top:0">Invite</h2>
+  <form method="post" action="/admin/invite" class="inline">
+    <input type="email" name="email" required placeholder="Their email address" autocomplete="off">
+    <select name="kind" style="flex:0 0 9rem"><option value="creator">creator</option><option value="guest">guest</option></select>
+    <button type="submit">Invite</button>
+  </form>
+  <small class="muted">To invite someone straight into a workspace, use that workspace's Settings → Members.</small>
+</div>
+{% endif %}
+<table class="items panel" style="margin-top:18px">
+  <thead><tr><th>Person</th><th>Kind</th><th>Workspaces</th><th>Status</th><th></th></tr></thead>
+  <tbody>{% for p in people %}
+  <tr>
+    <td class="name">{{ p.name }}<div class="meta">{{ p.email }}{% if p.invited_by %} · invited by {{ p.invited_by }}{% endif %}</div></td>
+    <td>{% if p.directory %}{{ p.kind }}<div class="meta">from the directory</div>{% else %}<form method="post" action="/admin/people/{{ p.sub }}/kind" class="inline">
+      <select name="kind" onchange="this.form.requestSubmit()">{% for k in ['creator', 'guest'] %}<option {{ 'selected' if k == p.kind }}>{{ k }}</option>{% endfor %}</select></form>{% endif %}</td>
+    <td>{% if p.kind == 'creator' %}<form method="post" action="/admin/people/{{ p.sub }}/quota" class="inline" style="flex-wrap:nowrap">
+      {{ p.created }} of <input name="workspaces" type="number" min="0" max="100" style="width:5rem;flex:0 0 5rem" value="{{ p.quota if p.quota is not none else '' }}" placeholder="{{ default_quota }}">
+      <button class="small secondary">Set</button></form>{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td>{% if not p.enabled %}<span class="error">disabled</span>{% elif p.pending %}invited, not set up yet{% else %}active{% endif %}</td>
+    <td style="white-space:nowrap">
+      {% if p.pending and p.enabled %}<form method="post" action="/admin/invites/resend" class="inline"><input type="hidden" name="email" value="{{ p.email }}"><button class="small secondary">Resend</button></form>{% endif %}
+      {% if p.pending and p.invited_at and not p.accepted %}<form method="post" action="/admin/invites/revoke" class="inline" data-confirm="Revoke the invitation to {{ p.email }}? Their invitation link stops working, and the account it made goes."><input type="hidden" name="email" value="{{ p.email }}"><button class="small danger">Revoke</button></form>{% endif %}
+      {% if p.directory and p.enabled %}<form method="post" action="/admin/people/{{ p.sub }}/reset-2fa" class="inline" data-confirm="Reset {{ p.email }}'s second factor? Their passkeys, authenticator apps and recovery codes are removed and they're signed out; at their next sign-in they set up a new one. Check it's really them asking first (a call, in person)."><button class="small secondary" title="When they lost their passkey or phone">Reset 2FA</button></form>{% endif %}
+      {% if p.directory %}<small class="muted">Disabled and enabled in the directory</small>{% else %}
+      {% if p.enabled and not p.pending %}<form method="post" action="/admin/people/{{ p.sub }}/reset-2fa" class="inline" data-confirm="Reset {{ p.email }}'s second factor? Their passkeys, authenticator apps and recovery codes are removed and they're signed out; at their next sign-in they set up a new one. Check it's really them asking first (a call, in person)."><button class="small secondary" title="When they lost their passkey or phone">Reset 2FA</button></form>{% endif %}
+      <form method="post" action="/admin/people/{{ p.sub }}/enabled" class="inline" {% if p.enabled %}data-confirm="Disable {{ p.email }}? They're signed out everywhere and their access tokens are revoked."{% endif %}>
+        <input type="hidden" name="enabled" value="{{ 0 if p.enabled else 1 }}"><button class="small {{ 'danger' if p.enabled else 'secondary' }}">{{ 'Disable' if p.enabled else 'Enable' }}</button></form>{% endif %}
+    </td></tr>
+  {% else %}<tr><td colspan="5" class="muted">Nobody yet{% if not directory %}: invite someone above{% endif %}.</td></tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

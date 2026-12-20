@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Storage{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Storage</span>{% endblock %}
+{% macro size(b) %}{{ b | filesizeformat if b is not none else '—' }}{% endmacro %}{% macro grew(b) %}{% if b is not none and b %}<small class="muted">{{ '+' if b > 0 else '−' }}{{ b | abs | filesizeformat }}</small>{% endif %}{% endmacro %}
+{% set P = ws['project-id'] %}
+{% block content %}
+<div class="page-head"><div><h1>Storage</h1><div class="sub">{{ size(r.total) }} in {{ ws['project-name'] }}'s lakehouses. Counted every morning; table sizes are from the last maintenance.</div></div>
+  <div class="actions"><form method="post" action="/w/{{ P }}/storage/count"><button type="submit" class="small">Count now</button></form></div></div>
+{% if job %}{% with j=job, elapsed=0 %}{% include "_job.html" %}{% endwith %}{% endif %}
+{% if r.lakehouses %}<div class="table-scroll"><table class="items panel" id="st-lakehouses"><thead><tr><th>Lakehouse</th><th>Total</th><th>In 30 days</th><th>Tables now</th><th>Kept for tables <small class="muted">(earlier states, leftovers)</small></th><th>Files</th><th>Last 90 days</th><th>Counted</th></tr></thead><tbody>
+{% for l in r.lakehouses %}<tr><td class="name"><a href="/w/{{ P }}/lh/{{ l.catalog }}">{{ icon('lakehouse', 'sm') }} {{ l.catalog }}</a></td><td class="n"><b>{{ size(l.total) }}</b></td><td class="n">{{ grew(l.grew) }}</td><td class="n">{{ size(l.current) }}</td><td class="n">{{ size(l.kept) }}</td>
+  <td class="n">{{ size(l.now.files) if l.now else '—' }}{% if l.now %}<div><small class="muted">{{ '{:,}'.format(l.now.files_n) }} files</small></div>{% endif %}</td>
+  <td>{% set s = spark(l.days) %}{% if s %}<svg class="goal-line" width="{{ s.w }}" height="{{ s.h }}" viewBox="0 0 {{ s.w }} {{ s.h }}" role="img" aria-label="{{ l.catalog }}: {{ s.points[0].text }} on {{ s.points[0].day }}, {{ s.points[-1].text }} on {{ s.points[-1].day }}"><polyline points="{{ s.line }}"/>{% for p in s.points %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="6" class="hit"><title>{{ p.day }}: {{ p.text }}</title></circle>{% endfor %}</svg>{% endif %}</td>
+  <td><small>{{ l.now.at | rel if l.now and l.now.at else 'not yet' }}</small></td></tr>{% endfor %}</tbody></table></div>
+{% if r.grown %}<h2>Grew most in 30 days</h2><table class="items panel"><tbody>{% for t in r.grown %}<tr><td class="name"><a href="/w/{{ P }}/lh/{{ t.catalog }}?schema={{ t.schema | urlencode }}&table={{ t.table | urlencode }}">{{ t.catalog }}.{{ t.schema }}.{{ t.table }}</a></td><td class="n">{{ grew(t.grew) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+<div class="grid" style="align-items:start;margin-top:14px">
+<div><h2>Largest tables</h2>{% if r.tables %}<table class="items panel"><thead><tr><th>Table</th><th>Rows</th><th>Size now</th></tr></thead><tbody>{% for t in r.tables %}<tr><td class="name"><a href="/w/{{ P }}/lh/{{ t.catalog }}?schema={{ t.schema | urlencode }}&table={{ t.table | urlencode }}">{{ t.catalog }}.{{ t.schema }}.{{ t.table }}</a></td><td class="n"><small>{{ '{:,}'.format(t.rows) if t.rows is not none else '' }}</small></td><td class="n">{{ size(t.bytes) }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">Known after the first maintenance (tonight, or a table's Maintain now).</p>{% endif %}</div>
+<div><h2>Largest folders in Files</h2>{% if r.folders %}<table class="items panel"><thead><tr><th>Folder</th><th>Files</th><th>Size</th></tr></thead><tbody>{% for f in r.folders %}<tr><td class="name">{{ f.catalog }}/<code>{{ f.folder }}</code></td><td class="n"><small>{{ '{:,}'.format(f.n) }}</small></td><td class="n">{{ size(f.bytes) }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">Nothing in Files.</p>{% endif %}</div></div>
+<small class="muted">Data of shortcuts counts where it is, not here. Tables in the recycle bin count under what's kept.</small>
+{% else %}<div class="empty">No lakehouses in this workspace.</div>{% endif %}
+{% endblock %}

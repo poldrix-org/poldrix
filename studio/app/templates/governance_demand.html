@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Demand map · Data Governance{% endblock %}
+{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span><span class="here">Demand map</span>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Demand map</h1>
+    <div class="sub">What other workspaces read of a lakehouse's tables: who, which columns, how they join them, the measures they compute again, and the products that suggests. From their items' SQL and 90 days of query history.</div></div>
+</div>
+
+<form method="get" action="/governance/demand" class="inline">
+  <label>Of <select name="scope" onchange="this.form.submit()"><option value="">Pick one</option>
+    {% if scopes.lakehouses %}<optgroup label="Lakehouses">{% for c, w in scopes.lakehouses %}<option value="lakehouse:{{ c }}" {{ 'selected' if scope == 'lakehouse:' ~ c }}>{{ c }} ({{ w }})</option>{% endfor %}</optgroup>{% endif %}
+    {% if scopes.workspaces %}<optgroup label="Workspaces">{% for p, n in scopes.workspaces %}<option value="workspace:{{ p }}" {{ 'selected' if scope == 'workspace:' ~ p }}>{{ n }}</option>{% endfor %}</optgroup>{% endif %}
+    {% if scopes.domains %}<optgroup label="Domains">{% for d, n in scopes.domains %}<option value="domain:{{ d }}" {{ 'selected' if scope == 'domain:' ~ d }}>{{ n }}</option>{% endfor %}</optgroup>{% endif %}
+  </select></label>
+  <noscript><button type="submit" class="secondary">Show</button></noscript>
+</form>
+{% if not (scopes.lakehouses or scopes.domains) %}<p class="muted">Nothing to show you: a demand map is for a workspace's admins, its domain's owners and stewards, and platform admins.</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if m %}
+<h2 id="candidates">Candidate products <small class="muted">({{ m.candidates | length }})</small></h2>
+{% if m.candidates %}
+<div class="cards">{% for c in m.candidates %}
+  <div class="card">
+    <h3 style="margin-top:0">{{ c.name }}</h3>
+    <div><small class="muted">Owned by {{ c.owners | join(', ') }} · read by {{ c.consumers | join(', ') }}</small></div>
+    <ul class="plain">{% for t in c.tables %}<li>{{ icon('table', 'sm') }} {{ t }}{% if c.columns[t] and t not in c.all_columns %} <small class="muted">{{ c.columns[t] | length }} column{{ 's' if c.columns[t] | length != 1 }} used</small>{% endif %}</li>{% endfor %}</ul>
+    {% if c.relationships %}<div><small>Joined on</small><ul class="plain">{% for r in c.relationships %}<li><small><code>{{ r.from.split('.', 1)[1] }} = {{ r.to.split('.', 1)[1] }}</code> <span class="muted">{{ r.workspaces | join(', ') }}</span></small></li>{% endfor %}</ul></div>{% endif %}
+    {% if c.measures %}<div><small>Measures they compute</small><ul class="plain">{% for x in c.measures %}<li><small><code>{{ x.expression }}</code> <span class="muted">{{ x.workspaces | join(', ') }}</span></small></li>{% endfor %}</ul></div>{% endif %}
+    {% if c.draft %}<a role="button" class="small" href="{{ c.draft }}">Draft a product</a>
+    {% else %}<small class="muted">Its tables are in {{ c.lakehouses | length }} lakehouses: a product holds one lakehouse's tables (bring the others in by shortcuts).</small>{% endif %}
+  </div>{% endfor %}
+</div>
+{% else %}<p class="muted">None yet: a candidate is tables two or more workspaces join together, or a table three or more read.</p>{% endif %}
+
+<h2 id="tables">Tables other workspaces read <small class="muted">({{ m.tables | length }})</small></h2>
+{% if m.tables %}
+<div class="table-scroll"><table class="items panel">
+  <caption class="sr-only">Tables other workspaces read</caption>
+  <thead><tr><th>Table</th><th>Read by</th><th class="n">People</th><th class="n">Queries</th><th>Columns used</th><th>Joins</th><th>Measures</th></tr></thead>
+  <tbody>{% for t in m.tables %}
+    <tr><td class="name">{{ icon('table', 'sm') }} {{ t.table.split('.', 1)[1] }} <small class="muted">{{ t.lakehouse }}</small>
+        {% for how, wss in t.reach.items() %}<div><small class="muted">{{ {'share': 'shared with', 'shortcut': 'shortcut in', 'product': 'product in'}.get(how, how) }} {{ wss | join(', ') }}</small></div>{% endfor %}</td>
+      <td>{% for c in t.consumers %}<div>{{ c.workspace }}{% if c['items'] %} <small class="muted">{% for k, v in c['items'].items() %}{{ v | length }} {{ k }}{{ 's' if v | length != 1 }}{{ ', ' if not loop.last }}{% endfor %}</small>{% endif %}{% if c.last %} <small class="muted">· last {{ c.last | rel }}</small>{% endif %}</div>{% else %}<span class="muted">nobody yet</span>{% endfor %}</td>
+      <td class="n">{{ t.people }}</td>
+      <td class="n" title="{{ t.runs }} runs">{{ t.queries }}</td>
+      <td>{% for c in t.consumers if c.columns or c.all_columns %}<div><small><b>{{ c.workspace }}</b>: {{ 'all (*)' if c.all_columns }}{{ ', ' if c.all_columns and c.columns }}{{ c.columns | join(', ') }}</small></div>{% endfor %}
+        {% if t.columns_unused %}<div><small class="muted">Not used: {{ t.columns_unused | join(', ') }}</small></div>{% endif %}</td>
+      <td>{% for j in t.joins %}<div><small><code>{{ j.on }}</code> <span class="muted">{{ j.workspaces | join(', ') }}</span></small></div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+      <td>{% for x in t.measures %}<div><small><code>{{ x.expression }}</code> <span class="muted">{{ x.workspaces | join(', ') }}</span></small></div>{% else %}<span class="muted">—</span>{% endfor %}</td></tr>
+  {% endfor %}</tbody></table></div>
+{% else %}<p class="muted">No other workspace reads these tables.</p>{% endif %}
+
+{% if m.measures %}
+<h2 id="measures">Measures rebuilt <small class="muted">(the same expression in two or more workspaces)</small></h2>
+<div class="table-scroll"><table class="items panel">
+  <thead><tr><th>Expression</th><th>Tables</th><th>Workspaces</th></tr></thead>
+  <tbody>{% for x in m.measures %}<tr><td><code>{{ x.expression }}</code></td><td><small>{{ x.tables | join(', ') }}</small></td><td>{{ x.workspaces | join(', ') }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+
+<details><summary><small>What it can't see</small></summary><ul>{% for l in m.limits %}<li><small class="muted">{{ l }}</small></li>{% endfor %}</ul></details>
+{% endif %}
+{% endblock %}

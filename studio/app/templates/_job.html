@@ -1,0 +1,11 @@
+{# One background job's status (jobs.py), polling itself until it's done. #}
+{% set cls = {'running': 'started', 'success': 'success', 'failed': 'failure', 'interrupted': 'failure'}[j.status] %}
+<div class="job-badge" id="job-{{ j.id }}" role="status" aria-live="polite"
+  {% if j.status == 'running' %}hx-get="/jobs/{{ j.id }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  <span class="status {{ cls }}">{{ 'running…' if j.status == 'running' else j.status }}</span>
+  <b>{{ j.title }}</b>
+  <small class="muted">{{ elapsed }} s</small>
+  {% if j.status == 'success' and j.url %}<a href="{{ j.url }}">Open</a>{% endif %}
+  {% if j.message %}<div class="job-msg"><small>{{ j.message }}</small></div>{% endif %}
+  {% if j.status == 'running' %}<div class="job-msg"><small class="muted">You can leave this page: it keeps going, and Monitor shows it.</small></div>{% endif %}
+</div>

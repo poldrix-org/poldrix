@@ -1,0 +1,18 @@
+{% from "_excel.html" import feed_box, how_to, open_note %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
+<div class="panel xl-pane">
+  <h2 style="margin-top:0">Use in Excel</h2>
+  {% if not schemas %}<p class="muted">This lakehouse has no tables you can read yet.</p>{% else %}
+  <p>One feed is one schema: its tables and views, refreshed from here. Pick the layer people should read (gold, a product's schema).</p>
+  <label>Schema <select name="schema" hx-get="{{ base }}/excel" hx-target="#pane" hx-trigger="change">{% for s in schemas %}<option {{ 'selected' if s == schema }}>{{ s }}</option>{% endfor %}</select></label>
+  {{ feed_box(url) }}
+  <p><small class="muted">Tables and views ({{ tables | length }}): {% for t in tables[:12] %}<code>{{ t.name }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if tables | length > 12 %} and {{ tables | length - 12 }} more{% endif %}</small></p>
+  {% set wb = "/odata-workbook/lakehouses/" ~ catalog ~ "/" ~ schema ~ "/" %}
+  <p class="inline xl-open" style="flex-wrap:wrap;gap:8px;align-items:center">{% if table %}<a role="button" href="{{ wb }}?sets={{ table | urlencode }}" download>Open {{ table }} in Excel</a>{% endif %}
+    {% if tables | length <= 50 %}<a role="button" class="{{ 'secondary' if table }}" href="{{ wb }}" download>Open {{ 'all ' ~ tables | length if tables | length > 1 else tables[0].name }} in Excel</a>{% endif %}
+    {{ open_note() }}</p>
+  {% if private %}<p class="notice {{ 'error' if policy == 'block' else '' }}"><small>{% if policy == 'block' %}The private data policy blocks these tables' unmasked private columns:
+    Excel gets them only without those columns (Power Query's <i>Choose Columns</i>), or once they're masked.{% elif policy == 'warn' %}These tables have private columns that aren't masked: Excel gets them, with a warning in the audit log.{% else %}These tables have private columns that aren't masked.{% endif %}
+    {% for t, cols in private %}<br><code>{{ t }}</code>: {{ cols | join(', ') }}{% endfor %}</small></p>{% endif %}
+  {{ how_to(downloads) }}
+  {% endif %}
+</div>

@@ -1,0 +1,106 @@
+{% from "_macros.html" import icon, mark_badges, mark_form %}
+<div class="page-head">
+  <div style="display:flex;gap:10px;align-items:center">{{ icon(kind, 'lg') }}
+    <div><h1>{{ schema }}.{{ table }} {{ mark_badges(mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table)) }}</h1><div class="sub">{{ kind }} in lakehouse <code>{{ catalog }}</code> · {{ columns | length }} columns{% if facts %}{% if facts.rows is not none %} · {{ '{:,}'.format(facts.rows) }} row{{ 's' if facts.rows != 1 }}{% endif %}{% if facts.bytes is not none %} · {{ facts.bytes | filesizeformat }}{% endif %}{% if facts.changed %} · changed {{ facts.changed | rel }}{% endif %} <small class="muted">(as of {{ facts.at | rel }})</small>{% endif %}</div>
+      {% if gov and (gov.description or gov.owner_name or gov.steward_name) %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">{% if gov.description %}{{ gov.description | truncate(160) }}{% endif %}{% if gov.owner_name %}{{ ' · ' if gov.description }}Owner {{ gov.owner_name }}{% endif %}{% if gov.steward_name %} · Steward {{ gov.steward_name }}{% endif %}</a>{% if not gov.description and can_write %} · <a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a>{% endif %}</div>
+      {% elif gov and can_write %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a></div>{% endif %}</div></div>
+  <div class="actions">
+    <a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/visualize?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Visualize</a>
+    <a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/anomalies?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Unusual values</a>
+    <a role="button" class="secondary" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/excel?schema={{ schema | urlencode }}&table={{ table | urlencode }}" hx-target="#pane" title="Its schema as an OData feed, for Excel and Power BI Desktop">Use in Excel</a>
+    {% if can_write %}<a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/automl?schema={{ schema | urlencode }}&table={{ table | urlencode }}" title="Let it find a model that predicts one of its columns (AutoML)">Train a model</a>{% endif %}
+    {% if can_write %}<details class="menu item-menu right"><summary role="button" class="btn secondary" aria-label="More actions for {{ table }}" title="More actions">⋯</summary><div class="menu-list">
+    {% if can_write %}
+    {% set m = mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table) %}
+    <form method="post" action="/w/{{ pid }}/items/mark"><input type="hidden" name="ref" value="table:{{ catalog }}.{{ schema }}.{{ table }}"><input type="hidden" name="tags_only" value="1">
+      <input type="hidden" name="return_to" value="/w/{{ pid }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">
+      <label>Tags <input name="tags" value="{{ m.tags | join(', ') }}" placeholder="sales, gold" maxlength="300" aria-label="Tags of {{ schema }}.{{ table }}"></label>
+      <button type="submit" class="small secondary">Save tags</button></form>
+    <a class="im-link" href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); this.closest('details').open = false; return false">Endorsement, owner, description: About tab</a>
+    <form method="post" action="/w/{{ pid }}/lh/{{ catalog }}/drop" data-confirm="Drop {{ schema }}.{{ table }}? It can be restored for 7 days (Recycle bin).">
+      <input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}"><input type="hidden" name="kind" value="{{ kind }}">
+      <button class="danger small" type="submit">Drop this {{ kind }}…</button></form>
+    {% endif %}
+    </div></details>{% endif %}
+  </div>
+</div>
+{% set q = "?schema=" ~ (schema | urlencode) ~ "&table=" ~ (table | urlencode) %}
+<div class="tabs table-tabs"><div role="tablist" aria-label="Table" style="display:contents">
+  <a role="tab" class="active" data-tab="preview" aria-selected="true" href="#">Preview</a>
+  <a role="tab" data-tab="columns" href="#">Columns</a>
+  <a role="tab" data-tab="about" href="#">About</a>
+  <a role="tab" data-tab="quality" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/table/quality{{ q }}" hx-target="#tab-quality" hx-trigger="click once">Quality</a>
+  {% if kind == 'table' %}<a role="tab" data-tab="history" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/table/history{{ q }}" hx-target="#tab-history" hx-trigger="click once">History</a>
+  <a role="tab" data-tab="security" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/table/security{{ q }}" hx-target="#tab-security" hx-trigger="click once">Security</a>{% endif %}
+  <a role="tab" data-tab="lineage" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/table/lineage{{ q }}" hx-target="#tab-lineage" hx-trigger="click once">Lineage</a>
+  {% if kind == 'table' %}<a role="tab" data-tab="maintenance" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/table/maintenance{{ q }}" hx-target="#tab-maintenance" hx-trigger="click once">Maintenance</a>{% endif %}
+  </div><details class="menu tab-more" hidden><summary role="button" class="btn small secondary" aria-label="More tabs" title="More tabs">…</summary><div class="menu-list" role="tablist" aria-label="More about the table">
+  </div></details>
+</div>
+<div data-pane="preview">
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+<div class="results">
+<table>
+  <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for r in rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ cols | length or 1 }}" class="muted">no rows</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+<small class="muted">first {{ rows | length }} rows</small>
+</div>
+{# Columns and About come in one request (_gov_table.html, split): About into #tab-about, the columns part into #tab-columns.
+   Until then, the columns with their types. #}
+<div data-pane="columns" hidden id="tab-columns" data-gov="/w/{{ pid }}/lh/{{ catalog }}/table/about{{ q }}">
+<table class="panel">
+  <thead><tr><th>Column</th><th>Type</th></tr></thead>
+  <tbody>{% for c in columns %}<tr><td><code>{{ c.name }}</code></td><td>{{ c.type }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+<div data-pane="about" hidden id="tab-about"><p class="muted">Loading…</p></div>
+<div data-pane="history" hidden id="tab-history"><p class="muted">Loading…</p></div>
+<div data-pane="maintenance" hidden id="tab-maintenance"><p class="muted">Loading…</p></div>
+<div data-pane="security" hidden id="tab-security"><p class="muted">Loading…</p></div>
+<div data-pane="quality" hidden id="tab-quality"><p class="muted">Loading…</p></div>
+<div data-pane="lineage" hidden id="tab-lineage"><p class="muted">Loading…</p></div>
+<script>
+document.querySelectorAll(".table-tabs [data-tab]").forEach(t => t.addEventListener("click", (e) => {
+  e.preventDefault();
+  const gov = document.getElementById("tab-columns");
+  if ((t.dataset.tab === "about" || t.dataset.tab === "columns") && gov.dataset.gov && window.htmx) {     // (once, for both)
+    htmx.ajax("GET", gov.dataset.gov, {target: "#tab-about", swap: "innerHTML"}); delete gov.dataset.gov;
+  }
+  document.querySelectorAll(".table-tabs [data-tab]").forEach(x => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", x === t); });
+  document.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== t.dataset.tab);
+  if (window.poldrixTabAt && location.search.includes("table=")) window.poldrixTabAt(location.pathname + location.search + (t.dataset.tab === "preview" ? "" : "#" + t.dataset.tab));
+}));
+(() => {                                // the tabs that don't fit on the row go under "…" (again whenever its width changes)
+  const bar = document.querySelector(".table-tabs"), row = bar.firstElementChild, more = bar.querySelector(".tab-more"), list = more.querySelector(".menu-list");
+  const tabs = [...row.querySelectorAll("[data-tab]")], sum = more.querySelector("summary");
+  const fits = () => { const shown = [...bar.querySelectorAll(":scope > div > [data-tab], :scope > details:not([hidden])")]; return shown.every(x => x.offsetTop === shown[0].offsetTop); };
+  const fit = () => {
+    tabs.forEach(t => row.appendChild(t)); more.hidden = true;
+    if (fits()) return mark();
+    more.hidden = false;
+    for (let i = tabs.length - 1; i > 0 && !fits(); i--) list.prepend(tabs[i]);
+    mark();
+  };
+  const mark = () => sum.classList.toggle("active", !!list.querySelector(".active"));   // (the open tab is under "…")
+  tabs.forEach(t => t.addEventListener("click", () => { if (list.contains(t)) more.open = false; setTimeout(mark); }));
+  let w = 0;                            // (only when the width changes: moving tabs changes the height, which would call it again)
+  new ResizeObserver(() => { if (bar.clientWidth !== w) { w = bar.clientWidth; fit(); } }).observe(bar);
+  fit();
+})();
+document.addEventListener("click", (e) => {    // a link to a part in another tab (the contract, the AI drafts) opens that tab
+  const a = e.target.closest('a[href^="#gov-"]'), el = a && document.querySelector(a.getAttribute("href"));
+  const pane = el && el.closest("[data-pane]");
+  if (!pane || !pane.hidden) return;
+  e.preventDefault();
+  document.querySelector(`.table-tabs [data-tab="${pane.dataset.pane}"]`).click();
+  setTimeout(() => el.scrollIntoView({block: "start"}), 60);
+});
+(() => {                                // the tab in the address opens (once htmx knows the new tabs)
+  const q = new URLSearchParams(location.search), same = q.get("schema") === {{ schema | tojson }} && q.get("table") === {{ table | tojson }};
+  const want = location.hash === "#schema" ? "columns" : location.hash.slice(1);      // (the Columns tab was Schema)
+  const t = same && /^[a-z]+$/.test(want) && document.querySelector(`.table-tabs [data-tab="${want}"]`);
+  if (t) setTimeout(() => t.click(), 50);
+})();
+</script>

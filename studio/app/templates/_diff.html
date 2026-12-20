@@ -1,0 +1,2 @@
+<section class="card"><h3 style="margin-top:0">{{ path }}</h3><pre class="diff">{% for k, t in lines %}<span class="{{ {'+': 'add', '-': 'del', '@': 'at'}.get(k, '') }}">{{ k if k != '@' else '' }}{{ t }}
+</span>{% else %}No differences.{% endfor %}</pre></section>

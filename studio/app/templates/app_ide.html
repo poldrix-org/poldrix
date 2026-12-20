@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% set P = ws['project-id'] %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'app', "title": x.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ x.name }}{% endblock %}
+{% block contentclass %}full{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(P, 'app:' ~ x.id) }}{{ icon('app', 'sm') }}<span class="here">{{ x.name }}</span>{% endblock %}
+{% block content %}
+<div class="ide" id="ide" data-base="/w/{{ P }}/apps/{{ x.id }}">
+  <header class="ide-head">
+    {{ icon('app', 'sm') }}
+    <input id="ide-name" class="ide-name" value="{{ x.name }}" maxlength="60" size="{{ [x.name | length, 8] | max }}" aria-label="App name" title="Rename: type a new name, then Enter">
+    <button type="button" class="ide-state" id="ide-state" aria-describedby="ide-state-help" aria-expanded="false"></button>
+    <div class="ide-pop ide-help" id="ide-state-help" role="note" hidden><b>Draft</b>: what you see here, saved as you go. <b>Published</b>: what everyone who opens the app gets. <b>Publish</b> copies the draft to them; earlier versions stay under Versions.</div>
+    <input id="ide-desc" class="ide-desc" value="{{ x.description or '' }}" maxlength="500" placeholder="Add a description: what it's for (the Apps list shows it)"
+           aria-label="Description" title="What the app is for, in a sentence: the Apps list shows it. Saved as you type.">
+    <details class="ide-menu" id="ide-versions"><summary class="btn secondary small" role="button">Versions</summary>
+      <div class="ide-pop" id="ide-versions-list"></div></details>
+    <a class="btn secondary small" id="ide-open" href="/w/{{ P }}/apps/{{ x.id }}/open" target="_blank" rel="noopener" title="What everyone who opens the app gets" {{ 'hidden' if not x.code }}>Open published ↗</a>
+    <button type="button" class="small" id="ide-publish">Publish</button>
+    {{ item_menu(P, 'app:' ~ x.id, x.name, 'app', can_rename=false, move=true, return_to=request.url.path) }}
+  </header>
+  <div class="ide-body">
+    <aside class="ide-chat" aria-label="Build with AI">
+      <div class="ide-chat-log" id="ide-log" aria-live="off"></div>
+      {% if ai_on %}
+      <form class="ide-ask" id="ide-ask">
+        <label for="ide-prompt" class="sr-only">Describe the app, or what to change</label>
+        <textarea id="ide-prompt" rows="3" maxlength="4000"></textarea>
+        <div class="ide-ask-row"><small class="muted">Enter sends · Shift+Enter: new line</small><span style="flex:1"></span>
+          <button type="button" class="secondary small" id="ide-stop" title="Stop (Esc)" hidden>Stop</button>
+          <button type="submit" class="small" id="ide-send" title="Model: {{ ai_model }} (set by a platform admin in Configuration › AI)">Send</button></div>
+      </form>
+      {% else %}
+      <p class="muted ide-noai"><small>AI isn't on for you: a platform admin sets that up in Admin &gt; AI. You can still write the app in Code.</small></p>
+      {% endif %}
+    </aside>
+    <section class="ide-main">
+      <div class="ide-tabs" role="tablist" aria-label="Preview or code">
+        <button type="button" role="tab" id="tab-preview" aria-controls="pane-preview" aria-selected="true">Preview</button>
+        <button type="button" role="tab" id="tab-code" aria-controls="pane-code" aria-selected="false" tabindex="-1">Code</button>
+        <span style="flex:1"></span>
+        <a class="btn secondary small" id="ide-open-draft" href="/w/{{ P }}/apps/{{ x.id }}/open?draft=1" target="_blank" rel="noopener" title="The draft in a tab of its own">Open draft ↗</a>
+        <button type="button" class="secondary small" id="ide-run" title="Run the draft again and check it works (Ctrl+Enter)">↻ Run</button>
+      </div>
+      <div class="ide-pane" id="pane-preview" role="tabpanel" aria-labelledby="tab-preview">
+        <iframe id="ide-frame" class="app-frame" title="Preview of the draft" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"></iframe>
+        <div class="ide-empty" id="ide-empty" hidden>
+          <ol class="ide-phases" id="ide-phases" hidden>
+            <li data-p="read">Reading your tables</li><li data-p="write">Writing the app</li><li data-p="try">Checking it works</li><li data-p="fix">Fixing what failed</li>
+          </ol>
+          <p id="ide-empty-text"></p><p class="muted" id="ide-elapsed"></p>
+        </div>
+      </div>
+      <div class="ide-pane" id="pane-code" role="tabpanel" aria-labelledby="tab-code" hidden>
+        <div id="ide-editor" class="ide-editor"></div>
+      </div>
+      <div class="ide-problems" id="ide-problems"></div>
+    </section>
+  </div>
+  <div class="sr-only" id="ide-say" aria-live="polite"></div>
+</div>
+<script type="application/json" id="ide-data">{{ {"draft": x.draft or "", "published": x.code or "", "chat": chat, "versions": versions, "ai": ai_on,
+  "example": example, "tables": tables} | tojson }}</script>
+<link rel="stylesheet" href="/static/app-ide.css?v={{ static_v }}">
+<script src="/static/vendor/ace/ace.js?v={{ static_v }}"></script>
+<script src="/static/vendor/ace/ext-searchbox.js?v={{ static_v }}"></script>
+<script src="/static/app-ide.js?v={{ static_v }}"></script>
+<script>
+(function () {                  // the description: saved as you type (a second after the last key), and on Enter or leaving it
+  const el = document.getElementById('ide-desc');
+  if (!el) return;
+  let last = el.value, t = null;
+  async function save() {
+    clearTimeout(t);
+    if (el.value === last) return;
+    const v = el.value;
+    const r = await fetch({{ ('/w/' ~ P ~ '/apps/' ~ x.id ~ '/describe') | tojson }}, {method: 'POST', credentials: 'same-origin', redirect: 'manual',
+      body: new URLSearchParams({description: v})});
+    if (r.type === 'opaqueredirect' || r.ok) { last = v; el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 900); }
+  }
+  el.addEventListener('input', () => { clearTimeout(t); t = setTimeout(save, 1000); });
+  el.addEventListener('blur', save);
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
+})();
+</script>
+{% endblock %}

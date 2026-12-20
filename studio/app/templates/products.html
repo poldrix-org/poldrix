@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, mark_badges, uncertified_badge %}
+{% block title %}Data Products{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Data Products</h1>
+    <div class="sub">Data products: named sets of tables a domain publishes with a warranty (how fresh, which checks, who supports it) and acceptable-use terms. Published products are listed for everyone; a domain's owners and stewards review each version before it goes out.</div></div>
+  {% if can_draft %}<div class="actions"><a role="button" href="/products/new">+ New data product</a></div>{% endif %}
+</div>
+
+{% if to_review %}
+<section class="panel products-todo" aria-labelledby="h-review">
+  <h2 id="h-review">Waiting for your review <span class="badge">{{ to_review | length }}</span></h2>
+  <ul class="plain">{% for p in to_review %}
+    <li><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a> <small class="muted">· {{ p.domain.name }} · sent by {{ p.sent_by }} {{ p.sent_at | rel }}</small></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if warranty_todo %}
+<section class="panel products-todo" aria-labelledby="h-wtodo">
+  <h2 id="h-wtodo">Your products need you <span class="badge">{{ warranty_todo | length }}</span></h2>
+  <ul class="plain">{% for x in warranty_todo %}
+    <li><a href="/products/{{ x.product.id }}#{{ {'owner': 'owner', 'certify': 'certification'}.get(x.kind, 'warranty') }}">{{ icon('product', 'sm') }} {{ x.product.name }}</a> <small class="muted">· {{ x.why }}</small></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if to_decide %}
+<section class="panel products-todo" aria-labelledby="h-decide">
+  <h2 id="h-decide">Access requests for your products <span class="badge">{{ to_decide | length }}</span></h2>
+  <ul class="plain">{% for x in to_decide %}
+    <li><a href="/products/{{ x.product.id }}#subscribers">{{ icon('product', 'sm') }} {{ x.product.name }} {{ x.version }}</a> <small class="muted">· for {{ names.get(x.to_pid, x.to_pid) }} · {{ x.accepted_by }} {{ x.accepted_at | rel }}</small></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+<nav class="tabs page-tabs" role="tablist" aria-label="Data products">
+  <a role="tab" href="#catalog" aria-controls="tab-catalog">Catalog</a>
+  {% if domain_cards %}<a role="tab" href="#scorecards" aria-controls="tab-scorecards">Scorecard by domain</a>{% endif %}
+  {% if subs %}<a role="tab" href="#subscriptions" aria-controls="tab-subscriptions">Your workspaces' subscriptions</a>{% endif %}
+  {% if mine %}<a role="tab" href="#drafts" aria-controls="tab-drafts">Yours and your workspaces' drafts</a>{% endif %}
+</nav>
+
+<section role="tabpanel" id="tab-catalog" aria-labelledby="h-catalog">
+  <h2 id="h-catalog">Catalog</h2>
+  <form class="inline" method="get" action="/products">
+    <input type="search" name="q" value="{{ q }}" placeholder="Find a product, a table, a column, a tag" aria-label="Find a data product">
+    <select name="domain" aria-label="Domain" onchange="this.form.submit()"><option value="">All domains</option>
+      {% for d in domains %}<option value="{{ d.id }}" {{ 'selected' if dom_filter == d.id | string }}>{{ d.name }}</option>{% endfor %}</select>
+    <button type="submit" class="secondary">Find</button>
+  </form>
+  <div class="table-scroll"><table class="items panel" id="products">
+    <caption class="sr-only">Published data products</caption>
+    <thead><tr><th>Product</th><th>Domain</th><th>Version</th><th>Warranty</th><th>Owner</th></tr></thead>
+    <tbody>{% for p in found %}
+      <tr><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a>{% if p.public %} <span class="badge prod-public">Public</span>{% endif %}
+          {% if certs[p.id].state %}{{ mark_badges(certs[p.id]) }}{% endif %}{% if not (certs[p.id].state == 'promoted' or (certs[p.id].state == 'certified' and not certs[p.id].expired)) %} {{ uncertified_badge('This product') }}{% endif %}
+          <div><small class="muted">{{ p.version.description | truncate(160) }}</small></div>
+          {% if p.version.tags %}<div class="prod-tags">{% for t in p.version.tags %}<span class="badge">{{ tags[t] }}</span>{% endfor %}</div>{% endif %}</td>
+        <td><small>{{ p.domain.name if p.domain else '' }}</small></td>
+        <td>{{ p.version.version }}</td>
+        <td><small>{% set st = wstatus[p.id] %}<span class="badge prod-w-{{ st.state }}">{{ st.label }}</span>{% if st.problems %}<br><span class="muted">{{ st.problems[0].text }}</span>{% elif p.version.warranty.fresh_by %}<br><span class="muted">fresh {{ p.version.warranty.fresh_by }}</span>{% endif %}</small></td>
+        <td><small>{{ p.owner_name }}</small></td></tr>
+    {% else %}<tr><td colspan="5" class="muted">{{ 'Nothing matches.' if q or dom_filter else 'No data products published yet.' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+
+{% if domain_cards %}
+<section role="tabpanel" id="tab-scorecards" aria-labelledby="h-dcards" hidden>
+  <h2 id="h-dcards">Scorecard by domain <small class="muted">last 30 days</small></h2>
+  <div class="table-scroll"><table class="items panel">
+    <thead><tr><th>Domain</th><th>Products</th><th>Warranty kept</th><th>Subscribers</th><th>Queries</th><th>Unused</th><th>Coverage</th></tr></thead>
+    <tbody>{% for d, c in domain_cards %}
+      <tr><td class="name">{{ d.name }}</td><td>{{ c.products | length }}</td><td>{{ c.kept_pct ~ '%' if c.kept_pct is not none else '—' }}</td>
+        <td>{{ c.subscribers }}</td><td>{{ c.queries }}</td><td>{{ c.unused or '' }}</td>
+        <td><small title="{{ c.coverage.shared_directly | join(', ') }}">{% if c.coverage.pct is not none %}{{ c.coverage.pct }}% <span class="muted">({{ c.coverage.in_a_product }} of {{ c.coverage.shared_tables }} shared tables are in a product)</span>{% else %}<span class="muted">no tables shared</span>{% endif %}</small></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% if subs %}
+<section role="tabpanel" id="tab-subscriptions" aria-labelledby="h-subs" hidden>
+  <div class="list-head"><h2 id="h-subs">Your workspaces' subscriptions <small class="muted" id="subs-count">{{ subs | length }}</small></h2>
+    {% if sub_workspaces | length > 1 %}<select id="subs-ws" aria-label="Show the subscriptions of a workspace"><option value="">All workspaces</option>
+      {% for pid, label in sub_workspaces %}<option value="{{ pid }}">{{ label }}</option>{% endfor %}</select>{% endif %}</div>
+  <div class="table-scroll scroll-list" data-fill><table class="items panel" id="subs">
+    <thead><tr><th>Product</th><th>Workspace</th><th>Version</th><th>Status</th></tr></thead>
+    <tbody>{% for x in subs %}
+      <tr data-ws="{{ x.to_pid }}"><td class="name"><a href="/products/{{ x.product.id }}#subscribe">{{ icon('product', 'sm') }} {{ x.product.name }}</a></td>
+        <td><small>{{ names.get(x.to_pid, x.to_pid) }} · {{ x.lakehouse }}</small></td><td>{{ x.version }}</td>
+        <td><span class="badge prod-sub-{{ x.status }}">{{ sub_statuses[x.status] }}</span>{% if x.status == 'declined' %} <small class="muted">{{ x.answer }}</small>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <script>
+  (() => {     // the workspace filter: its rows only, and their count
+    const pick = document.getElementById("subs-ws");
+    if (!pick) return;
+    const rows = [...document.querySelectorAll("#subs tbody tr[data-ws]")], count = document.getElementById("subs-count");
+    pick.addEventListener("change", () => {
+      let n = 0;
+      rows.forEach((r) => { const on = !pick.value || r.dataset.ws === pick.value; r.hidden = !on; n += on; });
+      count.textContent = pick.value ? `${n} of ${rows.length}` : String(rows.length);
+    });
+  })();
+  </script>
+</section>
+{% endif %}
+
+
+{% if mine %}
+<section role="tabpanel" id="tab-drafts" aria-labelledby="h-mine" hidden>
+  <h2 id="h-mine">Yours and your workspaces' drafts <small class="muted">{{ mine | length }}</small></h2>
+  <div class="table-scroll scroll-list" data-fill><table class="items panel">
+    <thead><tr><th>Product</th><th>Status</th><th>Version</th><th>Domain</th><th>Workspace</th></tr></thead>
+    <tbody>{% for p in mine %}
+      <tr><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a></td>
+        <td><span class="badge prod-{{ p.status }}">{{ statuses[p.status] }}</span>{% if p.status == 'draft' and p.answer %} <small class="muted">sent back</small>{% endif %}</td>
+        <td>{{ p.version.version if p.version else '—' }}</td>
+        <td><small>{{ p.domain.name if p.domain else 'no domain yet' }}</small></td>
+        <td><small>{{ names.get(p.project_id, '') }}</small></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>
+{% endblock %}

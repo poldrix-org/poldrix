@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% set P = ws['project-id'] %}{% set base = "/w/" ~ P ~ "/settings/history" %}
+{% block title %}Take things out of the history{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ P }}/settings">Settings</a><span class="sep">/</span><span class="here">History</span>{% endblock %}
+{% macro removing(p, name, n) %}<form method="post" action="{{ base }}/remove" data-confirm="Take the past of {{ name }} out of the history? This can't be undone."><input type="hidden" name="path" value="{{ p }}"><input type="hidden" name="text" value="{{ text }}">
+  <input name="reason" required minlength="3" maxlength="300" placeholder="Why (kept in the audit log)" aria-label="Why remove {{ name }}"> <button type="submit" class="small danger">Remove its past{% if n %} ({{ n }} commit{{ 's' if n != 1 }}){% endif %}</button></form>{% endmacro %}
+{% block content %}
+<div class="page-head"><div><h1>Take things out of the history</h1><div class="sub">For a leaked secret or private data that got committed. It's about this workspace's git history only, and can't be undone.</div></div></div>
+<p class="notice error"><b>Is it a password or key? Replace it first.</b> Taking it out of the history doesn't make it safe again.</p>
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}{% if done %}<p class="notice" id="done">{{ done }}</p>{% endif %}
+<h2>Search</h2>
+<form method="post" action="{{ base }}/search" autocomplete="off"><textarea name="text" rows="2" required minlength="4" maxlength="10000" spellcheck="false" aria-label="Text to search for" placeholder="Paste the text that shouldn't be there. It isn't stored or logged.">{{ text }}</textarea><button type="submit">Search the history and the items</button></form>
+{% if found is not none %}{% set past = found['items'] | selectattr('commits') | list %}
+<div id="found">{% if not found['items'] and not found.messages %}<p class="notice">It isn't in the history, and in no item.</p>{% else %}
+<p>In the history of <b>{{ past | length }}</b> item{{ 's' if past | length != 1 }}{% if found.messages %}, and in {{ found.messages }} commit message{{ 's' if found.messages != 1 }} or version name{{ 's' if found.messages != 1 }} (only wiping takes those out){% endif %}. {% if past | length == 1 and not found.messages %}Remove that one's past.{% elif past | length > 3 %}Consider wiping.{% endif %}</p>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Item</th><th>In the past</th><th>Now</th><th></th></tr></thead><tbody>{% for r in found['items'] %}<tr><td class="name">{{ r.name }} <small class="muted">{{ r.label }}{{ '' if r.there else ', deleted' }}</small></td>
+  <td>{% if r.commits %}{% for s in r.shas[:6] %}<a href="/w/{{ P }}/history/{{ s }}"><code>{{ s[:8] }}</code></a> {% endfor %}{% if r.commits > 6 %}and {{ r.commits - 6 }} more{% endif %}{% endif %}</td>
+  <td>{% if r.now %}<span class="status failure">still in it</span>{% endif %}</td><td>{% if r.commits %}{{ removing(r.path, r.name, 0) }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% if found['items'] | selectattr('now') | list %}<p class="muted"><small>"Still in it" counts a notebook's outputs too. Edit those items first, or it's kept again at their next change.</small></p>{% endif %}{% endif %}</div>{% endif %}
+<h2>Remove one item's past</h2>
+<p class="muted"><small>Every earlier text of it goes, also under earlier names when the text was the same. It stays exactly as it is now, and so does everyone else's history. Text copied into another item isn't caught: search for it.</small></p>
+{% if path and items | selectattr('path', 'equalto', path) | list %}{% set it = (items | selectattr('path', 'equalto', path) | list)[0] %}<p><b>{{ it.name }}</b> <small class="muted">{{ it.label }}</small></p>{{ removing(path, it.name, n) }}<p><a href="{{ base }}">Another item</a></p>
+{% elif items %}<form method="get" action="{{ base }}"><select name="path" aria-label="Item">{% for r in items %}<option value="{{ r.path }}">{{ r.label }}: {{ r.name }}{{ '' if r.there else ' (deleted)' }}</option>{% endfor %}</select> <button type="submit" class="small secondary">Choose</button></form>{% else %}<p class="muted">Nothing in the history yet.</p>{% endif %}
+<h2>Wipe the whole history</h2>
+<p>All {{ total }} commit{{ 's' if total != 1 }} and {{ versions }} version{{ 's' if versions != 1 }} of everyone in this workspace go. A new history starts with <b>everything in the workspace as it is now</b>.</p>
+{% set still = (found['items'] | selectattr('now') | list) if found is not none else [] %}
+{% if flagged or still %}<div class="notice error"><b>These would be in the new history as they are now:</b><ul>{% for f in flagged %}<li>{{ f.name }} <small>({{ f.label }})</small> looks like it holds {{ f.what }}, line {{ f.line }}</li>{% endfor %}{% for r in still %}<li>{{ r.name }} <small>({{ r.label }})</small> holds the text you searched for</li>{% endfor %}</ul>Edit them first if that's what you want to lose.</div>{% endif %}
+<form method="post" action="{{ base }}/wipe" class="card" style="padding:14px" data-confirm="Wipe the whole history of {{ ws['project-name'] }}? This can't be undone.">
+  <input type="hidden" name="text" value="{{ text }}"><div class="grid"><label>Why <small class="muted">(kept in the audit log, and in the new history)</small><input name="reason" required minlength="3" maxlength="300"></label>
+  <label>Type <code>{{ ws['project-name'] }}</code> to confirm <input name="confirm_name" required autocomplete="off"></label></div>
+  {% if link %}<p class="muted"><small>The external repository ({{ link.name }}) is unlinked and its token forgotten.</small></p>{% endif %}<button type="submit" class="danger">Wipe the history</button></form>
+<h2>What this doesn't reach</h2>
+<ul><li>{% if link %}<b>{{ link.name }}</b>, the linked repository: clean it up there. After removing one item's past the link stays, and old text there may be offered as an update.{% else %}An external repository it was pushed to: clean it up there.{% endif %}</li>
+<li><b>Notebook versions</b>, which keep outputs: delete the notebook, delete it for good in the recycle bin, then make it again.</li>
+<li>The <a href="/w/{{ P }}/recycle">recycle bin</a>{% if bin %} ({{ bin }} entr{{ 'ies' if bin != 1 else 'y' }}){% endif %}, and other workspaces these items were deployed to.</li><li><b>Backups</b>: they hold the old history until they expire.</li><li>The items themselves, and notebooks' current outputs.</li></ul>
+{% endblock %}

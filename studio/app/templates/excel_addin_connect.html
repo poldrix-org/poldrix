@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poldrix: sign in for Excel</title>
+<link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
+{% if token %}<script src="{{ office_js }}"></script>{% endif %}
+</head>
+<body style="padding:24px;max-width:520px;margin:auto">
+<h1 style="font-size:1.3rem"><img src="/static/poldrix.svg" alt="" width="28" style="vertical-align:middle"> Poldrix for Excel</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if token %}
+<p id="xl-done">Signed in as <b>{{ user.name or user.username }}</b>. Back to Excel…</p>
+<script type="application/json" id="xl-token">{{ {"token": token, "name": user.name or user.username} | tojson }}</script>
+<script>
+  (function () {
+    var msg = document.getElementById("xl-token").textContent;
+    function hand() { try { Office.context.ui.messageParent(msg); } catch (e) { document.getElementById("xl-done").textContent = "Signed in. This window isn't Excel's: close it and sign in from the panel."; } }
+    if (window.Office && Office.onReady) Office.onReady(hand); else hand();
+  })();
+</script>
+{% else %}
+<p>The Excel add-in will act as <b>{{ user.name or user.username }}</b>: it reads what you can read, with your row rules and masks, and
+  what it reads is in the audit log.</p>
+<p>It gets a personal access token named <i>{{ label }}</i>, for {{ days }} days. You can revoke it any time under <b>Access tokens</b>.</p>
+<form method="post" action="/excel-addin/connect"><button type="submit">Let Excel act as me</button></form>
+<p class="muted" style="margin-top:1.5em">Not {{ user.name or user.username }}? <form method="post" action="/logout" class="signout"><input type="hidden" name="then" value="/excel-addin/connect"><button type="submit" class="as-link">Sign in as someone else</button></form></p>
+{% endif %}
+</body></html>

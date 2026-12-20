@@ -1,0 +1,18 @@
+{% if cols %}
+{% if chart is defined and chart %}{% include "_qs_chart.html" %}{% endif %}
+<div class="results"{% if qs_result is defined and qs_result %} data-qs='{{ qs_result | tojson }}'{% endif %}>
+<table class="striped">
+  <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for r in rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table>
+</div>
+{% if download is defined and download and rows %}<form method="post" action="{{ download.url }}" class="dl-form"><textarea name="query" hidden>{{ download.sql }}</textarea><input type="hidden" name="target" value="{{ download.target }}">
+  <small class="muted">Download</small> <button type="submit" class="small secondary" name="format" value="csv">CSV</button> <button type="submit" class="small secondary" name="format" value="xlsx">Excel</button></form>{% endif %}
+{% if to_report is defined and to_report and rows %}<details class="to-report"><summary><small>To a report…</small></summary><form method="post" action="/w/{{ to_report.pid }}/sql-report" class="inline"><textarea name="query" hidden>{{ download.sql }}</textarea><input type="hidden" name="target" value="{{ download.target }}">
+  <input name="name" required placeholder="name, e.g. sales_per_month" pattern="[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?" aria-label="Name of the view"> <select name="report" aria-label="Report"><option value="new">a new report</option>{% for r in to_report.reports %}<option value="{{ r.id }}">{{ r.title }}</option>{% endfor %}</select> <button type="submit" class="small">Make a chart</button>
+  <small class="muted">The query becomes a view (schema <code>reports</code>); you pick the chart next.</small></form></details>{% endif %}
+{% set shown_max = qs_result.limit if qs_result is defined and qs_result else 500 %}<small>{{ rows|length }} row{{ '' if rows|length == 1 else 's' }}{% if rows|length >= shown_max %} (the first {{ shown_max }}){% endif %}</small>
+{% else %}
+<p><small>Done.</small></p>
+{% endif %}
+{% if sql_shown is defined and sql_shown %}<details><summary>SQL</summary><pre class="code" style="white-space:pre-wrap">{{ sql_shown }}</pre></details>{% endif %}

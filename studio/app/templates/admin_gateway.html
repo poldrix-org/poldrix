@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Gateway{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ icon('connection') }} Gateway</h1>
+  <div class="sub">Servers on your own network that the platform may reach. Each entry opens one server on one port: for connections,
+  webhooks, git, S3 shortcuts, notebooks and pipeline runs. Everything else on your network stays closed. Internet addresses need no entry.</div></div></div>
+{% if not seen %}<p class="notice warning" role="status">The platform's host firewall hasn't applied the list yet, so notebooks and pipeline runs
+  can't reach these servers (connections, webhooks and git already can). It's installed on the host with <code>scripts/install-host-firewall.sh</code>.</p>{% endif %}
+{% if added %}<p class="notice" role="status">{{ added }} is allowed.{% if seen %} Notebooks and pipeline runs can reach it once the host firewall shows it as open, below.{% endif %}</p>{% endif %}
+{% if removed %}<p class="notice" role="status">{{ removed }} is closed again.</p>{% endif %}
+
+<h2 id="allowed">Allowed servers <small class="muted">({{ entries | length }})</small></h2>
+{% if entries %}
+<div class="table-scroll"><table class="items panel">
+  <caption class="sr-only">Servers on your network the platform may reach</caption>
+  <thead><tr><th>Server</th><th>Port</th><th>Addresses (for notebooks and pipelines)</th><th>Note</th><th>Added</th><th></th></tr></thead>
+  <tbody>{% for e in entries %}
+  <tr><td class="name"><code>{{ e.host }}</code></td><td>{{ e.port }}</td>
+    <td>{% for a in e.addrs %}<div><code>{{ a }}</code>
+        {% set st = e.applied[a] if e.applied is not none else none %}
+        {% if st == 'open' %}<span class="status success">open</span>
+        {% elif st %}<span class="status failure">closed</span> <small class="muted">{{ st }}</small>
+        {% else %}<span class="muted">not applied yet</span>{% endif %}</div>
+      {% else %}<span class="status failure">name not found: nothing opened</span>{% endfor %}</td>
+    <td>{{ e.note }}</td>
+    <td><small>{{ e.added_by }}<br>{{ e.added_at | ts }}</small></td>
+    <td class="item-actions"><form method="post" action="/admin/gateway/remove" data-confirm="Close {{ e.host }}:{{ e.port }}? Connections, pipelines and notebooks that use it stop reaching it.">
+      <input type="hidden" name="host" value="{{ e.host }}"><input type="hidden" name="port" value="{{ e.port }}">
+      <button class="small secondary" type="submit" aria-label="Remove {{ e.host }}:{{ e.port }}">Remove</button></form></td></tr>
+  {% endfor %}</tbody></table></div>
+{% else %}<p class="muted">None yet: nothing on your network is reachable.</p>{% endif %}
+
+<div id="add">
+<form method="post" action="/admin/gateway" class="gov-row">
+  <label>Server name or address <input name="host" required maxlength="253" placeholder="nas.home or 192.168.1.20" autocomplete="off" spellcheck="false" value="{{ form.host }}"></label>
+  <label>Port <input name="port" type="number" min="1" max="65535" required placeholder="5432" style="min-width:0;width:7em" value="{{ form.port }}"></label>
+  <label class="grow">Note <input name="note" maxlength="200" placeholder="what it is, who asked" autocomplete="off" value="{{ form.note }}"></label>
+  <button type="submit" class="small">Allow</button></form>
+<p><small class="muted">Names are looked up again every hour. The platform's own addresses, and the host it runs on, can't be opened.
+  TCP only. At most {{ max_entries }} entries.</small></p>
+</div>
+
+<h2 id="firewall">Platform firewall</h2>
+<p>{% if seen %}The host firewall last applied the list {{ seen | ts }}.{% else %}<span class="status failure">Not applied yet</span> (see above).{% endif %}</p>
+
+<h2 id="s3">S3 shortcuts to your network</h2>
+<p>{% if private_s3 %}<span class="status success">On:</span> storage may fetch from your network, and a bucket shortcut may use only the servers above.
+  {% else %}<span class="muted">Off:</span> storage won't fetch from your network, even from the servers above. To allow it, set
+  <code>SEAWEED_REMOTE_ALLOW_PRIVATE=true</code> in the platform's <code>.env</code> and redeploy storage.{% endif %}</p>
+
+{% if env.POLDRIX_CONNECTION_ALLOW_HOSTS or env.POLDRIX_GIT_ALLOW_HOSTS %}
+<details class="panel"><summary>Also allowed in the platform's settings</summary>
+  <p><small class="muted">Test servers on the platform's own network, set in <code>.env</code>, not here.</small></p>
+  <ul class="plain">{% for h in env.POLDRIX_CONNECTION_ALLOW_HOSTS %}<li><code>{{ h }}</code> <small class="muted">connections</small></li>{% endfor %}
+  {% for h in env.POLDRIX_GIT_ALLOW_HOSTS %}<li><code>{{ h }}</code> <small class="muted">git</small></li>{% endfor %}</ul></details>
+{% endif %}
+{% endblock %}

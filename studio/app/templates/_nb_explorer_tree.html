@@ -1,0 +1,23 @@
+{# One lakehouse in the notebook's explorer: tables by schema, and its Files (folders expand in place). #}
+{% from "_macros.html" import icon %}
+{% set base = "/w/" ~ pid ~ "/nb/" ~ (name | urlencode) %}
+{% if error %}<p class="notice error nbx-empty">{{ error }}</p>
+{% else %}
+<ul class="tree nbx-tree">
+  <li><details open><summary>Tables</summary>
+    {% for s in tree %}
+    <details {{ 'open' if loop.length < 6 }}><summary>{{ icon('folder', 'sm') }} {{ s.schema }}</summary>
+      <ul>{% for t in s.tables %}
+        <li class="nbx-item"><a href="#" data-nb="insert" draggable="true" data-code="{{ t.code.spark }}" title="PySpark: spark.read.table(…)">{{ icon(t.kind, 'sm') }} {{ t.name }}</a>
+          <span class="nbx-alt"><a href="#" data-nb="insert" data-code="{{ t.code.sql }}" title="%%sql cell (Spark SQL)">sql</a><a href="#" data-nb="insert" data-code="{{ t.code.trino }}" title="On the SQL endpoint (Trino), as pandas">trino</a></span></li>
+      {% else %}<li class="muted"><small>{{ 'no access' if s.denied else 'empty' }}</small></li>{% endfor %}</ul>
+    </details>
+    {% else %}<div class="muted"><small>No tables yet</small></div>{% endfor %}
+  </details></li>
+  {% set dflt = lakehouse == default %}
+  <li><details {{ 'open' if dflt }}><summary>Files</summary>
+    <ul hx-get="{{ base }}/explorer/files?lakehouse={{ lakehouse | urlencode }}&default={{ default | urlencode }}" hx-trigger="{{ 'load' if dflt else 'toggle from:closest details once' }}" hx-swap="innerHTML">
+      <li class="muted"><small>Loading…</small></li></ul>
+  </details></li>
+</ul>
+{% endif %}

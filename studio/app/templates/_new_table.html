@@ -1,0 +1,11 @@
+<div class="page-head"><div><h1>New table</h1><div class="sub">An empty Iceberg table in <code>{{ catalog }}</code>. To create one from a file, use <em>Get data</em>.</div></div></div>
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+<form hx-post="/w/{{ pid }}/lh/{{ catalog }}/new-table" hx-target="#pane" style="max-width:640px">
+  <div class="grid">
+    <label>Schema <input name="schema" value="{{ form.schema or 'dbo' }}" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+    <label>Table <input name="table" value="{{ form.table or '' }}" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+  </div>
+  <label>Columns <small>(comma separated <code>name type</code>; bigint, integer, double, decimal(10,2), varchar, boolean, date, timestamp(6), …)</small>
+    <textarea name="columns" rows="3" required>{{ form.columns or 'id bigint, name varchar, created timestamp(6)' }}</textarea></label>
+  <button type="submit">Create table</button>
+</form>

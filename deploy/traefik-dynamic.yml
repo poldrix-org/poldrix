@@ -1,0 +1,137 @@
+tcp:
+  routers:
+    kafka:
+      entryPoints: [kafka]
+      rule: "HostSNI(`kafka.${DOMAIN}`)"
+      service: kafka
+      tls: { certResolver: le, domains: [{ main: "${DOMAIN}", sans: ["*.${DOMAIN}"] }] }   # tls:dns
+      tls: { certResolver: le, domains: [{ main: "kafka.${DOMAIN}" }] }                     # tls:http
+      tls: {}                                                                                # tls:manual
+  services:
+    kafka: { loadBalancer: { servers: [{ address: "kafka:9093" }] } }
+http:
+  middlewares:
+    notebooks-moved:            # old notebook links (notebooks.${DOMAIN}) when NOTEBOOKS_HOST moved
+      redirectRegex:
+        regex: '^https?://[^/]+(.*)'
+        replacement: 'https://${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}$${1}'
+        permanent: false
+    # auth.${DOMAIN} on its own (after a logout, typed by hand) is no page of ours: Keycloak would open its administrator
+    # realm's sign-in, where people's own accounts don't work. Studio is the way in.
+    to-studio:
+      redirectRegex:
+        regex: '.*'
+        replacement: 'https://${DOMAIN}/'
+        permanent: false
+    # Keycloak's admin consoles/APIs and the master realm: the addresses in ADMIN_SOURCES only (decision 0003). No Docker
+    # network (172.16.0.0/12): notebooks and pipeline runs live on two of them. Studio and poldrix-init call keycloak:8080
+    # directly on the core network instead. ADMIN_SOURCES in .env (scripts/render_compose.py; default: the server itself,
+    # through an SSH tunnel). Behind a TCP pass-through proxy every client has the proxy's address: set EDGE_PROXY_IPS (the
+    # proxy sends the PROXY protocol), or a network named here lets everyone in.
+    lan-only:
+      ipAllowList:
+        sourceRange: ["@ADMIN_SOURCES@"]
+    # every https answer: browsers keep to https (a year, subdomains too: they're all https), no MIME sniffing. Referrer
+    # policy and framing are each service's own (apps send no referrer at all; Studio frames notebooks, reports and apps).
+    security-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+    # Studio's pages, styles and scripts compressed (~70-85% smaller); only these types, so streamed answers
+    # (application/x-ndjson: AI panes, run logs) and live events aren't held back to be compressed.
+    compress-text:
+      compress:
+        includedContentTypes: ["text/html", "text/css", "text/javascript", "application/javascript", "application/json", "image/svg+xml"]
+    sso:
+      forwardAuth:
+        address: http://oauth2-proxy:4180/
+        trustForwardHeader: true
+        authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
+    # row and column security: whole tables aren't given to those who may see part of them (catalogguard.py)
+    catalog-guard:
+      forwardAuth:
+        address: http://catalog-guard:8300/
+  routers:
+    keycloak:   { rule: "Host(`auth.${DOMAIN}`)",    service: keycloak }
+    keycloak-front: { rule: "Host(`auth.${DOMAIN}`) && Path(`/`)", service: keycloak, middlewares: [to-studio] }
+    keycloak-admin:
+      rule: "Host(`auth.${DOMAIN}`) && (PathPrefix(`/admin`) || PathPrefix(`/realms/master`))"
+      service: keycloak
+      middlewares: [lan-only]
+    lakekeeper: { rule: "Host(`catalog.${DOMAIN}`)", service: lakekeeper }
+    lakekeeper-data:
+      rule: "Host(`catalog.${DOMAIN}`) && PathPrefix(`/catalog`)"
+      service: lakekeeper
+      middlewares: [catalog-guard]
+    s3:         { rule: "Host(`s3.${DOMAIN}`)",      service: s3 }
+    trino:      { rule: "Host(`trino.${DOMAIN}`)",   service: trino }
+    # node status (internal address, memory) is public in Trino itself, so OPA never sees it
+    trino-status:
+      rule: "Host(`trino.${DOMAIN}`) && PathPrefix(`/v1/status`)"
+      service: trino
+      middlewares: [lan-only]
+    oauth:      { rule: "Host(`oauth.${DOMAIN}`)",   service: oauth2-proxy }
+    # SeaweedFS's admin pages (platform admins, behind the SSO gate, whose cookie is SameSite=Lax: sent on a link followed
+    # from anywhere, and on any request from a page on another ${DOMAIN} address, an app's or a notebook's). The master
+    # changes things on a plain GET (/col/delete deletes a collection, /vol/grow fills the disk): only its status pages are
+    # routed. The filer reads on GET and writes on POST/PUT/DELETE: a write only from its own page (Sec-Fetch-Site:
+    # same-origin), a read other than its front page only when not sent from another site or address (a link in a mail,
+    # an <img> in an app: after a sign-in through Keycloak the browser also says same-site; open the page again).
+    storage:
+      rule: 'Host(`storage.${DOMAIN}`) && (Path(`/`) || !HeaderRegexp(`Sec-Fetch-Site`, `^(cross|same)-site`)) && (Method(`GET`) || Method(`HEAD`) || Header(`Sec-Fetch-Site`, `same-origin`))'
+      service: filer
+      middlewares: [sso]
+    seaweed:
+      rule: 'Host(`seaweed.${DOMAIN}`) && (Method(`GET`) || Method(`HEAD`)) && (Path(`/`) || Path(`/ui/index.html`) || PathPrefix(`/seaweedfsstatic/`) || Path(`/cluster/status`) || Path(`/cluster/healthz`) || Path(`/dir/status`) || Path(`/vol/status`) || Path(`/collection/info`))'
+      service: master
+      middlewares: [sso]
+    # (Studio's internal endpoints are for the pipelines code server, Superset and Trino on the Docker networks only)
+    studio:     { rule: "Host(`${DOMAIN}`) && !PathPrefix(`/api/v1/internal/`) && !Path(`/api/v1/trino-events`)", service: studio, middlewares: [compress-text] }
+    # events sent with the key in the address (/api/v1/events/<key>, deprecated: eventkeys.py): never in the access
+    # log, which keeps the path of errors, 429s and slow requests (compose.yaml). Above the studio router, whose rule is longer.
+    studio-event-key-path:
+      rule: "Host(`${DOMAIN}`) && PathPrefix(`/api/v1/events/`)"
+      service: studio
+      priority: 10000
+      observability: { accessLogs: false }
+    # workspace apps (studio/app/apps.py): each on an address of its own, app-<id>-<workspace>.<host>, so an app's page can't
+    # reach Studio's or another app's (a wildcard certificate covers them; with TLS_MODE=http, Studio's edge.py adds a
+    # Host() route per app address in apps.yml next to this file, so each gets a certificate of its own)
+    apps:       { rule: 'HostRegexp(`^app-[0-9]+-[0-9a-f]{8}(-d)?[.]${DOMAIN}\z`)', service: studio }
+    # the hub and, with NOTEBOOKS_USER_SUBDOMAINS, each person's server at <name>.<host>
+    notebooks:
+      rule: 'Host(`${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}`) || HostRegexp(`^[^.]+[.]${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}\z`)'
+      service: jupyterhub
+      tls: { certResolver: le, domains: [{ main: "${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}", sans: ["*.${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}"] }] }   # tls:dns
+      tls: { certResolver: le, domains: [{ main: "${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}" }] }   # tls:http
+      tls: {}                                                                                      # tls:manual
+    reports:    { rule: "Host(`reports.${DOMAIN}`)",  service: superset }
+    notebooks-old: { rule: "Host(`notebooks.${DOMAIN}`)", service: jupyterhub, middlewares: [notebooks-moved], priority: 1 }
+    # platform admins only (poldrix-admins): the catalog spans every workspace, and OpenMetadata
+    # accepts any realm token on its API, so the whole host sits behind the SSO gate
+    governance: { rule: "Host(`governance.${DOMAIN}`)", service: openmetadata, middlewares: [sso] }
+    # the test directory (DIRECTORY_SOURCE=sim, test sites only; nothing answers elsewhere): its sign-in and API open,
+    # its admin page for platform admins, signed in at Keycloak (so not through the directory itself)
+    directory:  { rule: "Host(`directory.${DOMAIN}`)", service: directory-sim }
+    directory-admin: { rule: "Host(`directory.${DOMAIN}`) && PathPrefix(`/admin`)", service: directory-sim, middlewares: [sso] }
+  services:
+    keycloak:     { loadBalancer: { servers: [{ url: "http://keycloak:8080" }] } }
+    lakekeeper:   { loadBalancer: { servers: [{ url: "http://lakekeeper:8181" }] } }
+    s3:           { loadBalancer: { servers: [{ url: "http://seaweed-s3:8333" }] } }
+    trino:        { loadBalancer: { servers: [{ url: "http://trino:8080" }] } }
+    oauth2-proxy: { loadBalancer: { servers: [{ url: "http://oauth2-proxy:4180" }] } }
+    filer:        { loadBalancer: { servers: [{ url: "http://seaweed-filer:8888" }] } }
+    master:       { loadBalancer: { servers: [{ url: "http://seaweed-master:9333" }] } }
+    studio:       { loadBalancer: { servers: [{ url: "http://studio:8000" }] } }
+    jupyterhub:   { loadBalancer: { servers: [{ url: "http://jupyterhub:8000" }] } }
+    superset:     { loadBalancer: { servers: [{ url: "http://superset:8088" }] } }
+    openmetadata: { loadBalancer: { servers: [{ url: "http://openmetadata-server:8585" }] } }
+    directory-sim: { loadBalancer: { servers: [{ url: "http://directory-sim:8000" }] } }
+# TLS_MODE=manual: the certificate you bring, for every name (scripts/render_compose.py)
+tls:                                                                    # tls:manual
+  stores:                                                               # tls:manual
+    default:                                                            # tls:manual
+      defaultCertificate: { certFile: /certs/fullchain.pem, keyFile: /certs/privkey.pem }   # tls:manual
+  certificates:                                                         # tls:manual
+    - { certFile: /certs/fullchain.pem, keyFile: /certs/privkey.pem }   # tls:manual

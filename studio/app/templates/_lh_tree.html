@@ -1,0 +1,20 @@
+{% from "_macros.html" import icon %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
+<ul class="tree" id="lh-tree" data-base="{{ base }}">
+      <li><details open data-k="tables"><summary>Tables</summary>
+        {% for s in tree %}
+        <details open data-k="s:{{ s.schema }}"><summary title="{{ s.schema }}">{{ icon('folder', 'sm') }} <span class="tree-label">{{ s.schema }}</span></summary>
+          <ul>{% for t in s.tables %}
+            <li><a href="#" hx-get="{{ base }}/table?schema={{ s.schema | urlencode }}&table={{ t.name | urlencode }}" hx-target="#pane" title="{{ t.name }}">{{ icon(t.kind, 'sm') }} <span class="tree-label">{{ t.name }}</span>{% if t.mlv %} <span class="badge" title="Materialized lake view">MLV</span>{% endif %}{% if t.shortcut %} <span class="badge" title="Shortcut to {{ t.shortcut }}">↗ shortcut</span>{% endif %}</a></li>
+          {% else %}<li class="row muted"><small>{{ 'no access' if s.denied else 'empty' }}</small></li>{% endfor %}</ul>
+        </details>
+        {% else %}<div class="row muted"><small>No tables yet</small></div>{% endfor %}
+      </details></li>
+      <li><details open data-k="files"><summary>Files</summary>
+        <a href="#" hx-get="{{ base }}/files" hx-target="#pane">{{ icon('folder', 'sm') }} Files</a>
+      </details></li>
+      {% if bin %}<li><details data-k="bin"><summary>Recycle bin ({{ bin | length }})</summary>
+        <a href="#" hx-get="{{ base }}/bin" hx-target="#pane" class="lh-bin-all">{{ icon('folder', 'sm') }} Restore or delete…</a>
+        <ul>{% for t in bin[:30] %}<li><a href="#" hx-get="{{ base }}/bin" hx-target="#pane" class="muted" title="{{ t.kind }} dropped {{ t.at | rel }}">{{ icon(t.kind, 'sm') }} {{ t.schema }}.{{ t.name }}</a></li>{% endfor %}
+        {% if bin | length > 30 %}<li class="row muted"><small>and {{ bin | length - 30 }} more</small></li>{% endif %}</ul>
+      </details></li>{% endif %}
+    </ul>

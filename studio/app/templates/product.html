@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, people_pick, mark_badges, uncertified_badge %}
+{% block title %}{{ p.name }} · Data Products{% endblock %}
+{% block crumbs %}<a href="/products">Data Products</a><span class="sep">/</span><span class="here">{{ p.name }}</span>{% endblock %}
+{% from "_quality_macros.html" import pct_text, score_class, score_trend %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ icon('product') }} {{ p.name }} {% if v %}<span class="badge">{{ v.version }}</span>{% endif %}
+      {% if v %}{% if cert.state %}{{ mark_badges(cert) }}{% endif %}{% if not (cert.state == 'promoted' or (cert.state == 'certified' and not cert.expired)) %} <a href="#certification">{{ uncertified_badge('This product') }}</a>{% endif %}{% endif %}
+      {% if p.status != 'published' %}<span class="badge prod-{{ p.status }}">{{ 'Draft changes' if v and p.status == 'draft' else ('Changes in review' if v else o.status) }}</span>{% endif %}</h1>
+    <div class="sub">{{ o.domain or 'No domain yet' }} · owner {{ p.owner_name }}{% if ws_.owner_left %} <a href="#owner" class="prod-left">(left the workspace)</a>{% endif %}{% if pw.see_draft %} · workspace <a href="/w/{{ p.project_id }}">{{ names.get(p.project_id, p.project_id) }}</a>{% endif %}</div></div>
+</div>
+
+{% if v %}
+<p class="description prod-description">{{ v.description }}</p>
+{% if v.upstream %}<p class="prod-built-on">Built on: {% for u in v.upstream %}<a href="/products/{{ u.product_id }}">{{ u.product }}</a> {{ u.version }}{{ ', ' if not loop.last }}{% endfor %}
+  <small class="muted">(its views read these products; subscribing asks for them too)</small></p>{% endif %}
+{% if o.version and o.version.cant_subscribe %}<p class="notice error">Other workspaces can't subscribe to this version: {{ o.version.cant_subscribe }}</p>{% endif %}
+{% if o.access_problems %}<div class="notice error prod-access"><b>Its views can't all run as the workspace</b>{% if subs | selectattr('status', 'equalto', 'active') | list %}: subscribers of these versions still read the tables underneath, shared whole (columns and rows the product leaves out included), until this is fixed{% endif %}.
+  <ul>{% for x in o.access_problems %}<li>{{ x.version }} · {{ x.view }}: {{ x.problem }}</li>{% endfor %}</ul></div>{% endif %}
+<p class="muted prod-published"><small>Version {{ v.version }} published {{ v.at | ts }} by {{ v.published_by }} · {% if v.self_published %}<b>published without review</b>{% else %}reviewed by {{ v.reviewed_by }}{% endif %}{% if v.note %} · “{{ v.note }}”{% endif %}</small></p>
+{% if ws_.owner_left %}<p class="notice warning">{{ p.owner_name }} is no longer in its workspace: {% if o.domain %}the {{ o.domain }} domain's owners{% else %}its domain's owners (its workspace has none yet: Settings › Domain){% endif %} act for it (warranty mails, requests) until it has a new owner.{% if hand_over %}
+  <a href="#owner">Hand it to someone</a>{% endif %}</p>{% endif %}
+{% set waiting = (subs | selectattr('status', 'equalto', 'requested') | list | length) if decide else 0 %}
+{% set show_draft = pw.see_draft and (p.status != 'published' or pw.edit) %}
+{% set settings = hand_over or user.kind == 'admin' %}
+
+<nav class="tabs page-tabs" role="tablist" aria-label="{{ p.name }}">
+  <a role="tab" href="#about" aria-controls="tab-about">About{% if ws_.state == 'degraded' %} <span class="badge prod-w-degraded">{{ ws_.label }}</span>{% endif %}</a>
+  <a role="tab" href="#tables" aria-controls="tab-tables">Tables <small class="muted">({{ v.tables | length }})</small></a>
+  <a role="tab" href="#subscribe" aria-controls="tab-subscribe">Use it{% if my_subs %} <small class="muted">({{ my_subs | length }})</small>{% endif %}</a>
+  <a role="tab" href="#versions" aria-controls="tab-versions">Versions <small class="muted">({{ lines | length }})</small></a>
+{% if score %}{% set q = score.quality.score if score.quality and score.quality.tables else none %}{% set kept = score.warranty.kept_pct %}
+  <a role="tab" href="#scorecard" aria-controls="tab-scorecard">Scorecard{% if q is not none %} <b class="dq-pct {{ score_class(q) }}" title="Data quality">{{ pct_text(q) }}</b>{% elif kept is not none %} <b class="dq-pct {{ score_class(kept) }}" title="Warranty kept">{{ pct_text(kept) }}</b>{% endif %}</a>
+{% endif %}{% if decide %}  <a role="tab" href="#subscribers" aria-controls="tab-subscribers">Subscribers <small class="muted">({{ subs | length }})</small>{% if waiting %} <span class="badge prod-sub-requested">{{ waiting }} waiting</span>{% endif %}</a>
+{% endif %}{% if show_draft %}  <a role="tab" href="#draft" aria-controls="tab-draft">Next version{% if p.status == 'review' %} <span class="badge prod-review">in review</span>{% elif p.status == 'draft' %} <span class="badge prod-draft">draft changes</span>{% endif %}</a>
+{% endif %}  <a role="tab" href="#certification" aria-controls="tab-certification">Certification</a>
+{% if settings %}  <a role="tab" href="#settings" aria-controls="tab-settings">Settings</a>
+{% endif %}</nav>
+
+<section role="tabpanel" id="tab-about" aria-label="About">
+<section class="panel prod-version" aria-label="Version {{ v.version }}">
+  <div class="prod-cols">
+    <div id="warranty"><h3>Warranty <span class="badge prod-w-{{ ws_.state }}">{{ ws_.label }}</span></h3>
+      {% if ws_.problems %}<ul class="prod-problems">{% for x in ws_.problems %}<li>{{ x.text }}</li>{% endfor %}</ul>
+        <small class="muted">Degraded since {{ ws_.since | ts }}.</small>{% endif %}
+      <dl class="kv">
+        <div>Fresh</div><div>{{ v.warranty.fresh_by or '—' }}</div>
+        <div>Quality checks</div><div>{% for c in v.warranty.checks %}{{ wnames.get(c, c) }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</div>
+        {% if v.warranty.min_score %}<div>Quality score</div><div>at least {{ '%g' | format(v.warranty.min_score) }}%</div>{% endif %}
+        <div>Support</div><div>{{ v.warranty.support or p.owner_name }}{% if v.warranty.response %} · {{ v.warranty.response }}{% endif %}</div>
+      </dl>
+      <form method="post" action="/products/{{ p.id }}/measure" class="inline"><small class="muted">{% if ws_.checked %}Measured {{ ws_.checked | rel }}.{% endif %}</small>
+        <button type="submit" class="small secondary">Measure now</button></form></div>
+    <div><h3>Acceptable use</h3>
+      <p class="prod-terms">{{ v.terms }}</p>
+      {% if v.tags %}<div class="prod-tags">{% for t in v.tags %}<span class="badge">{{ tags[t] }}</span>{% endfor %}</div>{% endif %}</div>
+  </div>
+  {% if v.model %}{% set m = v.model.definition %}
+  <h3>Semantic model <small class="muted">{{ v.model.name }}</small></h3>
+  <p><small>{% for x in m.measures or [] %}<b>{{ x.name }}</b>{% if x.description %} <span class="muted">({{ x.description | truncate(80) }})</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</small></p>
+  <p class="muted"><small>Subscribers get it as a read-only model <code>{{ model_copy_name }}</code> in their workspace, over their views of this version.</small></p>
+  {% endif %}
+  {% if v.changes %}<h3>Moving from {{ v.major - 1 }}.x</h3>
+  <ul class="prod-moved">{% for t, x in (v.changes.tables or {}).items() %}<li><code>{{ t }}</code> {{ 'renamed to ' ~ x.to if x.to else 'removed: ' ~ x.gone }}</li>{% endfor %}
+    {% for t, cols in (v.changes.columns or {}).items() %}{% for c, x in cols.items() %}<li><code>{{ t }}.{{ c }}</code>
+      {% if x.to %}renamed to <code>{{ x.to }}</code>{% elif x.expr %}made from <code>{{ x.expr }}</code>{% else %}removed: {{ x.gone }}{% endif %}</li>{% endfor %}{% endfor %}</ul>
+  <p class="muted"><small>Subscribers moving from an older version get their queries, notebooks, reports and agents repointed from this.</small></p>{% endif %}
+</section>
+</section>
+
+<section role="tabpanel" id="tab-tables" aria-label="Tables" hidden>
+<section class="panel prod-version prod-tables" id="tables-list" aria-label="Tables">
+  <div class="table-scroll"><table class="items">
+    <thead><tr><th>Table</th><th>Query it as</th><th>Columns</th></tr></thead>
+    <tbody>{% for t in v.tables %}
+      <tr><td class="name">{{ t.table }}</td><td><code>{{ p.catalog }}.{{ schema }}.{{ t.view }}</code></td>
+        <td class="prod-colnames"><small>{% for c in t.columns %}<span>{{ c[0] }} <span class="muted">{{ c[1] }}</span></span>{% endfor %}</small></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="muted"><small>Each version's views keep exactly its columns, over the tables as they are now; they run as whoever reads them, so Data Governance's masking and row rules hold. A column left out of the product is its interface, not a lock: masks hide columns.</small></p>
+</section>
+</section>
+
+<section role="tabpanel" id="tab-subscribe" aria-label="Use it" hidden>
+<section class="panel prod-subscribe" id="subscribe" aria-labelledby="h-sub">
+  <h2 id="h-sub">Use it in your workspace {% if p.public %}<span class="badge prod-public">Public</span>{% endif %}</h2>
+  {% if my_subs %}<div class="table-scroll"><table class="items prod-subs"><thead><tr><th>Workspace</th><th>Version</th><th>Query it as</th><th></th></tr></thead><tbody>
+  {% for x in my_subs %}
+  <tr class="prod-sub-row">
+    <td><span class="badge prod-sub-{{ x.status }}">{{ sub_statuses[x.status] }}</span> <b>{{ x.lakehouse }}</b></td>
+    <td><b>{{ x.version }}</b>
+    {% set mv = last_move(x) %}{% if mv %}<form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/undo" class="inline prod-sub-moved"
+      data-confirm="Go back to {{ mv.from_mm }}, with the {{ mv['items'] | length }} item{{ 's' if mv['items'] | length != 1 }} as they were?" data-confirm-yes="Undo the move" data-confirm-no="Keep {{ mv.to_mm }}">
+      <input type="hidden" name="reason" value="{{ mv.id }}">{% set clean = mv['items'] | rejectattr('problems') | list | length %}{% set hand = (mv['items'] | length) - clean %}<small class="muted">Moved from {{ mv.from_mm }} {{ mv.at | rel }} by {{ mv.by }}: {{ clean }} item{{ 's' if clean != 1 }} repointed{% if hand %}, {{ hand }} to change by hand{% endif %}</small>
+      <button type="submit" class="small secondary">Undo</button></form>{% endif %}</td>
+    <td>{% if x.status == 'active' and x.views %}{% set schema_ = x.views[0].rsplit('.', 1)[0] %}
+      <details class="prod-sub-views"><summary><code>{{ schema_ }}</code> <small class="muted">· {{ x.views | length }} view{{ 's' if x.views | length != 1 }}</small></summary>
+        <ul>{% for vw in x.views %}<li><code>{{ vw }}</code></li>{% endfor %}</ul></details>
+    {% elif x.status == 'requested' %}<small class="muted">Asked by {{ x.accepted_by }} {{ x.accepted_at | rel }}, waiting for {{ p.owner_name }}</small>
+    {% elif x.status == 'waiting' %}<small class="muted">Approved by {{ x.decided_by }}; active once the workspace subscribes to {% for n in sub_needs(x) %}{{ n.product }} ({{ sub_statuses.get(n.status, 'not asked') }}){{ ', ' if not loop.last }}{% endfor %}</small>
+    {% elif x.status == 'declined' %}<small class="muted">Declined by {{ x.decided_by }}: {{ x.answer }}</small>{% endif %}
+    {% set gone = sub_needs(x) | selectattr('status', 'none') | list %}{% if x.status == 'active' and gone %}<span class="notice warning">Its views fail: the workspace no longer subscribes to {{ gone | map(attribute='product') | join(', ') }}, which it's built on.</span>{% endif %}
+    {% if terms_changed(x) %}<form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/accept" class="inline"><span class="notice warning">The terms changed in {{ v.version }}.</span>
+      <button type="submit" class="small">Accept the new terms</button></form>{% endif %}</td>
+    <td class="item-actions"><div class="prod-sub-acts">
+    {% if x.status == 'active' %}{% set others = lines | selectattr('state', 'equalto', 'live') | rejectattr('mm', 'equalto', x.version) | list %}
+      {% if others %}<form method="get" action="/products/{{ p.id }}/subs/{{ x.id }}/move" class="inline"><select name="version" aria-label="Move to">{% for y in others %}<option>{{ y.mm }}</option>{% endfor %}</select>
+        <button type="submit" class="small secondary">Move…</button></form>{% endif %}
+      <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/{{ 'unwatch' if watching(x) else 'watch' }}" class="inline">
+      <button type="submit" class="small secondary" title="{{ 'Stop mails about its warranty' if watching(x) else 'Mail me when its warranty breaks' }}">{{ 'Stop the mails' if watching(x) else 'Mail me if it breaks' }}</button></form>{% endif %}
+    {% if x.status in ('requested', 'waiting', 'active') %}<form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/end" class="inline"
+      data-confirm="{{ 'End the subscription? Its views in ' ~ x.lakehouse ~ ' go, and reports or notebooks using them stop working.' if x.status == 'active' else 'Withdraw the request?' }}" data-confirm-yes="{{ 'End it' if x.status == 'active' else 'Withdraw' }}" data-confirm-no="Keep it">
+      <button type="submit" class="small secondary">{{ 'End' if x.status == 'active' else 'Withdraw' }}</button></form>{% endif %}</div></td>
+  </tr>
+  {% endfor %}</tbody></table></div>{% endif %}
+  {% if blocked %}<p class="notice warning">{{ blocked }}</p>
+  {% elif targets %}
+  {% if my_subs %}<h3 class="prod-sub-another">Subscribe another workspace</h3>{% endif %}
+  <form method="post" action="/products/{{ p.id }}/subscribe" class="prod-form">
+    <div class="gov-row">
+      <label class="grow">Into <select name="target" required>{% for pid, n, c in targets %}<option value="{{ pid }}|{{ c }}">{{ n }} · {{ c }}</option>{% endfor %}</select></label>
+      <label>Version <select name="version">{% for x in lines if x.state == 'live' %}<option value="{{ x.mm }}">{{ x.mm }}{{ ' (latest)' if loop.first }}</option>{% endfor %}</select></label></div>
+    <div class="prod-terms-box"><b>Terms</b><p class="prod-terms">{{ v.terms }}</p></div>
+    {% if v.upstream %}<p class="notice"><small>{{ p.name }} is built on {% for u in v.upstream %}<a href="/products/{{ u.product_id }}">{{ u.product }}</a> {{ u.version }}{{ ', ' if not loop.last }}{% endfor %}:
+      its views run as their reader all the way down, so the workspace needs its own subscriptions to {{ 'it' if v.upstream | length == 1 else 'them' }} too.
+      Accepting these terms accepts theirs (read them on their pages); once {{ p.owner_name }} approves, Studio asks for the ones the workspace lacks, and their owners answer.</small></p>{% endif %}
+    <label class="check"><input type="checkbox" name="accept" required> I accept these terms for the workspace (everyone who reads the product there is bound by them)</label>
+    {% if not p.public %}<label>Why you need it <small class="muted">(for {{ p.owner_name }})</small> <input name="note" maxlength="1000" placeholder="Monthly revenue reporting for Finance"></label>{% endif %}
+    <div class="gov-row"><button type="submit">{{ 'Subscribe' if p.public else 'Ask for access' }}</button>
+      <small class="muted">You get the version's views in the lakehouse's schema <code>{{ schema }}</code>; fixes (patches) reach them, a new version is yours to move to.</small></div>
+  </form>
+  {% else %}<p class="muted"><small>To use it, you need to be able to write in a workspace with a lakehouse (other than its own).</small></p>{% endif %}
+</section>
+</section>
+
+<section role="tabpanel" id="tab-versions" aria-label="Versions" hidden>
+<section class="panel prod-versions" id="versions" aria-labelledby="h-versions">
+  <h2 id="h-versions">Versions</h2>
+  <div class="table-scroll"><table class="items"><thead><tr><th>Version</th><th>State</th><th>Subscribers</th><th>Published</th><th></th></tr></thead>
+  <tbody>{% for x in lines %}
+    <tr><td><b>{{ x.mm }}</b> <small class="muted">({{ x.version }})</small></td>
+      <td><span class="badge prod-life-{{ x.state }}">{{ {'live': 'Live', 'deprecated': 'Deprecated', 'retired': 'Retired'}[x.state] }}</span>
+        {% if x.state == 'deprecated' %}<small>retired on <b>{{ x.retire_on }}</b>{% if x.notice %} · “{{ x.notice }}”{% endif %}</small>{% endif %}
+        {% for e in x.extensions %}<div><small class="muted">moved from {{ e.was }} to {{ e.now }} by {{ e.by }}: {{ e.reason }}</small></div>{% endfor %}</td>
+      <td>{{ (score.subscribers_by_version.get(x.mm, 0)) if score else '' }}</td>
+      <td><small>{{ x.at | ts }} · {{ x.published_by }} · {{ 'published without review' if x.self_published else 'reviewed by ' ~ x.reviewed_by }}{% if x.note %} · “{{ x.note }}”{% endif %}</small></td>
+      <td class="item-actions">{% if decide and x.state == 'live' %}{% set last = (lines | selectattr('state', 'equalto', 'live') | list | length) == 1 %}
+        <form method="post" action="/products/{{ p.id }}/versions/{{ x.mm }}/deprecate" class="inline prod-life-form">
+          <input type="date" name="retire_on" required min="{{ today }}" aria-label="Retired on"><input name="notice" maxlength="2000" placeholder="{{ 'Why it ends, and what to use instead' if last else 'Why, and what to move to' }}" aria-label="Notice">
+          {% if last %}<label class="check"><input type="checkbox" name="ends" required> the product ends with it</label>{% endif %}
+          <button type="submit" class="small secondary">{{ 'End the product' if last else 'Deprecate' }}</button></form>
+        {% elif decide and x.state == 'deprecated' %}
+        <form method="post" action="/products/{{ p.id }}/versions/{{ x.mm }}/extend" class="inline prod-life-form">
+          <input type="date" name="retire_on" required min="{{ x.retire_on }}" aria-label="New retirement date"><input name="reason" required maxlength="1000" placeholder="Why later (subscribers see it)" aria-label="Reason">
+          <button type="submit" class="small secondary">Move the date</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody></table></div>
+  <p class="muted"><small>A deprecated version can't be subscribed to; its subscribers are mailed now, two weeks before and two days before. On the date its views go, and its subscriptions move to the newest version of the same major (or end, when there's none).</small></p>
+</section>
+</section>
+
+{% if score %}<section role="tabpanel" id="tab-scorecard" aria-label="Scorecard" hidden>
+<section class="panel prod-score" id="scorecard" aria-labelledby="h-score">
+  <h2 id="h-score">Scorecard <small class="muted">last 30 days</small></h2>
+  <div class="prod-cols">
+    <dl class="kv">
+      <div>Warranty kept</div><div>{{ score.warranty.kept_pct ~ '%' if score.warranty.kept_pct is not none else 'not measured yet' }} <small class="muted">({{ score.warranty.measurements }} measurement{{ '' if score.warranty.measurements == 1 else 's' }})</small></div>
+      <div>Broke</div><div>{{ score.warranty.breaks }} time{{ 's' if score.warranty.breaks != 1 }}{% if score.warranty.interface_breaks %}, {{ score.warranty.interface_breaks }} by its interface{% endif %}</div>
+      <div>Retirement moved</div><div>{{ score.extensions | length }} time{{ 's' if score.extensions | length != 1 }}</div>
+      {% if score.quality and score.quality.tables %}<div>Data quality</div><div><b class="dq-pct {{ score_class(score.quality.score) }}">{{ pct_text(score.quality.score) }}</b> <small class="muted">· {{ score.quality.passing }} of {{ score.quality.checks }} checks pass · {{ score.quality.tables_passing }} of {{ score.quality.tables }} tables clean</small>
+        {{ score_trend(score.quality.trend) }}{% if score.quality.dimensions %}<div>{% for d, x in score.quality.dimensions.items() %}<span class="dq-dim {{ score_class(x) }}">{{ d | capitalize }} <b>{{ pct_text(x) }}</b></span> {% endfor %}</div>{% endif %}</div>{% endif %}</dl>
+    <dl class="kv">
+      <div>Subscribers</div><div>{{ score.subscribers }}{% for k, n in score.subscribers_by_version.items() %} <small class="muted">· {{ k }}: {{ n }}</small>{% endfor %}</div>
+      <div>Queries</div><div>{{ score.usage.queries }}{% for pid, n in score.usage.queries_by_workspace.items() %} <small class="muted">· {{ names.get(pid, pid[:8]) }}: {{ n }}</small>{% endfor %}</div>
+      <div>Built on it</div><div><small>{{ score.usage.reports | length }} report{{ 's' if score.usage.reports | length != 1 }} · {{ score.usage.pipelines | length }} pipeline{{ 's' if score.usage.pipelines | length != 1 }} · {{ score.usage.notebooks | length }} notebook{{ 's' if score.usage.notebooks | length != 1 }} · {{ score.usage.agents | length }} data agent{{ 's' if score.usage.agents | length != 1 }}</small></div></dl>
+  </div>
+  {% if score.unused %}<p class="notice warning">Nobody subscribes to it or queried it in 30 days: a candidate to deprecate.</p>{% endif %}
+  {% if score.not_ready %}<p class="notice warning">Readiness: {% for x in score.not_ready %}<code>{{ x.table }}</code> lacks {{ x.missing | join(', ') }}{{ '; ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  <small class="muted">{% if score.usage.at %}What's built on it: worked out {{ score.usage.at | rel }} (again when the page opens: at once when its views were read since, otherwise at most every 5 minutes; and whenever a subscription changes).{% else %}What's built on it is worked out when the page opens.{% endif %}</small>
+</section>
+</section>
+{% endif %}
+
+{% if decide %}<section role="tabpanel" id="tab-subscribers" aria-label="Subscribers" hidden>
+<section class="panel" id="subscribers" aria-labelledby="h-subs">
+  <h2 id="h-subs">Subscribers</h2>
+  <form method="post" action="/products/{{ p.id }}/public" class="inline prod-public-form">
+    {% if p.public %}<input type="hidden" name="on" value="0"><span>Public: anyone who accepts the terms subscribes at once.</span> <button type="submit" class="small secondary">Ask first instead</button>
+    {% else %}<input type="hidden" name="on" value="1"><span>You approve each request.</span> {% if cert.state == 'certified' and not cert.expired %}<button type="submit" class="small secondary">Make it public</button>{% else %}<small class="muted">(it can be made public once <a href="#certification">certified</a>)</small>{% endif %}{% endif %}
+  </form>
+  <div class="table-scroll"><table class="items">
+    <thead><tr><th>Workspace</th><th>Version</th><th>Status</th><th>Terms accepted</th><th></th></tr></thead>
+    <tbody>{% for x in subs %}
+      <tr><td>{{ names.get(x.to_pid, x.to_pid) }} <small class="muted">· {{ x.lakehouse }}</small>{% if x.note %}<div><small class="muted">“{{ x.note }}”</small></div>{% endif %}</td>
+        <td>{{ x.version }}</td><td><span class="badge prod-sub-{{ x.status }}">{{ sub_statuses[x.status] }}</span></td>
+        <td><small>{{ x.accepted_by }} · {{ x.accepted_at | rel }} · terms of {{ x.terms_version }}{% if terms_changed(x) %} <span class="badge">terms changed</span>{% endif %}</small></td>
+        <td class="item-actions">{% if x.status == 'requested' %}
+          <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/approve" class="inline"><button type="submit" class="small">Approve</button></form>
+          <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/decline" class="inline"><input name="reason" required maxlength="1000" placeholder="Why not" aria-label="Why not"><button type="submit" class="small secondary">Decline</button></form>
+        {% else %}{% if x.status == 'waiting' %}
+          <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/approve" class="inline"><button type="submit" class="small secondary" title="Make it active, if the products it's built on are">Try again</button></form>{% endif %}
+          <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/end" class="inline"><input name="reason" required maxlength="1000" placeholder="Why (mailed to its admins)" aria-label="Why it ends"><button type="submit" class="small secondary danger">End</button></form>
+        {% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">No subscribers yet.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+</section>
+{% endif %}
+
+{% if show_draft %}<section role="tabpanel" id="tab-draft" aria-label="Next version" hidden>
+<section class="panel" id="draft" aria-labelledby="h-draft">
+{% include "_product_draft.html" %}
+</section>
+</section>
+{% endif %}
+
+<section role="tabpanel" id="tab-certification" aria-label="Certification" hidden>
+<section class="panel prod-cert" id="certification" aria-labelledby="h-cert">
+  <h2 id="h-cert">Certification</h2>
+  {% if cert.state == 'certified' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}{% if cert.until %} · until {{ cert.until }}{% endif %}{% if cert.reason %} · “{{ cert.reason }}”{% endif %}</small></p>
+  {% elif cert.state == 'promoted' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}: endorsed, not certified by its domain. A public product needs certification.</small></p>
+  {% else %}<p>{{ uncertified_badge('This product') }} <small class="muted">Its domain's owners and stewards haven't certified it. Others may use it; it can't be made public until it's certified.</small></p>{% endif %}
+  {% if may_certify or (p.owner_sub == user.sub and cert.state != 'certified') %}
+  <form method="post" action="/products/{{ p.id }}/certify" class="inline prod-cert-form">
+    <label>State <select name="state">
+      <option value="" {{ 'selected' if not cert.state }}>Not endorsed</option>
+      <option value="promoted" {{ 'selected' if cert.state == 'promoted' }}>Promoted</option>
+      {% if may_certify %}<option value="certified" {{ 'selected' if cert.state == 'certified' or not cert.state }}>Certified</option>{% endif %}</select></label>
+    {% if may_certify %}<label>Why <input name="reason" value="{{ cert.reason }}" maxlength="300" placeholder="Reconciled with the ledger; owner and steward named"></label>
+    <label>Until <input type="date" name="until" value="{{ cert.until or year_on }}"></label>{% endif %}
+    <button type="submit" class="small">Save</button>
+  </form>
+  <small class="muted">{% if may_certify %}As one of the domain's owners or stewards you certify it.{% else %}You may promote it; its domain's owners and stewards certify it.{% endif %}{% if p.public %} Taking certification back makes it ask first again.{% endif %}</small>
+  {% endif %}
+</section>
+</section>
+
+{% if settings %}<section role="tabpanel" id="tab-settings" aria-label="Settings" hidden>
+{% if hand_over %}<section class="panel prod-owner" id="owner" aria-labelledby="h-owner">
+  <h2 id="h-owner">Owner</h2>
+  <p>{{ p.owner_name }} owns it: warranty mails and access requests go to them.</p>
+  <form method="post" action="/products/{{ p.id }}/owner" class="inline prod-public-form">
+    {{ people_pick("prod-hand-over", "Hand it to", "person", required=true, only=true, placeholder="Type a name", cls="prod-hand-over") }}
+    <button type="submit" class="small secondary">Make them its owner</button></form>
+</section>{% endif %}
+{% if user.kind == 'admin' %}<section class="panel prod-owner" id="purge" aria-labelledby="h-purge">
+  <h2 id="h-purge">Remove it altogether <small class="muted">(platform admins)</small></h2>
+  <p class="muted"><small>For a product published by mistake, or one made only to try things: its subscriptions end (their admins get your reason by mail), every version's views go, and its history with them. To stop offering a product the governed way, end it version by version.</small></p>
+  <form method="post" action="/products/{{ p.id }}/purge" class="inline prod-life-form">
+    <input name="reason" required maxlength="1000" placeholder="Why (mailed to subscribers' admins)" aria-label="Why">
+    <input name="name" required maxlength="80" placeholder="Type {{ p.name }} to confirm" aria-label="Its name, to confirm">
+    <button type="submit" class="small danger btn-ico">{{ icon('trash', 'sm flat') }} Remove</button></form>
+</section>{% endif %}
+</section>
+{% endif %}
+<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>
+
+{% elif pw.see_draft and (p.status != 'published' or pw.edit) %}
+<section class="panel" id="draft" aria-labelledby="h-draft">
+{% include "_product_draft.html" %}
+</section>
+{% endif %}
+{% endblock %}

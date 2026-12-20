@@ -1,0 +1,22 @@
+{
+  "@jupyterlab/apputils-extension:notification": {
+    "fetchNews": "false",
+    "checkForUpdates": false
+  },
+  "@jupyterlab/cell-toolbar-extension:plugin": {
+    "toolbar": [
+      {
+        "name": "run-cell",
+        "command": "notebook:run-cell",
+        "icon": "ui-components:run",
+        "rank": 0,
+        "caption": "Run this cell (Shift+Enter runs it and moves to the next)"
+      }
+    ]
+  },
+  "@jupyterlab/apputils-extension:themes": {
+    "adaptive-theme": true,
+    "preferred-light-theme": "JupyterLab Light",
+    "preferred-dark-theme": "JupyterLab Dark"
+  }
+}

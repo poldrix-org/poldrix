@@ -1,0 +1,66 @@
+{# Query Studio (static/qstudio.js): one query built as blocks (Visual), as SQL, or asked for in words (Ask).
+   pid, target: what it runs on (target_from: the select that says it); field: the name the SQL is sent as; run_url: where SQL
+   runs; include: selectors of forms/fields sent with a run (parameters); form: the form the SQL belongs to (Save).
+   visual: the Visual and Ask views (lakehouses only); mode: the view it opens in; spec: its steps.
+   mode_field, spec_field: hidden fields kept up to date for Save. explorer: the table list beside it.
+   The caller's block goes inside the SQL view (Ask AI, history). #}
+{% macro qstudio(pid, target='', sql='', field='sql', run_url='', target_from='', include='', form='', visual=false, mode='sql', spec=None,
+                 mode_field='', spec_field='', explorer=false, readonly=false, rows=12, promote=None, sql_lens=true, dataflow='', lakehouses=[], connections=[], save='', save_button='') -%}
+<div class="qstudio{{ ' with-explorer' if explorer }}" data-pid="{{ pid }}" data-target="{{ target }}" data-field="{{ field }}" data-run-url="{{ run_url }}"
+     {% if target_from %}data-target-from="{{ target_from }}"{% endif %} data-include="{{ include }}" data-visual="{{ '1' if visual else '' }}"
+     data-mode="{{ mode if visual else 'sql' }}" data-mode-field="{{ mode_field }}" data-spec-field="{{ spec_field }}"
+     {% if save %}data-save="{{ save }}" data-save-button="{{ save_button }}"{% endif %} {% if dataflow %}data-dataflow="{{ dataflow }}" data-lakehouses='{{ lakehouses | tojson }}' data-connections='{{ connections | tojson }}'{% endif %}>
+  <script type="application/json" class="qs-spec">{{ (spec or {"source": {}, "steps": []}) | tojson }}</script>
+  <div class="qs-bar">
+    {% if visual %}<div class="seg" role="group" aria-label="Build the query with">
+      <button type="button" data-lens="visual" aria-pressed="false" title="Steps as blocks: no SQL needed">Visual</button>
+      {% if sql_lens %}<button type="button" data-lens="sql" aria-pressed="false">SQL</button>{% endif %}
+      <button type="button" data-lens="ask" aria-pressed="false" title="Say what to change; check the proposed steps before they change anything">✦ Ask</button></div>{% endif %}
+    <button type="button" data-qs="run" title="Ctrl+Enter: the statement at the cursor (or the selection). Ctrl+Shift+Enter: all of it.">Run</button>
+    <button type="button" class="secondary" data-qs="stop" hidden>Stop</button>
+    <span class="qs-sqlonly">
+      <button type="button" class="secondary small" data-qs="format" title="Lay out the SQL (Shift+Alt+F)">Format</button>
+      {% if not target.startswith('eventhouse') and target != 'eventhouse' %}<button type="button" class="secondary small" data-qs="plan" title="How the engine runs it: the steps, what it reads, estimates">Plan</button>{% endif %}
+    </span>
+    <span class="qs-busy muted" aria-live="polite"></span>
+    {% if promote %}<details class="dropdown qs-promote"><summary role="button" class="secondary small">Promote ▾</summary>
+      <form class="card qs-promote-menu" data-qs-promote>
+        <label>Make it <select name="kind" aria-label="Make it">
+          {% if promote.can_write %}<option value="view">a view (reads the tables live)</option>
+          <option value="mlv">a materialized lake view (kept, refreshed)</option>
+          <option value="table">a table (its rows now)</option>
+          <option value="dataflow">a dataflow (with a destination and a schedule)</option>
+          <option value="chart">a chart on a report</option>
+          {% if promote.pipelines %}<option value="pipeline">a step of a pipeline</option>{% endif %}{% endif %}
+          <option value="notebook">notebook code (PySpark)</option></select></label>
+        <label data-for="view mlv table chart">Name <input name="name" placeholder="reports.revenue_per_month" pattern="[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?"></label>
+        <label data-for="view mlv table" class="check"><input type="checkbox" name="replace" value="1"> Replace it if it's there</label>
+        <label data-for="dataflow" hidden>Dataflow name <input name="title" placeholder="Revenue per month"></label>
+        <label data-for="dataflow pipeline" hidden>Writes the table <input name="table" placeholder="gold.revenue_per_month" pattern="[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?"></label>
+        <label data-for="dataflow" hidden>Schedule <input name="schedule" placeholder="0 6 * * * (none: run it yourself)"></label>
+        <label data-for="pipeline" hidden>Pipeline <select name="pipeline">{% for p in promote.pipelines %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+        <label data-for="chart" hidden>Report <select name="report"><option value="new">a new report</option>{% for r in promote.reports %}<option value="{{ r.id }}">{{ r.title }}</option>{% endfor %}</select></label>
+        <small class="muted qs-promote-what"></small>
+        <button type="submit">Make it</button>
+        <pre class="code qs-promote-code" hidden></pre>
+      </form></details>{% endif %}
+  </div>
+  <div class="qs-body">
+    {% if explorer %}<aside class="qs-explorer" aria-label="Tables" hx-get="/w/{{ pid }}/sql-explorer?target={{ target | urlencode }}" hx-trigger="load"><small class="muted">Loading the tables…</small></aside>{% endif %}
+    <div class="qs-main">
+      <div class="qs-lens" data-for="sql">
+        <textarea name="{{ field }}" {% if form %}form="{{ form }}"{% endif %} aria-label="SQL" rows="{{ rows }}" spellcheck="false" data-sql-editor {{ 'readonly' if readonly }}>{{ sql }}</textarea>
+        {% if caller %}{{ caller() }}{% endif %}
+      </div>
+      {% if visual %}<div class="qs-lens qs-visual" data-for="visual" hidden></div>
+      <div class="qs-lens qs-ask" data-for="ask" hidden>
+        <label class="muted" for="qs-ask-{{ pid[:8] }}"><small>Say what to change. You get the steps it would add or change, checked against the columns, before anything changes.</small></label>
+        <div class="qs-ask-row"><textarea id="qs-ask-{{ pid[:8] }}" rows="2" maxlength="1500" placeholder="e.g. only customers in the United States, and the average order value per month"></textarea>
+          <button type="button" data-qs-ask="go">Propose</button></div>
+        <div class="qs-ask-out" aria-live="polite"></div>
+      </div>{% endif %}
+      <div class="qs-results" id="results" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
+{%- endmacro %}

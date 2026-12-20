@@ -1,0 +1,57 @@
+{# Comments on the notebook's cells (nbcomments.py), in the notebook page's side pane: data-marks tells the editor which
+   cells carry a badge. Every form keeps the selected cell and the resolved switch, so the pane comes back as it was. #}
+{% set base = '/w/' ~ pid ~ '/nb/' ~ (name | urlencode) ~ '/comments' %}
+<div id="nb-comments" class="nb-comments" data-marks='{{ marks | tojson }}' data-focus="{{ focus }}">
+  {% macro keep() %}<input type="hidden" name="cell" value="{{ cell }}"><input type="hidden" name="excerpt" value="{{ excerpt }}"><input type="hidden" name="resolved" value="{{ 1 if resolved else 0 }}">{% endmacro %}
+  {% if message %}<p class="{{ 'ok' if message.startswith('Mailed') else 'error' }}" role="status"><small>{{ message }}</small></p>{% endif %}
+  {% if cell %}
+  <form class="nbc-new" hx-post="{{ base }}" hx-target="#nb-comments" hx-swap="outerHTML">
+    {{ keep() }}
+    <label for="nbc-body"><small class="muted">On the selected cell{% if excerpt %}: <code>{{ excerpt }}</code>{% endif %}</small></label>
+    <textarea id="nbc-body" name="body" rows="3" maxlength="4000" placeholder="A comment… @username mails that member" required></textarea>
+    <button type="submit" class="small">Comment</button>
+  </form>
+  {% else %}
+  <p class="muted"><small>Select a cell in the notebook to comment on it.</small></p>
+  {% endif %}
+  <div class="nbc-head">
+    <small class="muted">{{ threads | length }} {{ 'thread' if threads | length == 1 else 'threads' }}{% if not resolved %} open{% endif %}</small>
+    <button type="button" class="link small" hx-get="{{ base }}?cell={{ cell | urlencode }}&excerpt={{ excerpt | urlencode }}&resolved={{ 0 if resolved else 1 }}" hx-target="#nb-comments" hx-swap="outerHTML">{{ 'Hide resolved' if resolved else 'Show resolved' }}</button>
+  </div>
+  {% for t in threads %}
+  <article class="nbc-thread{% if t.resolved_at %} resolved{% endif %}{% if t.cell_id == cell %} here{% endif %}" id="nbc-{{ t.id }}" data-cell="{{ t.cell_id }}">
+    <button type="button" class="nbc-cell link small" data-go-cell="{{ t.cell_id }}" title="Go to the cell">{% if t.excerpt %}<code>{{ t.excerpt }}</code>{% else %}a cell{% endif %}</button>
+    {% for c in [t] + t.replies %}
+    <div class="nbc-c" id="nbc-{{ c.id }}">
+      <div class="nbc-meta"><b>{{ c.author }}</b> <small class="muted" title="{{ c.created }}">{{ c.created | rel }}{% if c.edited %} · edited{% endif %}</small></div>
+      <div class="nbc-body">{{ c.body }}</div>
+      {% if c.sub == me or admin %}
+      <details class="nbc-own"><summary><small class="muted">…</small></summary>
+        {% if c.sub == me %}
+        <form hx-post="{{ base }}/{{ c.id }}/edit" hx-target="#nb-comments" hx-swap="outerHTML">{{ keep() }}
+          <textarea name="body" rows="2" maxlength="4000" aria-label="Your comment">{{ c.body }}</textarea>
+          <button type="submit" class="small secondary">Save</button></form>
+        {% endif %}
+        <button type="button" class="small secondary danger" hx-post="{{ base }}/{{ c.id }}/delete" hx-vals='{"cell": {{ cell | tojson }}, "excerpt": {{ excerpt | tojson }}, "resolved": {{ 1 if resolved else 0 }}}' hx-target="#nb-comments" hx-swap="outerHTML" hx-confirm="Delete this comment{% if c.id == t.id %} and its replies{% endif %}?">Delete</button>
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <div class="nbc-actions">
+      <details><summary><small>Reply</small></summary>
+        <form hx-post="{{ base }}" hx-target="#nb-comments" hx-swap="outerHTML">{{ keep() }}<input type="hidden" name="reply_to" value="{{ t.id }}">
+          <textarea name="body" rows="2" maxlength="4000" required aria-label="Reply"></textarea>
+          <button type="submit" class="small">Reply</button></form>
+      </details>
+      {% if t.resolved_at %}
+      <small class="muted">Resolved by {{ t.resolved_by }}</small>
+      <button type="button" class="link small" hx-post="{{ base }}/{{ t.id }}/reopen" hx-vals='{"cell": {{ cell | tojson }}, "excerpt": {{ excerpt | tojson }}, "resolved": {{ 1 if resolved else 0 }}}' hx-target="#nb-comments" hx-swap="outerHTML">Reopen</button>
+      {% elif t.sub == me or can_write %}
+      <button type="button" class="link small" hx-post="{{ base }}/{{ t.id }}/resolve" hx-vals='{"cell": {{ cell | tojson }}, "excerpt": {{ excerpt | tojson }}, "resolved": {{ 1 if resolved else 0 }}}' hx-target="#nb-comments" hx-swap="outerHTML">Resolve</button>
+      {% endif %}
+    </div>
+  </article>
+  {% else %}
+  <p class="muted"><small>{{ 'No comments on this notebook.' if resolved else 'No open comments.' }}</small></p>
+  {% endfor %}
+</div>

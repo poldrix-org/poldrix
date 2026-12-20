@@ -1,0 +1,226 @@
+{% from "_macros.html" import icon %}<!doctype html>
+<html lang="en"{% if theme in ('light', 'dark') %} data-theme="{{ theme }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Studio{% endblock %} · Poldrix</title>
+  <link rel="icon" href="/static/poldrix.svg?v={{ static_v }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
+  <script>try { const w = +localStorage.getItem("navW"); if (w >= 180 && w <= 480) document.documentElement.style.setProperty("--nav-w", w + "px"); } catch (e) {}</script>
+  {% block item_meta %}{% endblock %}
+  <script src="/static/vendor/htmx/htmx.min.js?v={{ static_v }}" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"></script>
+</head>
+<body>
+{% if drill %}<div class="drill-banner" role="status">Restore drill copy: not production. It sends no mail and runs no schedules; changes here are thrown away with the drill.</div>{% endif %}
+<div class="app">
+  <aside class="nav" id="nav-more">
+    <a href="/" class="brand"><img src="/static/poldrix.svg?v={{ static_v }}" alt="" width="22" height="22"> Poldrix <span>Studio</span></a>
+    <button type="button" class="nav-toggle secondary small" aria-expanded="false" aria-controls="nav-more"
+      onclick="const n=this.closest('.nav'); const o=n.classList.toggle('nav-open'); this.setAttribute('aria-expanded', o)">☰ Menu</button>
+    {% set here = request.url.path %}
+    <a class="nav-item {{ 'active' if here == '/' }}" href="/">{{ icon('home', 'sm flat') }} Home</a>
+    <a class="nav-item {{ 'active' if here.startswith('/workspaces') }}" href="/workspaces">{{ icon('workspace', 'sm flat') }} Workspaces</a>
+    {% for w in pinned_ws %}<a class="nav-item nav-pin {{ 'active' if here == '/w/' ~ w['project-id'] or here.startswith('/w/' ~ w['project-id'] ~ '/') }}" href="/w/{{ w['project-id'] }}" title="{{ w['project-name'] }} (starred)"><span class="pin-star" aria-hidden="true">★</span> <span class="pin-name">{{ w['project-name'] }}</span></a>{% endfor %}
+    <div class="nav-section">Data</div>
+    <a class="nav-item {{ 'active' if here.startswith('/catalog') }}" href="/catalog">{{ icon('catalog', 'sm flat') }} Catalog</a>
+{% if tenant_on('apps') %}<a class="nav-item {{ 'active' if here == '/apps' }}" href="/apps">{{ icon('app', 'sm flat') }} Apps</a>{% endif %}
+    <a class="nav-item {{ 'active' if here.startswith('/hub') }}" href="/hub">{{ icon('eventstream', 'sm flat') }} Real-time hub</a>
+    <a class="nav-item {{ 'active' if here.startswith('/governance') }}" href="/governance" id="nav-governance" data-tour="nav-governance">{{ icon('governance', 'sm flat') }} Data Governance{% if gov_todo %}<span class="nav-badge soft" title="{{ gov_todo }} table{{ '' if gov_todo == 1 else 's' }} need{{ 's' if gov_todo == 1 }} you (Data Governance)">{{ gov_todo if gov_todo < 100 else '99+' }}</span>{% endif %}</a>
+    <a class="nav-item {{ 'active' if here.startswith('/products') }}" href="/products" id="nav-products">{{ icon('product', 'sm flat') }} Data Products{% if products_todo %}<span class="nav-badge soft" title="{{ products_todo }} to do for you in Data Products (reviews, access requests, broken warranties, owners who left)">{{ products_todo if products_todo < 100 else '99+' }}</span>{% endif %}</a>
+    <div class="nav-section">Activity</div>
+    <a class="nav-item {{ 'active' if here.startswith('/monitor') }}" href="/monitor">{{ icon('monitor', 'sm flat') }} Monitor{% if monitor_failures %}<span class="nav-badge" title="{{ monitor_failures }} failed run{{ '' if monitor_failures == 1 else 's' }} since you last looked">{{ monitor_failures if monitor_failures < 100 else '99+' }}</span>{% endif %}</a>
+    <a class="nav-item {{ 'active' if here.startswith('/alerts') }}" href="/alerts">{{ icon('alert', 'sm flat') }} Alerts</a>
+    <div class="nav-section nav-gap"></div>
+    <a class="nav-item {{ 'active' if here.startswith('/tours') }}" href="/tours" id="nav-tours">{{ icon('tour', 'sm flat') }} Tours</a>
+    <div id="open-items" hidden><div class="nav-section">Recent tabs</div><div class="oi-list"></div></div>
+    <template id="oi-icons">{% for t in ['notebook', 'lakehouse', 'pipeline', 'alert', 'mirror', 'query', 'semantic', 'agent', 'function', 'app', 'scorecard', 'streamrule', 'library', 'report', 'eventstream', 'eventhouse', 'experiment', 'model', 'environment', 'connection', 'workspace', 'shortcut', 'shortcuts', 'sqldb', 'copyjob', 'sparkjob'] %}<span data-t="{{ t }}">{{ icon(t, 'sm') }}</span>{% endfor %}</template>
+    <div class="spacer"></div>
+    {% if account_kind == 'admin' %}{% set config_tab = here.startswith(('/admin/people', '/admin/groups', '/admin/workspaces', '/admin/brands', '/admin/gateway', '/admin/ai', '/admin/tenant', '/admin/governance')) %}
+    <a class="nav-item {{ 'active' if here.startswith('/admin') and not config_tab }}" href="/admin/status">{{ icon('status', 'sm flat') }} Status</a>
+    <a class="nav-item {{ 'active' if config_tab }}" href="/admin/people">{{ icon('settings', 'sm flat') }} Configuration</a>{% endif %}
+    <a class="nav-item {{ 'active' if here == '/tools' }}" href="/tools">{{ icon('server', 'sm flat') }} Tools</a>
+  </aside>
+  <div class="nav-resize" role="separator" aria-orientation="vertical" aria-controls="nav-more" aria-label="Width of the navigation" tabindex="0"
+       aria-valuemin="180" aria-valuemax="480" title="Drag to make the navigation wider or narrower (arrow keys too); double-click for the usual width"></div>
+  <div class="main">
+    <header class="top">
+      <nav class="crumbs">{% block crumbs %}<span class="here">{{ self.title() }}</span>{% endblock %}</nav>
+      {% if starred is defined %}<button type="button" id="star" class="star" aria-pressed="{{ 'true' if starred else 'false' }}"{% if star_pin is defined %} data-pin="/workspaces/{{ star_pin }}/pin" aria-label="Star: pin this workspace in the menu" title="{{ 'Starred: pinned in the menu' if starred else 'Star: pin it in the menu' }}"{% else %} aria-label="Favorite" title="Favorite"{% endif %}>{{ '★' if starred else '☆' }}</button>{% endif %}
+      {% if here == '/catalog' %}<form class="search" action="/catalog" method="get"><input class="search" name="q" aria-label="Search tables" placeholder="Search tables…" value="{{ request.query_params.get('q', '') }}"></form>{% endif %}
+      {% if user %}<button type="button" id="finder-open" class="finder-open secondary" aria-haspopup="dialog" aria-label="Search">{{ icon('catalog', 'sm flat') }} <span>Search</span> <kbd>Ctrl K</kbd></button>{% endif %}
+      {% if user %}<div class="user"><a href="/account" class="me" title="Your account"><span class="avatar">{{ (user.name or user.username)[:1] | upper }}</span>{{ user.name or user.username }}</a> · <form method="post" action="/logout" class="signout"><button type="submit" class="as-link">Sign out</button></form></div>{% endif %}
+    </header>
+    <div class="content {% block contentclass %}{% endblock %}">
+      {% if ws_tab is defined %}{% set WP = "/w/" ~ ws['project-id'] %}<nav class="tabs ws-tabs" aria-label="{{ ws['project-name'] }}">{% for k, l, u in [('items', 'Items', ''), ('quality', 'Quality', '/quality'), ('history', 'History', '/history'), ('usage', 'Usage', '/storage'), ('settings', 'Settings', '/settings')] %}<a href="{{ WP }}{{ u }}" class="{{ 'active' if ws_tab == k }}"{% if ws_tab == k %} aria-current="page"{% endif %}>{{ l }}</a>{% endfor %}</nav>
+      {% if ws_tab == 'usage' and ws_write %}<div class="chips"><a class="chip {{ 'active' if ws_part == 'storage' }}" href="{{ WP }}/storage">Storage</a><a class="chip {{ 'active' if ws_part == 'report-usage' }}" href="{{ WP }}/report-usage">Reports</a></div>{% endif %}{% endif %}
+      {% if here.startswith('/admin') and account_kind == 'admin' %}<nav class="tabs ws-tabs" aria-label="{{ 'Configuration' if here.startswith(('/admin/people', '/admin/groups', '/admin/workspaces', '/admin/brands', '/admin/gateway', '/admin/ai', '/admin/tenant', '/admin/governance')) else 'Status' }}">{% set tabs_status = [('/admin/status', 'Status'), ('/admin/runs', 'Runs'), ('/admin/observatory', 'Observatory'), ('/admin/capacity', 'Capacity'), ('/admin/queries', 'Query insights'), ('/admin/audit', 'Audit log')] %}{% set tabs_config = [('/admin/people', 'People'), ('/admin/groups', 'Groups'), ('/admin/workspaces', 'Workspaces'), ('/admin/brands', 'Brands'), ('/admin/gateway', 'Gateway'), ('/admin/ai', 'AI'), ('/admin/ai-apps', 'AI apps'), ('/admin/governance', 'Governance'), ('/admin/tenant', 'Tenant settings')] %}{% for url, label in (tabs_config if here.startswith(('/admin/people', '/admin/groups', '/admin/workspaces', '/admin/brands', '/admin/gateway', '/admin/ai', '/admin/tenant', '/admin/governance')) else tabs_status) %}{% set on = here.startswith(url) and not (url == '/admin/ai' and here.startswith('/admin/ai-apps')) %}<a href="{{ url }}" class="{{ 'active' if on }}"{% if on %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>{% endif %}
+      {% block content %}{% endblock %}
+    </div>
+  </div>
+</div>
+{% if tour_run %}<aside id="tour-dock" class="tour-dock" hx-get="/tours/run/{{ tour_run.id }}/panel" hx-trigger="load" aria-label="Guided tour"></aside>
+<script src="/static/tour.js?v={{ static_v }}" defer></script>{% endif %}
+<script src="/static/nav-resize.js?v={{ static_v }}" defer></script>
+<script src="/static/list-filter.js?v={{ static_v }}" defer></script>
+<script src="/static/people-pick.js?v={{ static_v }}" defer></script>
+<script src="/static/no-autofill.js?v={{ static_v }}" defer></script>
+<script src="/static/product-form.js?v={{ static_v }}" defer></script>
+<script src="/static/schedule.js?v={{ static_v }}" defer></script>
+<script src="/static/pipeline-graph.js?v={{ static_v }}" defer></script>
+<script src="/static/sql-ai.js?v={{ static_v }}" defer></script>
+<script src="/static/qstudio.js?v={{ static_v }}" defer></script>
+<script src="/static/explain.js?v={{ static_v }}" defer></script>
+{% if user %}<dialog id="finder" aria-label="Search everything"><input id="finder-q" type="text" role="combobox" aria-expanded="true" aria-controls="finder-list" aria-label="Search everything" placeholder="Search workspaces, items, tables and pages" autocomplete="off" spellcheck="false" maxlength="200">
+  <div id="finder-list" role="listbox" aria-label="Found"></div><p id="finder-none" class="muted" hidden>Type a name. What you starred or opened last shows here.</p></dialog>
+<script src="/static/finder.js?v={{ static_v }}" defer></script>{% endif %}
+<div id="toasts" aria-live="polite" role="status"></div>
+<script>
+/* Toasts: the server sends HX-Trigger {"toast": {"text", "kind"}} (errors of htmx actions, confirmations). */
+document.body.addEventListener("toast", (e) => {
+  const d = e.detail || {}, el = document.createElement("div");
+  el.className = "toast " + (d.kind || "ok"); el.textContent = d.text || "";
+  const x = document.createElement("button"); x.type = "button"; x.className = "toast-x"; x.textContent = "×";
+  x.setAttribute("aria-label", "Dismiss"); x.onclick = () => el.remove(); el.append(x);
+  document.getElementById("toasts").append(el);
+  setTimeout(() => el.remove(), d.kind === "error" ? 12000 : 5000);
+});
+{% if flash %}document.body.dispatchEvent(new CustomEvent("toast", {detail: {{ flash | tojson }}}));{% endif %}
+</script>
+<script>
+/* Confirmations: forms carry their question in data-confirm, and may name the two answers (data-confirm-yes, data-confirm-no);
+   asked in the page, never with the browser's OK/Cancel (never template text inside JS). */
+window.poldrixConfirm = (text, yes, no) => new Promise((done) => {
+  const d = document.createElement("dialog"), p = document.createElement("p"), row = document.createElement("div");
+  d.className = "confirm"; d.setAttribute("aria-labelledby", "confirm-text"); p.id = "confirm-text"; p.textContent = text; row.className = "confirm-row";
+  const b = (label, ok, cls) => { const x = document.createElement("button"); x.type = "button"; x.textContent = label; if (cls) x.className = cls; x.addEventListener("click", () => { d.close(); done(ok); }); return x; };
+  const y = b(yes || "Yes", true), n = b(no || "Cancel", false, "secondary");
+  row.append(y, n); d.append(p, row); d.addEventListener("close", () => { d.remove(); done(false); }); document.body.append(d); d.showModal(); n.focus();
+});
+document.addEventListener("submit", (e) => {
+  const f = e.target, q = f.dataset && f.dataset.confirm;
+  if (!q || f.dataset.confirmed) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const via = e.submitter;
+  window.poldrixConfirm(q, f.dataset.confirmYes, f.dataset.confirmNo).then((ok) => {
+    if (!ok) return;
+    f.dataset.confirmed = "1"; f.requestSubmit(via && via.form === f ? via : undefined); delete f.dataset.confirmed;
+  });
+}, true);
+</script>
+<script>
+/* Recent tabs (Fabric's left-rail multitasking): items you open stay one click away. Kept in this
+   browser only (localStorage); a list of links, nothing else. */
+(function () {
+  const KEY = "poldrix.openItems", MAX = 10;
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } };
+  const save = (l) => { try { localStorage.setItem(KEY, JSON.stringify(l)); } catch (e) {} };
+  let list = load();
+  const plain = (u) => { try { return decodeURIComponent(u); } catch (e) { return u; } };
+  const inside = (it, u) => { const a = plain(String(u).split(/[?#]/)[0]), b = plain(it.url); return a === b || a.startsWith(b + "/"); };
+  // where in an item somebody was: which table, pane or tab, not what a page said once (added, saved, an error)
+  const place = (u) => { const a = new URL(u, location.origin), p = new URLSearchParams();
+    for (const k of ["schema", "table", "pane", "path"]) if (a.searchParams.has(k)) p.set(k, a.searchParams.get(k));
+    return a.pathname + (p.size ? "?" + p : "") + a.hash; };
+  const meta = document.querySelector('meta[name="poldrix-item"]');
+  if (meta) {
+    try {
+      const it = JSON.parse(meta.content), here = place(location.href);
+      it.at = inside(it, here) ? here : it.url;                    // where in it somebody is: the tab leads back there
+      list = [it, ...list.filter(x => x.url !== it.url)].slice(0, MAX);
+      save(list);
+    } catch (e) {}
+  }
+  const box = document.getElementById("open-items"), ul = box.querySelector(".oi-list");
+  const icons = document.getElementById("oi-icons").content;
+  const render = () => {
+    ul.replaceChildren();
+    for (const it of list) {
+      const a = document.createElement("a");
+      a.className = "nav-ws oi" + (plain(location.pathname) === plain(it.url) ? " active" : "");
+      a.href = it.at && inside(it, it.at) ? place(it.at) : it.url; a.title = `${it.title} · ${it.ws}`;
+      const ic = icons.querySelector(`[data-t="${it.type}"]`);
+      if (ic) a.append(ic.firstElementChild.cloneNode(true));
+      const t = document.createElement("span"); t.className = "oi-t"; t.textContent = it.title;
+      const w = document.createElement("small"); w.textContent = it.ws;
+      const x = document.createElement("button"); x.type = "button"; x.className = "oi-x"; x.title = "Close"; x.textContent = "×";
+      x.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation(); list = list.filter(y => y.url !== it.url); save(list); render();
+        const nb = it.type === "notebook" && it.url.match(/^\/w\/([0-9a-f-]{36})\/nb\/([^/]+)$/);
+        if (nb) {                    // closing a notebook also stops its kernel (frees its memory)
+          fetch(`/w/${nb[1]}/nb/${nb[2]}/close`, {method: "POST"}).then(r => r.json()).then(d => {
+            const text = d.state === "stopped" ? `Closed ${it.title} and stopped its kernel.`
+              : d.state === "busy" ? `${it.title} is still running code: its kernel keeps going (it stops 30 minutes after it's done).` : "";
+            if (text) document.body.dispatchEvent(new CustomEvent("toast", {detail: {text, kind: "ok"}}));
+          }).catch(() => {});
+        }
+      });
+      t.append(w); a.append(t, x); ul.append(a);
+    }
+    box.hidden = list.length === 0;
+  };
+  render();
+  // what's deleted (or renamed, or in a workspace that's gone) leaves the list, whoever did it: asked now and then, and right after something was deleted here
+  const DUE = "poldrix.openItemsAsked", soon = () => { try { sessionStorage.removeItem(DUE); } catch (e) {} };
+  const check = async () => {
+    if (!list.length) return;
+    try {
+      if (Date.now() - Number(sessionStorage.getItem(DUE) || 0) < 60000) return;
+      sessionStorage.setItem(DUE, String(Date.now()));
+      const r = await fetch("/recent/gone", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({urls: list.map(x => x.url)})});
+      if (!r.ok) return;
+      const gone = new Set((await r.json()).gone);
+      if (gone.size) { list = load().filter(x => !gone.has(x.url)); save(list); render(); }
+    } catch (e) {}
+  };
+  document.addEventListener("submit", (e) => { if (/delete|purge|rename|restore/.test(e.target.getAttribute && (e.target.getAttribute("action") || e.target.getAttribute("hx-post") || ""))) soon(); }, true);
+  document.body.addEventListener("htmx:afterRequest", (e) => { const c = e.detail.requestConfig; if (c && c.verb !== "get" && /delete|purge|rename/.test(c.path || "")) { soon(); check(); } });
+  check();
+  // a page that shows another part of its item says so (a lakehouse's table): the address follows, and so does the tab
+  window.poldrixTabAt = (u) => {
+    try { history.replaceState(history.state, "", u); } catch (e) { return; }
+    list = load();
+    const it = list.find(x => inside(x, u));
+    if (it) { it.at = u; save(list); render(); }
+  };
+})();
+</script>
+<script>
+// Item "⋯" menus float above the page (position: fixed), so a table or pane that clips its
+// overflow can't hide them; they open upward when there's no room below, and close on scroll.
+(function () {
+  function place(d) {
+    const list = d.querySelector(".menu-list"), btn = d.querySelector("summary");
+    if (!list || !btn) return;
+    list.classList.add("floating");
+    const r = btn.getBoundingClientRect(), w = list.offsetWidth, h = list.offsetHeight, m = 8;
+    const fromLeft = !!d.closest(".side-actions");           // (a side panel's menu opens toward the page, not over the menu on the left)
+    const left = Math.max(m, Math.min(fromLeft ? r.left : r.right - w, window.innerWidth - w - m));
+    const below = r.bottom + 6 + h <= window.innerHeight - m;
+    const top = below ? r.bottom + 6 : Math.max(m, r.top - 6 - h);
+    list.style.left = left + "px"; list.style.top = top + "px";
+  }
+  document.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("item-menu")) return;
+    if (d.open) {
+      document.querySelectorAll("details.item-menu[open]").forEach(o => { if (o !== d) o.open = false; });
+      place(d);
+    }
+  }, true);
+  const closeAll = () => document.querySelectorAll("details.item-menu[open]").forEach(o => o.open = false);
+  window.addEventListener("resize", closeAll);
+  document.addEventListener("scroll", (e) => {
+    if (e.target instanceof Element && e.target.closest(".menu-list")) return;   // scrolling inside the menu
+    closeAll();
+  }, true);
+  document.addEventListener("click", (e) => { if (!e.target.closest("details.item-menu")) closeAll(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeAll();
+    // other menus (Run with…, Add): closed, the focus back on what opened them
+    document.querySelectorAll("details.menu[open]:not(.item-menu)").forEach(d => { d.open = false; if (d.contains(document.activeElement) || document.activeElement === document.body) d.querySelector("summary")?.focus(); });
+  });
+})();
+</script>
+</body>
+</html>

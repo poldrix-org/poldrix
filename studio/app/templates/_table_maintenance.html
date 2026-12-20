@@ -1,0 +1,7 @@
+{% if job %}{% with j=job, elapsed=0 %}{% include "_job.html" %}{% endwith %}{% endif %}
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if st %}<div class="kv"><div>Size</div><div>{{ st.bytes | filesizeformat }}</div><div>Data files</div><div>{{ st.files }}{% if st.small %} ({{ st.small }} under 32 MB){% endif %}</div>
+  <div>Delete files</div><div>{{ st.deletes }}</div><div>Snapshots</div><div>{{ st.snapshots }}{% if st.oldest %}, the oldest from {{ st.oldest | ts }}{% endif %}</div>
+  <div>Last maintained</div><div>{% if last %}{{ last.at | rel }}: {{ last.message or 'nothing needed' }}{% else %}not yet{% endif %}</div></div>{% endif %}
+<p class="muted"><small>History is kept for {{ keep }} day{{ 's' if keep != 1 }} (<a href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/maintenance" hx-target="#pane">change for this lakehouse</a>).</small></p>
+{% if can_write %}<button class="small" hx-post="/w/{{ pid }}/lh/{{ catalog }}/table/maintenance?schema={{ schema | urlencode }}&table={{ table | urlencode }}" hx-target="#tab-maintenance">Maintain now</button>{% endif %}

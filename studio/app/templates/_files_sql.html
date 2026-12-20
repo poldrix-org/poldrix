@@ -1,0 +1,29 @@
+{% from "_macros.html" import query_history %}
+{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
+<div class="page-head">
+  <div><h1>SQL on Files <code>{{ catalog }}</code></h1>
+    <div class="sub">Reads the files where they are, as you (DuckDB). Paths are <code>'Files/folder/*.csv'</code>. Tables aren't part of it: save a result as a table to join it with others.</div></div>
+</div>
+<form class="editor" hx-post="{{ base }}/files-sql" hx-target="#results" hx-indicator="#busy">
+  <textarea id="query" name="query" aria-label="SQL" rows="7" spellcheck="false">{{ query }}</textarea>
+  <div class="toolbar"><button type="submit">Run</button><span id="busy" class="htmx-indicator muted">running…</span></div>
+  {% if can_write %}
+  <details class="card" style="margin:8px 0;padding:8px 14px"><summary>Save the result as a table</summary>
+    <div class="grid" style="margin-top:8px">
+      <label>Schema <input name="schema" value="dbo" pattern="[a-z][a-z0-9_]{0,62}"></label>
+      <label>Table <input name="table" placeholder="sales" pattern="[a-z][a-z0-9_]{0,62}"></label>
+      <label>If it exists <select name="mode"><option value="overwrite">overwrite</option><option value="append">append</option></select></label>
+    </div>
+    <button type="button" class="small" hx-post="{{ base }}/files-sql/save" hx-include="closest form" hx-target="#results" hx-indicator="#busy">Save</button></details>
+  {% endif %}
+</form>
+<details><summary>How to read files</summary><pre class="code" style="white-space:pre-wrap">SELECT * FROM read_csv('Files/sales/*.csv', header = true, delim = ';')      -- one or more CSV files
+SELECT * FROM 'Files/sales/2026.parquet'                                     -- Parquet, CSV or JSON by its extension
+SELECT * FROM read_json('Files/events/**/*.json')                            -- also in subfolders
+SELECT * FROM read_xlsx('Files/budget.xlsx', sheet = 'Q1')                   -- Excel
+SELECT filename, count(*) FROM read_parquet('Files/a/*.parquet', filename = true) GROUP BY 1
+SELECT * FROM OPENROWSET(BULK 'Files/sales.csv', FORMAT = 'CSV', HEADER_ROW = TRUE) AS r   -- as in Fabric
+SUMMARIZE SELECT * FROM 'Files/sales/2026.parquet'                           -- what's in the columns
+DESCRIBE SELECT * FROM 'Files/sales/2026.parquet'</pre></details>
+{{ query_history(pid, '#query', 'files:' ~ catalog) }}
+<div id="results"></div>

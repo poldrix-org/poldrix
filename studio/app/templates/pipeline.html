@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs, schedule_switch %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'copyjob' if copy_tables else 'sparkjob' if (p.settings or {}).get('spark_job') else 'alert' if p.steps|length == 1 and p.steps[0].kind == 'alert' else 'mirror' if p.steps|length == 1 and p.steps[0].kind == 'mirror' else 'pipeline', "title": p.name, "ws": ws["project-name"], "url": '/w/' ~ ws['project-id'] ~ '/pipelines/' ~ p.id} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ p.name }}{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'pipeline:' ~ p.id) }}{{ icon('copyjob' if copy_tables else 'sparkjob' if (p.settings or {}).get('spark_job') else 'pipeline', 'sm') }}<span class="here">{{ p.name }}</span>{% endblock %}
+{% block content %}
+{% if request.query_params.get('scheduled') %}<p class="notice">Scheduled. Studio runs scheduled notebooks as a <b>pipeline</b> (this one, listed in the workspace): change the schedule or add steps here.</p>{% endif %}
+{% set P = ws['project-id'] %}
+<div class="page-head">
+  <div style="display:flex;gap:12px;align-items:center">{% set is_spark = (p.settings or {}).get('spark_job') %}{{ icon('copyjob' if copy_tables else 'sparkjob' if is_spark else 'pipeline', 'lg') }}
+    <div><h1>{{ p.name }}</h1><div class="sub">{% if copy_tables %}{% set j = p.settings.copy_job %}Copy job: {{ j.tables | length }} table{{ 's' if j.tables | length != 1 }} of {{ j.connection }} into {{ j.lakehouse }}.{{ j.schema }} · {% elif is_spark %}{% set st = p.steps[0] %}Spark job definition: {{ st.script }} on {{ st.lakehouse }} · {% endif %}{{ trigger_lines(p) | join(' · ') or 'on demand' }} · runs as the workspace identity</div></div></div>
+  {% if can_write %}<div class="actions">
+    {% set params = (p.get('settings') or {}).get('parameters') or [] %}
+    {% if stream %}{% if stream.running %}<form method="post" action="/w/{{ P }}/sparkjobs/{{ p.id }}/stop"><button type="submit" class="secondary">Stop</button></form>
+    {% else %}<form method="post" action="/w/{{ P }}/sparkjobs/{{ p.id }}/start"><button type="submit" {{ 'disabled' if not enabled }}>Start</button></form>{% endif %}
+    {% else %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/run"><button type="submit" {{ 'disabled' if not enabled }}
+      {% if params %}title="Run with the parameters' defaults"{% endif %}>Run now</button></form>{% endif %}
+    {% if params and enabled %}
+    <details class="menu"><summary role="button" class="btn secondary">Run with…</summary>
+      <div class="menu-list" style="padding:12px;min-width:320px">
+        <form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/run" class="pe-run-params">
+          <p class="muted" style="margin:0 0 8px"><small>Values for this run only.</small></p>
+          {% for prm in params %}<label>{{ prm.name }} <input name="p.{{ prm.name }}" value="{{ prm.default }}"></label>{% endfor %}
+          <button type="submit">Run</button></form></div></details>
+    {% endif %}
+    {% if copy_tables %}<a role="button" class="secondary" href="/w/{{ P }}/copyjobs/{{ p.id }}/edit">Edit</a>
+    {% elif (p.settings or {}).get('spark_job') %}<a role="button" class="secondary" href="/w/{{ P }}/sparkjobs/{{ p.id }}/edit">Edit</a>
+    {% elif p.steps | rejectattr('kind', 'in', ['alert', 'mirror', 'report']) | list %}<a role="button" class="secondary" href="/w/{{ P }}/pipelines/{{ p.id }}/edit">Edit</a>{% elif p.steps | length == 1 and p.steps[0].kind == 'alert' %}<a role="button" class="secondary" href="/w/{{ P }}/alerts/{{ p.id }}/edit">Edit</a>{% endif %}
+    {{ item_menu(P, 'pipeline:' ~ p.id, p.name, 'pipeline', move=true, return_to=request.url.path) }}
+  </div>{% endif %}
+</div>
+{% set es = pl_schedules(p) %}{% if es %}{% set n_off = es | reject('switched_on') | list | length %}
+{% if n_off == es | length %}<p class="notice">Schedule off: {{ 'its schedules are' if es | length > 1 else 'its schedule is' }} switched off, so it runs only when someone or something starts it.</p>{% endif %}
+<table class="items" id="schedules"><caption class="sr-only">Schedules</caption>
+  <thead><tr><th>Schedule</th><th>Next run</th><th></th></tr></thead><tbody>
+  {% for e in es %}<tr><td>{{ schedule_words(e) }}</td>
+    <td><small>{% if schedule_on(e) %}{% set nx = schedule_next(e) %}{{ nx | ts if nx else 'none' }}{% else %}none: switched off{% endif %}</small></td>
+    <td>{{ schedule_switch(P, p.id, loop.index, e, can_write=can_write) }}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% if stream %}
+<h2 id="streaming">Streaming</h2>
+<div class="card stream-status">
+  <p><span class="status {{ 'started' if stream.state == 'running' else 'failure' if stream.state == 'failed' else 'queued' if stream.state in ('starting', 'restarting') else 'canceled' }}">{{ stream.words }}</span>
+    {% if stream.running_since %} · running since {{ stream.running_since | ts }}{% endif %}
+    {% if stream.restarts %} · restarted {{ '{:,}'.format(stream.restarts) }} time{{ 's' if stream.restarts != 1 }}{% endif %}
+    {% if stream.next_try %} · tries again {{ stream.next_try | rel }}{% endif %}
+    {% if stream.run_id %} · <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ stream.run_id }}">its run</a>{% endif %}</p>
+  {% if stream.warning %}<p class="notice">{{ stream.warning }}</p>{% endif %}
+  {% if stream.last_error %}<p class="notice error"><small>Last error{% if stream.last_error_at %} ({{ stream.last_error_at | rel }}){% endif %}:</small> {{ stream.last_error }}</p>{% endif %}
+  {% if stream.queries %}<table class="items"><thead><tr><th>Query</th><th>Last batch</th><th>Rows</th><th>Rows a second</th><th>When</th></tr></thead><tbody>
+    {% for q in stream.queries %}<tr><td>{{ q.name or '(no name)' }}</td><td>{{ q.batch | int if q.batch is not none else '' }}</td>
+      <td>{{ '{:,}'.format(q.rows | int) if q.rows is not none else '' }}</td><td>{{ '{:,.1f}'.format(q.rows_per_second) if q.rows_per_second is not none else '' }}</td><td><small>{{ q.at }}</small></td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+  <p class="muted"><small>Always on once started: it restarts itself after a failure (resuming from its checkpoints in Files/_checkpoints/) and gives up after
+    {{ stream.cfg.max_failures }} failures within {{ stream.cfg.failure_window }} minutes, then fails like any run (the pipeline's notifications go out).
+    {% if stream.cfg.eventstreams %}Reads {{ stream.cfg.eventstreams | join(', ') }} with a Kafka key of its own.{% endif %}</small></p>
+</div>
+{% endif %}
+{% if copy_tables %}{% set ct = copy_tables.tables %}
+<h2 id="copy-tables">Tables{% if copy_tables.run %} <small class="muted">as the last run left them ({{ copy_tables.run.start | rel }}, <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ copy_tables.run.id }}">see the run</a>)</small>{% endif %}</h2>
+{% if copy_tables.run %}{% set n_ok = ct | selectattr('state', 'equalto', 'success') | list | length %}{% set n_bad = ct | selectattr('state', 'equalto', 'failed') | list | length %}
+<p>{{ n_ok }} copied{% if n_bad %}, <span class="error">{{ n_bad }} failed</span>{% endif %}{% set n_wait = ct | length - n_ok - n_bad %}{% if n_wait %}, {{ n_wait }} not done{% endif %}.</p>{% endif %}
+<div class="table-scroll"><table class="items panel" id="copyjob-tables">
+  <caption class="sr-only">The tables this copy job copies, and how each did in its last run</caption>
+  <thead><tr><th>Source</th><th>Into</th><th>How</th><th>Last run</th><th class="n">Rows</th></tr></thead>
+  <tbody>{% for t in (ct | selectattr('state', 'equalto', 'failed') | list) + (ct | rejectattr('state', 'equalto', 'failed') | list) %}
+  <tr><td class="name"><code>{{ t.source }}</code></td>
+    <td><a href="/w/{{ P }}/lh/{{ p.settings.copy_job.lakehouse }}/table?schema={{ p.settings.copy_job.schema | urlencode }}&table={{ t.target | urlencode }}">{{ p.settings.copy_job.schema }}.{{ t.target }}</a></td>
+    <td><small>{{ modes[t.mode] }}{% if t.watermark %} · by <code>{{ t.watermark }}</code>{% endif %}{% if t['keys'] %} · key <code>{{ t['keys'] }}</code>{% endif %}{% if t.deleted %} · gone rows {{ 'deleted' if t.deleted == 'delete' else 'marked' }}{% endif %}</small></td>
+    <td>{% if t.state %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled', 'pending': 'not_started'}.get(t.state, '') }}">{{ {'success': 'copied', 'failed': 'failed', 'running': 'copying', 'pending': 'waiting', 'skipped': 'skipped', 'canceled': 'canceled'}.get(t.state, t.state) }}</span>
+      {% if t.error %}{% if t.error | length > 200 %}<details><summary><small class="error">{{ t.error[:200] }}…</small></summary><small class="error">{{ t.error }}</small></details>
+      {% else %}<div><small class="error">{{ t.error }}</small></div>{% endif %}{% endif %}{% else %}<span class="muted">not yet</span>{% endif %}</td>
+    <td class="n">{{ '{:,}'.format(t.rows) if t.rows is not none else ('—' if t.state == 'failed' else '') }}</td></tr>
+  {% endfor %}</tbody></table></div>
+<p><small class="muted">Each table is copied on its own, {{ p.settings.parallel }} at a time; one that fails doesn't stop the others.</small></p>
+{% else %}
+{% from "_canvas.html" import canvas %}
+{{ canvas(p, P) }}
+{% endif %}
+{% if p.steps | selectattr('kind', 'equalto', 'alert') | list %}{% set fired = alert_events(p.id) %}
+<h2>Fired</h2>
+<table class="items panel"><thead><tr><th>When</th><th>Rows</th><th>What happened</th><th>Run</th></tr></thead><tbody>{% for e in fired %}
+  <tr><td><small title="{{ e.at | ts }}">{{ e.at | rel }}</small></td><td>{{ e.count }}{{ '+' if e.count > 20 }}</td>
+    <td>{% for r in e.results %}<div><small>{{ '✓' if r.ok else '✗' }} {{ r.action }}: {{ r.text }}</small></div>{% else %}<small class="muted">webhook</small>{% endfor %}</td>
+    <td><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ e.run_id }}"><code>{{ e.run_id[:8] }}</code></a></td></tr>
+{% else %}<tr><td colspan="4" class="muted">It hasn't fired.</td></tr>{% endfor %}</tbody></table>
+{% endif %}
+{% set ms = mirror_status(p) %}{% if ms and (ms.tables or ms.synced) %}
+<h2>{{ 'Changes to the eventstream ' ~ p.steps[0].target if ms.stream else 'Tables' }}</h2>
+{% if ms.stream and ms.synced %}<p>Followed up to {{ ms.synced | rel }}. <a href="/w/{{ P }}/eventstreams/{{ p.steps[0].target }}">Open the eventstream</a></p>{% endif %}
+{% if ms.waiting is not none %}{% if ms.waiting > 1073741824 %}<p class="notice error">{{ ms.waiting | filesizeformat }} of changes wait at the source for this mirror. They take room there until they're read: run the mirror, schedule it more often, or delete it when you no longer use it.</p>
+{% else %}<p class="muted"><small>{{ ms.waiting | filesizeformat }} of changes were kept at the source for this mirror after its last run.</small></p>{% endif %}{% endif %}
+{% if ms.synced and p.schedule and now() - ms.synced > 86400 %}<p class="notice error">The last run that succeeded was {{ ms.synced | rel }}.{% if ms.cdc %} Until it runs, the source keeps its changes.{% endif %}</p>{% endif %}
+{% if not ms.stream %}<table class="items panel" id="mirror-tables"><thead><tr><th>Table</th><th>How</th><th>Rows at the last whole copy</th><th>Last changes</th><th>When</th></tr></thead><tbody>{% for t in ms.tables %}
+  <tr><td class="name"><a href="/w/{{ P }}/lh/{{ ms.lakehouse }}?schema={{ ms.schema | urlencode }}&table={{ t.name | lower | urlencode }}">{{ t.name }}</a></td><td><small>{{ ('only what changed' if t.cdc else 'whole, no primary key' if not t.pk else 'whole') if ms.cdc else 'whole' }}</small></td>
+    <td class="n">{{ '{:,}'.format(t.rows) if t.rows is defined else '' }}</td><td><small>{% if t.changed is defined or t.deleted is defined %}{{ '{:,}'.format(t.changed or 0) }} changed or new, {{ '{:,}'.format(t.deleted or 0) }} deleted{% endif %}</small></td>
+    <td><small title="{{ t.at | ts }}">{{ t.at | rel }}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
+{% endif %}
+{% if grants %}
+<h2 id="grants">Other workspaces that may start it</h2>
+<p class="muted"><small>Their Run pipeline steps, alerts and streaming alerts may start this pipeline. It runs here, as this workspace's identity; they give its parameters and get back only the run's id and how it ended, nothing of its data. A grant is for the pipeline as it was then: once it's changed, they can't start it until an admin here grants it again (an admin's own save does).</small></p>
+<table class="items panel" id="pipeline-grants"><thead><tr><th>Workspace</th><th>Since</th><th>By</th>{% if grants.admin %}<th></th>{% endif %}</tr></thead><tbody>
+{% for g in grants.grants %}<tr><td class="name">{{ g.name }}{% if g.changed %} <small class="status failure" title="It can't start it until an admin grants it again">changed since: waits for an admin</small>{% endif %}</td><td><small title="{{ g.at | ts }}">{{ g.at | rel }}</small></td><td><small>{{ g.by }}</small></td>
+  {% if grants.admin %}<td>{% if g.changed %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/grants" style="display:inline"><input type="hidden" name="to" value="{{ g.from_pid }}"><button type="submit">Grant again</button></form> {% endif %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/grants/{{ g.id }}/stop" style="display:inline"><button type="submit" class="secondary">Stop</button></form></td>{% endif %}</tr>
+{% else %}<tr><td colspan="{{ 4 if grants.admin else 3 }}" class="muted">Only this workspace starts it.</td></tr>{% endfor %}</tbody></table>
+{% if grants.admin and grants.others %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/grants" style="display:flex;gap:8px;align-items:end">
+  <label>Let a workspace start it <select name="to">{% for w, n in grants.others %}<option value="{{ w }}">{{ n }}</option>{% endfor %}</select></label>
+  <button type="submit">Allow</button></form>{% endif %}
+{% endif %}
+<h2>Runs <small class="muted"><a href="/w/{{ P }}/pipelines/{{ p.id }}/series">Run series</a></small></h2>
+<table class="items panel">
+  <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Trigger</th></tr></thead>
+  <tbody>{% for r in runs %}
+    <tr><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
+        <td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
+        <td><small>{{ r.start | ts if r.start else '' }}</small></td>
+        <td><small>{{ r.trigger }}{% if r.by and r.by != 'schedule' %} · {{ r.by }}{% endif %}</small></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

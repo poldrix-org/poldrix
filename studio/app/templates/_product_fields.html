@@ -1,0 +1,55 @@
+{# A product draft's fields (product_new.html, product.html): p is the product or None; tables [(schema, table, [[column, type]])]; chosen {"schema.table": [columns] or None} #}
+<label>Description <textarea name="description" rows="3" maxlength="4000" placeholder="What it holds and who it's for.">{{ p.description if p else (draft_description or '') }}</textarea></label>
+<fieldset class="prod-tables"><legend>Tables <small class="muted">(of {{ lakehouse }}; another workspace's table comes in by a shortcut first)</small></legend>
+  <small class="muted">Tick a table for all its columns, or open it and tick the columns the product promises.</small>
+  {% for s, t, cols in tables %}{% set ref = s ~ '.' ~ t %}{% set some = chosen.get(ref) or [] %}
+  <div class="prod-table" data-prod-table>
+    <label class="check"><input type="checkbox" name="t" value="{{ ref }}" {{ 'checked' if ref in chosen }} data-prod-all> {{ ref }}</label>
+    {% if cols %}<details class="prod-cols" {{ 'open' if some }}>
+      <summary data-prod-count>{% if some %}{{ some | length }} of {{ cols | length }} columns{% elif ref in chosen %}all {{ cols | length }} columns{% else %}{{ cols | length }} columns{% endif %}</summary>
+      <div class="prod-col-list" role="group" aria-label="Columns of {{ ref }}">{% for c, typ in cols %}
+        <label class="check"><input type="checkbox" name="c:{{ ref }}" value="{{ c }}" {{ 'checked' if c in some }}> {{ c }} <small class="muted">{{ typ }}</small></label>{% endfor %}
+      </div></details>{% else %}<small class="muted">its columns aren't known yet: reload the page</small>{% endif %}</div>
+  {% else %}<p class="muted">No tables in this lakehouse that Studio knows yet.</p>{% endfor %}
+</fieldset>
+{% if models is defined and models %}<label>Semantic model <small class="muted">(optional: its tables must be among the product's)</small>
+  <select name="model"><option value="0">none</option>{% for m in models %}<option value="{{ m.id }}" {{ 'selected' if p and p.model_id == m.id }}>{{ m.name }}</option>{% endfor %}</select></label>{% endif %}
+<fieldset class="prod-warranty"><legend>Warranty <small class="muted">(measured every 10 minutes once published)</small></legend>
+  {% set w = p.warranty if p else {} %}
+  <div class="prod-fresh">
+    <label>Freshness <select name="w_fresh_mode" data-fresh-mode>
+      <option value="" {{ 'selected' if not w.fresh_mode }}>not promised</option>
+      <option value="deadline" {{ 'selected' if w.fresh_mode == 'deadline' }}>new data by a time each day</option>
+      <option value="age" {{ 'selected' if w.fresh_mode == 'age' }}>never older than</option></select></label>
+    <div class="prod-fresh-row" data-fresh="deadline">
+      <label>By <input type="time" name="w_fresh_at" value="{{ w.fresh_at or '07:00' }}"></label>
+      <small class="muted">({{ schedule_tz }})</small>
+      <label class="check"><input type="checkbox" name="w_weekdays" {{ 'checked' if w.weekdays }}> weekdays only</label>
+    </div>
+    <div class="prod-fresh-row" data-fresh="age">
+      <label><input type="number" name="w_fresh_hours" min="0.5" step="0.5" value="{{ w.fresh_hours or 24 }}" aria-label="Hours"> hours</label>
+    </div>
+  </div>
+  {% if w.fresh_by and not w.fresh_mode %}<small class="muted">Stated before as “{{ w.fresh_by }}”: pick how to measure it.</small>{% endif %}
+  <div class="prod-checks"><span>Quality checks it keeps</span>
+    {% for c in wchecks or [] %}<label class="check"><input type="checkbox" name="w_check" value="{{ c.id }}" {{ 'checked' if c.id in (w.checks or []) }}> <b>{{ c.table }}</b>: {{ c.text }}</label>
+    {% else %}<small class="muted">{{ 'No quality checks on its tables yet: add them on a table’s Quality tab, then pick them here.' if p else 'Save the draft first; then pick from the quality checks on its tables.' }}</small>{% endfor %}
+    {% for c in (w.checks or []) if c is string %}<input type="hidden" name="w_check_kept" value="{{ c }}"><small class="muted">Named before: “{{ c }}” (not measured; pick the check above)</small>{% endfor %}
+    <label>Quality score at least <input type="number" name="w_min_score" min="0" max="100" step="0.1" value="{{ w.min_score or '' }}" placeholder="99" aria-label="Minimum quality score in %" style="width:7em;display:inline-block"> % <small class="muted">(its tables' scores averaged; empty: not promised)</small></label>
+  </div>
+  <div class="gov-row">
+    <label class="grow">Support <input name="w_support" maxlength="300" value="{{ w.support or '' }}" placeholder="Priya, #sales-data"></label>
+    <label>Response <input name="w_response" maxlength="120" value="{{ w.response or '' }}" placeholder="within 1 working day"></label></div>
+</fieldset>
+<script>
+document.querySelectorAll("[data-fresh-mode]").forEach((sel) => {
+  const f = sel.closest("fieldset"), show = () => f.querySelectorAll("[data-fresh]").forEach((e) => { e.hidden = e.dataset.fresh !== sel.value; });
+  sel.addEventListener("change", show); show();
+});
+</script>
+<fieldset><legend>Acceptable use</legend>
+  <label>Terms <textarea name="terms" rows="4" maxlength="8000" placeholder="What the data may be used for, and what not. Consumers accept these to get access.">{{ p.terms if p else '' }}</textarea></label>
+  <div class="gov-row" role="group" aria-label="Tags">{% for k, label in tags.items() %}
+    <label class="check"><input type="checkbox" name="tag" value="{{ k }}" {{ 'checked' if p and k in p.tags }}> {{ label }}</label>{% endfor %}</div>
+  <small class="muted">Tags are recorded with the terms, not enforced yet.</small>
+</fieldset>

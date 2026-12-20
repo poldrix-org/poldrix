@@ -1,0 +1,18 @@
+{% from "_macros.html" import icon %}{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
+<div class="page-head"><div><h1>Recycle bin <code>{{ catalog }}</code></h1>
+  <div class="sub">Tables and views dropped from this lakehouse, however that was done. Each goes for good after {{ days }} days. Until then its schema can't be dropped.</div></div>
+  <div class="actions"><a role="button" class="secondary" href="/w/{{ pid }}/recycle">The workspace's recycle bin</a></div></div>
+{% if said %}<p class="notice{{ ' error' if said_error }}" role="status">{{ said }}</p>{% endif %}
+{% if failed %}<p class="notice error">What's dropped can't be listed right now. Try again in a moment.</p>
+{% elif not tables %}<div class="empty">Nothing dropped waits here.</div>{% endif %}
+{% for schema, rows in tables | groupby("schema") %}
+<section class="lh-bin"><div class="lh-bin-head"><h2>{{ schema }}</h2>
+  {% if can_purge and rows | length > 1 %}<form hx-post="{{ base }}/bin/empty" hx-target="#pane" hx-disabled-elt="find button" data-confirm="Delete all {{ rows | length }} dropped tables and views of {{ schema }} for good? This can't be undone."><input type="hidden" name="schema" value="{{ schema }}"><button class="small danger">Delete all {{ rows | length }} for good</button></form>{% endif %}</div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Dropped from {{ schema }}"><table class="items panel"><thead><tr><th>Name</th><th>Type</th><th>Dropped</th><th>Gone for good</th><th aria-label="Actions"></th></tr></thead><tbody>
+{% for t in rows %}<tr><td class="name">{{ icon(t.kind, 'sm') }} {{ t.name }}</td><td><small>{{ t.kind }}</small></td><td><small>{{ t.at | rel }}</small></td><td><small>{{ t.expires | ts }}</small></td>
+  <td class="item-actions">{% if can_write %}<form class="inline" hx-post="{{ base }}/bin/{{ t.id }}/restore" hx-target="#pane" hx-disabled-elt="find button"><button class="small secondary" aria-label="Restore {{ schema }}.{{ t.name }}">Restore</button></form>{% endif %}
+  {% if can_purge %}<form class="inline" hx-post="{{ base }}/bin/{{ t.id }}/purge" hx-target="#pane" hx-disabled-elt="find button" data-confirm="Delete {{ schema }}.{{ t.name }} for good? This can't be undone."><button class="small danger" aria-label="Delete {{ schema }}.{{ t.name }} for good">Delete for good</button></form>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div></section>
+{% endfor %}
+{% if tables and not can_purge %}<p class="muted"><small>Only an admin of the workspace can delete things for good.</small></p>{% endif %}
+{% if tables and can_purge %}<p class="muted"><small>When a schema has nothing left here and no tables or views of its own: <code>DROP SCHEMA name</code> in the SQL pane.</small></p>{% endif %}

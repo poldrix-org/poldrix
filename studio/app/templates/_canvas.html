@@ -1,0 +1,140 @@
+{% from "_macros.html" import icon %}
+{% set on_words = {'success': '', 'failure': 'when it fails', 'completion': 'when it finishes', 'true': 'when true', 'false': 'when false'} %}
+{# What a step does, read-only, laid out for its kind (header values stay hidden: they may hold keys) #}
+{% macro step_view(s, P) %}
+{% macro lh(name) %}{% if name %}<a href="/w/{{ P }}/lh/{{ name }}">{{ name }}</a>{% endif %}{% endmacro %}
+{% if s.kind == 'sql' and s.get('connection') %}
+  <p class="pe-line">On database <b>{{ s.connection }}</b>, in one transaction{% if s.get('mode') == 'batch' %}, as one batch{% endif %}</p>{% if s.get('sql') %}<pre class="code">{{ s.sql }}</pre>{% endif %}
+  {% if s.get('target') %}<p class="pe-line">Then calls <code>{{ s.target }}</code></p>{% if s.get('parameters') %}<dl class="pl-fields">{% for k, v in json_items(s.parameters) %}<dt><code>{{ k }}</code></dt><dd><code class="wrap">{{ v }}</code></dd>{% endfor %}</dl>{% endif %}{% endif %}
+{% elif s.kind in ('sql', 'lookup') %}
+  <p class="pe-line">On {{ lh(s.get('lakehouse')) }}{% if s.kind == 'lookup' %} · returns {{ 'all rows (to 1,000)' if s.get('mode') == 'all' else 'the first row' }}{% endif %}</p><pre class="code">{{ s.get('sql', '') }}</pre>
+{% elif s.kind == 'web' %}
+  <div class="pe-request ro"><b class="pe-method m-{{ s.get('method') or 'GET' }}">{{ s.get('method') or 'GET' }}</b><code class="wrap">{{ s.get('source_url', '') }}</code></div>
+  {% if s.get('headers') %}<p class="pe-line">Headers: {% for h in json_keys(s.headers) %}<code>{{ h }}</code> {% endfor %}<small class="muted">(values hidden)</small></p>{% endif %}
+  {% if s.get('body') %}<h4>Body</h4><pre class="code">{{ s.body }}</pre>{% endif %}
+{% elif s.kind == 'copy' %}
+  <div class="pe-copy ro"><section class="pe-card"><h4>Source</h4>{% if s.get('connection') %}<p>Database <b>{{ s.connection }}</b></p><pre class="code">{{ s.get('sql', '') }}</pre>{% else %}<code class="wrap">{{ s.get('source_url', '') }}</code>{% endif %}</section>
+    <div class="pe-copy-arrow" aria-hidden="true">→</div>
+    <section class="pe-card"><h4>Destination</h4><p>{{ lh(s.get('lakehouse')) }} <code>{{ s.get('target', '') }}</code></p><p class="pe-note">{% if s.get('mode') == 'upsert' %}Updates rows with the same <code>{{ s.get('keys', '') }}</code>, adds the others{% else %}{{ 'Adds to what is there' if s.get('mode') == 'append' else 'Replaces what is there' }}{% endif %}</p></section></div>
+{% elif s.kind == 'notebook' %}
+  <p class="pe-line">{% if s.get('_missing') %}{{ s.get('notebook', '') }} <span class="status failure">missing</span> <small class="muted">renamed or deleted: edit the step to pick a notebook</small>{% else %}<a href="/w/{{ P }}/nb/{{ s.get('notebook', '') | urlencode }}">{{ s.get('notebook', '') }}</a>{% endif %}</p>
+  {% if s.get('parameters') %}<h4>Parameters</h4><dl class="pl-fields">{% for k, v in json_items(s.parameters) %}<dt><code>{{ k }}</code></dt><dd><code class="wrap">{{ v }}</code></dd>{% endfor %}</dl>{% endif %}
+{% elif s.kind == 'script' %}<p class="pe-line"><code>{{ s.get('script', '') }}</code></p>
+{% elif s.kind == 'if' %}<div class="pe-cond ro"><span>If</span><code class="wrap">{{ s.get('condition', '') }}</code></div>
+{% elif s.kind == 'foreach' %}<div class="pe-cond ro"><span>For each item in</span><code class="wrap">{{ s.get('items', '') }}</code></div>{% if s.get('at_once') %}<p class="pe-note">{{ s.at_once }} items at the same time.</p>{% endif %}
+  <p class="pe-note">One item at a time, up to 1,000. {{ 'Does the rest when an item fails, then fails.' if s.get('on_error') == 'continue' else 'Stops at the first item that fails.' }}</p>
+  <div class="pe-inner-ro">{% for x in pl_inner(s) %}<details {{ 'open' if loop.length == 1 }}><summary>{{ loop.index }} · {{ kind_labels.get(x.kind, x.kind) }} <code>{{ x.name }}</code></summary>{{ step_view(x, P) }}</details>{% endfor %}</div>
+{% elif s.kind == 'until' %}<div class="pe-inner-ro">{% for x in pl_inner(s) %}<details {{ 'open' if loop.length == 1 }}><summary>{{ loop.index }} · {{ kind_labels.get(x.kind, x.kind) }} <code>{{ x.name }}</code></summary>{{ step_view(x, P) }}</details>{% endfor %}</div>
+  <div class="pe-cond ro"><span>Until</span><code class="wrap">{{ s.get('condition', '') }}</code></div><p class="pe-note">Up to {{ s.get('tries') or 10 }} times, {{ s.get('value') or 30 }} s apart; then it fails.</p>
+{% elif s.kind == 'switch' %}<div class="pe-cond ro"><span>Switch on</span><code class="wrap">{{ s.get('condition', '') }}</code></div><p class="pe-line">Cases: {% for c in pl_cases(s) %}<code>{{ c }}</code> {% endfor %}and anything else</p>
+{% elif s.kind == 'pipeline' %}<p class="pe-line">Runs <a href="/w/{{ P }}/pipelines/{{ s.get('target', '') }}">{{ step_summary(s)[0] | replace('Run ', '', 1) }}</a> inside this run.</p>
+  {% if s.get('parameters') %}<dl class="pl-fields">{% for k, v in json_items(s.parameters) %}<dt><code>{{ k }}</code></dt><dd><code class="wrap">{{ v }}</code></dd>{% endfor %}</dl>{% endif %}
+{% elif s.kind == 'set' %}<div class="pe-assign ro"><code>{{ s.get('variable', '') }}</code><span>=</span><code class="wrap">{{ s.get('value', '') }}</code></div>
+{% elif s.kind == 'ai' %}<p class="pe-line">AI <b>{{ s.get('mode', '') }}</b> on the new files of <code>{{ s.get('source_url', '') }}</code> in {{ lh(s.get('lakehouse')) }}, into <code>{{ s.get('target', '') }}</code></p>
+  {% if s.get('parameters') %}<dl class="pl-fields">{% for k, v in json_items(s.parameters) %}<dt><code>{{ k }}</code></dt><dd><code class="wrap">{{ v }}</code></dd>{% endfor %}</dl>{% endif %}
+{% elif s.kind == 'quality' %}<p class="pe-line">Checks {% if s.get('target') %}<code>{{ s.target }}</code>{% else %}every table with quality checks{% endif %} in {{ lh(s.get('lakehouse')) }}{% if s.get('mode') == 'warn' %}; goes on if a check fails{% endif %}</p>
+{% elif s.kind == 'refresh' %}<p class="pe-line">Refreshes {% if s.get('target') %}<code>{{ s.target }}</code>{% else %}every lake view, in lineage order,{% endif %} in {{ lh(s.get('lakehouse')) }}</p>
+{% elif s.kind == 'dataflow' %}<p class="pe-line">Runs <a href="/w/{{ P }}/dataflows/{{ s.get('target', '') }}">{{ step_summary(s)[0] | replace('Dataflow ', '', 1) }}</a> inside this run.</p>
+{% elif s.kind == 'semantic' %}<p class="pe-line">Publishes <a href="/w/{{ P }}/models/{{ s.get('target', '') }}">{{ step_summary(s)[0] | replace('Refresh ', '', 1) }}</a> again ({{ step_summary(s)[1] }}): its views and report measures as the model and tables are now.</p>
+{% elif s.kind == 'report' %}<p class="pe-line">Opens <a href="/w/{{ P }}/report/{{ s.get('target', '') }}">the report</a> as the subscriber and emails it. Changed on the report's <a href="/w/{{ P }}/report/{{ s.get('target', '') }}/subscriptions">subscriptions page</a>.</p>
+{% elif s.kind == 'email' %}<p class="pe-line">To <code class="wrap">{{ s.get('to', '') }}</code></p><p class="pe-line">Subject: <b>{{ s.get('subject', '') }}</b></p>{% if s.get('body') %}<pre class="code">{{ s.body }}</pre>{% endif %}
+{% elif s.kind == 'function' %}<p class="pe-line">Calls <code>{{ s.get('target', '') }}</code>, as the workspace identity.</p>
+  {% if s.get('parameters') %}<dl class="pl-fields">{% for k, v in json_items(s.parameters) %}<dt><code>{{ k }}</code></dt><dd><code class="wrap">{{ v }}</code></dd>{% endfor %}</dl>{% endif %}
+{% elif s.kind == 'wait' %}<p class="pe-line">Waits <b>{{ s.get('value', '') }}</b> seconds</p>
+{% elif s.kind == 'fail' %}<p class="pe-line">Fails with</p><pre class="code">{{ s.get('value', '') }}</pre>
+{% elif s.kind == 'alert' %}<p class="pe-line">Checks {{ lh(s.get('lakehouse')) }}; when this returns rows{{ ' (acting once when it starts)' if s.get('mode') == 'change' }}:</p><ul class="pl-triggers">{% if s.get('source_url') %}<li>calls <code class="wrap">{{ s.source_url.split('?')[0] }}</code></li>{% endif %}{% for t in alert_actions(s, P) %}<li>{{ t }}</li>{% endfor %}</ul><pre class="code">{{ s.get('sql', '') }}</pre>
+{% elif s.kind == 'mirror' %}<div class="pe-copy ro"><section class="pe-card"><h4>Source</h4><p>Database <b>{{ s.get('connection', '') }}</b>, schema <code>{{ s.get('source_url') or 'public' }}</code>{% if s.get('mode') == 'cdc' %}, only what changed{% endif %}</p></section><div class="pe-copy-arrow" aria-hidden="true">→</div><section class="pe-card"><h4>Destination</h4><p>{{ lh(s.get('lakehouse')) }} <code>{{ s.get('target', '') }}</code></p></section></div>
+{% endif %}
+{% endmacro %}
+{# Pipeline canvas (Fabric-style): trigger + one box per step, arrows in run order, and a details
+   pane for the selected box. With `states` (a run), boxes show each step's state and the pane its
+   log, error and outputs. #}
+{% macro canvas(p, P, states=None, run_id=None, setup=None, status=None) %}
+{% set kind_icon = {'quality': 'query', 'notebook': 'notebook', 'sql': 'query', 'script': 'file', 'copy': 'lakehouse', 'alert': 'alert', 'mirror': 'mirror', 'web': 'connection', 'lookup': 'query', 'set': 'environment', 'if': 'pipeline', 'foreach': 'pipeline', 'fail': 'alert', 'wait': 'trigger', 'refresh': 'view', 'email': 'alert', 'report': 'report', 'pipeline': 'pipeline', 'until': 'trigger', 'switch': 'pipeline', 'function': 'function', 'dataflow': 'dataflow', 'semantic': 'semantic'} %}
+<div class="pl pl-run" data-pl>
+  <div class="pl-canvas pl-graph" role="group" aria-label="Steps">
+    <div class="pl-col">
+    <button type="button" class="pl-node trigger" data-step="0" aria-pressed="false">
+      <span class="pl-ico">{{ icon('trigger', 'sm') }}</span>
+      <span class="pl-text"><span class="pl-kind">Trigger</span>
+        {% set tl = trigger_lines(p) %}
+        <span class="pl-title">{{ 'On demand' if not tl else (tl | length ~ ' triggers') if tl | length > 1 else 'Schedule' if pl_schedules(p) else 'Event' }}</span>
+        <span class="pl-detail" title="{{ tl | join('; ') }}">{{ tl[0] if tl else 'Run now / API' }}</span></span>
+    </button></div>
+    {% for col in pl_layout(p.steps) %}<div class="pl-col">
+    {% for i in col %}
+      {% set s = p.steps[i - 1] %}
+      {% set st = states[i - 1] if states else None %}
+      {% set title, detail = step_summary(s) %}
+      <button type="button" class="pl-node {{ st.state if st else '' }}" data-step="{{ i }}" aria-pressed="false"
+              data-name="{{ pl_step_name(s, i) }}" data-after='{{ pl_deps(s, i, p.steps) | tojson | forceescape }}'>
+        <span class="pl-ico">{{ icon(kind_icon.get(s.kind, 'pipeline'), 'sm') }}</span>
+        <span class="pl-text"><span class="pl-kind">{{ i }} · {{ kind_labels.get(s.kind, s.kind) }}{% if s.get('name') %} · {{ s.name }}{% endif %}</span>
+          <span class="pl-title" title="{{ title }}">{{ title }}</span>
+          <span class="pl-detail" title="{{ detail }}">{{ detail }}</span></span>
+        {% if st %}<span class="pl-state {{ st.state }}">{{ st.state | run_word }}</span>{% endif %}
+      </button>
+    {% endfor %}</div>{% endfor %}
+  </div>
+
+  <section class="pl-pane card" aria-label="Selected step">
+    <section data-for="0">
+      <header class="pe-head">{{ icon('trigger', 'sm') }} <b>Pipeline</b></header>
+      {% set pst = p.get('settings') or {} %}{% set ntf = pst.get('notify') or {} %}
+      <div class="pe-three">
+        <section class="pe-card"><h4>Runs</h4>{% set tl = trigger_lines(p) %}{% if tl %}<ul class="pl-triggers">{% for t in tl %}<li>{{ t }}</li>{% endfor %}</ul>{% else %}<p>On demand: Run now, MCP or the API</p>{% endif %}
+          {% set te = trigger_error(p.id) if p.get('id') else none %}{% if te %}<p class="notice error">A trigger couldn't start a run {{ te.at | rel }}: {{ te.message }}</p>{% endif %}
+          <p class="pe-note">{{ p.steps | length }} step{{ 's' if p.steps | length != 1 }}{% if p.steps | length > 1 %}, up to {{ pst.get('parallel') or 2 }} at the same time{% endif %}, as the workspace identity.</p></section>
+        <section class="pe-card"><h4>Parameters</h4>{% if pst.get('parameters') %}<dl class="pl-fields">{% for prm in pst.parameters %}<dt><code>{{ prm.name }}</code></dt><dd>{{ prm.default or '(empty)' }}</dd>{% endfor %}</dl>{% else %}<p class="pe-note">None.</p>{% endif %}</section>
+        <section class="pe-card"><h4>Notifies</h4>{% if ntf.get('url') or ntf.get('emails') %}<p>{{ 'After every run' if ntf.on == 'always' else 'When a run fails' }}</p>{% if ntf.get('url') %}<code class="wrap">{{ ntf.url.split('?')[0] }}</code>{% endif %}{% for a in ntf.get('emails') or [] %}<code class="wrap">{{ a }}</code>{% endfor %}{% else %}<p class="pe-note">Nobody.</p>{% endif %}</section>
+      </div>
+      {% if setup %}<h4>Setup log</h4><pre class="runlog">{% for l in setup %}{{ l.level }}  {{ l.message }}
+{% endfor %}</pre>{% endif %}
+    </section>
+    {% for s in p.steps %}
+      {% set st = states[loop.index0] if states else None %}
+      {% set n = pl_step_name(s, loop.index) %}
+      <section data-for="{{ loop.index }}" hidden>
+        <header class="pe-head">{{ icon(kind_icon.get(s.kind, 'pipeline'), 'sm') }} <b>{{ kind_labels.get(s.kind, s.kind) }}</b> <code>{{ n }}</code>
+          {% if st %}<span class="pl-state {{ st.state }}">{{ st.state | run_word }}</span>{% endif %}</header>
+        <div class="pe-body">
+          <div class="pe-main">
+          {% if st %}
+            {% if st.error %}<div class="notice error"><b>Error:</b> {{ st.error }}</div>{% endif %}
+            {% if st.outputs %}<div class="pl-outs-row">{% for o in st.outputs %}
+              <a class="btn small secondary" href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ run_id }}/outputs/{{ o | urlencode }}" target="_blank">{{ icon('notebook', 'sm') }} {{ o[3:] }} with outputs ↗</a>{% endfor %}</div>{% endif %}
+            {% set shown = st.lines | rejectattr('internal') | list %}
+            {% if shown %}<pre class="runlog" tabindex="0" aria-label="Log of this step">{% for l in shown %}{{ l.level }}  {{ l.message }}
+{% endfor %}</pre>{% if shown | length < st.lines | length %}<p class="pe-note">The engine's own lines are in the full log below.</p>{% endif %}{% else %}<p class="pe-note">{{ 'Skipped: what it runs after didn’t end as required.' if st.state == 'skipped' else 'Canceled while it ran.' if st.state == 'canceled' else 'Waiting for the earlier steps.' if st.state == 'pending' else 'No log lines.' }}</p>{% endif %}
+          {% else %}{{ step_view(s, P) }}{% endif %}
+          </div>
+          <div class="pe-side">
+            {% if st %}<section class="pe-card pe-compact"><h4>What it does</h4>{{ step_view(s, P) }}</section>{% endif %}
+            {% set dl = pl_deps(s, loop.index, p.steps) %}
+            <section class="pe-card"><h4>Runs after</h4>{% if dl %}<div class="pe-links">{% for d in dl %}<span class="pe-link on-{{ d.on.split(':')[0] }}"><b>{{ d.step }}</b><small>{{ on_words.get(d.on, 'else' if d.on == 'default' else 'when ' ~ d.on.replace('case:', '')) }}</small></span>{% endfor %}</div>{% else %}<p class="pe-note">Starts with the run.</p>{% endif %}</section>
+            {% set next = namespace(items=[]) %}
+            {% for x in p.steps %}{% set xi = loop.index %}{% for d in pl_deps(x, xi, p.steps) if d.step == n %}{% set next.items = next.items + [(pl_step_name(x, xi), d.on)] %}{% endfor %}{% endfor %}
+            {% if next.items %}<section class="pe-card"><h4>Then</h4><div class="pe-links">{% for nm, on in next.items %}<span class="pe-link on-{{ on.split(':')[0] }}"><b>{{ nm }}</b><small>{{ on_words.get(on, 'else' if on == 'default' else 'when ' ~ on.replace('case:', '')) }}</small></span>{% endfor %}</div></section>{% endif %}
+            {% if s.get('retries') not in (none, '', '0') or s.get('timeout') not in (none, '', '0') or s.get('idempotent') == 'true' %}<section class="pe-card"><h4>If it fails or hangs</h4>
+              <p>{% if s.get('retries') not in (none, '', '0') %}Retries {{ s.retries }} time{{ 's' if s.retries | string != '1' }}, {{ s.get('retry_wait') or 30 }} s apart. {% endif %}{% if s.get('timeout') not in (none, '', '0') %}Stops after {{ s.timeout }} min.{% endif %}{% if s.get('idempotent') == 'true' %} Safe to run again: its statements are retried after a passing engine error.{% endif %}</p></section>{% endif %}
+          </div>
+        </div>
+      </section>
+    {% endfor %}
+  </section>
+</div>
+<script>
+(function () {
+  const root = document.currentScript.previousElementSibling;
+  const pick = (i) => {
+    root.querySelectorAll('.pl-node').forEach(n => { const on = n.dataset.step == i; n.classList.toggle('selected', on); n.setAttribute('aria-pressed', String(on)); });
+    root.querySelectorAll('.pl-pane > section').forEach(s => s.hidden = s.dataset.for != i);
+  };
+  // a box the person clicked stays chosen across live refreshes; until then the step that matters is shown (running, then failed)
+  root.querySelectorAll('.pl-node').forEach(n => n.addEventListener('click', () => { window.__plSel = n.dataset.step; pick(n.dataset.step); }));
+  const busy = root.querySelector('.pl-node.running') || root.querySelector('.pl-node.failed, .pl-node.canceled');
+  pick(window.__plSel ?? (busy ? busy.dataset.step : ({{ 1 if p.steps else 0 }})));
+  if (window.poldrixPipelineGraph) window.poldrixPipelineGraph(root.querySelector('.pl-graph'));
+})();
+</script>
+{% endmacro %}

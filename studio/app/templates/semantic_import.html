@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}Import Ossie · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon('semantic', 'sm') }}<span class="here">Import Apache Ossie</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Import {{ s.model or 'a semantic model' }}</h1><div class="sub">From Apache Ossie YAML: what it would make. Nothing is saved or run yet.</div></div></div>
+{% if s.unresolved %}<p class="notice error" role="alert">These datasets' sources aren't tables here: {{ s.unresolved | join(', ') }}. Pick the lakehouse they're in, or say which table each is, then look again.</p>{% endif %}
+{% if have %}<p class="notice warning">There's a semantic model called {{ have.name }} already: importing replaces its definition.</p>{% endif %}
+<div class="panel" style="padding:14px 24px">
+<h3>Tables</h3>
+<table class="grid"><thead><tr><th>Dataset</th><th>Source</th><th>Table here</th></tr></thead><tbody>
+{% for t in s.tables %}<tr><td>{{ t.dataset }}</td><td><code>{{ t.source }}</code></td><td>{% if t.table %}<code>{{ t.table }}</code> as {{ t.as }}{% else %}<b>not found</b>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<p><small class="muted">{{ s.relationships }} relationship{{ 's' if s.relationships != 1 }}; {{ s.dimensions | length }} dimension{{ 's' if s.dimensions | length != 1 }}{% if s.time %}; the date is {{ s.time }}{% endif %}.{% if s.same_as_exported %} Exported from poldrix: it comes back as it was.{% endif %}</small></p>
+<h3>Measures</h3>
+<table class="grid"><thead><tr><th>Measure</th><th>From</th></tr></thead><tbody>
+{% for m in s.measures %}<tr><td>{{ m.name }}</td><td>{{ m['from'] }}{% if m.dax %}<details><summary><small>DAX</small></summary><pre>{{ m.dax }}</pre></details>{% endif %}</td></tr>{% else %}<tr><td colspan="2">None.</td></tr>{% endfor %}
+</tbody></table>
+{% if s.draft_measures %}<p><small class="muted">Draft measures it brings: {{ s.draft_measures | join(', ') }}.</small></p>{% endif %}
+<p><small class="muted">Every measure is run once on the data, as you. One the AI made, or one that doesn't run, becomes a draft measure: nothing uses it until you confirm it on the model's page.</small></p>
+{% for n in s.notes %}<p class="notice">{{ n }}</p>{% endfor %}
+</div>
+<form method="post" action="/w/{{ P }}/models/ossie" class="panel" style="padding:14px 24px">
+<textarea name="text" hidden>{{ text }}</textarea>
+<label>Name <input name="name" value="{{ name }}" required pattern="[a-z][a-z0-9_]*"></label>
+<label>Lakehouse of the sources <select name="lakehouse"><option value="">(as they're named)</option>{% for l in lakehouses %}<option {{ 'selected' if l == lakehouse }}>{{ l }}</option>{% endfor %}</select></label>
+<label>Sources <small class="muted">(a line each: dataset = lakehouse.schema.table)</small><textarea name="sources" rows="3">{{ sources }}</textarea></label>
+<div class="actions"><button type="submit" name="go" value="" class="secondary">Look again</button>{% if not s.unresolved %}<button type="submit" name="go" value="1">Import</button>{% endif %}</div>
+</form>
+{% endblock %}

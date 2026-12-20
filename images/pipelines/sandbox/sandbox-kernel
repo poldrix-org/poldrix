@@ -1,0 +1,15 @@
+#!/opt/conda/bin/python
+"""Kernel launcher for pipeline notebooks (kernelspec `poldrix-sandbox`), started by papermill as
+the run's user: hand the kernel's connection file to the step's work directory (readable by the
+`runner` group) and start ipykernel there as `runner`, with the sandboxed environment."""
+import os
+import shutil
+import sys
+
+work = os.environ["POLDRIX_SANDBOX_DIR"]
+conn = sys.argv[1]
+dst = os.path.join(work, "kernel-" + os.path.basename(conn))
+shutil.copyfile(conn, dst)
+os.chmod(dst, 0o640)
+os.execvp("sudo", ["sudo", "-n", "-u", "runner", "/opt/poldrix/sandbox-run",
+                   os.path.join(work, "sandbox-env.json"), sys.executable, "-m", "ipykernel_launcher", "-f", dst])

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Real-time hub{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Real-time hub</h1><div class="sub">Every eventstream in your workspaces, what comes in and what listens.</div></div></div>
+<form class="inline" method="get" action="/hub"><input name="q" value="{{ q }}" placeholder="Filter by stream or workspace" aria-label="Filter"> <button type="submit" class="secondary">Filter</button></form>
+{% if streams %}<div class="table-scroll"><table class="items panel" id="hub"><thead><tr><th>Eventstream</th><th>Last minute</th><th>Last hour</th><th>Last day</th><th>Newest</th><th>Readers behind</th><th>Alerts</th><th>Starts</th><th>Workspace</th></tr></thead><tbody>
+{% for s in streams %}<tr><td class="name"><a href="{{ s.url }}">{{ icon('eventstream', 'sm') }} {{ s.name }}</a></td>
+  <td class="n hub-n" colspan="5" hx-get="{{ s.url }}/numbers?row=1" hx-trigger="{{ 'load' if loop.index <= 40 else 'revealed' }}, every 60s" hx-target="closest tr" hx-swap="none" data-hub><small class="muted">counting…</small></td>
+  <td>{% for n in s.alerts %}<div><small>{{ n }}</small></div>{% endfor %}</td><td>{% for n in s.pipelines %}<div><small>{{ n }}</small></div>{% endfor %}</td><td><a href="/w/{{ s.pid }}">{{ s.workspace }}</a></td></tr>{% endfor %}
+</tbody></table></div>
+<script>
+// a row's five numbers come as JSON in one answer
+document.body.addEventListener("htmx:afterRequest", (e) => {
+  const td = e.target; if (!td.matches || !td.matches("[data-hub]") || !e.detail.successful) return;
+  let n; try { n = JSON.parse(e.detail.xhr.responseText); } catch (x) { return; }
+  const tr = td.parentElement; tr.querySelectorAll("td.hub-x").forEach(x => x.remove());
+  if (n.error) { td.colSpan = 5; td.innerHTML = ""; const s = document.createElement("small"); s.className = "muted"; s.textContent = n.error; td.append(s); return; }
+  td.colSpan = 1; td.textContent = n.minute.toLocaleString();
+  let at = td; for (const v of [n.hour.toLocaleString(), n.day.toLocaleString(), n.newest, n.behind]) { const c = document.createElement("td"); c.className = "n hub-x"; c.textContent = v; at.after(c); at = c; }
+});
+</script>
+{% else %}<div class="empty">{{ 'Nothing matches.' if q else 'No eventstreams in your workspaces yet (+ New item → Eventstream).' }}</div>{% endif %}
+{% endblock %}

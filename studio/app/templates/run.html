@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'pipeline', "title": p.name, "ws": ws["project-name"], "url": '/w/' ~ ws['project-id'] ~ '/pipelines/' ~ p.id} | tojson | forceescape }}'>{% endblock %}
+{% block title %}Run {{ run_id[:8] }}{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'pipeline:' ~ p.id) }}<a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}">{{ p.name }}</a><span class="sep">/</span><span class="here">run {{ run_id[:8] }}</span>{% endblock %}
+{% block content %}
+{% for a in approvals %}<section class="card approval {{ a.status }}" id="approval-{{ a.id }}" style="padding:12px 14px;margin-bottom:12px">
+  <b>{{ icon('pipeline', 'sm') }} {{ a.subject }}</b> <span class="status {{ {'waiting': 'started', 'approved': 'success', 'rejected': 'failure', 'expired': 'failure', 'canceled': 'canceled'}[a.status] }}">{{ {'waiting': 'waiting for an answer', 'approved': 'approved', 'rejected': 'rejected', 'expired': 'nobody answered in time', 'canceled': 'the run ended'}[a.status] }}</span>
+  <small class="muted">step {{ a.step }} · asked {{ a.asked_at | rel }}{% if a.status == 'waiting' %} · closes {{ a.deadline | rel }}{% endif %} · {% if a.approvers %}for {{ a.approvers | join(', ') }}{% else %}for the workspace's admins and members{% endif %}</small>
+  {% if a.body %}<p style="white-space:pre-wrap;margin:8px 0">{{ a.body }}</p>{% endif %}
+  {% if a.by %}<p class="muted" style="margin:6px 0 0">{{ 'Approved' if a.status == 'approved' else 'Rejected' }} by {{ a.by }} {{ a.decided_at | rel }}{% if a.comment %}: “{{ a.comment }}”{% endif %}</p>{% endif %}
+  {% if a.status == 'waiting' %}{% if not a.why_not %}<form method="post" action="/w/{{ ws['project-id'] }}/approvals/{{ a.id }}" style="margin-top:8px">
+    <label>Comment <small class="muted">(optional; the run gets it)</small><input name="comment" maxlength="1000"></label>
+    <button name="answer" value="approve">Approve</button> <button name="answer" value="reject" class="danger">Reject</button>
+  </form>{% else %}<p class="muted" style="margin:6px 0 0">{{ a.why_not }}</p>{% endif %}{% endif %}
+</section>{% endfor %}
+{% include "_run_state.html" %}{% endblock %}

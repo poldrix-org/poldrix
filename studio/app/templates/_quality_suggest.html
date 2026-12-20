@@ -1,0 +1,10 @@
+{# AI-drafted checks, each measured on the data: add the ones that are right. #}
+{% from "_quality_macros.html" import pct_text, pct_class %}
+{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/table/quality" %}
+<table class="items dq-suggest"><thead><tr><th>Suggested check</th><th class="n">% correct now</th><th>Found</th><th></th></tr></thead><tbody>
+{% for s in got %}<tr><td><b>{{ s.check.name or s.text }}</b>{% if s.check.name %}<div><small class="muted">{{ s.text }}</small></div>{% endif %}{% if s.why %}<div><small>{{ s.why }}</small></div>{% endif %}</td>
+  {% if s.preview %}<td class="n"><span class="dq-pct {{ pct_class(s.preview.pct, s.preview.target, s.preview.ok) }}">{{ pct_text(s.preview.pct) }}</span></td><td><small>{{ s.preview.found }}</small></td>
+  <td><button type="button" class="small" hx-post="{{ base }}/add" hx-vals='{{ {"schema": schema, "table": table, "check_json": s.check | tojson} | tojson }}' hx-target="#tab-quality">Add</button></td>
+  {% else %}<td class="n">—</td><td colspan="2"><small class="muted">Doesn't work on this table: {{ s.error }}</small></td>{% endif %}</tr>{% endfor %}
+</tbody></table>
+<p class="muted"><small>Nothing is saved until you add it. A check that fails now may be right (the data is wrong) or wrong (look at its failing rows with Preview).</small></p>

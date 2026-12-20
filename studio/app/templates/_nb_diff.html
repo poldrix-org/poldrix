@@ -1,0 +1,4 @@
+{% if lines %}
+<pre class="nb-diff">{% for l in lines %}<span class="{{ 'add' if l.startswith('+') and not l.startswith('+++') else 'del' if l.startswith('-') and not l.startswith('---') else 'hunk' if l.startswith('@@') else '' }}">{{ l }}</span>
+{% endfor %}</pre>
+{% else %}<p class="muted"><small>No differences in the cells' code and text.</small></p>{% endif %}

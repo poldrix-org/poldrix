@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Your account{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Your account</h1>
+  <div class="sub">Signed in as {{ user.name or user.username }}{% if email %} · {{ email }}{% endif %}.</div></div></div>
+{% if saved %}<p class="notice">Saved.</p>{% endif %}
+<div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start">
+  <div class="card">
+    <h2 style="margin-top:0">Account</h2>
+    <div class="kv">
+      <div>Kind</div><div><b>{{ {'admin': 'platform admin', 'creator': 'creator', 'guest': 'guest'}[account_kind] }}</b>
+        <div class="meta">{% if account_kind == 'guest' %}You work in the workspaces you're added to. A platform admin can let you create your own.{% elif account_kind == 'creator' %}You can create workspaces{% if quota_left is not none %} ({{ quota_left }} more){% endif %}.{% else %}You manage the platform (People, Governance).{% endif %}</div></div>
+      <div>Workspaces</div><div>{{ nav_workspaces | length }} you belong to{% if created %}, {{ created }} you created{% endif %}</div>
+    </div>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Sign-in and security</h2>
+    <p class="muted" style="margin-top:0">Your password, two-factor authentication and sessions are kept by the platform's sign-in service.
+      A browser stays signed in until it goes unused for a while (a week, unless your platform's admins chose otherwise) and
+      for 30 days at most, so you confirm 2FA once per device instead of every day. Under <b>Password and 2FA</b> you can
+      also add a <b>passkey</b> (Touch ID, Windows Hello, your phone or a security key) and use it instead of the authenticator code.
+      <b>Devices and sessions</b> signs a lost device out.</p>
+    <div class="actions" style="flex-wrap:wrap;gap:8px">
+      <a role="button" class="secondary" href="{{ kc_account }}/account-security/signing-in" target="_blank">Password and 2FA ↗</a>
+      <a role="button" class="secondary" href="{{ kc_account }}/account-security/device-activity" target="_blank">Devices and sessions ↗</a>
+      <a role="button" class="secondary" href="{{ kc_account }}/personal-info" target="_blank">Name and email ↗</a>
+    </div>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Appearance</h2>
+    <form method="post" action="/account/theme">
+      {% for v, label in [('', 'Follow my system'), ('light', 'Light'), ('dark', 'Dark')] %}
+      <label style="display:block;margin:4px 0"><input type="radio" name="theme" value="{{ v }}" {{ 'checked' if theme == v }} onchange="this.form.requestSubmit()"> {{ label }}</label>
+      {% endfor %}
+      <noscript><button type="submit">Save</button></noscript>
+    </form>
+    <small class="muted">Studio's pages. Notebooks and reports follow your system's light/dark setting; MLflow has its own.</small>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Access tokens</h2>
+    <p class="muted" style="margin-top:0">Personal access tokens let agents (the MCP server) and scripts act as you.</p>
+    <a role="button" class="secondary" href="/tokens">Manage tokens</a>
+  </div>
+</div>
+{% endblock %}

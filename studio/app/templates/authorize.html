@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Authorize reports{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Authorize</span>{% endblock %}
+{% block content %}
+<div class="card" style="max-width:640px">
+  <h1>One more step</h1>
+  <p>Reports query the lakehouses <strong>as you</strong>. Superset needs your permission once to use your login for that.</p>
+  <div class="actions"><a role="button" href="{{ url }}" target="_blank" rel="opener">Authorize Superset</a>
+    <a role="button" class="secondary" href="{{ retry }}">Continue</a></div>
+  <p><small>Authorize opens a new tab that closes by itself; then press Continue{% if again %} and {{ again }}{% endif %}.</small></p>
+</div>
+{% endblock %}

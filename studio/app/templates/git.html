@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}External repository{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ P }}/history">History</a><span class="sep">/</span><span class="here">External repository</span>{% endblock %}
+{% macro rows(list, word) %}<div class="table-scroll" tabindex="0" role="region" aria-label="{{ word }}"><table class="items panel"><thead><tr><th></th><th>Item</th><th>Type</th><th>Change</th><th></th></tr></thead><tbody>
+{% for r in list %}<tr><td><input type="checkbox" name="path" value="{{ r.path }}" aria-label="{{ r.name }}" {{ 'checked' if r.state != 'conflict' }}></td><td class="name">{{ r.name }}</td><td><small>{{ r.label }}</small></td>
+  <td>{% if r.state == 'conflict' %}<span class="status failure">both</span> <small>{{ r.here }} here, {{ r.there }} there</small>{% else %}<small>{{ r.here or r.there }}</small>{% endif %}</td>
+  <td><a href="#" hx-get="/w/{{ P }}/git/diff?path={{ r.path | urlencode }}" hx-target="#diff" hx-swap="innerHTML show:top">Show the difference</a></td></tr>{% endfor %}</tbody></table></div>{% endmacro %}
+{% block content %}
+<div class="page-head"><div><h1>External repository</h1><div class="sub">{% if link %}{% if link.web %}<a href="{{ link.web }}" target="_blank" rel="noopener">{{ link.name }}{{ '/' ~ link.folder if link.folder }}</a>{% else %}{{ link.name }}{{ '/' ~ link.folder if link.folder }}{% endif %}, branch {{ link.branch }}{% if link.synced %} · last synced {{ link.synced | rel }}{% endif %}{% else %}This workspace has a <a href="/w/{{ P }}/history">history</a> of its own. Link a repository on any git server (GitHub, GitLab, Azure DevOps, Gitea, …) to share, review or change its items there.{% endif %}</div></div></div>
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if result %}<p class="notice">Committed {{ result['items'] }} item{{ 's' if result['items'] != 1 }}: {% if result.url %}<a href="{{ result.url }}" target="_blank" rel="noopener">{{ result.commit[:8] }}</a>{% else %}<code>{{ result.commit[:8] }}</code>{% endif %}</p>{% endif %}
+{% if log %}<section class="notice"><b>Updated.</b><ul>{% for x in log %}<li>{{ 'Failed: ' if not x.ok }}{{ x.path }}: {{ x.message }}</li>{% endfor %}</ul></section>{% endif %}
+{% if s %}
+{% set out = s.rows | rejectattr('state', 'equalto', 'update') | list %}{% set inn = s.rows | rejectattr('state', 'equalto', 'commit') | list %}
+{% if not s.rows %}<p class="notice">Everything is the same here and in the repository ({{ s['items'] }} item{{ 's' if s['items'] != 1 }}).</p>{% endif %}
+{% if out %}<h2>Changed here</h2><form method="post" action="/w/{{ P }}/git/commit">{{ rows(out, 'Changed here') }}
+  <div class="filters"><label class="grow">Message <input name="message" required maxlength="1000" placeholder="What changed"></label><button type="submit">Commit</button></div>
+  {% if out | selectattr('state', 'equalto', 'conflict') | list %}<p class="muted"><small>Committing one that changed on both sides puts this workspace's in the repository.</small></p>{% endif %}</form>{% endif %}
+{% if inn %}<h2>Changed in the repository</h2><form method="post" action="/w/{{ P }}/git/update" data-confirm="Update the picked items from the repository?">{{ rows(inn, 'Changed in the repository') }}
+  <button type="submit">Update</button>{% if inn | selectattr('state', 'equalto', 'conflict') | list %}<p class="muted"><small>Updating one that changed on both sides replaces this workspace's (a notebook keeps its versions; what's deleted goes to the recycle bin).</small></p>{% endif %}</form>{% endif %}
+<div id="diff" aria-live="polite"></div>
+<p class="muted"><small>Not in it: data, triggers, connections' secrets, which value set is active, notebook outputs.{% for n in s.notes %}<br>{{ n }}{% endfor %}</small></p>
+{% if commits %}<details class="card"><summary>Commits</summary><ul>{% for c in commits %}<li>{% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.sha[:8] }}</a>{% else %}<code>{{ c.sha[:8] }}</code>{% endif %} {{ c.message }} <small class="muted">{{ c.who }}, {{ c.at | ts }}</small></li>{% endfor %}</ul></details>{% endif %}
+{% endif %}
+{% if can_link %}
+<details class="card" {{ 'open' if not link }}><summary>{{ 'Link' if link else 'Link a repository' }}</summary>
+<form method="post" action="/w/{{ P }}/git/link" style="margin-top:12px" autocomplete="off">
+  <div class="grid"><label>Repository <small class="muted">its address for cloning over HTTPS</small><input name="repo" required value="{{ link.repo if link }}" placeholder="https://github.com/owner/name.git"></label><label>Branch <input name="branch" value="{{ link.branch if link else 'main' }}"></label><label>Folder <small class="muted">empty: the whole repository</small><input name="folder" value="{{ link.folder if link }}"></label></div>
+  <div class="grid"><label>Token {% if link %}<small class="muted">empty: the one that's there stays</small>{% endif %}<input name="token" type="password" autocomplete="off" {{ 'required' if not link }}></label>
+    <label>User name <small class="muted">usually empty</small><input name="username" value="{{ link.username if link }}" autocomplete="off" placeholder="depends on the server"></label></div>
+  <p class="muted"><small>A token that may read and write the code of this repository only. GitHub: Settings, Developer settings, Fine-grained tokens, Contents: read and write. GitLab: a project access token with write_repository. Azure DevOps: a personal access token with Code: read &amp; write. It's kept encrypted and never shown.</small></p>
+  {% if lakehouses %}<details {{ 'open' if link and link.lakehouses }}><summary>Lakehouse names in the repository</summary><p class="muted"><small>Only when another workspace uses the same repository: what this workspace's lakehouses are called there.</small></p>
+  {% for lh in lakehouses %}<input type="hidden" name="lh" value="{{ lh }}"><label><code>{{ lh }}</code> <input name="to" value="{{ link.lakehouses.get(lh, '') if link }}" placeholder="{{ lh }}"></label>{% endfor %}</details>{% endif %}
+  <button type="submit">{{ 'Save' if link else 'Link' }}</button></form>
+{% if link %}<form method="post" action="/w/{{ P }}/git/unlink" data-confirm="Unlink {{ link.name }}? The repository and the workspace stay as they are; the token is forgotten." style="margin-top:12px"><button class="small danger">Unlink</button></form>{% endif %}</details>
+{% elif not link %}<p class="muted">A workspace admin links a repository.</p>{% endif %}
+{% endblock %}

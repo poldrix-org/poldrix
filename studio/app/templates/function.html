@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% set P = ws['project-id'] %}{% set title = x.name if x else 'New user data functions' %}
+{% block item_meta %}{% if x %}<meta name="poldrix-item" content='{{ {"type": 'function', "title": x.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endif %}{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'function:' ~ x.id) }}{% endif %}{{ icon('function', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('function', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Python functions to call from pipelines, notebooks and here. A call runs with the rights of whoever makes it.</div></div></div>
+  {% if x and can_write %}<div class="actions">{{ item_menu(P, 'function:' ~ x.id, x.name, 'function', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+<form id="fx" data-base="/w/{{ P }}/functions" data-id="{{ x.id if x }}">
+  <div class="filters"><label>Name <input id="fx-name" required pattern="[a-z][a-z0-9_]*" maxlength="63" value="{{ x.name if x }}" placeholder="pricing" {{ 'readonly' if not can_write }}></label></div>
+  <textarea id="fx-source" class="code" rows="22" spellcheck="false" aria-label="Python" style="width:100%;white-space:pre;overflow-x:auto;tab-size:4" {{ 'readonly' if not can_write }}>{{ x.source if x else example }}</textarea>
+  <p class="notice error" id="fx-error" role="alert" hidden></p>
+  <p class="notice" id="fx-warn" role="status" {{ 'hidden' if not problems }}>{{ problems | join('; ') }}</p>
+  {% if can_write %}<button type="submit">{{ 'Save' if x else 'Create' }}</button>{% endif %}
+</form>
+{% if x %}
+<section class="card" style="margin-top:16px"><h2 style="margin-top:0">Run</h2>
+<form id="fx-run"><div class="filters"><label>Function <select id="fx-fn"></select></label></div><p class="muted" id="fx-doc" style="margin:2px 0 8px"></p><div id="fx-args" class="grid"></div>
+<button type="submit" style="margin-top:10px">Run</button> <small class="muted" id="fx-state" role="status">{% if can_write %}Runs what's in the editor, saved or not.{% endif %}</small></form>
+<div id="fx-out" hidden><h3>Result</h3><pre class="code" id="fx-result" style="white-space:pre-wrap;max-height:400px;overflow:auto"></pre><div id="fx-logbox"><h3>Log</h3><pre class="code" id="fx-log" style="white-space:pre-wrap;max-height:300px;overflow:auto"></pre></div></div></section>
+<details class="card"><summary>Use it elsewhere</summary>
+<p>In a notebook: <code>notebookutils.udf.getFunctions("{{ x.name }}").{{ x.functions[0].name }}({% for p in x.functions[0].params %}{{ p.name }}{{ ', ' if not loop.last }}{% endfor %})</code></p>
+<p>Its own address (an access token from <a href="/tokens">Access tokens</a>):</p>
+<pre class="code"><code>curl -X POST {{ request.base_url }}api/v1/functions/{{ ws['project-id'] }}/{{ x.name | urlencode }}/{{ x.functions[0].name }} \
+  -H "Authorization: Bearer $POLDRIX_TOKEN" -H "Content-Type: application/json" \
+  -d '{ {% for p in x.functions[0].params %}"{{ p.name }}": …{{ ', ' if not loop.last }}{% endfor %} }'</code></pre>
+<p>In a pipeline: the Function step; later steps use <code>steps.&lt;name&gt;.result</code>.</p>
+<p class="muted"><small><code>udf.sql("SELECT … WHERE id = ?", [id]{{ ', lakehouse="' ~ endpoints[0] ~ '"' if endpoints }})</code> gives a list of dicts, <code>udf.df(…)</code> a DataFrame. One SELECT, INSERT, UPDATE, DELETE or MERGE at a time, on this workspace's lakehouses{% if endpoints %} ({{ endpoints | join(', ') }}){% endif %}.
+Functions have pandas, numpy and pydantic{% if packages %}, and what platform admins approved: {% for p in packages %}<code>{{ p.modules[0] if p.modules else p.name }}</code> ({{ p.name }} {{ p.version }}){{ ', ' if not loop.last }}{% endfor %}{% endif %}, no network, 1 GB of memory and two minutes; a result is 1 MB at most. Fabric's <code>@udf.connection(argName, alias)</code> (the alias is a lakehouse), <code>@udf.context(argName)</code> and <code>fn.UserThrownError</code> work too.</small></p></details>
+<section class="card"><h2 style="margin-top:0">Recent calls</h2>{% if runs %}<div class="table-scroll" tabindex="0" role="region" aria-label="Recent calls"><table class="items"><thead><tr><th>When</th><th>Function</th><th>Who</th><th>From</th><th>Took</th><th>Result</th></tr></thead><tbody>
+{% for r in runs %}<tr><td>{{ r.at | ts }}</td><td><code>{{ r.function }}</code></td><td>{{ 'workspace identity' if r.who.startswith('service-account-') else r.who }}</td><td>{{ r.via }}</td><td>{{ '%.1f' % (r.ms / 1000) }} s</td><td>{{ 'ok' if r.ok else 'failed' }}{% if r.error %}: <small>{{ r.error }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">None yet.</p>{% endif %}</section>
+{% endif %}
+<script type="application/json" id="fx-data">{{ {"functions": x.functions if x else [], "write": can_write} | tojson }}</script>
+<script>
+(() => {
+  const $ = (i) => document.getElementById(i), form = $("fx"), src = $("fx-source"), err = $("fx-error"), D = JSON.parse($("fx-data").textContent), base = form.dataset.base, id = form.dataset.id;
+  const el = (t, a = {}, ...k) => { const e = document.createElement(t); for (const [n, v] of Object.entries(a)) e.setAttribute(n, v); e.append(...k); return e; };
+  const post = async (url, body) => { const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}); return [r.ok, await r.json().catch(() => ({error: `Studio answered ${r.status}.`}))]; };
+  const fail = (t) => { err.textContent = t; err.hidden = false; };
+  let saved = src.value;
+  src.addEventListener("keydown", (e) => {               // Tab indents; Escape, then Tab leaves the field
+    if (e.key === "Escape") { src.dataset.leave = "1"; return; }
+    if (e.key === "Tab" && !e.shiftKey && !src.dataset.leave && !src.readOnly) { e.preventDefault(); src.setRangeText("    ", src.selectionStart, src.selectionEnd, "end"); }
+    if (e.key !== "Tab") delete src.dataset.leave;
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault(); err.hidden = true;
+    const [ok, d] = await post(base + (id ? "/" + id : ""), {name: $("fx-name").value, source: src.value});
+    if (ok) { saved = src.value; location.href = d.url; } else fail(d.error || d.detail || "It wasn't saved.");
+  });
+  addEventListener("beforeunload", (e) => { if (src.value !== saved) e.preventDefault(); });
+  if (!id) return;
+  const pick = $("fx-fn"), args = $("fx-args"), state = $("fx-state"), kept = {};
+  let fns = D.functions;
+  const draw = () => {
+    const cur = pick.value;
+    pick.replaceChildren(...fns.map(f => el("option", {}, f.name)));
+    if (fns.some(f => f.name === cur)) pick.value = cur;
+    const f = fns.find(x => x.name === pick.value);
+    $("fx-doc").textContent = f ? f.doc : "";
+    args.replaceChildren(...(f ? f.params : []).map(p => {
+      const i = el("input", {name: p.name, class: "code", spellcheck: "false", placeholder: p.required ? "" : "default: " + JSON.stringify(p.default)});
+      i.value = kept[p.name] || ""; i.dataset.type = p.type; if (p.required) i.dataset.required = "1";
+      i.addEventListener("input", () => { kept[p.name] = i.value; });
+      return el("label", {}, p.name + " ", el("small", {class: "muted"}, p.type), i);
+    }));
+  };
+  pick.addEventListener("change", draw); draw();
+  let timer;
+  src.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(async () => { const [ok, d] = await post(base + "/check", {source: src.value}); if (ok) { fns = d.functions; draw(); const w = $("fx-warn"); w.textContent = (d.problems || []).join("; "); w.hidden = !(d.problems || []).length; } }, 800); });
+  $("fx-run").addEventListener("submit", async (e) => {
+    e.preventDefault(); err.hidden = true; $("fx-out").hidden = true;
+    const p = {}, btn = e.submitter || $("fx-run").querySelector("button");
+    for (const i of args.querySelectorAll("input")) {
+      if (i.value === "" && !(i.dataset.required && /^str\b/.test(i.dataset.type))) continue;
+      const t = i.dataset.type;
+      if (/^str\b/.test(t)) p[i.name] = i.value;
+      else { try { p[i.name] = JSON.parse(i.value); } catch (x) { p[i.name] = i.value; } }
+    }
+    btn.disabled = true; state.textContent = "running…";
+    const changed = src.value !== saved, t0 = performance.now();
+    try {
+      const [ok, d] = await post(`${base}/${id}/${changed ? "try" : "call"}`, {function: pick.value, parameters: p, ...(changed ? {source: src.value} : {})});
+      if (!ok) { fail(d.error || d.detail); state.textContent = ""; return; }
+      $("fx-out").hidden = false;
+      $("fx-result").textContent = d.error !== undefined ? d.error + (d.properties && Object.keys(d.properties).length ? "\n" + JSON.stringify(d.properties, null, 2) : "") : typeof d.result === "string" ? d.result : JSON.stringify(d.result, null, 2);
+      $("fx-result").classList.toggle("error", d.error !== undefined);
+      $("fx-log").textContent = d.log || ""; $("fx-logbox").hidden = !d.log;
+      state.textContent = `${d.error !== undefined ? "failed" : "done"} in ${((performance.now() - t0) / 1000).toFixed(1)} s${changed ? " (not saved yet)" : ""}`;
+    } catch (x) { fail("Studio can't be reached."); state.textContent = ""; } finally { btn.disabled = false; }
+  });
+})();
+</script>
+{% endblock %}

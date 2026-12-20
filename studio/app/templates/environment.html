@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'environment', "title": 'Environment', "ws": ws["project-name"], "url": '/w/' ~ ws['project-id'] ~ '/environment'} | tojson | forceescape }}'>{% endblock %}
+{% block title %}Environment · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'environment:') }}{{ icon('environment', 'sm') }}<span class="here">Environment</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('environment', 'lg') }}
+  <div><h1>Environment</h1><div class="sub">Python libraries and Spark settings for this workspace. Pipelines install the libraries
+  before their notebook and script steps; in a notebook run <code>poldrix.environment("{{ ws['project-name'] }}")</code>. Every Spark
+  session (<code>lh.spark()</code>, Spark job definitions) starts with the Spark settings.</div></div></div></div>
+{% if saved %}<p class="notice">Saved. New pipeline runs use it; restart notebook kernels to pick it up.</p>{% endif %}
+<form method="post" action="/w/{{ ws['project-id'] }}/environment" class="editor">
+  <label>Python libraries <small class="muted">(pip requirements, one per line)</small>
+  <textarea name="text" rows="10" spellcheck="false" placeholder="scikit-learn==1.7.2&#10;great-expectations" {{ 'readonly' if not can_write }}>{{ text }}</textarea></label>
+  <label>Spark settings <small class="muted">(<code>key value</code> per line: shuffle partitions, driver memory up to 3g, Maven packages in <code>spark.jars.packages</code>, …;
+    the lakehouses' catalogs and files are the platform's)</small>
+  <textarea name="spark" rows="6" spellcheck="false" placeholder="spark.sql.shuffle.partitions 8&#10;spark.driver.memory 2g&#10;spark.jars.packages org.apache.spark:spark-avro_2.13:4.0.1" {{ 'readonly' if not can_write }}>{{ spark }}</textarea></label>
+  {% if can_write %}<div class="toolbar"><button type="submit">Save</button></div>{% endif %}
+</form>
+{% endblock %}

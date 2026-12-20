@@ -1,0 +1,34 @@
+{% from "_quality_macros.html" import pct_text, pct_class, sparkline %}
+{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/table/quality" %}
+<div class="card dq-detail" id="dq-check-{{ c.id }}">
+  <div class="dq-preview-head"><span class="dq-pct dq-pct-big {{ pct_class(chosen.pct if chosen else none, c.target, chosen.ok if chosen else none, c.severity) }}">{{ pct_text(chosen.pct) if chosen else '–' }}</span>
+    <div><b>{{ c.text }}</b><div class="muted"><small>{{ chosen.text if chosen }}{% if chosen %} · <span title="{{ chosen.at | ts }}">{{ chosen.at | rel }}</span> ({{ chosen.via }}){% endif %}</small></div></div>
+    <button type="button" class="small secondary" style="margin-left:auto" onclick="this.closest('.dq-detail').remove()">Close</button></div>
+  {{ sparkline(c.trend, c.target if c.kind not in ('fresh', 'volume') else 100, 360, 48) }}
+
+  {% if why %}<div class="dq-why"><b>Why it fails</b>
+    {% for line in why.lines %}<div>{{ line }}</div>{% endfor %}
+    {% if why.segments %}<table class="items dq-slices"><thead><tr><th>Where the failures are</th><th class="n">Of the failures</th><th class="n">Of all rows</th><th class="n">% correct there</th></tr></thead><tbody>
+      {% for s in why.segments %}<tr><td><b>{{ s.column }}</b> = {{ s.value }}</td><td class="n">{{ '%.0f' | format(s.share_bad) }}%</td><td class="n">{{ '%.0f' | format(s.share_all) }}%</td><td class="n">{{ pct_text(s.pct) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if why.upstream %}<div><small class="muted">Upstream: </small>{% for u in why.upstream %}<div><small>{{ u }}</small></div>{% endfor %}</div>{% endif %}
+    {% if why.downstream %}<div><small class="muted">Who it affects: </small>{% for d in why.downstream %}<span class="badge">{{ d }}</span> {% endfor %}</div>{% endif %}
+  </div>{% elif chosen and not chosen.ok and can_write %}<button type="button" class="small" hx-post="{{ base }}/explain" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#dq-check-{{ c.id }}" hx-swap="outerHTML" hx-disabled-elt="this">Explain why it fails</button>{% endif %}
+
+  {% if chosen and chosen.slices %}<table class="items dq-slices"><thead><tr><th>{{ c.params.slice or 'Slice' }}</th><th class="n">% correct</th><th class="n">Failing</th></tr></thead><tbody>
+    {% for s in chosen.slices %}<tr><td>{{ s.slice }}</td><td class="n"><span class="{{ pct_class(s.pct, c.target) }}">{{ pct_text(s.pct) }}</span></td><td class="n">{{ '{:,}'.format(s.in_scope - s.passed) }} of {{ '{:,}'.format(s.in_scope) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+
+  {% if chosen and chosen.extra and (chosen.extra.only_here is defined) %}<p><span class="badge">{{ '{:,}'.format(chosen.extra.only_here) }} only here</span> <span class="badge">{{ '{:,}'.format(chosen.extra.only_there) }} only there</span> <span class="badge">{{ '{:,}'.format(chosen.extra.different) }} different</span></p>{% endif %}
+
+  {% if rows %}{% if rows.error %}<p class="notice error"><small>{{ rows.error }}</small></p>
+  {% elif rows.rows %}<details open><summary>Failing rows <small class="muted">({{ 'as they were at that run' if rows.as_of == 'run' else 'as they are now' }}; the first {{ rows.rows | length }}{% if rows.query %}; <a href="/w/{{ pid }}/lh/{{ catalog }}?pane=sql&sql={{ rows.query | urlencode }}">open all in Query Studio</a>{% endif %})</small></summary>
+    {% if rows.note %}<p class="muted"><small>{{ rows.note }}</small></p>{% endif %}
+    <div class="table-scroll"><table class="items dq-rows"><thead><tr>{% for col in rows.columns %}<th>{{ col }}</th>{% endfor %}</tr></thead><tbody>
+    {% for r in rows.rows %}<tr>{% for v in r %}<td>{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
+  {% elif rows.note %}<p class="muted"><small>{{ rows.note }}</small></p>{% endif %}{% endif %}
+
+  <details><summary>History <small class="muted">({{ history | length }} runs)</small></summary>
+    <table class="items"><thead><tr><th>When</th><th class="n">% correct</th><th>Found</th><th>By</th><th></th></tr></thead><tbody>
+    {% for h in history %}<tr{% if chosen and h.id == chosen.id %} class="dq-chosen"{% endif %}><td><span title="{{ h.at | ts }}">{{ h.at | rel }}</span></td><td class="n"><span class="{{ pct_class(h.pct, c.target, h.ok, c.severity) }}">{{ pct_text(h.pct) }}</span></td>
+      <td><small>{{ h.text }}</small></td><td><small class="muted">{{ h.via }}{% if h.who %} · {{ h.who }}{% endif %}</small></td>
+      <td>{% if not h.ok %}<button type="button" class="small secondary" hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ c.id }}&result={{ h.id }}" hx-target="#quality-detail">Rows then</button>{% endif %}</td></tr>{% endfor %}</tbody></table></details>
+</div>

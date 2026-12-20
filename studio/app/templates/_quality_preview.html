@@ -1,0 +1,11 @@
+{% from "_quality_macros.html" import pct_text, pct_class %}
+<div class="dq-preview card">
+  <div class="dq-preview-head"><span class="dq-pct dq-pct-big {{ pct_class(p.pct, p.target, p.ok) }}">{{ pct_text(p.pct) }}</span>
+    <div><b>{{ p.check }}</b><div class="muted"><small>{{ p.found }}{% if p.pct is not none %} · target {{ pct_text(p.target) }}: {{ 'met' if p.ok else 'not met' }}{% endif %} · not saved yet</small></div></div></div>
+  {% if p.slices %}<table class="items dq-slices"><thead><tr><th>Slice</th><th class="n">% correct</th><th class="n">Failing</th></tr></thead><tbody>
+    {% for s in p.slices %}<tr><td>{{ s.slice }}</td><td class="n"><span class="{{ pct_class(s.pct, p.target) }}">{{ pct_text(s.pct) }}</span></td><td class="n">{{ '{:,}'.format(s.in_scope - s.passed) }} of {{ '{:,}'.format(s.in_scope) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+  {% if p.failing_rows.rows %}<details open><summary>Failing rows <small class="muted">(the first {{ p.failing_rows.rows | length }}, as you may see them)</small></summary>
+    <div class="table-scroll"><table class="items dq-rows"><thead><tr>{% for c in p.failing_rows.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>
+    {% for r in p.failing_rows.rows %}<tr>{% for v in r %}<td>{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
+  {% elif p.failing_rows.error %}<p class="notice error"><small>{{ p.failing_rows.error }}</small></p>{% endif %}
+</div>

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Unusual values{% endblock %}
+{% set P = ws['project-id'] %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog ~ "/anomalies" %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ P }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">{{ catalog }}.{{ schema }}.{{ table }}</a><span class="sep">/</span><span class="here">Unusual values</span>{% endblock %}
+{% macro opts(m, sel) %}{% for k, v in m.items() %}<option value="{{ k }}" {{ 'selected' if k == sel }}>{{ v if v is string else v[0] }}</option>{% endfor %}{% endmacro %}
+{% macro cols(l, sel, nothing='') %}{% if nothing %}<option value="">{{ nothing }}</option>{% endif %}{% for c in l %}<option {{ 'selected' if c == sel }}>{{ c }}</option>{% endfor %}{% endmacro %}
+{% macro num(v) %}{{ '{:,.2f}'.format(v).rstrip('0').rstrip('.') if v is not none else '—' }}{% endmacro %}
+{% macro hidden() %}<input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}">{% for k in ['time', 'grain', 'agg', 'measure', 'group', 'sense', 'season'] %}<input type="hidden" name="{{ k }}" value="{{ d[k] }}">{% endfor %}{% if d.gaps %}<input type="hidden" name="gaps" value="1">{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-head"><div><h1>Unusual values</h1><div class="sub">{{ catalog }}.{{ schema }}.{{ table }}: what's far from how it was before.</div></div></div>
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if ch.times %}<form method="get" action="{{ base }}" class="card" style="padding:14px"><input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}"><input type="hidden" name="look" value="1">
+<div class="grid"><label>Look at <select name="agg">{{ opts(aggs, d.agg) }}</select></label><label>of <select name="measure">{{ cols(ch.numbers, d.measure, '(rows)') }}</select></label><label>per <select name="grain">{{ opts(grains, d.grain) }}</select></label><label>by <select name="time">{{ cols(ch.times, d.time) }}</select></label></div>
+<div class="grid"><label>For each <select name="group">{{ cols(ch.groups, d.group, '(everything together)') }}</select></label><label>Compared with <select name="season">{{ opts(seasons, d.season) }}</select></label><label>Show <select name="sense">{{ opts(sense, d.sense) }}</select></label>
+<label class="check" style="align-self:end"><input type="checkbox" name="gaps" value="1" {{ 'checked' if d.gaps }}> Also when nothing came in until now</label></div><button type="submit">Look</button></form>{% endif %}
+{% if r %}
+{% if not r.series %}<div class="empty">No complete {{ d.grain }} in this table yet.</div>{% else %}
+<p><b>{{ r.bad | length }}</b> unusual of {{ r.moments }} {{ d.grain }}s{{ ' per ' ~ d.group ~ ' (the 6 with most data)' if d.group }}.</p>
+{% for s in r.series %}{% if d.group %}<h3>{{ s.group or '(none)' }}</h3>{% endif %}
+<svg class="anomaly" viewBox="0 0 {{ s.w }} {{ s.h }}" preserveAspectRatio="none" role="img" aria-label="{{ s.group }} {{ s.points | length }} {{ d.grain }}s, {{ s.dots | length }} unusual"><polygon points="{{ s.band }}" class="band"/><path d="{{ s.line }}" class="line"/></svg>
+<div class="anomaly-dots" aria-hidden="true">{% for p in s.dots %}<span style="left:{{ '%.2f' % (p.x / s.w * 100) }}%;top:{{ '%.2f' % (p.y / s.h * 100) }}%" title="{{ p.at }}: {{ num(p.value) }}"></span>{% endfor %}</div>
+<p class="cap-ends muted"><small>{{ s.points[0].at }}</small><small>{{ s.points[-1].at }} UTC</small></p>{% endfor %}
+{% if r.bad %}<div class="table-scroll" tabindex="0" role="region" aria-label="Unusual values"><table class="items panel" id="bad"><thead><tr><th>When</th>{% if d.group %}<th>{{ d.group }}</th>{% endif %}<th>Value</th><th>Expected</th><th>Normal</th></tr></thead><tbody>{% for p in r.bad[:100] %}<tr><td>{{ p.at }}</td>{% if d.group %}<td>{{ p.group }}</td>{% endif %}<td class="n"><b>{{ num(p.value) }}</b> {{ 'higher' if p.value > p.expected else 'lower' }}</td><td class="n">{{ num(p.expected) }}</td><td class="n">{{ num(p.low) }} to {{ num(p.high) }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if can_write %}<div class="pe-row-btns" style="margin-top:12px"><form method="post" action="{{ base }}/alert" class="inline" style="margin:0">{{ hidden() }}<button type="submit">Make an alert of it</button></form> <form method="post" action="{{ base }}/query" class="inline" style="margin:0">{{ hidden() }}<button type="submit" class="secondary">Keep as a query</button></form></div>{% endif %}{% endif %}{% endif %}
+<p class="muted"><small>Unusual: further from the median of the {{ d.grain }}s before it than they usually are, and by more than 5%. At least {{ least }} to compare with; the {{ d.grain }} that's going on doesn't count. It isn't a forecast: steady growth or a yearly season can show up. Times are in UTC.</small></p>
+{% endblock %}

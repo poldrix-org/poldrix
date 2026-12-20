@@ -1,0 +1,16 @@
+{% from "_macros.html" import icon %}
+{# The table page's Lineage tab (governance.lineage). #}
+{# long dotted names wrap at their dots and underscores, inside their boxes (the breakable filter) #}
+{% macro side(title, items, empty) -%}
+<div class="lineage-side"><h4>{{ title }}</h4>
+  {% for it in items %}<div class="lineage-row">{% if it.dash_id %}{{ icon('report', 'sm') }} {% endif %}{% if it.url %}<a class="ln-n" href="{{ it.url }}">{{ (it.name) | breakable }}</a>{% else %}<span class="ln-n">{{ (it.name) | breakable }}</span>{% endif %}
+    <small class="muted ln-via">{% if it.via_url %}{% set head, _, tail = it.via.partition(', ') %}<a href="{{ it.via_url }}">{{ (head) | breakable }}</a>{{ ', ' if tail }}{{ (tail) | breakable if tail }}{% else %}{{ (it.via) | breakable }}{% endif %}</small></div>
+  {% else %}<p class="muted"><small>{{ empty }}</small></p>{% endfor %}
+</div>
+{%- endmacro %}
+<div class="grid lineage-tab">
+  {{ side("Built from", lin.upstream, "Nothing recorded yet: writes from notebooks, pipelines, SQL and Load to table show up here from now on.") }}
+  <div class="lineage-me"><b>{{ (catalog ~ '.' ~ schema ~ '.' ~ table) | breakable }}</b></div>
+  {{ side("Used by", lin.downstream, "No lake views, shortcuts or reports read it.") }}
+</div>
+<p class="muted"><small>From lake view definitions, shortcuts and the governance catalog's lineage (reports there follow within about 15 minutes).</small></p>

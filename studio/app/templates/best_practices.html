@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Best practices · {{ title }}{% endblock %}
+{% block crumbs %}<a href="{{ back }}">{{ title }}</a><span class="sep">/</span><span class="here">Best practices</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Best-practice score {% if score is not none %}<span class="badge">{{ score }}%</span>{% endif %}</h1>
+  <div class="sub">How {{ title }} follows <a href="/best-practices">the platform's best practices</a>: each check is the share of what passes, the score their mean. Nothing here blocks anything; it says what to fix. (MCP: <code>best_practice_score</code>.)</div></div></div>
+{% for w in workspaces %}
+<section class="panel" aria-labelledby="bp-{{ loop.index }}">
+  <h2 id="bp-{{ loop.index }}"><a href="/w/{{ w.pid }}">{{ w.workspace }}</a> {% if w.score is not none %}<span class="badge">{{ w.score }}%</span>{% else %}<small class="muted">nothing to count yet</small>{% endif %}</h2>
+  <div class="table-scroll"><table class="items">
+    <thead><tr><th>Check</th><th>Passes</th><th>To fix</th></tr></thead>
+    <tbody>{% for c in w.checks if c.total %}
+      <tr><td>{{ c.label }}</td><td>{{ c.passed }} of {{ c.total }} <small class="muted">({{ c.pct }}%)</small></td>
+        <td>{% if c.findings %}<details><summary>{{ c.total - c.passed }}</summary><ul class="plain">{% for f in c.findings %}<li><small>{{ f }}</small></li>{% endfor %}</ul></details>{% else %}<span class="muted">—</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% else %}<p class="muted">No workspaces in it yet.</p>{% endfor %}
+{% endblock %}

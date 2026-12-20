@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, schedule_picker %}
+{% block title %}New {{ label }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">New {{ label | lower }}</span>{% endblock %}
+{% block content %}
+<div class="card" style="max-width:640px">
+  <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">{{ icon(type, 'lg') }}<div><h1 style="margin:0">New {{ label | lower }}</h1><small>{{ desc }}</small></div></div>
+  {% set P = ws['project-id'] %}
+  {% if type == 'lakehouse' %}
+  <form method="post" action="/w/{{ P }}/lakehouses">
+    <label>Name <small>(lowercase, digits, _; also its SQL endpoint name: unique across all workspaces, and it can't be changed later)</small>
+      <input name="name" required autofocus pattern="[a-z][a-z0-9_]{1,40}" placeholder="sales"></label>
+    <button type="submit">Create</button>
+  </form>
+  {% elif type == 'sqldb' %}
+  <form method="post" action="/w/{{ P }}/sqldb">
+    <label>Name <input name="name" required autofocus maxlength="60" pattern="[A-Za-z][A-Za-z0-9 _\-]{0,59}" placeholder="Orders app"></label>
+    <p class="muted"><small>A Postgres database of this workspace: contributors and up change it, viewers read it, each with a login of
+      their own. Notebooks and pipelines connect to it; it can be mirrored into a lakehouse.</small></p>
+    <button type="submit">Create</button>
+  </form>
+  {% elif type == 'notebook' %}
+    {% if endpoints %}
+    <form method="post" action="/w/{{ P }}/notebooks">
+      <label>Name <input name="name" required autofocus placeholder="Explore orders"></label>
+      <label>Default lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
+      <button type="submit">Create and open</button>
+    </form>
+    {% else %}<p>Create a <a href="/w/{{ P }}/new/lakehouse">lakehouse</a> first; notebooks attach to one.</p>{% endif %}
+  {% elif type == 'query' %}
+    <form method="post" action="/w/{{ P }}/queries">
+      <label>Name <input name="name" required autofocus placeholder="Daily totals"></label>
+      <label>Runs on <select name="target">
+        {% for e in endpoints %}<option value="lakehouse:{{ e }}">Lakehouse {{ e }}</option>{% endfor %}
+        {% if realtime %}<option value="eventhouse">Eventhouse {{ realtime.database }}</option>{% endif %}
+      </select></label>
+      <input type="hidden" name="sql" value="SELECT 1">
+      <button type="submit">Create and open</button>
+    </form>
+  {% elif type == 'report' %}
+    <form method="post" action="/w/{{ P }}/reports">
+      <label>Dashboard title <input name="title" required autofocus placeholder="Sales overview"></label>
+      <button type="submit">Create and open</button>
+    </form>
+    {% if my_dashboards %}
+    <hr><h3>…or add a report you already made</h3>
+    <form method="post" action="/w/{{ P }}/reports/link" class="inline">
+      <select name="dashboard">{% for d in my_dashboards %}<option value="{{ d.id }}">{{ d.dashboard_title }}</option>{% endfor %}</select>
+      <button class="secondary" type="submit">Add</button>
+    </form>
+    {% endif %}
+    <p><small>Tip: use <em>Visualize</em> on a table in a lakehouse to build charts from it.</small></p>
+  {% elif type == 'eventstream' %}
+    {% if realtime %}
+    <form method="post" action="/w/{{ P }}/realtime/topics">
+      <label>Name <small>(apps send to <code>{{ realtime.prefix }}&lt;name&gt;</code>)</small><input name="name" required autofocus placeholder="orders" pattern="[a-z0-9][a-z0-9._-]{0,100}"></label>
+      <label>Partitions <input name="partitions" type="number" min="1" max="12" value="1"></label>
+      <button type="submit">Create</button>
+    </form>
+    {% else %}{% include "_enable_realtime.html" %}{% endif %}
+  {% elif type == 'eventhouse' %}
+    {% if realtime %}<p>This workspace's eventhouse is <a href="/w/{{ P }}/eventhouse"><code>{{ realtime.database }}</code></a> (one per workspace).</p>
+    {% else %}{% include "_enable_realtime.html" %}{% endif %}
+  {% elif type == 'pipeline' %}
+    <p><a role="button" href="/w/{{ P }}/pipelines/new">Open the pipeline builder</a></p>
+  {% elif type == 'experiment' %}
+    <form method="post" action="/w/{{ P }}/ml/experiments">
+      <label>Name <small>(in notebooks: <code>poldrix.mlflow("&lt;name&gt;")</code>)</small><input name="name" required autofocus placeholder="churn" pattern="[^/]{1,100}"></label>
+      <button type="submit">Create</button>
+    </form>
+    <p><small>In a notebook or pipeline: <code>mlflow = poldrix.mlflow("churn", workspace="{{ ws['project-name'] }}")</code>, then
+      <code>mlflow.autolog()</code> and train as usual.</small></p>
+  {% elif type == 'model' %}
+    <p>Models are registered from experiment runs, e.g.
+      <code>mlflow.register_model(f"runs:/{run_id}/model", "churn-model")</code>, or
+      <code>registered_model_name=</code> when logging. They appear here once a version comes from one of this workspace's experiments.</p>
+  {% elif type == 'mirror' %}
+    {% if endpoints %}<details class="card open-mirror"{{ ' open' if not connections }}><summary><b>Open mirroring</b>: another tool keeps tables current by dropping change files here</summary>
+    <form method="post" action="/w/{{ P }}/mirrors">
+      <input type="hidden" name="mode" value="open">
+      <p class="muted"><small>A landing zone in the lakehouse's Files: a folder per table with <code>_metadata.json</code>
+        (<code>{"keyColumns": ["id"]}</code>) and Parquet files numbered in order (<code>00000000000000000001.parquet</code>, …), each row
+        with an optional <code>__rowMarker__</code>: 0 insert, 1 update, 2 delete, 4 upsert (none: upsert). Each run applies the new files in order,
+        as Fabric's open mirroring does. Tools write there with an S3 key of the lakehouse's Files, or <code>poldrix files put</code>.</small></p>
+      <label>Name <input name="name" required placeholder="Shop orders (open mirror)"></label>
+      <div class="grid">
+        <label>Lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
+        <label>Landing zone in its Files <input name="source_schema" value="LandingZone" pattern="[A-Za-z0-9_][A-Za-z0-9_ .\-]{0,100}"></label>
+        <label>Into schema <input name="target" value="mirror" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+      </div>
+      {{ schedule_picker("*/5 * * * *", allow_none=true, label="Apply new files") }}
+      <button type="submit">Create the open mirror</button>
+    </form></details>{% endif %}
+    {% if not connections %}<p>Or mirror a database: add a <a href="/w/{{ P }}/connections">connection</a> to it first.</p>
+    {% elif not endpoints %}<p>Create a <a href="/w/{{ P }}/new/lakehouse">lakehouse</a> first.</p>
+    {% else %}
+    <form method="post" action="/w/{{ P }}/mirrors">
+      <label>Name <input name="name" required autofocus placeholder="CRM mirror"></label>
+      <div class="grid">
+        <label>Source connection <select name="connection">{% for c in connections %}<option value="{{ c.name }}">{{ c.name }}{% if c.shared_by %} · shared by {{ c.shared_by_name }}{% endif %}</option>{% endfor %}</select></label>
+        <label>Source schema <small>(Postgres default <code>public</code>; SQL Server: <code>dbo</code>; MySQL: the database)</small><input name="source_schema" placeholder="public"></label>
+      </div>
+      <div class="grid">
+        <label>Into lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
+        <label>Schema <input name="target" value="mirror" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+      </div>
+      <label>Tables <small>(optional: names in the source schema, separated by commas; empty: every table)</small>
+        <input name="tables" placeholder="suppliers, purchase_orders" spellcheck="false" pattern="\s*[A-Za-z_][\w$]*(\s*,\s*[A-Za-z_][\w$]*)*\s*,?\s*"
+          title="table names, separated by commas"></label>
+      {{ schedule_picker("*/30 * * * *", allow_none=true, label="Refresh") }}
+      <label>Each time <select name="mode" id="mirror-mode"><option value="overwrite">copy every table again</option><option value="cdc">only what changed (Postgres, MySQL/MariaDB, SQL Server)</option>
+        <option value="stream">send what changed, as events, to an eventstream (Postgres, MySQL/MariaDB)</option></select></label>
+      <label id="mirror-stream" hidden>Eventstream <small class="muted">(made if it isn't there; real-time must be on)</small>
+        <input name="eventstream" pattern="[a-z0-9][a-z0-9._\-]{0,100}" placeholder="crm-changes" title="lowercase letters, digits, . _ -"></label>
+      <p id="mirror-stream-hint" hidden><small class="muted">Each changed row becomes an event: <code>{"op": "upsert", "table", "key", "row"}</code>, or
+        <code>{"op": "delete", "table", "key"}</code>, from when it's made (what was there before isn't sent). Run it every minute for changes within a minute.
+        Streaming alerts, the eventhouse and event triggers can react to them. <b>Every table of the schema</b> (or of the list above) is sent, whole rows:
+        everyone who can read the eventstream (the workspace's contributors, and apps with its keys) sees them; point it at a schema
+        without secrets.</small></p>
+      <script>(() => { const m = document.getElementById("mirror-mode"); const f = () => { const on = m.value === "stream";
+        ["mirror-stream", "mirror-stream-hint"].forEach((id) => { document.getElementById(id).hidden = !on; });
+        m.form.querySelector("[name=eventstream]").required = on;
+        m.form.querySelectorAll("[name=lakehouse], [name=target]").forEach((el) => { el.closest("label").hidden = on; el.required = !on; el.disabled = on; }); };
+        m.addEventListener("change", f); f(); })();</script>
+      <details><summary><small>What "only what changed" needs at the source</small></summary><small class="muted">The first run copies everything; then only rows that changed are brought over, deleted ones too. Tables need a primary key (others are copied whole).
+        <b>Postgres</b>: <code>wal_level = logical</code>; <code>ALTER ROLE user REPLICATION</code>; the user owns the tables, or an administrator runs <code>CREATE PUBLICATION poldrix_cdc FOR ALL TABLES</code>. While the mirror exists the server keeps the changes it hasn't read yet: delete the mirror when you stop using it.
+        <b>MySQL / MariaDB</b>: the binary log on, <code>binlog_format = ROW</code>; <code>GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO user</code>.</small></details>
+      <button type="submit">Create mirror</button>
+    </form>
+    {% endif %}
+  {% elif type == 'alert' %}
+    {% if not identity %}<p>Alerts run as the workspace identity.
+      <form method="post" action="/w/{{ P }}/pipelines/enable"><button type="submit">Create workspace identity</button></form></p>
+    {% elif endpoints %}
+    {% set action_url = '/w/' ~ P ~ '/alerts' %}{% include "_alert_form.html" %}
+    {% else %}<p>Create a <a href="/w/{{ P }}/new/lakehouse">lakehouse</a> first.</p>{% endif %}
+  {% elif type == 'shortcut' %}
+    {% if endpoints and (sources or shared) %}
+    <form method="post" action="/w/{{ P }}/shortcuts">
+      <label>Into lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
+      <div class="grid">
+        <label>Schema <input name="schema" value="shortcuts" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+        <label>Name <input name="name" required pattern="[a-z][a-z0-9_]{0,62}" placeholder="orders"></label>
+      </div>
+      <label>Source table <select name="source">{% if shared %}<optgroup label="Shared with this workspace">{% for s in shared %}<option value="{{ s.catalog }}.{{ s.schema_name }}.{{ s.table_name }}">{{ s.catalog }} / {{ s.schema_name }}.{{ s.table_name }}</option>{% endfor %}</optgroup><optgroup label="In your workspaces">{% endif %}{% for s in sources %}<option value="{{ s.endpoint }}.{{ s.schema }}.{{ s.name }}">{{ s.workspace }} / {{ s.lakehouse }} / {{ s.schema }}.{{ s.name }}</option>{% endfor %}{% if shared %}</optgroup>{% endif %}</select></label>
+      <small class="muted">A table shortcut reads the source live, without copying, from SQL, reports and Spark notebooks
+        (<code>spark.table("shortcuts.orders")</code>). Whoever queries it still needs their own access to the source table.</small>
+      <div style="margin-top:12px"><button type="submit">Create shortcut</button></div>
+    </form>
+    <p class="muted" style="margin-top:14px">A <b>folder</b> shortcut (another lakehouse's Files folder, or an S3 bucket): open the lakehouse,
+      <b>Files</b> → <b>New shortcut</b>.</p>
+    {% else %}<p>You need a lakehouse here and at least one table you can read elsewhere.</p>{% endif %}
+  {% endif %}
+</div>
+{% endblock %}

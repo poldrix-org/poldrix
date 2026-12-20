@@ -1,0 +1,120 @@
+{% from "_macros.html" import icon, schedule_picker, schedule_switch %}
+{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
+<div class="page-head" id="lake-views">
+  <div style="display:flex;gap:10px;align-items:center">{{ icon('view', 'lg') }}
+    <div><h1>Materialized lake views</h1>
+      <div class="sub">Medallion layers declared in SQL (<code>CREATE MATERIALIZED LAKE VIEW</code>, in the SQL pane, a notebook or a pipeline), refreshed in lineage order.</div></div></div>
+  {% if can_write and views %}<div class="actions">
+    <button hx-post="{{ base }}/lakeviews/refresh" hx-target="#pane" hx-indicator="#lv-busy" id="lv-refresh-all">Refresh all</button>
+    <span id="lv-busy" class="htmx-indicator muted">refreshing…</span></div>{% endif %}
+</div>
+{% if message %}<p class="notice{{ ' error' if error }}">{{ message }}</p>{% endif %}
+{% if job %}{% with j=job, elapsed=job_elapsed %}{% include "_job.html" %}{% endwith %}{% endif %}
+{% if not views %}
+<div class="empty">No materialized lake views in <code>{{ catalog }}</code> yet. Create one in the
+  <a href="#" hx-get="{{ base }}/sql" hx-target="#pane">SQL pane</a> or a notebook's <code>%%sql</code> cell:
+<pre class="code">CREATE MATERIALIZED LAKE VIEW IF NOT EXISTS silver.orders_clean
+(CONSTRAINT qty_chk CHECK (quantity &gt; 0) ON MISMATCH DROP)
+AS SELECT * FROM bronze.orders</pre></div>
+{% else %}
+<div class="tabs"><a class="active" href="#lv-lineage">Lineage</a><a href="#lv-quality">Data quality report</a><a href="#lv-runs">Recent runs</a><a href="#lv-schedule">Schedule</a></div>
+<h3 id="lv-lineage">Lineage</h3>
+<div class="lineage" data-lineage>
+  <svg class="lineage-edges" aria-hidden="true"></svg>
+  {% for col in lineage %}
+  <div class="lineage-col">
+    {% for n in col %}{% set v = n.view %}
+    <div class="lineage-node{{ ' source' if not v }}{{ ' ' ~ v.status if v }}" data-key="{{ n.key | join('.') }}"
+         data-deps="{{ (v.deps | map('join', '.') | join(' ')) if v else '' }}">
+      <div class="ln-name">{{ icon('table' if not v else 'view', 'sm') }} {% if n.key[0] != catalog %}{{ n.key[0] }}.{% endif %}{{ n.key[1] }}.{{ n.key[2] }}</div>
+      {% if v %}<div class="ln-meta"><span class="status {{ 'success' if v.status == 'success' else 'failure' if v.status in ('failed', 'skipped') else 'queued' }}">{{ v.status }}</span>
+        {% if v.row_count is not none %}<small>{{ '{:,}'.format(v.row_count) }} rows</small>{% endif %}
+        {% if v.refreshed_at %}<small class="muted">{{ v.refreshed_at | ts }}</small>{% endif %}</div>
+        {% if v.message %}<div class="ln-msg"><small>{{ v.message }}</small></div>{% endif %}
+        <div class="ln-actions"><a href="#" hx-get="{{ base }}/table?schema={{ n.key[1] | urlencode }}&table={{ n.key[2] | urlencode }}" hx-target="#pane"><small>Preview</small></a>
+          {% if can_write %} · <a href="#" hx-post="{{ base }}/lakeviews/refresh" hx-vals='{{ {"view": n.key[1] ~ "." ~ n.key[2]} | tojson }}' hx-target="#pane"><small>Refresh</small></a>{% endif %}
+          · <details class="ln-def"><summary><small>Definition</small></summary><pre class="code">{{ v.source }}</pre></details></div>
+      {% else %}<div class="ln-meta"><small class="muted">source table</small></div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+
+<h3 id="lv-quality">Data quality report</h3>
+<table class="items panel">
+  <thead><tr><th>View</th><th>Constraint</th><th>On mismatch</th><th>Mismatching rows (last refresh)</th><th>Rows kept</th></tr></thead>
+  <tbody>{% for v in views %}{% for c in v.constraints %}
+    {% set d = v.dropped.get(c.name, {}) %}
+    <tr><td><code>{{ v.schema }}.{{ v.name }}</code></td><td><code>{{ c.name }}</code> <small class="muted">CHECK ({{ c.check }})</small></td>
+      <td><span class="badge">{{ c.action | upper }}</span></td>
+      <td>{% if d %}{{ '{:,}'.format(d.mismatches) }}{% if d.mismatches and c.action == 'drop' %} <small class="muted">dropped</small>{% elif d.mismatches %} <small class="error">refresh failed</small>{% endif %}{% else %}<small class="muted">not refreshed yet</small>{% endif %}</td>
+      <td>{{ '{:,}'.format(v.row_count) if v.row_count is not none else '' }}</td></tr>
+  {% endfor %}{% endfor %}
+  {% if not views | selectattr('constraints') | list %}<tr><td colspan="5" class="muted">No constraints declared. Add <code>CONSTRAINT name CHECK (condition) ON MISMATCH DROP|FAIL</code> to a view.</td></tr>{% endif %}
+  </tbody>
+</table>
+
+<h3 id="lv-runs">Recent runs</h3>
+<table class="items panel">
+  <thead><tr><th>Started</th><th>Status</th><th>Trigger</th><th>By</th><th>Views</th></tr></thead>
+  <tbody>{% for r in runs %}
+    <tr><td><small>{{ r.started | ts }}</small></td><td><span class="status {{ 'success' if r.status == 'success' else 'failure' }}">{{ r.status }}</span></td>
+      <td><small>{{ r.trigger }}</small></td><td><small>{{ r.who }}</small></td>
+      <td><details><summary><small>{{ r.detail | length }} view(s), {{ '%.1f' | format(r.finished - r.started) }} s</small></summary>
+        <table><tbody>{% for d in r.detail %}<tr><td><code>{{ d.view }}</code></td><td><small>{{ d.status }}</small></td><td><small>{{ '{:,}'.format(d.rows) if d.rows is not none else '' }}</small></td><td><small>{{ d.message }}</small></td></tr>{% endfor %}</tbody></table></details></td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No refreshes yet.</td></tr>{% endfor %}</tbody>
+</table>
+
+<h3 id="lv-schedule">Schedule</h3>
+<form hx-post="{{ base }}/lakeviews/onchange" hx-target="#pane" class="inline" id="lv-onchange" style="margin-bottom:10px">
+  <label class="check"><input type="checkbox" name="on" value="1" {{ 'checked' if watch.on_change }} {{ 'disabled' if not can_write }} onchange="this.form.requestSubmit()">
+    Refresh when what they read changes <small class="muted">(checked every 2 minutes: the views that read a changed table, and theirs; as the workspace identity)</small></label>
+  {% if watch.on_change and watch.last %}<small class="muted">last {{ watch.last | rel }}</small>{% endif %}
+</form>
+{% for p in schedules %}
+<div class="lv-sched">
+  <a href="/w/{{ pid }}/pipelines/{{ p.id }}">{{ p.name }}</a>: <b>{{ p.schedule | schedule }}</b>
+  {% set es = pl_schedules(p) %}{% if es %}{{ schedule_switch(pid, p.id, 1, es[0], back=base ~ '?pane=lakeviews', can_write=can_write) }}{% endif %}
+  {% if can_write %}<details class="lv-sched-edit"><summary><small>Change</small></summary>
+    <form hx-post="{{ base }}/lakeviews/schedule/{{ p.id }}" hx-target="#pane">
+      {{ schedule_picker(p.schedule or "", allow_none=true) }}
+      <button type="submit" class="secondary small">Save schedule</button>
+    </form></details>{% endif %}
+</div>
+{% endfor %}
+{% if can_write %}
+<form hx-post="{{ base }}/lakeviews/schedule" hx-target="#pane" id="lv-schedule-form">
+  {% if schedules %}<p class="muted"><small>Another schedule (a second pipeline):</small></p>{% endif %}
+  {{ schedule_picker("0 6 * * *", allow_none=true, label="Refresh all views") }}
+  <button type="submit" class="secondary">{{ 'Add a schedule' if schedules else 'Schedule refresh' }}</button>
+</form>
+<small class="muted">Creates a pipeline with one SQL step, <code>REFRESH MATERIALIZED LAKE VIEWS</code>, run as the workspace identity.</small>
+{% endif %}
+<script>
+(function () {
+  const box = document.querySelector("[data-lineage]");
+  if (!box) return;
+  const draw = () => {
+    const svg = box.querySelector("svg"), r0 = box.getBoundingClientRect();
+    svg.setAttribute("width", box.scrollWidth); svg.setAttribute("height", box.scrollHeight);
+    svg.replaceChildren();
+    const nodes = {};
+    box.querySelectorAll(".lineage-node").forEach(n => nodes[n.dataset.key] = n);
+    for (const n of Object.values(nodes)) {
+      for (const d of (n.dataset.deps || "").split(" ").filter(Boolean)) {
+        const s = nodes[d]; if (!s) continue;
+        const a = s.getBoundingClientRect(), b = n.getBoundingClientRect();
+        const x1 = a.right - r0.left + box.scrollLeft, y1 = a.top + a.height / 2 - r0.top;
+        const x2 = b.left - r0.left + box.scrollLeft, y2 = b.top + b.height / 2 - r0.top;
+        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        const mx = (x1 + x2) / 2;
+        p.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
+        svg.append(p);
+      }
+    }
+  };
+  draw(); new ResizeObserver(draw).observe(box);
+})();
+</script>
+{% endif %}

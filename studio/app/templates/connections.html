@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, when %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'connection', "title": 'Connections', "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}Connections · {{ ws['project-name'] }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon('connection', 'sm') }}<span class="here">Connections</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('connection', 'lg') }}
+  <div><h1>Connections</h1><div class="sub">External databases, APIs and SFTP servers this workspace's pipelines can copy and mirror from, and secrets
+  (API keys, tokens) for Web steps. Passwords and secrets are encrypted and only handed to this workspace's pipeline
+  runs that use the connection; a secret only ever goes to the API host and port stored with it, over HTTPS. Admins can let other workspaces use a
+  database, API, SFTP or S3 connection in their Copy steps, copy jobs and mirrors: they never see its secret.</div></div></div></div>
+<div class="table-scroll"><table class="items panel conn-table">
+  <thead><tr><th>Name</th><th>Type</th><th>Server</th><th>Database / path</th><th>User / sign-in</th><th>Added</th><th>Used by</th><th></th></tr></thead>
+  <tbody>{% for c in connections %}
+  <tr><td class="name">{{ icon('connection', 'sm') }} {{ c.name | breakable }}</td><td>{{ kinds[c.kind][0] }}</td>
+    <td><code>{% if c.kind == 'secret' %}{{ 'http' if '"plain": true' in (c.options or '') else 'https' }}://{% endif %}{{ c.host | breakable }}:{{ c.port }}</code>{% if c.kind in ('postgres', 'mysql') and '"tls_unverified": true' in (c.options or '') and not c.name.startswith('sqldb-') %}
+      <br><span class="badge gov-issue" title="{{ unverified_warning }}">certificate not checked</span>{% if can_write %}
+      <form method="post" action="/w/{{ P }}/connections/{{ c.name | urlencode }}/tls" class="inline"><input type="hidden" name="check" value="1">
+        <button type="submit" class="small secondary" title="Tried with the check first: nothing changes if the server's certificate doesn't pass">Check the certificate</button></form>{% endif %}{% endif %}</td>{% if c.kind == 'rest' %}<td>{% if c.database %}<small class="muted">base path</small> <code>{{ c.database }}</code>{% endif %}</td>
+      <td><small class="muted">sign-in</small> {{ {'none': 'none', 'bearer': 'bearer token'}.get(c.username, c.username.replace(':', ' ', 1)) }}</td>
+    {% elif c.kind == 'sftp' %}<td><small class="muted">host key</small> {% if c.database %}<code title="{{ c.database }}">{{ c.database[:20] }}…</code>{% else %}not pinned{% endif %}</td><td>{{ c.username }}</td>
+    {% else %}<td>{% if c.database %}<code>{{ c.database | breakable }}</code>{% else %}<span class="muted">—</span>{% endif %}</td><td>{% if c.username %}{{ c.username | breakable }}{% else %}<span class="muted">—</span>{% endif %}</td>{% endif %}
+    <td style="white-space:nowrap"><small>{{ c.created_at | ts }}<br><span class="muted">{{ c.created_by }}</span></small></td>
+    <td>{% set users = (used_by or {}).get(c.name, []) %}{% set taken = users | map(attribute='to_pid') | list %}{% if c.kind in (shareable or []) %}
+      {% for g in users %}<div class="row-actions" style="flex-wrap:nowrap"><span title="since {{ g.shared_at | ts }}, by {{ g.shared_by }}">{{ g.label }}</span>
+        {% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/unshare" class="inline" data-confirm="Stop {{ g.label }} using {{ c.name }}? Its runs that need it fail from now on." data-confirm-yes="Stop" data-confirm-no="Not now">
+          <input type="hidden" name="to" value="{{ g.to_pid }}"><button class="small secondary">Stop</button></form>{% endif %}</div>
+      {% else %}<span class="muted">this workspace</span>{% endfor %}
+      {% if can_manage and others and not c.name.startswith('sqldb-') %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/share" class="row-actions" style="flex-wrap:nowrap;margin-top:4px">
+        <select name="to" aria-label="Workspace to share {{ c.name }} with" required><option value="">Another workspace…</option>{% for w in others if w['project-id'] not in taken %}<option value="{{ w['project-id'] }}">{{ w['project-name'] }}</option>{% endfor %}</select>
+        <button class="small secondary" title="It can use {{ c.name }} in Copy steps, copy jobs and mirrors; it never sees the secret">Share</button></form>{% endif %}
+    {% else %}<span class="muted">this workspace</span>{% endif %}</td>
+    <td><div class="row-actions conn-actions">{% if c.kind in query_kinds %}{% set fx = c.name in for_functions %}
+      {% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/functions" class="inline"{% if not fx %} data-confirm="Let this workspace's functions use {{ c.name }}? They run statements on it with its login, for whoever calls them (an app's viewers too): what that login may do, they may do." data-confirm-yes="Let them" data-confirm-no="Not now"{% endif %}>
+        <input type="hidden" name="on" value="{{ '' if fx else '1' }}"><button class="small secondary" title="@udf.connection(argName, alias=&quot;{{ c.name }}&quot;) in user data functions">{{ 'Functions use it · stop' if fx else 'Let functions use it' }}</button></form>
+      {% elif fx %}<span class="badge" title="@udf.connection(argName, alias=&quot;{{ c.name }}&quot;)">functions use it</span>{% endif %}{% endif %}
+      {% if can_write %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/delete" data-confirm="Delete connection {{ c.name }}?" class="inline"><button class="small danger">Delete</button></form>{% endif %}</div></td></tr>
+  {% else %}<tr><td colspan="8" class="muted">No connections yet.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if shared_in %}
+<h2 style="margin-top:22px">Shared with this workspace</h2>
+<p class="muted"><small>Other workspaces let this one use these in Copy steps, copy jobs and mirrors, by name. Their secrets stay with them:
+  only the runs that use them get them. A connection of this workspace with the same name comes first.</small></p>
+<div class="table-scroll"><table class="items panel">
+  <thead><tr><th>Name</th><th>Type</th><th>Server</th><th>Database / path</th><th>Shared by</th></tr></thead>
+  <tbody>{% for c in shared_in %}
+  <tr><td class="name" style="white-space:nowrap">{{ icon('connection', 'sm') }} {{ c.name }}</td><td>{{ kinds[c.kind][0] }}</td>
+    <td><code>{{ c.host }}:{{ c.port }}</code></td><td>{% if c.database %}<code>{{ c.database if c.kind != 'sftp' else c.database[:20] ~ '…' }}</code>{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td><span class="badge">shared by {{ c.shared_by_name }}</span></td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% if can_write %}
+<div class="card" style="max-width:720px;margin-top:18px">
+  <h2 style="margin-top:0">New connection</h2>
+  <form method="post" action="/w/{{ P }}/connections" id="conn-form">
+    <div class="grid">
+      <label>Name <input name="name" required pattern="[a-z][a-z0-9_-]{0,62}" placeholder="crm"></label>
+      <label>Type <select name="kind" id="conn-kind">{% for k, (label, port) in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="grid">
+      <label><span data-l="host">Host</span> <input name="host" required placeholder="db.example.com"></label>
+      <label>Port <small>(default for the type)</small><input name="port" type="number" min="1" max="65535"></label>
+    </div>
+    <div class="grid">
+      <label><span data-l="database">Database</span> <input name="database" required></label>
+      <label><span data-l="username">User</span> <small>(read-only is enough)</small><input name="username" required autocomplete="off"></label>
+    </div>
+    <div class="grid" id="conn-auth" hidden>
+      <label>Sign-in <select name="auth"><option value="none">None</option><option value="bearer">Bearer token</option><option value="basic">Basic (user and password)</option>
+        <option value="header">API key in a header</option><option value="query">API key in the URL (?api_key=…)</option></select></label>
+      <label id="conn-auth-name" hidden><span>Header name</span> <input name="auth_name" placeholder="X-API-Key" autocomplete="off"></label>
+    </div>
+    <label><span data-l="password">Password</span> <input name="password" type="password" required autocomplete="new-password"></label>
+    <div class="pe-f" id="conn-sftp-how" hidden><span>Sign in with</span>
+      <label class="inline"><input type="radio" name="sftp_how" value="password" checked> Password</label>
+      <label class="inline"><input type="radio" name="sftp_how" value="key"> Private key</label></div>
+    <label id="conn-key" hidden>Private key <small>OpenSSH or PEM (Ed25519, ECDSA or RSA), without a passphrase</small>
+      <textarea name="private_key" rows="4" class="code" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+    <label id="conn-http" hidden><input type="checkbox" name="http" value="1"> <span id="conn-http-l">Plain HTTP</span> <small class="muted">(no TLS, e.g. on the LAN)</small></label>
+    <div id="conn-tls" hidden><label><input type="checkbox" name="tls_unverified" value="1" id="conn-tls-box"> Don't check the server's certificate <small class="muted">(test servers only)</small></label>
+      <p class="notice error" id="conn-tls-warn" role="alert" hidden><small>{{ unverified_warning }} Without this, Studio and pipeline runs use TLS and
+        check the server's certificate against the host name above: a certificate from a public certificate authority.</small></p></div>
+    <small class="muted">Studio tests a database or S3 connection before saving it; for an API, SFTP server or stream broker it checks that the host
+      answers (the sign-in is tried on the first run). Use a secret in a Web step as
+      <code>{% raw %}{{ secret('name') }}{% endraw %}</code>, e.g. in a header: <code>{% raw %}{"Authorization": "Bearer {{ secret('name') }}"}{% endraw %}</code>; it is sent only
+      over HTTPS to that host and port (443 unless you give one), or with Plain HTTP ticked to an API on your own network without TLS.</small>
+    <div style="margin-top:12px"><button type="submit">Test and save</button></div>
+  </form>
+</div>
+<script>
+// S3 connections use the same fields under other names (endpoint, region, access key, secret key);
+// a secret has only an API host and its value
+(function () {
+  const f = document.getElementById("conn-form"), k = document.getElementById("conn-kind");
+  if (!f || !k) return;
+  const names = {host: ["Host", "Endpoint host"], database: ["Database", "Region"], username: ["User", "Access key"],
+                 password: ["Password", "Secret key"]};
+  // stream sources: what each field means for them (empty: not used)
+  const STREAM = {kafka: ["Bootstrap host", "SASL mechanism (PLAIN, SCRAM-SHA-256, …; empty: none)", "SASL user (optional)", "SASL password", "kafka.example.com"],
+                  mqtt: ["Broker host", "", "User (optional)", "Password", "mqtt.example.com"],
+                  amqp: ["Host", "Virtual host (default /)", "User", "Password", "rabbit.example.com"],
+                  kinesis: ["Endpoint host", "Region", "Access key id", "Secret access key", "kinesis.eu-west-1.amazonaws.com"],
+                  pubsub: ["API host", "Project id (default: the key's)", "", "Service account JSON key", "pubsub.googleapis.com"],
+                  rest: ["API host", "Base path (optional)", "", "Token", "api.example.com"],
+                  sftp: ["Host", "Host key fingerprint (recommended)", "User", "Password", "sftp.example.com"]};
+  const sftpHow = () => {
+    const key = (f.querySelector('[name=sftp_how]:checked') || {}).value === "key";
+    document.getElementById("conn-key").hidden = !key; f.private_key.required = key;
+    f.password.closest("label").hidden = key; f.password.required = !key;
+  };
+  f.querySelectorAll("[name=sftp_how]").forEach((r) => r.addEventListener("change", sftpHow));
+  const authSel = f.auth, authName = document.getElementById("conn-auth-name");
+  const authApply = () => {
+    const a = authSel.value, named = ["basic", "header", "query"].includes(a);
+    authName.hidden = !named;
+    authName.querySelector("span").textContent = a === "basic" ? "User" : a === "query" ? "Parameter name" : "Header name";
+    f.auth_name.placeholder = a === "basic" ? "alice" : a === "query" ? "api_key" : "X-API-Key";
+    f.auth_name.required = named;
+    f.password.required = a !== "none";
+    f.password.closest("label").hidden = a === "none";
+    f.querySelector("[data-l=password]").textContent = a === "bearer" ? "Token" : a === "basic" ? "Password" : "API key";
+  };
+  authSel.addEventListener("change", authApply);
+  const apply = () => {
+    const st = STREAM[k.value];
+    if (st) {
+      const [h, d, u, p, ph] = st;
+      f.querySelector("[data-l=host]").textContent = h; f.querySelector("[data-l=database]").textContent = d;
+      f.querySelector("[data-l=username]").textContent = u; f.querySelector("[data-l=password]").textContent = p;
+      f.database.closest("label").hidden = !d; f.username.closest("label").hidden = !u; f.port.closest("label").hidden = false;
+      f.database.required = false; f.username.required = k.value === "amqp" || k.value === "kinesis";
+      f.password.required = k.value !== "mqtt" && k.value !== "kafka";
+      f.host.placeholder = ph; f.database.placeholder = k.value === "amqp" ? "/" : k.value === "rest" ? "/v1" : k.value === "sftp" ? "SHA256:… (in the first run's log, or ssh-keyscan host | ssh-keygen -lf -)" : "";
+      if (k.value === "pubsub" && !f.host.value) f.host.value = "pubsub.googleapis.com";
+      document.getElementById("conn-http").hidden = !["kafka", "mqtt", "amqp", "rest"].includes(k.value);
+      document.getElementById("conn-tls").hidden = true;
+      document.getElementById("conn-http-l").textContent = k.value === "rest" ? "Plain HTTP" : "Plain";
+      document.getElementById("conn-auth").hidden = k.value !== "rest";
+      document.getElementById("conn-sftp-how").hidden = k.value !== "sftp";
+      document.getElementById("conn-key").hidden = true; f.private_key.required = false;
+      f.username.required = ["amqp", "kinesis", "sftp"].includes(k.value);
+      if (k.value === "rest") authApply(); else f.password.closest("label").hidden = false;
+      if (k.value === "sftp") sftpHow();
+      return;
+    }
+    f.password.required = true; f.password.closest("label").hidden = false;
+    document.getElementById("conn-auth").hidden = true; document.getElementById("conn-key").hidden = true;
+    document.getElementById("conn-sftp-how").hidden = true; f.private_key.required = false;
+    document.getElementById("conn-http-l").textContent = "Plain HTTP";
+    const s3 = k.value === "s3", sec = k.value === "secret";
+    for (const [n, [db, s]] of Object.entries(names)) f.querySelector(`[data-l=${n}]`).textContent = s3 ? s : db;
+    if (sec) { f.querySelector("[data-l=host]").textContent = "API host (the only host it's sent to)";
+               f.querySelector("[data-l=password]").textContent = "Secret value"; }
+    f.port.closest("label").hidden = false;
+    for (const n of ["database", "username"]) f[n].closest("label").hidden = sec;
+    f.username.required = !sec;
+    f.database.required = !s3 && !sec;
+    f.database.placeholder = s3 ? "us-east-1" : "";
+    f.host.placeholder = sec ? "api.example.com" : s3 ? "s3.eu-west-1.amazonaws.com" : "db.example.com";
+    document.getElementById("conn-http").hidden = !s3 && !sec;     // (a secret: over HTTPS unless this says the API has no TLS)
+    document.getElementById("conn-tls").hidden = !["postgres", "mysql"].includes(k.value);
+  };
+  const tls = document.getElementById("conn-tls-box");
+  tls.addEventListener("change", () => { document.getElementById("conn-tls-warn").hidden = !tls.checked; });
+  k.addEventListener("change", apply); apply();
+})();
+</script>
+{% endif %}
+{% endblock %}

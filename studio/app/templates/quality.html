@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% from "_quality_macros.html" import pct_text, pct_class, score_class, rollup_head %}
+{% block title %}Data quality{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Data quality</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Data quality</h1><div class="sub">What the tables of {{ ws['project-name'] }} must keep to, and whether they do.</div></div></div>
+{% if tables %}
+{{ rollup_head(rollup) }}
+{% if incidents is defined and incidents %}{% include "_quality_incidents.html" %}{% endif %}
+{% if unusual %}<section class="panel dq-unusual" id="unusual"><h2>Unusual <small class="muted">(a check's last % below what's usual for it, whether or not it meets its target)</small></h2>
+<table class="items"><thead><tr><th>Table</th><th>Check</th><th class="n">Now</th><th class="n">Usually</th><th>When</th></tr></thead><tbody>
+{% for u in unusual %}<tr><td><a href="/w/{{ ws['project-id'] }}/lh/{{ u.catalog }}?schema={{ u.schema | urlencode }}&table={{ u.name | urlencode }}#quality">{{ u.table }}</a></td><td>{{ u.check }}</td>
+  <td class="n"><b class="dq-warn">{{ pct_text(u.pct) }}</b></td><td class="n">{{ pct_text(u.median) }} <small class="muted">(≥ {{ pct_text(u.low) }})</small></td><td><small>{{ u.at | rel }}</small></td></tr>{% endfor %}
+</tbody></table></section>{% endif %}
+<p>{% for s, l in [('failing', 'failing'), ('warning', 'with warnings'), ('ok', 'fine'), ('new', 'not checked yet')] %}{% set n = tables | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="badge">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Table</th><th>State</th><th class="n">Checks pass</th><th class="n">Score</th><th>What's wrong</th><th>Checked</th><th>Schedule</th></tr></thead><tbody>
+{% for t in tables %}{% set bad = t.checks | selectattr('last') | rejectattr('last.ok') | list %}
+<tr><td class="name"><a href="/w/{{ ws['project-id'] }}/lh/{{ t.catalog }}?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}#quality">{{ icon('table', 'sm') }} {{ t.name }}</a></td>
+  <td><span class="status {{ {'failing': 'failure', 'warning': 'started', 'ok': 'success'}.get(t.state, '') }}">{{ t.state }}</span></td>
+  <td class="n">{{ t.score.passing }} of {{ t.score.checks }}</td>
+  <td class="n"><span class="dq-pct {{ score_class(t.score.score) }}">{{ pct_text(t.score.score) }}</span></td>
+  <td>{% for c in bad[:4] %}<div><small>{{ c.text }}: <b class="{{ pct_class(c.pct, c.target, false, c.severity) }}">{{ pct_text(c.pct) }}</b> {{ c.last.text }}</small></div>{% endfor %}{% if bad | length > 4 %}<small class="muted">and {{ bad | length - 4 }} more</small>{% endif %}</td>
+  <td><small>{% if t.checked %}<span title="{{ t.checked | ts }}">{{ t.checked | rel }}</span>{% else %}never{% endif %}</small></td>
+  <td><small>{{ (t.schedule | schedule) if t.schedule else '—' }}</small></td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="empty">No checks yet. Open a table in a lakehouse and add them on its <b>Quality</b> tab.</div>{% endif %}
+{% endblock %}

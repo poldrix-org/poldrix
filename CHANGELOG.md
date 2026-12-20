@@ -1,0 +1,72 @@
+# Changelog
+
+Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
+([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
+
+## 2026.12.0 (2026-12-25): the first public release
+
+Poldrix is a data platform you run on your own server: a lakehouse, notebooks, pipelines, SQL, reports, real-time
+streams, governance and AI help, as one Docker Compose stack, under the GNU AGPL-3.0-only.
+
+### What's in it
+
+- **Lakehouse**: Apache Iceberg tables and files in SeaweedFS object storage, one Lakekeeper catalog, permissions per
+  workspace, row and column rules that hold in every engine.
+- **Notebooks and pipelines**: JupyterHub with Spark, PyIceberg and DuckDB; pipelines with schedules, triggers, copy
+  jobs, dataflows, typed parameters and failure mail, each run in its own container as the workspace's identity.
+- **SQL and reports**: Trino for SQL from any tool, Query Studio, Superset dashboards that query as the viewer, semantic
+  models, scorecards.
+- **Real-time**: Apache Kafka eventstreams and a RisingWave eventhouse that streams into the lakehouse.
+- **Governance**: domains, owners and stewards, descriptions, glossary, certification, data quality checks, lineage,
+  data products with versions and subscriptions, and an audit log.
+- **Apps and agents**: Streamlit data apps, data agents, user data functions, and an MCP server, REST API and command
+  line with more than 300 tools, each acting only with the signed-in person's rights.
+- **Sign-in**: Keycloak with two-factor sign-in and passkeys, or your own OpenID Connect directory that pushes people
+  and groups by SCIM 2.0.
+
+### Installing and running it
+
+- `./poldrix setup` asks for the address, the first admin, certificates and mail, checks the host and DNS, and starts the
+  stack. `./poldrix check`, `./poldrix harden`, `./poldrix backups` and `./poldrix upgrade` look after it.
+- Encrypted backups to a folder, S3, SFTP or a restic server, and a tested restore.
+- Every third-party image and download is pinned by digest or checksum ([THIRD-PARTY.md](THIRD-PARTY.md)); Poldrix's own
+  images are published per release (`ghcr.io/poldrix-org/poldrix-*:2026.12.0`) with an SBOM.
+
+### Contributing
+
+Contributions are welcome under the Contributor License Agreement ([CLA.md](CLA.md), [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+### Upgrading an installation from before this release
+
+Installations that ran a build from before 2026.12.0 get these changes with `./poldrix upgrade`. Check each before
+upgrading:
+
+- **Time zone**: the platform's time zone is `PIPELINES_TIMEZONE` in `.env`, UTC when it's empty (it was fixed to
+  Europe/Amsterdam). Schedules without a zone of their own, the night jobs and the audit log's days follow it. To keep
+  the old times, set `PIPELINES_TIMEZONE=Europe/Amsterdam` before upgrading.
+- **AI evals** no longer run by themselves when a model changes: a platform admin turns that on under
+  Configuration › AI ("Run them by themselves when a use's model changes"). Running them by hand is unchanged.
+- **Database connections check certificates**: Postgres and MySQL connections use TLS and check the server's
+  certificate. Every Postgres and MySQL connection that exists at the upgrade is marked "certificate not checked" once,
+  so it keeps working; "Check the certificate" on the connections page turns the check on. New connections are
+  checked unless saved as a test server's.
+- **Keycloak's administration**: an empty `ADMIN_SOURCES` now means the server itself only (an SSH tunnel). An
+  installation that had it empty keeps every private range as `ADMIN_SOURCES=private`, with a warning; set your
+  administrators' addresses (`./poldrix setup --admin-sources 10.8.0.0/24`) or `none`.
+- **PKCE**: Keycloak requires PKCE for Studio's sign-in. Studio's own images have sent it for a while; run this
+  release's images with it.
+- **Test sites**: the automated tests' accounts, secrets and host-name exceptions exist only on an installation marked a
+  test site (`./poldrix setup --test-site`, `POLDRIX_TEST_SITE=1`). Anywhere else the upgrade removes
+  `SMOKE_CLIENT_SECRET`, `E2E_DEV_PASSWORD`, `POLDRIX_TEST_PG_ADMIN_PASSWORD` and `POLDRIX_TEST_HUB_TOKEN` from `.env`.
+  Mark a test installation before upgrading it.
+- **Images follow the release**: a checkout of a release runs that release's images, any other checkout `:latest`;
+  `STUDIO_TAG` in `.env` overrides it ([docs/operate.md](docs/operate.md#upgrades)).
+- **The host**: `scripts/setup-host.sh` sets up nightly security updates only with `--auto-updates` (a host set up
+  before keeps what it has). Setup and `./poldrix check` need at least 4 CPU cores; RisingWave runs on the first four
+  the host lets Docker use (`RISINGWAVE_CPUSET` names others). `SQLDB_SUBNET` moves the SQL databases' network off
+  `10.231.66.0/24` when the host uses that range. Portainer's certificate is checked (`PORTAINER_CA_FILE` for your own
+  CA's or a self-signed one).
+- **Removed**: the one-time import of Dagster's run history, and Studio's catch-up steps at start for installations
+  from before the pre-release builds (the old pipelines secret `STUDIO_PIPELINES_SECRET`, table layouts, shortcut and
+  SQL endpoint backfills, Kafka key and description imports). An installation that never started one of those builds
+  must start one before this upgrade.

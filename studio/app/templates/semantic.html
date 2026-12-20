@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% set P = ws['project-id'] %}{% set title = x.name if x else 'New semantic model' %}
+{% block item_meta %}<link rel="stylesheet" href="/static/model.css?v={{ static_v }}">{% if x %}<meta name="poldrix-item" content='{{ {"type": 'semantic', "title": x.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endif %}{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'semantic:' ~ x.id) }}{% endif %}{{ icon('semantic', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
+{% block contentclass %}mb-page{% endblock %}
+{% block content %}
+{% if x and data.write %}<div style="float:right;margin-left:8px">{{ item_menu(P, 'semantic:' ~ x.id, x.name, 'semantic', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% include "_share_box.html" %}
+{% if x and x.published %}<details class="mb-published"><summary><small class="muted">Published as {{ x.published | length }} view{{ 's' if x.published | length != 1 }} in {{ x.lakehouse }}.{{ x.schema_name }}</small></summary><small>{% for v in x.published %}<code>{{ v }}</code> {% endfor %}</small></details>{% endif %}
+{% if x and x.definition.draft_measures %}<details id="drafts" class="mb-published" open><summary><small><b>{{ x.definition.draft_measures | length }} draft measure{{ 's' if x.definition.draft_measures | length != 1 }} to confirm</b>: imported, not used by queries, reports or agents until confirmed</small></summary>
+{% for m in x.definition.draft_measures %}<div class="panel" style="padding:8px 14px;margin:6px 0"><b>{{ m.name }}</b>{% if m.table %} <small class="muted">of {{ m.table }}</small>{% endif %} <small class="muted">{{ m.why }}</small>
+{% if m.dax %}<pre><small>DAX: {{ m.dax }}</small></pre>{% endif %}
+{% if data.write %}<form method="post" action="/w/{{ P }}/models/{{ x.id }}/drafts/{{ m.name }}" class="inline" style="flex-wrap:wrap"><input name="expression" value="{{ m.expression }}" placeholder="Trino SQL, e.g. sum(amount)" style="min-width:420px">
+<button type="submit">Confirm</button><button type="submit" name="discard" value="1" class="secondary">Discard</button></form>{% elif m.expression %}<code>{{ m.expression }}</code>{% endif %}</div>{% endfor %}
+</details>{% endif %}
+{% if excel %}{% from "_excel.html" import feed_box, how_to, open_note %}<details class="mb-published" id="excel"><summary><small class="muted">Use in Excel (and Power BI Desktop): this model's views and questions, refreshed from here</small></summary>
+{% if excel.views %}<p><b>Its views</b> <small class="muted">({{ excel.views | join(', ') }}): one feed, a table each</small></p>{{ feed_box(excel.base, 'xl-views') }}<p class="inline" style="flex-wrap:wrap;gap:8px;align-items:center"><a role="button" class="secondary" href="{{ excel.workbook }}" download>Open the views in Excel</a> {{ open_note() }}</p>
+{% else %}<p class="muted"><small>The model has no views yet (Ask › <i>Keep as a view</i>): build a question below instead.</small></p>{% endif %}
+<div class="xl-question" data-base="{{ excel.base }}" data-workbook="{{ excel.workbook }}">
+  <p style="margin-bottom:4px"><b>A question</b> <small class="muted">its measures worked out here, by the fields you tick; filter in Excel only on those fields (an average or a ratio doesn't add up across rows)</small></p>
+  <fieldset class="inline" style="flex-wrap:wrap;gap:4px 14px;border:0;padding:0"><legend><small>Measures</small></legend>{% for m in excel.measures %}<label><input type="checkbox" name="xl-m" value="{{ m }}"> {{ m }}</label>{% endfor %}</fieldset>
+  {% if excel.times %}<fieldset class="inline" style="flex-wrap:wrap;gap:4px 14px;border:0;padding:0"><legend><small>Over time, too</small></legend>{% for k, label in excel.times %}<label><input type="checkbox" name="xl-t" value="{{ k }}"> {{ label }}</label>{% endfor %}</fieldset>{% endif %}
+  <details><summary><small>By fields ({{ excel.fields | length }})</small></summary>
+  <fieldset class="inline" style="flex-wrap:wrap;gap:4px 14px;border:0;padding:0;max-height:220px;overflow:auto">{% for f, of in excel.fields %}<label title="{{ 'a dimension' if of == 'dimension' else 'a column of ' ~ of }}"><input type="checkbox" name="xl-by" value="{{ f }}"> {{ f }}</label>{% endfor %}</fieldset></details>
+  {{ feed_box('', 'xl-q') }}<p class="inline" style="gap:8px"><a role="button" class="secondary xl-open-q" href="#" download aria-disabled="true">Open this question in Excel</a></p><p><small class="muted xl-what"></small></p>
+</div>
+{{ how_to(excel.downloads) }}
+</details>{% endif %}
+<details class="mb-published"><summary><small class="muted">Apache Ossie (Power BI / Fabric, dbt, AI agents)</small></summary>
+{% if x %}<p><a role="button" href="/w/{{ P }}/models/{{ x.id }}/ossie" download>Download {{ x.name }}.ossie.yaml</a> <small class="muted">its tables, fields, relationships and measures, with what an AI agent should know of them; as you</small></p>{% endif %}
+{% if data.write %}<form method="post" action="/w/{{ P }}/models/ossie" enctype="multipart/form-data" class="inline" style="flex-wrap:wrap"><input type="file" name="file" accept=".yaml,.yml" required>
+<input type="hidden" name="name" value="{{ x.name if x else '' }}"><select name="lakehouse" title="The lakehouse of sources named without one"><option value="">(sources as named)</option>{% for l in data.lakehouses %}<option>{{ l }}</option>{% endfor %}</select>
+<button type="submit" class="secondary">Upload .ossie.yaml…</button> <small class="muted">shows what it would make first{% if x %}; it replaces this model{% endif %}</small></form>{% endif %}
+</details>
+<div id="mb" class="mb"><noscript>This page needs JavaScript.</noscript></div>
+<script type="application/json" id="mb-data">{{ data | tojson }}</script>
+<script src="/static/model.js?v={{ static_v }}" defer></script>
+{% endblock %}

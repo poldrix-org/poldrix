@@ -1,0 +1,5 @@
+{% if events %}<table class="items panel"><thead><tr><th>When</th>{% if x.definition.key %}<th>{{ x.definition.key }}</th>{% endif %}<th>What</th>{% if can_write %}<th>Event</th>{% endif %}<th>What it did</th></tr></thead><tbody>
+{% for e in events %}<tr><td><small title="{{ e.at | ts }}">{{ e.at | rel }}</small></td>{% if x.definition.key %}<td><code>{{ e.key }}</code></td>{% endif %}<td><small>{{ e.what or 'met' }}</small></td>
+  {% if can_write %}<td><code class="sql-snippet" title="{{ e.event | truncate(600) }}">{{ e.event | truncate(90) if e.event != 'null' }}</code></td>{% endif %}
+  <td>{% for r in e.results %}<div><small class="{{ '' if r.ok else 'error' }}">{{ r.action }}: {{ r.text }}</small></div>{% else %}<small class="muted">acting…</small>{% endfor %}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">It hasn't fired yet.</p>{% endif %}

@@ -1,0 +1,100 @@
+/* The app builder (app_ide.html) and the app's page for viewers (app_view.html). */
+.ide { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; height: calc(100vh - 57px); height: calc(100dvh - 57px); position: relative; }
+.ide-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+.ide-head .btn, .ide-head button { margin: 0; }
+.ide-name { field-sizing: content; font-weight: 650; font-size: 15px; border: 1px solid transparent; background: transparent; padding: 3px 6px; margin: 0; width: auto; min-width: 8ch; max-width: 32ch; }
+.ide-name:hover { border-color: var(--border); background: var(--panel-2); } .ide-name:focus { border-color: var(--accent); background: var(--bg); }
+.ide-state { margin: 0; cursor: help; background: transparent; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.ide-state.draft { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
+.ide-state.ok { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.ide-state.bad { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); }
+.ide-menu { position: relative; border: 0; padding: 0; margin: 0; background: none; box-shadow: none; } .ide-menu > summary { list-style: none; cursor: pointer; } .ide-menu > summary::-webkit-details-marker { display: none; }
+.ide-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(420px, 90vw); max-height: 360px; overflow: auto; background: var(--panel);
+  border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); padding: 6px; }
+.ide-version { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; border-radius: 6px; font-size: 13px; }
+.ide-version:hover { background: var(--panel-2); } .ide-version button { margin: 0; flex: none; }
+
+.ide-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
+.ide-chat { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--panel); }
+.ide-chat-log { flex: 1 1 auto; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.ide-msg { font-size: 13.5px; line-height: 1.45; } .ide-msg p { margin: 0 0 6px; } .ide-msg p:last-child { margin-bottom: 0; }
+.ide-msg.me { align-self: flex-end; max-width: 88%; background: var(--accent-soft); border-radius: 12px 12px 2px 12px; padding: 8px 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ide-msg.ai { border-left: 3px solid var(--accent); padding-left: 10px; } .ide-msg.intro { color: var(--muted); border-left-color: var(--border-strong); }
+.ide-steps { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.ide-step { font-size: 12.5px; color: var(--muted); padding-left: 18px; position: relative; overflow-wrap: anywhere; }
+.ide-step::before { content: "•"; position: absolute; left: 4px; }
+.ide-step.now::before { content: ""; width: 9px; height: 9px; left: 2px; top: 4px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: ide-spin .8s linear infinite; }
+.ide-step.done::before { content: "✓"; color: var(--ok); left: 2px; } .ide-step.done { color: var(--text); }
+.ide-step.bad { color: var(--danger); } .ide-step.bad::before { content: "✗"; left: 2px; }
+@keyframes ide-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ide-step.now::before { animation: none; } }
+.ide-ask { border-top: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.ide-ask textarea { margin: 0; resize: vertical; min-height: 64px; max-height: 40vh; font: inherit; }
+.ide-ask-row { display: flex; align-items: center; gap: 6px; } .ide-ask-row button { margin: 0; } .ide-ask-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ide-noai { padding: 10px 14px; border-top: 1px solid var(--border); margin: 0; }
+
+.ide-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ide-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 12px 0; border-bottom: 1px solid var(--border); }
+.ide-tabs [role=tab] { margin: 0 0 -1px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; background: transparent; color: var(--muted); padding: 6px 14px; font-size: 13px; }
+.ide-tabs [role=tab][aria-selected=true] { background: var(--bg); color: var(--text); border-color: var(--border); font-weight: 600; }
+.ide-tabs small { padding-bottom: 4px; }
+.ide-pane { flex: 1 1 auto; min-height: 0; position: relative; display: flex; } .ide-pane[hidden] { display: none; }
+.app-frame { flex: 1 1 auto; width: 100%; height: 100%; border: 0; background: #fff; min-height: 360px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .app-frame { background: #0e1117; } }
+:root[data-theme="dark"] .app-frame { background: #0e1117; }
+.ide-empty { margin: auto; color: var(--muted); padding: 32px; text-align: center; max-width: 420px; }
+.ide-editor { flex: 1 1 auto; min-height: 300px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ide-problems { border-top: 1px solid var(--border); padding: 6px 14px; font-size: 12.5px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 32px; color: var(--muted); }
+.ide-problems:empty { display: none; } .ide-problems button { margin: 0; }
+.ide-problems.ok { color: var(--ok); } .ide-problems.bad { color: var(--danger); background: var(--danger-soft); }
+.ide-problems .linkish { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font-size: inherit; }
+
+@media (max-width: 900px) {
+  .ide { height: auto; }
+  .ide-body { grid-template-columns: 1fr; }
+  .ide-chat { border-right: 0; border-bottom: 1px solid var(--border); max-height: 55vh; }
+  .ide-pane { min-height: 70vh; }
+}
+
+.app-view-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+.app-view-head .btn { margin: 0; }
+.content.full > .app-frame { flex: 1 1 auto; height: auto; }
+
+.btn.ghost, button.ghost { background: none; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover, button.ghost:hover { background: var(--panel-2); color: var(--text); }
+.ide-help { left: 16px; right: auto; top: 46px; width: min(380px, 90vw); font-size: 13px; line-height: 1.45; padding: 10px 12px; }
+#ide-publish.ready { box-shadow: 0 0 0 3px var(--accent-soft); }
+#ide-publish:disabled { opacity: .65; }
+.badge.live { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+.ide-meta { font-size: 11.5px; color: var(--muted); margin-top: 3px; } .ide-msg.ai .ide-meta { margin: 0 0 3px; }
+.ide-msg .chips { margin: 8px 0 0; } .ide-msg .chip { text-align: left; white-space: normal; }
+.ide-step[data-t]::after { content: " · " attr(data-t); color: var(--faint, var(--muted)); }
+.ide-step details code, .ide-problems details code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; max-height: 8em; overflow: auto;
+  background: var(--panel-2); padding: 4px 6px; border-radius: 4px; margin-top: 3px; color: var(--text); }
+.ide-step details summary { cursor: pointer; }
+.ide-run-sum { margin-top: 6px; } .ide-run-sum > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.ide-run-sum[open] > summary { margin-bottom: 4px; }
+.ide-next { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--ok-line); background: var(--ok-soft); border-radius: var(--radius); }
+.ide-next p { margin: 0 0 6px; } .ide-next > button { margin: 0; }
+#tab-code.changed::after { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: middle; }
+.ide-tabs .btn, .ide-tabs button.small { margin: 0 0 4px; }
+.ide-phases { list-style: none; margin: 0 auto 14px; padding: 0; display: grid; gap: 10px; font-size: 15px; text-align: left; }
+.ide-phases li { color: var(--muted); padding-left: 26px; position: relative; }
+.ide-phases li::before { content: ""; position: absolute; left: 0; top: 2px; width: 14px; height: 14px; border: 2px solid var(--border-strong); border-radius: 50%; }
+.ide-phases li[aria-current] { color: var(--text); font-weight: 650; }
+.ide-phases li[aria-current]::before { border-color: var(--accent); border-right-color: transparent; animation: ide-spin .8s linear infinite; }
+.ide-phases li.done { color: var(--text); } .ide-phases li.done::before { content: "✓"; border: 0; color: var(--ok); font-weight: 700; top: 0; }
+@media (prefers-reduced-motion: reduce) { .ide-phases li[aria-current]::before { animation: none; } }
+.ide-pane.loading::after { content: "Starting the app…"; position: absolute; inset: 0; display: grid; place-items: center; background: var(--bg); color: var(--muted); }
+.ide-problems details { flex-basis: 100%; } .ide-problems details summary { cursor: pointer; }
+.ide-problems.busy { color: var(--muted); }
+.ide-chat details, .ide-problems details { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; border-radius: 0; }
+.ide-chat details > summary, .ide-problems details > summary { padding: 0; font-weight: 500; list-style-position: inside; }
+.ide-step details { display: inline; } .ide-step.bad details > summary { color: var(--danger); }
+.ide-run-sum { margin-top: 6px; }
+/* the description, next to the name: plain text until hovered or edited (templates/app_ide.html) */
+.ide-desc { flex: 1; min-width: 12ch; margin: 0 8px; padding: 3px 8px; font-size: 13px; color: var(--muted); border: 1px solid transparent; background: transparent; }
+.ide-desc:hover { border-color: var(--border); background: var(--panel-2); } .ide-desc:focus { border-color: var(--accent); background: var(--bg); color: var(--text); }
+.ide-desc.saved { border-color: var(--ok, #2f9e44); }
+/* its ⋯ menu: as wide as the workspace's, opening down and left */
+.ide-head details.item-menu .menu-list { width: min(360px, calc(100vw - 16px)); }

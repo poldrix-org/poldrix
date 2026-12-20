@@ -1,0 +1,14 @@
+three.js 0.170.0 (MIT License, Copyright 2010-2024 Three.js Authors), from https://cdn.jsdelivr.net/npm/three@0.170.0/ on 2026-11-27.
+Only these files; unchanged. The licence: LICENSE (three.js's own, from the same package). sha384:
+build/three.module.min.js sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28
+examples/jsm/controls/OrbitControls.js sha384-aJoe4qqS/DgF2jh9njAuvA6QIveJYoCuYOfYjdFY8P3eawzmc9bEQ40jq2TvOyuP
+examples/jsm/postprocessing/EffectComposer.js sha384-L+Ns9skCAqjab7aG8LH5VLknBCoENW7p37sOj39jnITwlWZFabWc29JwzgYf6ygy
+examples/jsm/postprocessing/MaskPass.js sha384-SDM80tiGflO8UDV/QzR/mASjcc/+wF7KfRVFNHJUIPcTctwoPI8GoWVTlccZw7V4
+examples/jsm/postprocessing/OutputPass.js sha384-pAQ55aG4oXjA92n2goVLMWU14Ik/bNUs29MfxOM6meGyGzTJoFm7WxEU0D0SqsNI
+examples/jsm/postprocessing/Pass.js sha384-gSqIFh8vMmp1veyOysIS3KPVUl/A5JPefYvW4b89OeYeW0bwkrjN7qcC1h0XJK/K
+examples/jsm/postprocessing/RenderPass.js sha384-JBzMcXwTgF2e9tw3AU4+jg+nVDdl7hTHlT0C5qZVa/1DUUe/KIm4L3e2jorIH28/
+examples/jsm/postprocessing/ShaderPass.js sha384-zetU6HhR/vTtgSvnS9DE+GQPZhVT/ZOSLa/1+DSM6rkM9hvBgQWr9bCEosZt93ch
+examples/jsm/postprocessing/UnrealBloomPass.js sha384-NLbvCtTvm5zjFCKW1mFWUjcnFLVOn258z3hKOAoYCXJ1DtQO54I+x5LPquFbIig+
+examples/jsm/shaders/CopyShader.js sha384-kzVlcj2amFaRNIWZ5zE0PmIN+QTNWWvrgKk31S8N/7w0nf7Qq3xqxHRLbD2UPPSl
+examples/jsm/shaders/LuminosityHighPassShader.js sha384-a6qrIDfNt1Ss7Z4VtgMalz9gq8H/Up3lSSf1Agc4HRaDMvNd9eP9k7DckAv5JxQF
+examples/jsm/shaders/OutputShader.js sha384-CdpJL3xlIkjJQAbzgyazSoOx+/oBcwUCsBVSU25SKy8/PEdYEn24U+4mnmx3R4YX

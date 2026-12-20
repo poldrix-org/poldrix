@@ -1,0 +1,165 @@
+"""The eventhouse's cluster-wide system views (other workspaces' event logs, databases, users, jobs) are
+refused in people's SQL, in Studio and in the reports service (which keeps an identical copy)."""
+import ast
+import re
+
+import pytest
+
+from app import rwguard
+from app.services import ApiError
+from support import repo_path
+
+SUPERSET = repo_path("images/superset/superset_config.py")
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM rw_catalog.rw_event_logs",
+    "select * from RW_EVENT_LOGS",
+    'SELECT * FROM "rw_event_logs"',
+    'SELECT * FROM rw_catalog."rw_event_logs" LIMIT 5',
+    "SELECT name FROM rw_databases",
+    "SELECT * FROM pg_catalog.pg_user",
+    "SELECT usename FROM pg_stat_activity",
+    "CREATE MATERIALIZED VIEW x AS SELECT * FROM rw_streaming_jobs",
+    "SELECT * FROM rw_catalog.rw_something_new_in_rw_4",
+    'SELECT * FROM U&"\\0072w_event_logs"',
+    "SELECT pg_get_viewdef(1234)",
+])
+def test_refused(sql):
+    assert rwguard.blocked(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM sensor_readings ORDER BY reading_at DESC LIMIT 10",
+    "SELECT name FROM rw_catalog.rw_sinks",
+    "SELECT name FROM rw_relations WHERE schema_id = 1",
+    "SELECT table_name, column_name FROM information_schema.columns",
+    "SELECT * FROM pg_catalog.pg_class",
+    "CREATE MATERIALIZED VIEW users_5min AS SELECT window_start, count(*) AS n FROM TUMBLE(events, ts, INTERVAL '5 minutes') GROUP BY 1",
+    "SELECT tables, columns FROM my_rw_users_copy",
+])
+def test_allowed(sql):
+    assert rwguard.blocked(sql) is None
+
+
+def test_learned_names_only_risingwaves_own():
+    rwguard.learn(["rw_brand_new_view", "columns", "tables", "rw_sinks"])
+    try:
+        assert rwguard.blocked("SELECT * FROM rw_brand_new_view") == "rw_brand_new_view"
+        assert rwguard.blocked("SELECT columns FROM t") is None
+        assert rwguard.blocked("SELECT * FROM rw_sinks") is None
+    finally:
+        rwguard._extra.clear()
+
+
+def _superset_namespace():
+    src = SUPERSET.read_text()
+    tree = ast.parse(src)
+    names = ("RW_ALLOWED", "RW_BLOCKED", "RW_OUTBOUND", "_WORD", "_extra")
+    keep = [n for n in tree.body if (isinstance(n, ast.Assign) and any(getattr(t, "id", "") in names for t in n.targets))
+            or (isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") in names)
+            or (isinstance(n, ast.FunctionDef) and n.name == "blocked")]
+    ns = {"_re": re, "frozenset": frozenset, "set": set}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "superset_config", "exec"), ns)
+    ns["ALLOWED"], ns["BLOCKED"] = ns["RW_ALLOWED"], ns["RW_BLOCKED"]
+    return ns
+
+
+def test_superset_copy_is_identical():
+    ns = _superset_namespace()
+    assert ns["RW_ALLOWED"] == rwguard.ALLOWED
+    assert ns["RW_BLOCKED"] == rwguard.BLOCKED and ns["RW_OUTBOUND"] == rwguard.OUTBOUND
+    for sql in ("SELECT * FROM rw_event_logs", "SELECT * FROM rw_catalog.rw_sinks", 'SELECT * FROM U&"x"', "SELECT 1",
+                "SELECT * FROM file_scan('parquet', 's3', 'r', 'a', 's', 's3://b/x', 'http://seaweed-filer:8888')"):
+        assert ns["blocked"](sql) == rwguard.blocked(sql)
+    assert "def SQL_QUERY_MUTATOR" in SUPERSET.read_text()
+
+
+def test_eventhouse_sql_refuses(monkeypatch):
+    import asyncio
+    from app import realtime as rt
+    monkeypatch.setattr(rt, "info", lambda pid: pytest.fail("no query may reach RisingWave"))
+    with pytest.raises(ApiError, match="other workspaces"):
+        asyncio.run(rt.sql("p", False, "SELECT * FROM rw_catalog.rw_event_logs"))
+
+
+@pytest.mark.parametrize("sql", [
+    "CREATE SOURCE s WITH (connector='iceberg', database.name='hr', table.name='salaries', catalog.credential = secret workspace_identity)",
+    'create source s with (connector = \'iceberg\', catalog.credential=SECRET "workspace_identity")',
+    "CREATE SOURCE s WITH (catalog.credential = /* x */ secret\n  workspace_identity)",
+    "ALTER SOURCE s CONNECTOR WITH (properties.sasl.password = secret kafka_password)",
+    "CREATE SECRET mine WITH (backend = 'meta') AS 'x'",
+    "DROP SECRET workspace_identity",
+])
+def test_eventhouse_sql_keeps_studios_secrets(monkeypatch, sql):
+    """People's SQL runs as the login that owns the workspace identity's secret, so a source made
+    with it would read a table past its rules and show it to every eventhouse reader: statements naming a secret are refused."""
+    import asyncio
+    from app import realtime as rt
+    monkeypatch.setattr(rt, "info", lambda pid: pytest.fail("no query may reach RisingWave"))
+    with pytest.raises(ApiError, match="secrets|connectors"):          # (refused by either guard)
+        asyncio.run(rt.sql("p", True, sql))
+
+
+@pytest.mark.parametrize("sql", ["SELECT secret, id FROM t", "SELECT * FROM t WHERE note = 'secret workspace' -- secret kafka", "CREATE MATERIALIZED VIEW secrets_seen AS SELECT 1"])
+def test_a_word_secret_is_still_fine(sql):
+    from app import realtime as rt
+    assert not rt.uses_secret(sql)
+
+
+# ── nothing in people's SQL reaches another server (connectors, file_scan…: RisingWave sits on the platform's networks) ──
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM file_scan('parquet', 's3', 'us-east-1', 'ak', 'sk', 's3://b/x.parquet', 'http://studio:8000')",
+    'SELECT * FROM "File_Scan"(\'csv\', \'gcs\', \'c\', \'gs://b/x\')',
+    "SELECT * FROM postgres_query('sqldb', '5432', 'u', 'p', 'd', 'select 1')",
+    "SELECT * FROM mysql_query('10.0.0.5', '3306', 'u', 'p', 'd', 'select 1')",
+])
+def test_outbound_table_functions_refused_for_everyone(sql):
+    assert rwguard.blocked(sql) in rwguard.OUTBOUND and "other servers" in rwguard.message(rwguard.blocked(sql))
+
+
+@pytest.mark.parametrize("sql", [
+    "CREATE SOURCE x (v varchar) WITH (connector='posix_fs', posix_fs.root='/data', match_pattern='*') FORMAT PLAIN ENCODE CSV (without_header='true')",
+    "CREATE SOURCE s (v varchar) WITH (CONNECTOR = 's3', s3.endpoint_url = 'http://seaweed-filer:8888')",
+    'CREATE TABLE t (a int) WITH ("connector" = \'kafka\', properties.bootstrap.server = \'kafka:9092\')',
+    "CREATE SINK s FROM m WITH (connector = 'iceberg', catalog.uri = 'http://studio:8000/api')",
+    "create sink s as select 1 as a with (connector='http', url='http://traefik')",
+    "ALTER SINK s_to_x CONNECTOR WITH (catalog.uri = 'http://studio:8000')",
+    "CREATE CONNECTION c WITH (type = 'kafka', properties.bootstrap.server = 'kafka:9092')",
+    "ALTER SECRET kafka_password WITH (backend = 'meta') AS 'x'",
+    "CREATE SECRET s WITH (backend = 'hashicorp_vault', addr = 'http://studio:8000') AS 'x'",
+    "ALTER TABLE orders FORMAT PLAIN ENCODE PROTOBUF (message = 'm', schema.location = 'file:///proc/1/environ')",
+    "ALTER SOURCE src FORMAT UPSERT ENCODE AVRO (schema.registry = 'http://studio:8000')",
+    "CREATE FUNCTION f(int) RETURNS int AS f USING LINK 'http://studio:8000'",
+    "CREATE FUNCTION f(x int) RETURNS int LANGUAGE javascript AS $$ export function f(x) { return x } $$",
+    "create function f(x int) returns int language Python as $$ def f(x): return x $$",
+    "CREATE TABLE t (a int) ENGINE = iceberg",
+    'SELECT 1 FROM U&"\\0066ile_scan"(1)',
+])
+def test_outbound_statements_refused_for_writers(sql):
+    assert rwguard.blocked(sql) or rwguard.outbound(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "CREATE MATERIALIZED VIEW m AS SELECT window_start, count(*) FROM TUMBLE(events, ts, INTERVAL '5 minutes') GROUP BY 1",
+    "CREATE TABLE notes (id int PRIMARY KEY, body varchar)",
+    "CREATE FUNCTION twice(x int) RETURNS int LANGUAGE sql AS 'select x * 2'",
+    "SELECT encode(payload, 'base64'), connector_id, file_name FROM events",
+    "CREATE SINK s INTO notes FROM m",
+    "DROP SOURCE old_feed",
+    "INSERT INTO notes VALUES (1, 'a connector to the ERP')",
+])
+def test_ordinary_streaming_sql_still_goes(sql):
+    assert rwguard.blocked(sql) is None
+    assert rwguard.outbound(sql) is None or "connector" in sql.lower()      # (a word in a string: refused, the safe side)
+
+
+def test_eventhouse_sql_refuses_outbound_for_writers_and_readers(monkeypatch):
+    import asyncio
+    from app import realtime as rt
+    monkeypatch.setattr(rt, "info", lambda pid: pytest.fail("no query may reach RisingWave"))
+    for can_write in (True, False):
+        with pytest.raises(ApiError, match="other servers"):
+            asyncio.run(rt.sql("p", can_write, "SELECT * FROM file_scan('parquet', 's3', 'r', 'a', 's', 's3://b/x', 'http://10.0.0.5:9000')"))
+    with pytest.raises(ApiError, match="connectors"):
+        asyncio.run(rt.sql("p", True, "CREATE SOURCE s (v int) WITH (connector = 's3', s3.endpoint_url = 'http://seaweed-filer:8888')"))

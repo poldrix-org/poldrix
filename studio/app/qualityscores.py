@@ -1,0 +1,100 @@
+"""Data quality scores beyond one table: a workspace's, a domain's, a data product's (docs/data-quality.md).
+
+A table's score is its checks' last % correct, weighted (quality.score). Above tables, each table counts once: the score is
+the average of its tables' scores, and so is each dimension's (the tables that have checks of that dimension). Next to it:
+how many tables have every check passing, and how many checks pass of all. Rows of different checks are never pooled.
+
+The trend is the same score at the end of each of the last days, from the checks' history."""
+import time
+
+from . import datagov, db, quality, qualityrules as qr
+
+DAYS = 30
+
+
+def _tables(where: str = "", *args) -> list[dict]:
+    rows = db.q("select * from quality_tables" + (f" where {where}" if where else ""), *args)
+    out = []
+    for r in rows:
+        cs = quality.with_results(r["id"], 1)
+        out.append({**r, "name": f"{r['catalog']}.{r['schema_name']}.{r['table_name']}", "score": quality.score(cs), "state": quality.state(cs),
+                    "checks_list": cs})
+    return out
+
+
+def rollup(tables: list[dict]) -> dict:
+    scored = [t for t in tables if t["score"]["score"] is not None]
+    dims: dict[str, list[float]] = {}
+    for t in scored:
+        for d, v in t["score"]["dimensions"].items():
+            dims.setdefault(d, []).append(v)
+    return {"tables": len(tables), "scored": len(scored),
+            "tables_passing": sum(1 for t in tables if t["score"]["ran"] and t["score"]["passing"] == t["score"]["ran"]),
+            "checks": sum(t["score"]["checks"] for t in tables), "passing": sum(t["score"]["passing"] for t in tables),
+            "score": round(sum(t["score"]["score"] for t in scored) / len(scored), 2) if scored else None,
+            "dimensions": {d: round(sum(v) / len(v), 2) for d, v in sorted(dims.items(), key=lambda x: list(qr.DIMENSIONS).index(x[0]))},
+            "worst": [{"name": t["name"], "project_id": t["project_id"], "catalog": t["catalog"], "schema": t["schema_name"], "table": t["table_name"],
+                       "score": t["score"]["score"], "passing": t["score"]["passing"], "checks": t["score"]["checks"], "state": t["state"]}
+                      for t in sorted(scored, key=lambda t: t["score"]["score"])[:10]],
+            "trend": trend([t["id"] for t in tables])}
+
+
+def trend(tids: list[int], days: int = DAYS, now: float | None = None) -> list[dict]:
+    """[{day, score}]: the score at the end of each of the last days (days without any result yet are left out)."""
+    if not tids:
+        return []
+    now = now or time.time()
+    start = now - days * 86400
+    marks = ",".join("?" * len(tids))
+    checks = {r["id"]: r for r in db.q(f"select id, table_id, weight from quality_checks where table_id in ({marks})", *tids)}
+    if not checks:
+        return []
+    rows = db.q(f"select check_id, at, pct from quality_results where table_id in ({marks}) and pct is not null and at >= ? order by at",
+                *tids, start - 90 * 86400)
+    last: dict[int, float] = {}
+    out, i = [], 0
+    for d in range(days, -1, -1):
+        end = now - d * 86400
+        while i < len(rows) and rows[i]["at"] <= end:
+            if rows[i]["check_id"] in checks:
+                last[rows[i]["check_id"]] = rows[i]["pct"]
+            i += 1
+        per_table: dict[int, list] = {}
+        for cid, pct in last.items():
+            per_table.setdefault(checks[cid]["table_id"], []).append((pct, checks[cid]["weight"] or 2))
+        if per_table:
+            scores = [sum(p * w for p, w in v) / sum(w for _, w in v) for v in per_table.values()]
+            out.append({"day": time.strftime("%Y-%m-%d", time.localtime(end)), "score": round(sum(scores) / len(scores), 2)})
+    return out
+
+
+def workspace(pid: str) -> dict:
+    return rollup(_tables("project_id=?", pid))
+
+
+def domain(did) -> dict:
+    """The tables in a domain: those of its workspaces, unless given to another domain, and those given to it."""
+    did = int(did)
+    out = []
+    for pid in datagov.domain_pids(did):
+        for t in _tables("project_id=?", pid):
+            d = datagov.table_domain(pid, datagov.table_ref(t["catalog"], t["schema_name"], t["table_name"]))
+            if d and d["id"] == did:
+                out.append(t)
+    return rollup(out)
+
+
+def product(p: dict) -> dict:
+    """A data product's tables (a shortcut: its source's checks)."""
+    out = []
+    for t in p["tables"]:
+        cat, sch, tab = p["catalog"], t["schema"], t["table"]
+        if src := datagov.shortcut_source(cat, sch, tab):
+            cat, sch, tab = src[1]
+        out += _tables("catalog=? and schema_name=? and table_name=?", cat, sch, tab)
+    return rollup(out)
+
+
+def domains() -> list[dict]:
+    """Every domain with its score, for the governance overview."""
+    return [{"id": d["id"], "name": d["name"], **{k: v for k, v in domain(d["id"]).items() if k != "worst"}} for d in datagov.domains()]

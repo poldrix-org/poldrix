@@ -1,0 +1,3 @@
+# small SSTs so the compactor fits a 3 GiB single-node budget (applied at bootstrap)
+[system]
+sstable_size_mb = 64

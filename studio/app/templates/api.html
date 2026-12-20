@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}API and command line{% endblock %}
+{% block content %}
+{% set D = 'https://' ~ domain %}
+<div class="page-head"><div><h1>{{ icon('tool') }} API and command line</h1>
+  <div class="sub">Scripts and other programs can do what you do in Studio: with the <code>poldrix</code> command line, the REST API,
+  or the MCP server for AI agents. All three act as you, with your access, and what they change is in the audit log.</div></div></div>
+
+<h2 id="cli">The command line</h2>
+<ol class="api-steps">
+  <li><a href="/tokens">Make a personal access token</a> and keep it at hand (it's shown once).</li>
+  <li>Download <code>poldrix</code>. It needs Python 3.10 or newer (<code>python3 --version</code>) and nothing else.
+    <pre class="code">curl -fsSLo poldrix {{ D }}/api/cli/poldrix.py
+chmod +x poldrix</pre>
+    <small class="muted">Windows: <code>curl.exe -fsSLo poldrix.py {{ D }}/api/cli/poldrix.py</code>, then write <code>python poldrix.py</code> where the examples say <code>./poldrix</code>.
+      Or <a href="/api/cli/poldrix.py">download poldrix.py</a>.</small></li>
+  <li>Sign in once. It asks for the token without showing it, and keeps it in <code>~/.config/poldrix</code>, readable only by you.
+    <pre class="code">./poldrix login {{ D }}</pre></li>
+  <li>Try it:
+    <pre class="code">./poldrix workspaces
+./poldrix sql sales "SELECT region, sum(amount) FROM silver.orders GROUP BY 1"
+./poldrix cp orders.csv sales:Files/landing/orders.csv
+./poldrix cp sales:Files/landing/orders.csv .
+./poldrix run "Sales" "Nightly load" --wait
+./poldrix call list_tables lakehouse=sales</pre>
+    <small class="muted">The last one calls any endpoint below. <code>./poldrix --help</code> lists the commands; in scripts, <code>POLDRIX_URL</code> and
+      <code>POLDRIX_TOKEN</code> in the environment stand in for <code>login</code>.</small></li>
+</ol>
+
+<h2 id="rest">The REST API</h2>
+<p>Every endpoint is a <code>POST</code> with its arguments as a JSON object, and answers JSON. The examples are for bash or zsh;
+  the first line puts your token in a variable without showing it.</p>
+<pre class="code">read -rs POLDRIX_TOKEN && export POLDRIX_TOKEN
+curl -s {{ D }}/api/rest/run_sql \
+  -H "Authorization: Bearer $POLDRIX_TOKEN" -H "Content-Type: application/json" \
+  -d '{"lakehouse": "sales", "sql": "SELECT count(*) FROM silver.orders"}'</pre>
+<p>Files of a lakehouse go up and down whole, streamed, up to 500 MB each:</p>
+<pre class="code">curl -s {{ D }}/api/rest/files/sales/landing/orders.csv \
+  -H "Authorization: Bearer $POLDRIX_TOKEN" -o orders.csv
+curl -s -X PUT {{ D }}/api/rest/files/sales/landing/orders.csv \
+  -H "Authorization: Bearer $POLDRIX_TOKEN" --data-binary @orders.csv</pre>
+<p>When something is wrong the answer says so as <code>{"error": "…"}</code>: <code>400</code> for a call that can't be done,
+  <code>401</code> for a missing or wrong token, <code>404</code> for an endpoint or file that isn't there.
+  <a href="/api/rest/openapi.json">The OpenAPI description</a> of the {{ n }} endpoints is for code generators and API tools.</p>
+
+<h2 id="livy">Spark over Livy</h2>
+<p>Livy clients (sparkmagic, Airflow, curl) send Spark work to a workspace with the same token. A batch runs a .py file of the
+  workspace with Spark and shows in Monitor; a session is a kernel in your own notebook server.</p>
+<pre class="code">curl -s {{ D }}/api/livy/w/Sales/batches \
+  -H "Authorization: Bearer $POLDRIX_TOKEN" -H "Content-Type: application/json" \
+  -d '{"file": "agg.py", "lakehouse": "sales", "args": ["2026-11-29"]}'
+curl -s {{ D }}/api/livy/w/Sales/batches/7/log -H "Authorization: Bearer $POLDRIX_TOKEN"</pre>
+<p>Viewers can read the workspace's batches; contributors can submit them and start sessions.</p>
+
+<h2 id="endpoints">Endpoints <small class="muted">({{ n }})</small></h2>
+<div class="list-head"><input type="search" class="list-filter" data-filter="#api-list" data-filter-items="details[data-name]"
+  placeholder="Filter by name or what it does (tables, run, domain)…" aria-label="Filter endpoints by name or what they do"></div>
+<div id="api-list">
+{% for g, ts in groups %}
+<section class="api-group" aria-labelledby="api-g{{ loop.index }}"><h3 id="api-g{{ loop.index }}">{{ g }}</h3>
+{% for t in ts %}
+<details class="panel api-tool" data-name="{{ t.name }} {{ t.summary }}"><summary><code>{{ t.name }}</code>
+  <small class="muted">{{ t.summary | truncate(110) }}</small>
+  {% if t.read_only %}<span class="badge">reads only</span>{% elif t.destructive %}<span class="badge gov-issue bad">deletes</span>{% endif %}</summary>
+  <p><code>POST /api/rest/{{ t.name }}</code></p>
+  <p class="api-desc">{{ t.description }}</p>
+  {% if t.args %}<div class="table-scroll"><table class="items"><caption class="sr-only">Arguments of {{ t.name }}</caption>
+    <thead><tr><th>Argument</th><th>Kind</th><th>Required</th><th>What it is</th></tr></thead><tbody>
+    {% for a in t.args %}<tr><td><code>{{ a.name }}</code></td><td><small>{{ a.type }}</small></td>
+      <td><small>{{ 'yes' if a.required else ('no, default ' ~ (a.default | tojson) if a.default is not none else 'no') }}</small></td>
+      <td><small class="muted">{{ a.about }}</small></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p><small class="muted">No arguments.</small></p>{% endif %}
+</details>
+{% endfor %}
+</section>
+{% endfor %}
+<p class="muted list-none" hidden>No endpoint matches.</p>
+</div>
+<p><small class="muted">AI agents: the same tools through MCP at <code>{{ D }}/mcp</code> (see <a href="/tokens">Access tokens</a>).</small></p>
+<script>
+(() => {   // a group whose endpoints the filter hides is hidden too (no empty headings)
+  const box = document.querySelector('input.list-filter[data-filter="#api-list"]');
+  if (!box) return;
+  const groups = [...document.querySelectorAll("#api-list .api-group")];
+  box.addEventListener("input", () => setTimeout(() => groups.forEach((g) => { g.hidden = ![...g.querySelectorAll("details")].some((d) => !d.hidden); }), 0));
+})();
+</script>
+{% endblock %}

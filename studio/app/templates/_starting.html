@@ -1,0 +1,33 @@
+{# While the person's notebook server starts. The hidden hub page starts it (and signs the person
+   in to the hub the first time); the status card polls the hub's own progress, gives up after
+   the deadline with Retry; below, the saved notebook read-only. #}
+{% set base = "/w/" ~ pid ~ "/nb/" ~ (name | urlencode) %}
+{% if first %}
+<div id="frame" class="nb-starting">
+  <iframe class="spawner-hidden" src="{{ notebooks_url }}/hub/spawn" title="Starting your notebook server" aria-hidden="true" tabindex="-1"></iframe>
+{% endif %}
+  {% if failed %}
+  <div class="notice error nb-start-card" role="alert">
+    <b>{% if elapsed > 170 %}Your notebook server is taking longer than 3 minutes to start.{% else %}Your notebook server didn't start.{% endif %}</b>
+    {% if st.message %}<div class="muted">Last step: {{ st.message }}</div>{% endif %}
+    <div style="margin-top:8px;display:flex;gap:10px;align-items:center">
+      <button class="small" hx-get="{{ base }}/frame" hx-target="#frame" hx-swap="outerHTML">Retry</button>
+      <a href="{{ notebooks_url }}/hub/home" target="_blank" rel="noopener">Open the notebook hub ↗</a>
+      <small class="muted">The notebook below is the saved copy, read-only.</small>
+    </div>
+  </div>
+  {% else %}
+  <div class="nb-start-card" hx-get="{{ base }}/frame/status?t0={{ t0 }}" hx-trigger="{{ 'load delay:1s' if first else 'every 2s' }}" hx-swap="outerHTML">
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:baseline">
+      <b>Starting your notebook server…</b>
+      <small class="muted">{{ elapsed }} s · usually under a minute, the first start can take longer</small>
+    </div>
+    <progress max="100" value="{{ st.progress or '' }}" style="width:100%;margin:8px 0 4px"></progress>
+    <small class="muted">{{ st.message or ("Requesting your server" if not st.pending else "Waiting for the hub") }}</small>
+  </div>
+  {% endif %}
+{% if first %}
+  <p class="muted nb-preview-label">Read-only preview of the saved notebook (it opens for editing when the server is ready):</p>
+  <iframe class="nb-preview" src="{{ base }}/preview" title="Read-only preview" sandbox></iframe>
+</div>
+{% endif %}

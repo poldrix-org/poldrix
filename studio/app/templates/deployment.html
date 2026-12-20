@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% from "_deploy_form.html" import form with context %}
+{% block title %}{{ d.name }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/deployments">Deployment</a><span class="sep">/</span><span class="here">{{ d.name }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ d.name }}</h1><div class="sub">{% for s in d.stages %}{{ s.label }}: {% if s.name %}<a href="/w/{{ s.pid }}">{{ s.name }}</a>{% else %}(hidden){% endif %}{{ ' → ' if not loop.last }}{% endfor %}</div></div></div>
+<div class="tabs" role="tablist">{% for s in d.stages[:-1] %}<a role="tab" class="{{ 'active' if i == loop.index0 }}" aria-selected="{{ 'true' if i == loop.index0 else 'false' }}" href="/deployments/{{ d.id }}?step={{ loop.index0 }}">{{ s.label }} → {{ d.stages[loop.index0 + 1].label }}</a>{% endfor %}</div>
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if log %}<section class="notice"><b>Deployed.</b><ul>{% for x in log %}<li>{{ 'Failed: ' if not x.ok }}{{ x.path }}: {{ x.message }}</li>{% endfor %}</ul></section>{% endif %}
+{% if c %}
+<details class="card" {{ 'open' if c.rows | selectattr('unmapped') | list }}><summary>Lakehouses{% if c.mapping %}: {% for a, b in c.mapping.items() %}{{ a }} → {{ b }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</summary>
+  {% if c.lakehouses %}<form method="post" action="/deployments/{{ d.id }}/mapping" style="margin-top:12px"><input type="hidden" name="step" value="{{ i }}">
+  {% for lh in c.lakehouses %}<input type="hidden" name="lh" value="{{ lh }}"><label><code>{{ lh }}</code> of {{ c.source.name }} is, in {{ c.target.name }}: <input name="to" list="targets" value="{{ c.mapping.get(lh, lh if lh in c.target_lakehouses else '') }}" placeholder="a lakehouse of {{ c.target.name }}"></label>{% endfor %}
+  <datalist id="targets">{% for x in c.target_lakehouses %}<option value="{{ x }}">{% endfor %}</datalist>
+  <label class="check"><input type="checkbox" name="create" value="1"> Create the ones that aren't there (empty)</label>
+  <button type="submit" class="small secondary">Save</button></form>{% else %}<p class="muted">{{ c.source.name }} has no lakehouses.</p>{% endif %}</details>
+{% set todo = c.rows | rejectattr('change', 'equalto', 'same') | list %}
+<form method="post" action="/deployments/{{ d.id }}/deploy"><input type="hidden" name="step" value="{{ i }}">
+<div class="table-scroll" tabindex="0" role="region" aria-label="Items"><table class="items panel"><thead><tr><th></th><th>Item</th><th>Type</th><th>In {{ c.target.label }}</th><th></th></tr></thead><tbody>
+{% for r in todo %}<tr><td><input type="checkbox" name="{{ 'remove' if r.change == 'removed' else 'path' }}" value="{{ r.path }}" aria-label="{{ r.name }}" {{ 'checked' if r.change != 'removed' and not r.unmapped }} {{ 'disabled' if r.unmapped }}></td>
+  <td class="name">{{ r.name }}{% if r.unmapped %}<div class="muted"><small>Say above what {{ r.unmapped | join(', ') }} is there.</small></div>{% endif %}</td><td><small>{{ r.label }}</small></td>
+  <td><span class="status {{ {'added': 'success', 'changed': 'started', 'removed': 'canceled'}[r.change] }}">{{ {'added': 'new', 'changed': 'different', 'removed': 'only there'}[r.change] }}</span></td>
+  <td>{% if r.change == 'changed' %}<a href="#" hx-get="/deployments/{{ d.id }}/diff?step={{ i }}&path={{ r.path | urlencode }}" hx-target="#diff" hx-swap="innerHTML show:top">Show the difference</a>{% elif r.change == 'removed' %}<small class="muted">checked: deleted there</small>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No differences.</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted"><small>{{ c.rows | selectattr('change', 'equalto', 'same') | list | length }} item{{ 's' if c.rows | selectattr('change', 'equalto', 'same') | list | length != 1 }} the same. Not compared: data, reports, schedules, triggers and which value set is active: those stay each stage's own.{% for n in c.notes %}<br>{{ n }}{% endfor %}</small></p>
+{% if todo and can_deploy %}<button type="submit">Deploy to {{ c.target.label }}</button>{% endif %}</form>
+<div id="diff" aria-live="polite"></div>
+{% endif %}
+{% if runs %}<h2>History</h2><table class="items panel"><thead><tr><th>When</th><th>Who</th><th>From → to</th><th>Items</th></tr></thead><tbody>{% for r in runs %}<tr><td><small title="{{ r.at | ts }}">{{ r.at | rel }}</small></td><td>{{ r.by }}</td><td><small>{{ r.source }} → {{ r.target }}</small></td><td><details class="q"><summary>{{ r.log | length }}{% set bad = r.log | rejectattr('ok') | list | length %}{% if bad %}, {{ bad }} failed{% endif %}</summary><ul>{% for x in r.log %}<li>{{ 'Failed: ' if not x.ok }}{{ x.path }}: {{ x.message }}</li>{% endfor %}</ul></details></td></tr>{% endfor %}</tbody></table>{% endif %}
+<details class="card"><summary>Settings</summary><div style="margin-top:12px">{{ form(d) }}
+<form method="post" action="/deployments/{{ d.id }}/delete" data-confirm="Delete the deployment pipeline {{ d.name }}? The workspaces stay as they are." style="margin-top:12px"><button class="small danger">Delete</button></form></div></details>
+{% endblock %}

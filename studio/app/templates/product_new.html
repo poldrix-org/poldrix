@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}New data product · Data Products{% endblock %}
+{% block crumbs %}<a href="/products">Data Products</a><span class="sep">/</span><span class="here">New</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>New data product</h1>
+  <div class="sub">A draft first: pick the tables of one lakehouse, describe the product, state its warranty and terms. Then send it to the domain's owners and stewards, who publish it.</div></div></div>
+{% if not wss %}<p class="muted">You draft products in a workspace where you may write, and you can't write in any.</p>
+{% else %}
+<form method="get" action="/products/new" class="inline">
+  <label>Workspace <select name="ws" onchange="this.form.lakehouse && (this.form.lakehouse.value = ''); this.form.submit()"><option value="">Pick one</option>
+    {% for pid, n in wss | dictsort(by='value') %}<option value="{{ pid }}" {{ 'selected' if pid == ws_id }}>{{ n }}</option>{% endfor %}</select></label>
+  {% if ws_id %}<label>Lakehouse <select name="lakehouse" onchange="this.form.submit()"><option value="">Pick one</option>
+    {% for c in lakes %}<option {{ 'selected' if c == lakehouse }}>{{ c }}</option>{% endfor %}</select></label>{% endif %}
+  <noscript><button type="submit" class="secondary">Next</button></noscript>
+</form>
+{% if ws_id and not domain %}<p class="notice">This workspace isn't in a domain yet. You can draft here, but a product is warranted by its domain: put the workspace in one (its Settings) before you send it to review.</p>{% endif %}
+{% if ws_id and not lakes %}<p class="muted">This workspace has no lakehouse.</p>{% endif %}
+{% if lakehouse %}
+<form method="post" action="/products" class="panel prod-form">
+  <input type="hidden" name="ws" value="{{ ws_id }}"><input type="hidden" name="lakehouse" value="{{ lakehouse }}">
+  <label>Name <input name="name" required maxlength="80" placeholder="Sales orders" value="{{ draft_name or '' }}"></label>
+  {% include "_product_fields.html" %}
+  <div class="gov-row"><button type="submit">Save the draft</button></div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

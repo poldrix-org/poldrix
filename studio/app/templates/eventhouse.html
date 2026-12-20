@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'eventhouse', "title": 'Eventhouse', "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}Eventhouse · {{ ws['project-name'] }}{% endblock %}
+{% block contentclass %}full{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'eventhouse:') }}{{ icon('eventhouse', 'sm') }}<span class="here">{{ rt.database }}</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}
+<div class="explorer">
+  <aside>
+    <ul class="tree">
+      {% for kind, names in objects.items() %}
+      <li><details open><summary>{{ kind }}</summary>
+        <ul>{% for n in names %}<li><a href="#" title="{{ 'Show its definition' if kind == 'sinks' else 'Show the latest rows' }}"
+          data-sql="{{ ('SHOW CREATE SINK ' ~ n) if kind == 'sinks' else ('SHOW CREATE SOURCE ' ~ n) if kind == 'sources' else ('SELECT * FROM ' ~ n ~ ' LIMIT 100') }}"
+          onclick="const q = document.getElementById('query'); q.value = this.dataset.sql; q.form.requestSubmit(); return false">{{ icon('table', 'sm') }} {{ n }}</a></li>
+        {% else %}<li class="row muted"><small>none</small></li>{% endfor %}</ul></details></li>
+      {% endfor %}
+      <li><details open><summary>Eventstreams</summary>
+        <ul>{% for t in topics %}<li><a href="/w/{{ P }}/eventstreams/{{ t.short }}">{{ icon('eventstream', 'sm') }} {{ t.short }}</a></li>
+        {% else %}<li class="row muted"><small>none — <a href="/w/{{ P }}/new/eventstream">create one</a></small></li>{% endfor %}</ul></details></li>
+    </ul>
+  </aside>
+  <section>
+    <div class="page-head"><div><h1>Eventhouse <code>{{ rt.database }}</code></h1>
+      <div class="sub">Streaming SQL{% if not can_write %} · read-only for viewers{% endif %}. Materialized views stay up to date as events arrive.</div></div>
+      <div class="actions"><a role="button" class="secondary" href="/w/{{ P }}/new/query">Save as query…</a>
+        {% if can_write %}<details class="load-to-table" style="display:inline-block;margin:0"><summary role="button" class="secondary">New queryset…</summary>
+          <form method="post" action="/w/{{ P }}/queries" style="min-width:280px"><input type="hidden" name="target" value="eventhouse">
+            <textarea name="sql" hidden>-- tab: Latest
+{% set first = (objects.get('materialized views') or objects.get('tables') or [None])[0] %}{{ ('SELECT * FROM ' ~ first ~ ' LIMIT 100') if first else 'SELECT 1' }}
+
+-- tab: Count
+{{ ('SELECT count(*) AS n FROM ' ~ first) if first else 'SELECT 2' }}
+</textarea>
+            <label>Name <input name="name" required placeholder="e.g. Orders: live"></label>
+            <small class="muted" style="display:block;margin:-4px 0 8px">A KQL queryset: several named queries on the eventhouse in one item, each run on its own or all together, results as tables and charts.</small>
+            <button type="submit">Create</button></form></details>{% endif %}</div></div>
+    <form class="editor" hx-post="/w/{{ P }}/realtime/sql" hx-target="#rt-results" hx-indicator="#rt-busy">
+      <textarea id="query" name="query" aria-label="SQL" rows="7" spellcheck="false" data-sql-editor data-pid="{{ P }}" data-target="eventhouse">{% set first = (objects.get('materialized views') or objects.get('tables') or [None])[0] %}{{ ('SELECT * FROM ' ~ first ~ ' LIMIT 10') if first else '-- Streaming SQL (PostgreSQL dialect). Ingest an eventstream into a table first, then e.g.\n-- CREATE MATERIALIZED VIEW counts AS SELECT item, count(*) AS n FROM orders GROUP BY item' }}</textarea>
+      <div class="toolbar"><button type="submit">Run</button><span id="rt-busy" class="htmx-indicator muted">running…</span></div>
+    </form>
+    {% from "_macros.html" import sql_ai, query_history %}{% set model = ai_for(user, "sql") %}{% if model %}{{ sql_ai(P, model, 'query', 'eventhouse') }}{% endif %}
+    {{ query_history(P, '#query', 'eventhouse') }}
+    <div id="rt-results"></div>
+    {% set streamable = objects['tables'] + objects['materialized views'] %}
+    {% if can_write and streamable and endpoints %}
+    <details><summary>Stream into a lakehouse table</summary>
+      <form method="post" action="/w/{{ P }}/realtime/sink">
+        <div class="grid">
+          <label>From <select name="source">{% for n in streamable %}<option>{{ n }}</option>{% endfor %}</select></label>
+          <label>Lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
+          <label>Table <input name="target" placeholder="bronze.events" required></label>
+          <label>Mode <select name="mode"><option>append-only</option><option>upsert</option></select></label>
+          <label>Primary key <small>(upsert)</small><input name="primary_key" placeholder="id"></label>
+        </div>
+        <small class="muted">Writes as the workspace identity about once a minute; the table is created if needed and compacted every 30 minutes.</small>
+        <div style="margin-top:10px"><button type="submit">Create sink</button></div>
+      </form>
+    </details>
+    {% endif %}
+    {% if lake_tables or (can_write and endpoints) %}
+    <details {{ 'open' if lake_tables }} id="lake-tables"><summary>Lakehouse tables in the eventhouse</summary>
+      {% if lake_tables %}<table class="items panel"><tbody>{% for s in lake_tables %}<tr><td class="name">{{ icon('table', 'sm') }} <code>{{ s.name }}</code></td>
+        <td><small class="muted">reads</small> {{ s.lakehouse }}.{{ s.schema }}.{{ s.table }}</td>
+        <td style="text-align:right">{% if can_write %}<form method="post" action="/w/{{ P }}/eventhouse/lake/{{ s.name }}/delete"><button type="submit" class="small secondary" aria-label="Remove {{ s.name }}">Remove</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+      {% if can_write and endpoints %}<form method="post" action="/w/{{ P }}/eventhouse/lake">
+        <div class="grid"><label>Lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
+          <label>Table <input name="table" placeholder="dbo.orders" required></label>
+          <label>Name here <small>(optional)</small><input name="name" placeholder="lake_orders" pattern="[a-z_][a-z0-9_]*"></label></div>
+        <small class="muted">Read as the workspace identity when a query runs, so a query joins what's arriving with the history kept in the lakehouse. Not for tables with row or column security; a materialized view over it doesn't see the rows it had already.</small>
+        <div style="margin-top:10px"><button type="submit">Read in the eventhouse</button></div></form>{% endif %}
+    </details>
+    {% endif %}
+    {% if can_write %}<p><a class="btn secondary small" href="/w/{{ P }}/eventhouse/transform">Transform events without SQL</a>
+      <small class="muted">filter, pick fields, aggregate per minute or hour: a view that stays up to date</small></p>{% endif %}
+    {% if can_write and streamable %}
+    <details><summary>Send on as an eventstream</summary>
+      <form method="post" action="/w/{{ P }}/realtime/derive">
+        <div class="grid"><label>From <select name="source">{% for n in streamable %}<option>{{ n }}</option>{% endfor %}</select></label>
+          <label>New eventstream <input name="stream" required pattern="[a-z0-9][a-z0-9._-]{0,100}" placeholder="hot-machines"></label>
+          <label>Events <select name="mode"><option value="append-only">every new or changed row</option><option value="upsert">per key, with removals</option></select></label>
+          <label>Key <small>(per key)</small><input name="key" placeholder="machine"></label></div>
+        <small class="muted">Its rows arrive in the eventstream as JSON within a second or two: for streaming alerts, pipelines and apps. With a key, a row that goes away is an event without contents.</small>
+        <div style="margin-top:10px"><button type="submit">Create eventstream</button></div></form>
+    </details>
+    {% endif %}
+    {% if keep_tables or keep %}
+    <details {{ 'open' if keep }}><summary>How long tables keep their rows</summary>
+      {% if keep %}<table class="items panel" id="retention"><tbody>{% for k in keep %}<tr><td class="name">{{ icon('table', 'sm') }} {{ k.table_name }}</td><td>{{ ('%g days' % (k.hours / 24)) if k.hours >= 48 else ('%g hours' % k.hours) }} <small class="muted">by {{ 'when it came in' if k.column_name == arrival else k.column_name }}</small></td>
+        <td><small class="muted">{{ 'cleaned ' ~ (k.ran | rel) if k.ran }}</small>{% if k.error %}<div><small class="error">{{ k.error }}</small></div>{% endif %}</td>
+        <td style="text-align:right">{% if can_write %}<form method="post" action="/w/{{ P }}/realtime/retention"><input type="hidden" name="table" value="{{ k.table_name }}"><input type="hidden" name="hours" value="0"><button type="submit" class="small secondary" aria-label="Keep all rows of {{ k.table_name }}">Keep all</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+      {% if can_write and keep_tables %}<form method="post" action="/w/{{ P }}/realtime/retention" data-confirm="Delete older rows now and every hour? They can't be restored, and materialized views change along.">
+        <div class="grid"><label>Table <select name="table" onchange="const c = this.form.column; c.replaceChildren(new Option('when it came in', {{ arrival | tojson | forceescape }}), ...(JSON.parse(this.dataset.cols)[this.value] || []).map(x => new Option(x, x)))" data-cols='{{ keep_tables | tojson | forceescape }}'>{% for n in keep_tables %}<option>{{ n }}</option>{% endfor %}</select></label>
+          <label>By <select name="column"><option value="{{ arrival }}">when it came in</option>{% for c in (keep_tables.values() | list)[0] %}<option>{{ c }}</option>{% endfor %}</select></label>
+          <label>Keep <input name="hours" inputmode="decimal" required value="30"></label><label>&nbsp;<select name="unit" aria-label="Unit"><option value="days">days</option><option value="hours">hours</option></select></label></div>
+        <small class="muted">Older rows are deleted now and every hour; materialized views are then over what's left. Stream what should be kept into a lakehouse table first.</small>
+        <div style="margin-top:10px"><button type="submit">Save</button></div></form>{% endif %}
+    </details>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

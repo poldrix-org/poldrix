@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% set P = ws['project-id'] %}{% set title = lib.name if lib else 'New variable library' %}
+{% block item_meta %}{% if lib %}<meta name="poldrix-item" content='{{ {"type": 'library', "title": lib.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endif %}{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if lib %}{{ folder_crumbs(P, 'library:' ~ lib.id) }}{% endif %}{{ icon('library', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('library', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Values that pipelines and notebooks read, with a set per stage.</div></div></div>
+  {% if lib and can_write %}<div class="actions">{{ item_menu(P, 'library:' ~ lib.id, lib.name, 'library', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+<form id="vl" data-url="/w/{{ P }}/libraries{{ '/' ~ lib.id if lib }}" {{ 'inert' if not can_write }}>
+  <div class="filters"><label>Name <input id="vl-name" required pattern="[a-z][a-z0-9_]*" maxlength="63" value="{{ lib.name if lib }}" placeholder="settings"></label>
+    <label>Active set <select id="vl-active"></select></label>
+    <button type="button" class="small secondary" id="vl-set">+ Value set</button></div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Variables"><table class="items panel" id="vl-table"></table></div>
+  <p><button type="button" class="small secondary" id="vl-add">+ Variable</button></p>
+  <p class="notice error" id="vl-error" hidden></p>
+  {% if can_write %}<button type="submit">{{ 'Save' if lib else 'Create' }}</button>{% endif %}
+</form>
+<p class="muted"><small>In a pipeline: <code>{% raw %}{{ library.{% endraw %}<span class="vl-n">{{ lib.name if lib else 'settings' }}</span>{% raw %}.name }}{% endraw %}</code>. In a notebook: <code>notebookutils.variableLibrary.getLibrary("<span class="vl-n">{{ lib.name if lib else 'settings' }}</span>").name</code>.
+  An empty cell takes the default. Everyone who can see this workspace sees the values: keep keys and passwords in a <a href="/w/{{ P }}/connections">secret connection</a>.</small></p>
+<script type="application/json" id="vl-data">{{ {"sets": lib.sets if lib else [], "variables": lib.variables if lib else [], "active": lib.active if lib else "", "types": types} | tojson }}</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById("vl-data").textContent), table = document.getElementById("vl-table"), active = document.getElementById("vl-active"), err = document.getElementById("vl-error");
+  const el = (t, a = {}, ...k) => { const e = document.createElement(t); for (const [n, v] of Object.entries(a)) if (n.startsWith("on")) e.addEventListener(n.slice(2), v); else if (v !== false && v !== undefined) e.setAttribute(n, v); e.append(...k.filter(x => x !== null)); return e; };
+  if (!D.variables.length) D.variables.push({name: "", type: "string", value: "", note: "", values: {}});
+  const input = (get, set, label, ph, type) => { const e = el("input", {"aria-label": label, placeholder: ph || "", class: "code", spellcheck: "false"}); e.value = get() === undefined || get() === null ? "" : String(get()); e.title = e.value; e.addEventListener("input", () => { set(e.value); e.title = e.value; }); return e; };
+  function draw() {
+    active.replaceChildren(el("option", {value: ""}, "default"), ...D.sets.map(s => el("option", {value: s}, s)));
+    active.value = D.sets.includes(D.active) ? D.active : "";
+    const head = el("tr", {}, el("th", {}, "Name"), el("th", {}, "Type"), el("th", {}, "Default"), ...D.sets.map((s, i) => el("th", {}, s + " ", el("button", {type: "button", class: "pe-x", "aria-label": `Remove value set ${s}`, onclick: () => { D.sets.splice(i, 1); D.variables.forEach(v => delete v.values[s]); if (D.active === s) D.active = ""; draw(); }}, "✕"))), el("th", {}, "Note"), el("th", {}));
+    const rows = D.variables.map((v, i) => {
+      const t = el("select", {"aria-label": `Type of ${v.name || "the variable"}`}, ...D.types.map(x => el("option", {value: x}, x))); t.value = v.type; t.addEventListener("change", () => { v.type = t.value; });
+      return el("tr", {}, el("td", {}, input(() => v.name, x => { v.name = x.trim(); }, "Name", "api_host")), el("td", {}, t), el("td", {}, input(() => v.value, x => { v.value = x; }, `Default of ${v.name || "the variable"}`)),
+        ...D.sets.map(s => el("td", {}, input(() => v.values[s], x => { v.values[s] = x; }, `${v.name || "the variable"} in ${s}`, "default"))),
+        el("td", {}, input(() => v.note, x => { v.note = x; }, "Note")), el("td", {}, el("button", {type: "button", class: "pe-x", "aria-label": `Remove ${v.name || "the variable"}`, onclick: () => { D.variables.splice(i, 1); draw(); }}, "✕")));
+    });
+    table.replaceChildren(el("thead", {}, head), el("tbody", {}, ...rows));
+  }
+  active.addEventListener("change", () => { D.active = active.value; });
+  document.getElementById("vl-add").addEventListener("click", () => { D.variables.push({name: "", type: "string", value: "", note: "", values: {}}); draw(); });
+  document.getElementById("vl-set").addEventListener("click", () => {
+    const row = el("span", {class: "inline"}), name = el("input", {"aria-label": "Name of the value set", placeholder: "prod"});
+    const ok = () => { const s = name.value.trim().toLowerCase(); if (s && !D.sets.includes(s)) D.sets.push(s); row.remove(); draw(); };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } });
+    row.append(name, el("button", {type: "button", class: "small", onclick: ok}, "Add"));
+    document.querySelector("#vl .filters").append(row); name.focus();
+  });
+  document.getElementById("vl").addEventListener("submit", async (e) => {
+    e.preventDefault(); err.hidden = true;
+    const body = {name: document.getElementById("vl-name").value, active: D.active, definition: {sets: D.sets, variables: D.variables.filter(v => v.name || v.value)}};
+    const r = await fetch(e.target.dataset.url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) location.href = d.url; else { err.textContent = d.error || d.detail || `It wasn't saved (${r.status}).`; err.hidden = false; }
+  });
+  draw();
+})();
+</script>
+{% endblock %}

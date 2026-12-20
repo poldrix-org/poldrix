@@ -1,0 +1,58 @@
+{# The "Next version" / "Draft" panel of a product page: in the tabs of a published product and alone for a never-published one (product.html). #}
+  <h2 id="h-draft">{{ 'Next version' if v else 'Draft' }}</h2>
+  {% if p.status == 'review' %}<p class="notice">In review since {{ p.sent_at | rel }}, sent by {{ p.sent_by }}: {% if o.domain %}the {{ o.domain }} domain's owners and stewards publish it or send it back.{% else %}its workspace has no domain yet, and a domain's owners and stewards are who publish it or send it back: put the workspace in one (Settings › Domain).{% endif %}</p>
+  {% elif p.status == 'draft' and p.answer %}<p class="notice error">Sent back by {{ p.answered_by }}: {{ p.answer }}</p>{% endif %}
+  {% if o.draft and o.draft.cant_subscribe %}<p class="notice error">Published like this, no other workspace could subscribe to it: {{ o.draft.cant_subscribe }}</p>{% endif %}
+  {% if o.draft and o.draft.next %}<p><small class="muted">Publishing it makes a <b>{{ o.draft.next.kind }}</b> version: {{ o.draft.next.why | join('; ') }}.</small></p>{% endif %}
+  {% if o.draft and o.draft.what_changed %}
+  <form method="post" action="/products/{{ p.id }}/changes" class="prod-changes" id="what-changed">
+    <b>What changed: how subscribers move</b>
+    <small class="muted">Say what became of each table and column {{ v.version if v else '' }} had and this version doesn't. Subscribers' queries, notebooks, reports and agents are repointed from it when they move{% if not pw.edit %} (people who may write in the workspace say it){% endif %}.</small>
+    {% for g in o.draft.what_changed %}{% set t = g.told or {} %}{% set col = '.' in g.gone %}
+    <div class="prod-change">
+      <div class="prod-change-head"><code>{{ g.gone }}</code>{% if not g.told %} <span class="badge prod-move-needs">not said yet</span>{% endif %}</div>
+      <div class="prod-change-opts">
+        <span class="prod-choice"><label class="check"><input type="radio" name="how:{{ g.gone }}" value="to" {{ 'checked' if 'to' in t or (not t and g.maybe) }}> renamed to</label>
+          <input name="to:{{ g.gone }}" list="maybe-{{ loop.index }}" value="{{ t.to or (g.maybe[0] if g.maybe and not t else '') }}" aria-label="New name of {{ g.gone }}">
+          <datalist id="maybe-{{ loop.index }}">{% for m in g.maybe + (g.new | reject('in', g.maybe) | list) %}<option value="{{ m }}">{% endfor %}</datalist></span>
+        {% if col %}<span class="prod-choice"><label class="check"><input type="radio" name="how:{{ g.gone }}" value="expr" {{ 'checked' if 'expr' in t }}> made from</label>
+          <input name="expr:{{ g.gone }}" value="{{ t.expr or '' }}" placeholder="concat_ws(', ', address_line_1, city)" aria-label="Expression for {{ g.gone }}"></span>{% endif %}
+        <span class="prod-choice"><label class="check"><input type="radio" name="how:{{ g.gone }}" value="gone" {{ 'checked' if 'gone' in t }}> removed</label>
+          <input name="note:{{ g.gone }}" value="{{ t.gone or '' }}" placeholder="What to use instead" aria-label="What to use instead of {{ g.gone }}"></span>
+      </div>
+    </div>{% endfor %}
+    {% if pw.edit %}<div class="gov-row"><button type="submit" class="secondary">Save what changed</button></div>{% endif %}
+  </form>
+  {% endif %}
+
+  {% if o.draft and o.draft.not_ready and (pw.review or pw.self_publish or pw.edit) %}
+  <div class="notice warning prod-not-ready" id="not-ready"><b>Not ready to share yet</b> (a warning, not a block{{ ': you decide' if pw.review else '' }}): before a table goes in a product it has a description, an owner, a data steward, and its private data handled.
+    <ul>{% for x in o.draft.not_ready %}<li><code>{{ x.table }}</code> lacks {{ x.missing | join(', ') }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  {% if pw.review or pw.self_publish %}
+  <div class="prod-review">
+    <form method="post" action="/products/{{ p.id }}/publish" class="inline">
+      <input name="note" maxlength="2000" placeholder="A note with this version (optional)" aria-label="Note">
+      <button type="submit">{{ 'Publish' if pw.review else 'Publish without review' }}</button></form>
+    {% if pw.review %}<form method="post" action="/products/{{ p.id }}/decline" class="inline">
+      <input name="reason" required maxlength="2000" placeholder="What to change" aria-label="Why it goes back">
+      <button type="submit" class="secondary">Send back</button></form>{% endif %}
+    {% if pw.self_publish and not pw.review %}<p class="muted"><small>As a domain owner you may publish your own draft; the version then says it went out without review. Or send it to review, for the domain's other owners and stewards.</small></p>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if pw.edit %}
+  <form method="post" action="/products/{{ p.id }}" class="prod-form">
+    <label>Name <input name="name" required maxlength="80" value="{{ p.name }}"></label>
+    {% include "_product_fields.html" %}
+    <div class="gov-row"><button type="submit" class="secondary">Save the draft</button></div>
+  </form>
+  <div class="gov-row">
+    {% if p.status == 'draft' %}<form method="post" action="/products/{{ p.id }}/send"><button type="submit">Send to review</button></form>{% endif %}
+    {% if pw.delete %}<form method="post" action="/products/{{ p.id }}/delete" data-confirm="Delete the draft {{ p.name }}? It was never published." data-confirm-yes="Delete the draft" data-confirm-no="Keep it">
+      <button type="submit" class="secondary danger">Delete the draft</button></form>{% endif %}
+  </div>
+  {% elif o.draft %}
+  <dl class="kv"><div>Description</div><div>{{ o.draft.description }}</div><div>Tables</div><div>{{ o.draft.tables | join(', ') }}</div>
+    <div>Terms</div><div class="prod-terms">{{ o.draft.terms }}</div></dl>
+  {% endif %}

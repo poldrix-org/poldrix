@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ name or 'New dataflow' }} · {{ ws['project-name'] }}{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon('dataflow', 'sm') }}<span class="here">{{ name or 'New dataflow' }}</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}
+<div class="page-head"><div><h1>{{ icon('dataflow') }} {{ name or 'New dataflow' }}</h1>
+  <div class="sub">Shape data without code: pick a source, add steps, look at the rows after any step, and write the result to a table.
+    It runs as the workspace's pipeline{% if pipeline %} (<a href="/w/{{ P }}/pipelines/{{ pipeline.id }}">its runs</a>){% endif %}.</div></div>
+  <div class="actions" style="flex-shrink:0;flex-wrap:nowrap;align-items:center">
+    <button type="button" id="df-save-top" disabled>Save</button>
+  {% if df_id %}
+    <form method="post" action="/w/{{ P }}/dataflows/{{ df_id }}/run"><button type="submit" class="secondary">Run now</button></form>
+    <form method="post" action="/w/{{ P }}/dataflows/{{ df_id }}/delete" data-confirm="Delete this dataflow? Its pipeline goes to the recycle bin; the table it wrote stays."><button type="submit" class="secondary">Delete</button></form>{% endif %}</div></div>
+{% if request.query_params.get('saved') %}<p class="notice" role="status">Saved: it runs {{ 'on its schedule' if pipeline and pipeline.schedule else 'with Run now (or a schedule, or another pipeline)' }}.</p>{% endif %}
+{% from "_qstudio.html" import qstudio %}
+{% from "_macros.html" import schedule_picker, schedule_switch, schedule_switch_form %}
+{# The dataflow's steps in Query Studio's editor (visualquery.py, the same engine), and where it writes, when. #}
+<div class="df-layout">
+  <div class="df-main">{{ qstudio(P, target='lakehouse:' ~ (spec.destination.lakehouse or (lakehouses[0] if lakehouses else '')), visual=true, mode='visual', spec=spec,
+                                  sql_lens=false, dataflow=(df_id or 'new'), lakehouses=lakehouses, connections=connections, rows=4, save='#df-save', save_button='#df-save-top') }}</div>
+  <form class="card df-dest" id="df-save" hx-post="/w/{{ P }}/dataflows/save" hx-target="#df-save-msg" aria-label="Where it writes, and when">
+    <h3>Writes to</h3>
+    <label>Lakehouse <select name="dst_lakehouse" id="df-dst-lh">{% for l in lakehouses %}<option {{ 'selected' if spec.destination.lakehouse == l }}>{{ l }}</option>{% endfor %}</select></label>
+    <label>Table <input name="dst_table" id="df-dst-table" placeholder="silver.orders_by_region" value="{{ spec.destination.table or '' }}" required pattern="[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*"></label>
+    <label>Each run <select name="dst_mode" id="df-dst-mode"><option value="overwrite" {{ 'selected' if spec.destination.mode != 'append' }}>replaces it</option><option value="append" {{ 'selected' if spec.destination.mode == 'append' }}>adds to it</option></select></label>
+    <h3>Runs</h3>
+    <label>Name <input name="name" value="{{ name }}" required maxlength="120"></label>
+    {{ schedule_picker(schedule or "", allow_none=true, label="Run") }}
+    {% if pipeline %}{% set es = pl_schedules(pipeline) %}{% if es %}{{ schedule_switch(P, pipeline.id, 1, es[0], back='/w/' ~ P ~ '/dataflows/' ~ df_id, form_id='sched-sw') }}{% endif %}{% endif %}
+    <input type="hidden" name="spec" id="df-spec"><input type="hidden" name="df_id" value="{{ df_id or '' }}">
+    <div id="df-save-msg"></div>
+  </form>
+  {% if pipeline and pl_schedules(pipeline) %}{{ schedule_switch_form(P, pipeline.id, 1, 'sched-sw') }}{% endif %}
+</div>
+<script>
+(function () {
+  const form = document.getElementById("df-save");
+  const studio = () => (document.querySelector(".df-main .qstudio") || {})._studio;
+  const dest = () => ({lakehouse: document.getElementById("df-dst-lh").value, table: document.getElementById("df-dst-table").value.trim().toLowerCase(),
+                       mode: document.getElementById("df-dst-mode").value});
+  // where it writes is part of its spec: a connection's rows are staged in that lakehouse, so previews need it
+  const sync = () => { const s = studio(); if (s) { s.spec.destination = dest(); } };
+  ["df-dst-lh", "df-dst-table", "df-dst-mode"].forEach(id => document.getElementById(id).addEventListener("change", () => { sync(); const s = studio(); if (s && id === "df-dst-lh") s.refresh(true); }));
+  form.addEventListener("htmx:configRequest", (e) => { sync(); const s = studio(); if (s) e.detail.parameters.spec = JSON.stringify(s.spec); });
+  setTimeout(sync, 0);
+})();
+</script>
+{% endblock %}

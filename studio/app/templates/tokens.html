@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Access tokens{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Access tokens</h1>
+  <div class="sub">Personal access tokens let agents and scripts act as you: the <b>MCP server</b> at
+  <code>https://{{ domain }}/mcp</code> (Claude Code, other MCP clients), the <a href="/api">REST API and the <code>poldrix</code> command line</a>. A token can do
+  everything you can, nothing more. Keycloak forgets a token after 30 days without use.</div></div></div>
+{% if error == 'offline' %}<p class="error">Keycloak didn't issue an offline token; ask an admin to allow offline access for Studio.</p>{% endif %}
+{% if new %}
+<div class="card" style="border-color:var(--accent)">
+  <h2 style="margin-top:0">Your new token</h2>
+  <p>Copy it now: it won't be shown again.</p>
+  <pre class="code" id="pat">{{ new }}</pre>
+  <p>Add the MCP server to Claude Code:</p>
+  <pre class="code">claude mcp add --transport http --scope user poldrix https://{{ domain }}/mcp \
+  --header "Authorization: Bearer {{ new }}"</pre>
+</div>
+{% endif %}
+<table class="items panel">
+  <thead><tr><th>Name</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+  <tbody>{% for t in tokens %}
+  <tr><td class="name">{{ t.label }} <small class="muted">poldrix_pat_{{ t.id }}_…</small></td>
+    <td><small>{{ t.created_at | ts }}</small></td>
+    <td><small>{{ (t.last_used | ts) if t.last_used else 'never' }}</small></td>
+    <td><small>{{ t.expires_at | ts }}</small></td>
+    <td><form method="post" action="/tokens/{{ t.id }}/revoke" data-confirm="Revoke {{ t.label }}?"><button class="small danger">Revoke</button></form></td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No tokens yet.</td></tr>{% endfor %}</tbody>
+</table>
+<div class="card" style="max-width:640px;margin-top:18px">
+  <h2 style="margin-top:0">New token</h2>
+  <form method="post" action="/tokens">
+    <div class="grid">
+      <label>Name <input name="label" required maxlength="80" placeholder="Claude Code on my laptop"></label>
+      <label>Expires after <select name="days">{% for d in lifetimes %}<option value="{{ d }}" {{ 'selected' if d == '90' }}>{{ d }} days</option>{% endfor %}</select></label>
+    </div>
+    <div style="margin-top:12px"><button type="submit">Create token</button></div>
+  </form>
+</div>
+{% endblock %}

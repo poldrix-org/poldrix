@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, schedule_picker, folder_crumbs %}
+{% block title %}{{ 'Edit ' ~ p.name if p else 'New pipeline' }}{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'pipeline:' ~ p.id if p else '') }}{{ icon('pipeline', 'sm') }}{% if p %}<a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}">{{ p.name }}</a><span class="sep">/</span><span class="here">edit</span>{% else %}<span class="here">New pipeline</span>{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div style="display:flex;gap:12px;align-items:center">{{ icon('pipeline', 'lg') }}
+    <div><h1>{{ 'Edit pipeline' if p else 'New pipeline' }}</h1>
+      <div class="sub">Steps run in dependency order as the workspace identity; a failure fails the run unless a later step handles it. Click a box to edit it.</div></div></div>
+  <div class="actions">
+    <a role="button" class="secondary" id="pe-cancel" href="/w/{{ ws['project-id'] }}{{ '/pipelines/' ~ p.id if p else '' }}">Cancel</a>
+    <button type="button" id="pe-save">{{ 'Save' if p else 'Create pipeline' }}</button>
+  </div>
+</div>
+<p class="notice error" id="pe-error" role="alert" tabindex="-1" hidden></p>
+
+<div class="pl pl-run pl-edit" id="pe">
+  <div class="pl-canvas" id="pe-canvas" role="group" aria-label="Steps"></div>
+  <section class="pl-pane card" id="pe-pane" aria-label="Selected step"></section>
+</div>
+
+<template id="pe-sched">{{ schedule_picker("", name="_schedule", label="Run") }}</template>
+<script type="application/json" id="pe-data">{{ {
+  "save": "/w/" ~ ws['project-id'] ~ "/pipelines/save" ~ ("?id=" ~ p.id if p else ""),
+  "name": p.name if p else "", "schedule": (p.schedule or "") if p else "",
+  "steps": p.steps if p else [],
+  "settings": p.settings if p else new_settings, "memory": memory,
+  "schedules": pl_schedules(p) if p else [],
+  "notifyTest": "/w/" ~ ws['project-id'] ~ "/pipelines/notify-test", "id": p.id if p else 0,
+  "notebooks": notebooks, "scripts": scripts, "lakehouses": endpoints,
+  "connections": conn_list, "base": "/w/" ~ ws['project-id'],
+  "tz": schedule_tz, "others": others, "mail": mail, "functions": functions, "streams": streams, "dataflows": dataflow_list, "models": model_list,
+  "labels": kind_labels } | tojson }}</script>
+<template id="pe-icons">{% for t in ['notebook', 'query', 'file', 'lakehouse', 'alert', 'mirror', 'trigger', 'connection', 'environment', 'pipeline', 'view', 'function', 'eventhouse', 'governance', 'dataflow', 'semantic', 'sqldb'] %}<span data-t="{{ t }}">{{ icon(t, 'sm') }}</span>{% endfor %}</template>
+
+<script src="/static/pipeline-edit.js?v={{ static_v }}" defer></script>
+{% endblock %}

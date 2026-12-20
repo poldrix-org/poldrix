@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Workspaces (admin){% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>All workspaces</h1><div class="sub">{{ workspaces | length }} on the platform. What's in them stays closed to you unless you're a member.</div></div></div>
+{% if message == 'joined' %}<p class="notice" role="status">You're an admin of that workspace now (recorded in the audit log; its admins are told if e-mail is set up).</p>
+{% elif message == 'deleted' %}<p class="notice" role="status">Deleted: it waits in the recycle bin, where its admins can restore it.</p>
+{% elif message == 'limit' %}<p class="notice" role="status">Saved: it holds for runs started from now on.</p>{% endif %}
+<form method="post" action="/admin/workspaces/*/limit" class="panel" id="run-limits" style="padding:10px 14px;margin-bottom:12px">
+  <label style="display:inline-flex;gap:8px;align-items:center;margin:0">Every workspace: at most
+    <select name="runs" style="width:auto;margin:0"><option value="" {{ 'selected' if not every }}>{{ slots }} (no limit)</option>{% for n in (1, 2) %}<option value="{{ n }}" {{ 'selected' if every == n }}>{{ n }}</option>{% endfor %}</select>
+    runs at once</label> <button class="small secondary" type="submit">Save</button>
+  <small class="muted" style="display:block;margin-top:6px">Surge protection: the platform runs {{ slots }} pipelines at once; with a limit, one busy workspace can't take them all (its other runs wait in the queue). A workspace's own setting, in its ⋯ menu, wins.</small></form>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Name</th><th>Made by</th><th>Members</th><th>Contents</th><th>Tables</th><th>Last run</th><th>Failed (7 days)</th><th>Runs at once</th><th></th></tr></thead><tbody>
+{% for w in workspaces | sort(attribute='project-name', case_sensitive=false) %}{% set d = info.get(w['project-id'], {}) %}{% set o = owners.get(w['project-id']) %}{% set z = sizes.get(w['project-id']) %}
+<tr><td class="name"><a href="/w/{{ w['project-id'] }}">{{ icon('workspace', 'sm') }} {{ w['project-name'] }}</a>{% if d.role %} <span class="badge">{{ d.role }}</span>{% endif %}{% if d.admins == 0 %} <span class="status failure" title="Nobody can manage its people or settings">no admin</span>{% endif %}</td>
+  <td><small>{% if o %}{{ o[0] }}<div class="muted">{{ o[1] | rel }}</div>{% else %}<span class="muted">the platform</span>{% endif %}</small></td>
+  <td><small>{{ d.members if d.members is not none else '' }}</small></td>
+  <td class="contents">{% set c = (d.contents or []) | join(' · ') %}<small title="{{ c }}">{{ c or ('empty' if d.contents is not none else '') }}</small></td>
+  <td><small>{% if z %}{{ z[1] }} · {{ (z[0] or 0) | filesizeformat }}{% endif %}</small></td>
+  <td>{% if d.last %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(d.last.status, d.last.status) }}">{{ {'success': 'succeeded'}.get(d.last.status, d.last.status) }}</span> <small>{{ d.last.start | rel if d.last.start else '' }}</small>{% endif %}</td>
+  <td>{% if d.failed %}<a href="/monitor?view=runs&status=failed&range=7d&ws={{ w['project-id'] }}">{{ d.failed }}</a>{% endif %}</td>
+  {% set own = limits.get(w['project-id']) %}<td><small>{% if own %}{{ own.runs or slots }}{% if not own.runs %} <span class="muted">(no limit)</span>{% endif %}{% elif every %}{{ every }} <span class="muted">(every workspace)</span>{% else %}<span class="muted">—</span>{% endif %}</small></td>
+  <td><details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="Actions for {{ w['project-name'] }}">⋯</summary><div class="menu-list" style="min-width:300px">
+    <form method="post" action="/admin/workspaces/{{ w['project-id'] }}/limit">
+      <label>Runs at once <select name="runs"><option value="" {{ 'selected' if not own }}>as every workspace</option>{% for n in (1, 2) %}<option value="{{ n }}" {{ 'selected' if own and own.runs == n }}>at most {{ n }}</option>{% endfor %}<option value="0" {{ 'selected' if own and own.runs == 0 }}>no limit ({{ slots }})</option></select></label>
+      <button class="small" type="submit">Save</button></form><hr>
+    {% if d.role != 'admin' %}<form method="post" action="/admin/workspaces/{{ w['project-id'] }}/join">
+      <label>Join as admin: why? <small class="muted">(audit log; its admins are told)</small><input name="reason" required minlength="8" maxlength="300" placeholder="its admins left; asked by …"></label>
+      <button class="small" type="submit">Join as admin</button></form><hr>{% endif %}
+    <form method="post" action="/admin/workspaces/{{ w['project-id'] }}/delete" data-confirm="Delete {{ w['project-name'] }}? It waits in the recycle bin, where its admins can restore it.">
+      <label>Delete: type <code>{{ w['project-name'] }}</code><input name="confirm_name" required autocomplete="off"></label>
+      <button class="small danger" type="submit">Delete workspace…</button></form></div></details></td></tr>
+{% endfor %}</tbody></table></div>
+<p class="muted"><small>Table counts and sizes are from the last maintenance (nightly); Files aren't counted.</small></p>
+{% endblock %}

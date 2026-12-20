@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, folder_crumbs %}
+{% set P = ws['project-id'] %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'app', "title": x.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ x.name }}{% endblock %}
+{% block contentclass %}full{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(P, 'app:' ~ x.id) }}{{ icon('app', 'sm') }}<span class="here">{{ x.name }}</span>{% endblock %}
+{% block content %}
+<div class="app-view-head">{{ icon('app', 'sm') }}<b>{{ x.name }}</b>
+  {% if x.published_at %}<small class="muted">You see only the data you may read · updated {{ x.published_at | ts }} by {{ x.published_by }}</small>{% endif %}
+  <span style="flex:1"></span>
+  {% if can_edit %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/edit" title="The builder: chat, code, preview, publish">Edit</a>{% endif %}
+  {% if x.code %}<button type="button" class="small secondary" id="av-reload" title="Start the app again">↻ Reload</button>
+  <button type="button" class="small secondary" id="av-copy">Copy link</button>
+  {% if tenant_on('subscriptions') %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/subscriptions" title="A snapshot of the app by email, on a schedule">Subscribe</a>{% endif %}
+  <a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/open" target="_blank" rel="noopener">Open in its own tab ↗</a>{% endif %}</div>
+{% if x.description or can_edit %}<div class="app-view-about">
+  {% if can_edit %}<form method="post" action="/w/{{ P }}/apps/{{ x.id }}/describe" class="app-describe">
+    <label class="sr-only" for="av-desc">What this app is for</label>
+    <input id="av-desc" name="description" maxlength="500" value="{{ x.description or '' }}" placeholder="What it's for, in a sentence (the Apps gallery shows it)">
+    <button type="submit" class="small secondary">Save</button></form>
+  {% else %}<p class="muted">{{ x.description }}</p>{% endif %}
+  {% if use %}<small class="muted" title="Last 30 days; previews in the builder don't count">Opened by {{ use.people }} {{ 'person' if use.people == 1 else 'people' }},
+    {{ use.opens }} time{{ 's' if use.opens != 1 }} in 30 days · last {{ use.last | rel }}</small>
+  {% elif can_edit and x.code %}<small class="muted">Nobody opened it in the last 30 days.</small>{% endif %}
+</div>{% endif %}
+{% if x.code %}
+<div class="ide-pane loading" id="av-pane"><iframe class="app-frame" id="av-frame" title="{{ x.name }}" src="/w/{{ P }}/apps/{{ x.id }}/open"
+  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"></iframe></div>
+<script>
+(() => {
+  const f = document.getElementById("av-frame"), pane = document.getElementById("av-pane");
+  f.addEventListener("load", () => pane.classList.remove("loading"));
+  document.getElementById("av-reload").onclick = () => { pane.classList.add("loading"); f.src = f.src.split("?")[0] + "?_=" + Date.now(); };
+  document.getElementById("av-copy").onclick = (e) => navigator.clipboard.writeText(location.origin + location.pathname).then(() => { e.target.textContent = "Copied"; });
+})();
+</script>
+{% else %}
+<p class="empty" style="margin:32px">This app isn't published yet.{% if can_edit %} <a href="/w/{{ P }}/apps/{{ x.id }}/edit">Open the builder</a> to finish it.{% endif %}</p>
+{% endif %}
+<link rel="stylesheet" href="/static/app-ide.css?v={{ static_v }}">
+{% endblock %}

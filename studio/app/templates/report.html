@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'report', "title": title, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block contentclass %}full{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'report:' ~ dash_id if dash_id is defined else '') }}{{ icon('report', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
+{% block content %}
+{% if member is defined and not member %}<div class="notice error">You can see this workspace as a platform admin, but you're not a member,
+  so its data is closed to you (charts and queries will say "Access Denied").
+  <a href="/w/{{ ws['project-id'] }}/settings">Add yourself under Settings → Members</a> (viewer to read, contributor to change things).</div>{% endif %}
+<div class="embed-bar"><span class="ib-title">{{ icon('report', 'sm') }}<b>{{ title }}</b>
+  <span class="muted">{{ 'Report' if dash_id is defined else 'Explore' }} · every chart queries as the viewer (live ones: as the workspace): people only see data they may read</span></span>
+  <span style="display:flex;gap:14px;align-items:center">
+  {% if dash_id is defined and can_write %}
+  <form method="post" action="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/refresh" class="inline" style="margin:0">
+    <label class="inline" style="margin:0"><small>Auto-refresh</small>
+      <select name="seconds" onchange="this.form.submit()" style="width:auto;margin:0;padding:2px 6px">
+        {% for s, l in [(0, 'off'), (2, '2 s'), (5, '5 s'), (10, '10 s'), (30, '30 s'), (60, '1 min'), (300, '5 min'), (1800, '30 min')] %}
+        <option value="{{ s }}" {{ 'selected' if refresh == s }}>{{ l }}</option>{% endfor %}
+      </select></label></form>
+  {% endif %}
+  {% if dash_id is defined and can_write %}
+  <details class="menu" id="add-chart"{{ " open" if chart_of }}><summary role="button" class="btn small">+ Add chart</summary>
+    <div class="menu-list" style="padding:14px;width:min(420px, 92vw)">
+      {% if tables %}
+      <form method="post" action="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/charts">
+        <label>Table <select name="table" required hx-get="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/columns"
+            hx-trigger="change, load" hx-target="#ac-cols-dim" hx-swap="innerHTML" hx-include="this"
+            onchange="">{% for t in tables %}<option value="{{ t }}" {{ "selected" if t == chart_of }}>{{ t.replace('~eventhouse.public.', 'live: ') }}</option>{% endfor %}</select></label>
+        <datalist id="ac-cols-list"></datalist>
+        <label>Chart <select name="viz" id="ac-viz">
+          {% for k, v in chart_types.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+        <label>Name <small class="muted" id="ac-name-hint">(suggested from your choices; type to change)</small><input name="name" id="ac-name" placeholder="Profit by state"></label>
+        <div id="ac-dim" hidden><label>Group by / x axis <select name="dim" id="ac-cols-dim"></select></label></div>
+        <div id="ac-dim2" hidden><label><span id="ac-dim2-label">Then by</span> <small class="muted">(optional)</small>
+          <select name="dim2" id="ac-cols-dim2"><option value="">(none)</option></select></label></div>
+        <div class="grid">
+          <label>Aggregate <select name="agg" id="ac-agg">{% for a in ['SUM', 'AVG', 'COUNT', 'MAX', 'MIN', 'COUNT_DISTINCT'] %}<option>{{ a }}</option>{% endfor %}</select></label>
+          <label>Of column <select name="measure" id="ac-cols-measure"><option value="">(rows: COUNT only)</option></select></label>
+        </div>
+        <div class="grid">
+          <label>Number format <select name="fmt" id="ac-fmt">{% for k, v in number_formats().items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+          <label id="ac-fmt-custom-wrap" hidden>Format <small class="muted">(d3-format)</small>
+            <input name="fmt_custom" id="ac-fmt-custom" placeholder=",.0f" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <small class="muted" id="ac-fmt-help" hidden style="display:block">Examples: <code>,.0f</code> 1,235 · <code>,.2~f</code> 1,234.5 (no trailing zeros) ·
+          <code>.2s</code> 1.2M · <code>.0%</code> 12% · <code>+,.2f</code> +1,234.57 · <code>$,.0f</code> $1,235.
+          <a href="https://d3js.org/d3-format" target="_blank" rel="noopener">All options ↗</a></small>
+        <small class="muted" id="ac-fmt-preview" style="display:block;margin-bottom:8px"></small>
+        <div class="grid">
+          <label>Rows (top N) <input name="limit" type="number" value="15" min="1" max="1000"></label>
+          <div id="ac-grain" hidden><label>Time grain <select name="grain"><option value="PT1S">second</option><option value="PT1M">minute</option><option value="PT1H">hour</option><option value="P1D">day</option><option value="P1W">week</option><option value="P1M" selected>month</option><option value="P1Y">year</option></select></label></div>
+        </div>
+        <button type="submit">Add to report</button>
+        <small class="muted" style="display:block;margin-top:6px">The chart's query is run once to check it; for anything fancier use Open in Superset.</small>
+      </form>
+      {% else %}<p class="muted">No tables in this workspace's lakehouses yet.</p>{% endif %}
+    </div></details>
+  {% endif %}
+  {% if dash_id is defined and can_write %}
+  <details class="menu" id="chart-alert"><summary role="button" class="btn small secondary">Set alert</summary>
+    <div class="menu-list" style="padding:14px;width:min(380px, 92vw)" hx-get="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/alert" hx-trigger="toggle from:#chart-alert once"><small class="muted">Loading…</small></div></details>
+  {% endif %}
+  {% if dash_id is defined and can_write %}{% if edit %}<a role="button" class="btn small" href="{{ request.url.path }}">Done</a>
+  {% else %}<a role="button" class="btn small secondary" href="{{ request.url.path }}?edit=1" id="edit-layout">Edit layout</a>{% endif %}{% endif %}
+  {% if dash_id is defined and not shared_from and tenant_on('subscriptions') %}<a href="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/subscriptions">Subscriptions</a>{% endif %}
+  {% if dash_id is defined and not shared_from %}<details class="menu" id="embed-code"><summary role="button" class="btn small secondary">Embed</summary>
+    <div class="menu-list" style="padding:14px;width:min(460px, 92vw)">
+      {% set embed_url = public_url ~ '/embed/w/' ~ ws['project-id'] ~ '/report/' ~ dash_id %}
+      <label>Put this in a page of a site your platform admins allow (Tenant settings){% if not embed_sites %} <small class="error">: none is allowed yet</small>{% endif %}
+        <textarea rows="3" readonly onclick="this.select()">&lt;iframe src="{{ embed_url }}" width="100%" height="640" style="border:0" title="{{ title|forceescape|forceescape }}"&gt;&lt;/iframe&gt;</textarea></label>
+      <small class="muted">People sign in with their own account and see what they may see; nothing is public.</small></div></details>{% endif %}
+  <a href="{{ open_url }}" target="_blank">Open in Superset ↗</a>
+  {% if dash_id is defined and can_write %}{{ item_menu(ws['project-id'], 'report:' ~ dash_id, title, 'report', move=true, return_to=request.url.path) }}{% endif %}</span></div>
+{% if edit and dash_id is defined %}<p class="notice">Editing the layout: drag a chart by its edge into another row to put them side by side, drag a
+  chart's right or bottom edge to resize it, then <b>Save</b> (top right of the dashboard) and <b>Done</b>.</p>{% endif %}
+{% if added %}<p class="notice">Added chart <b>{{ added }}</b>.</p>{% endif %}
+<script src="/static/vendor/d3-format/d3-format.min.js?v={{ static_v }}" integrity="sha384-p/FCFGkjE9nXZlfZuZGVvw4WBJQrbiCEYfCH7gcqJd/e6Lo5FVgv4FXayGJuVu9o"></script>
+<script>
+// the table's columns load into the Group by picker; the Of column picker gets a copy
+// SUM and AVG only offer number columns
+document.body.addEventListener("htmx:afterSwap", (e) => {
+  if (e.target.id !== "ac-cols-dim") return;
+  document.getElementById("ac-cols-measure").innerHTML = '<option value="">(rows: COUNT only)</option>' + e.target.innerHTML;
+  e.target.querySelectorAll("[data-measure]").forEach(o => o.remove());       // (a measure isn't grouped by)
+  document.getElementById("ac-cols-dim2").innerHTML = '<option value="">(none)</option>' + e.target.innerHTML;
+  acMeasures();
+  acName();
+});
+function acMeasures() {
+  const agg = document.getElementById("ac-agg"), m = document.getElementById("ac-cols-measure");
+  if (!agg || !m) return;
+  const numOnly = agg.value === "SUM" || agg.value === "AVG";
+  const own = m.selectedOptions[0] && m.selectedOptions[0].dataset.measure;       // a model's measure says itself how it aggregates
+  agg.disabled = !!own;
+  for (const o of m.options) if (o.value) o.disabled = numOnly && o.dataset.num !== "1";
+  if (m.selectedOptions[0] && m.selectedOptions[0].disabled) m.value = "";
+  m.options[0].textContent = agg.value === "COUNT" ? "(rows)" : numOnly ? "(pick a number column)" : "(pick a column)";
+}
+document.getElementById("ac-agg")?.addEventListener("change", acMeasures);
+document.getElementById("ac-cols-measure")?.addEventListener("change", acMeasures);
+
+// Which fields the chart type needs, from the form's current state: also when the browser restores
+// an earlier choice (reload, back), which fires no change event.
+function acShape() {
+  const v = document.getElementById("ac-viz");
+  if (!v) return;
+  document.getElementById("ac-dim").hidden = v.value === "big_number_total";
+  document.getElementById("ac-grain").hidden = v.value !== "line";
+  // a second column: a table's next grouping level; bars and lines split into one series per value
+  const second = {table: "Then by", bar: "Split bars by", line: "One line per"}[v.value];
+  document.getElementById("ac-dim2").hidden = !second;
+  if (second) document.getElementById("ac-dim2-label").textContent = second;
+}
+document.getElementById("ac-viz")?.addEventListener("change", acShape);
+document.getElementById("add-chart")?.addEventListener("toggle", () => { acShape(); acMeasures(); acName(); acFormat(); });
+window.addEventListener("pageshow", acShape);
+acShape();
+
+// Number format: a preview on sample numbers, with d3-format (what Superset formats with)
+function acFormat() {
+  const sel = document.getElementById("ac-fmt"), out = document.getElementById("ac-fmt-preview");
+  if (!sel) return;
+  const custom = sel.value === "custom";
+  document.getElementById("ac-fmt-custom-wrap").hidden = !custom;
+  document.getElementById("ac-fmt-help").hidden = !custom;
+  if (!window.d3 || !d3.format) { out.textContent = ""; return; }
+  const samples = sel.value === ".1%" ? [0.1234, 0.5, 1.25] : [1234567.891, 1234.5, 0.42];
+  let f;
+  try {
+    const spec = custom ? document.getElementById("ac-fmt-custom").value.trim() : sel.value;
+    if (!spec) { out.textContent = "Type a format, e.g. ,.0f"; return; }
+    if (spec === "SMART_NUMBER") f = (x) => Math.abs(x) >= 1000 ? d3.format(".3~s")(x).replace("G", "B") : d3.format(",.3~f")(x);
+    else if (spec === "EUR" || spec === "USD") f = (x) => (spec === "EUR" ? "€ " : "$ ") + d3.format(",.2f")(x);
+    else f = d3.format(spec);
+  } catch (e) { out.textContent = "That isn't a valid format."; return; }
+  out.textContent = "Shows " + samples.map((x) => `${x} as ${f(x)}`).join(" · ");
+}
+document.getElementById("ac-fmt")?.addEventListener("change", acFormat);
+document.getElementById("ac-fmt-custom")?.addEventListener("input", acFormat);
+window.addEventListener("load", acFormat);
+
+// The chart's name follows the choices ("Total sales by state") until the person types their own;
+// clearing it hands it back.
+let acNamed = false;
+function acName() {
+  const f = document.getElementById("ac-name")?.form, n = document.getElementById("ac-name");
+  if (!f || acNamed) return;
+  const words = (s) => (s || "").replace(/^measure:/, "").replace(/_/g, " ").trim();
+  const viz = f.viz.value, agg = f.agg.value, col = words(f.measure.value), dim2 = words(f.dim2.value);
+  const dim = words(f.dim.value) + (dim2 && dim2 !== words(f.dim.value) && viz !== "pie" ? " and " + dim2 : "");
+  const table = words((f.table.value || "").split(".").pop());
+  let metric = {SUM: "Total", AVG: "Average", MAX: "Highest", MIN: "Lowest", COUNT: "Count of",
+                COUNT_DISTINCT: "Distinct"}[agg] || agg;
+  metric = col ? `${metric} ${col}` : (agg === "COUNT" ? (viz === "big_number_total" ? `${table} rows` : "Count") : "");
+  let name = metric;
+  if (metric && viz !== "big_number_total" && dim) name = `${metric} ${viz === "line" ? "over" : "by"} ${dim}`;
+  n.value = name ? name[0].toUpperCase() + name.slice(1) : "";
+}
+document.getElementById("ac-name")?.addEventListener("input", (e) => {
+  acNamed = e.target.value.trim() !== "";
+  document.getElementById("ac-name-hint").hidden = acNamed;
+  if (!acNamed) acName();
+});
+document.getElementById("ac-name")?.form.addEventListener("change", (e) => { if (e.target.id !== "ac-name") acName(); });
+</script>
+{% if sharing is defined or shared_from is defined %}{% include "_share_box.html" %}{% endif %}
+<iframe class="lab" src="{{ src }}"></iframe>
+{% endblock %}

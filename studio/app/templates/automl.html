@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}Train a model on {{ table }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ P }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">{{ schema }}.{{ table }}</a><span class="sep">/</span><span class="here">Train a model</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('experiment', 'lg') }}
+  <div><h1>Train a model on {{ schema }}.{{ table }}</h1>
+  <div class="sub">Pick the column to predict. Studio writes a notebook that tries several kinds of models (FLAML) for as long as you allow,
+    keeps the best, and registers it as an ML model of this workspace, ready to score other tables. You can read and change the notebook first.</div></div></div></div>
+<form method="post" action="/w/{{ P }}/lh/{{ catalog }}/automl" class="card am-form">
+  <input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}">
+  <label>Column to predict <select name="target" required id="am-target">
+    <option value="">Choose…</option>
+    {% for c in columns %}<option value="{{ c.name }}" data-task="{{ guess[c.name] }}">{{ c.name }} ({{ c.type }})</option>{% endfor %}</select></label>
+  <label>What kind of prediction <select name="task" id="am-task">{% for k, l in tasks.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select>
+    <small class="muted" id="am-hint" aria-live="polite"></small></label>
+  <label>How long it may try <select name="budget">{% for s, l in budgets.items() %}<option value="{{ s }}" {{ 'selected' if s == 300 }}>{{ l }}</option>{% endfor %}</select>
+    <small class="muted">Longer usually finds a better model. It learns from at most {{ '{:,}'.format(max_rows) }} rows.</small></label>
+  <label>Columns to learn from <small class="muted">(empty: all the others, except ones like ids with a different value on every row; or names separated by commas)</small>
+    <input name="features" placeholder="age, region, visits" autocomplete="off" spellcheck="false"></label>
+  <label>Name of the model <small class="muted">(empty: {{ table }}-&lt;column&gt;; a name that's taken gets a new version)</small>
+    <input name="model" maxlength="100" placeholder="{{ table }}-churn" autocomplete="off" list="am-models"></label>
+  {% if models %}<datalist id="am-models">{% for m in models %}<option value="{{ m }}">{% endfor %}</datalist>
+  <p><small class="muted">Models of this workspace: {{ models | join(', ') }}.</small></p>{% endif %}
+  <label class="check"><input type="checkbox" name="run_now" value="1"> Run it right away on the platform, instead of opening the notebook first</label>
+  <div class="actions" style="margin-top:12px"><button type="submit">Write the notebook</button>
+    <a href="/w/{{ P }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Cancel</a></div>
+</form>
+<script>
+(() => {
+  const t = document.getElementById("am-target"), hint = document.getElementById("am-hint");
+  const words = {classification: "sorting into groups", regression: "predicting a number (unless it has only a few different values: then groups)"};
+  const task = document.getElementById("am-task");
+  t.addEventListener("change", () => {
+    const o = t.selectedOptions[0];
+    hint.textContent = o && o.dataset.task ? "From its type, this looks like " + words[o.dataset.task] + "." : "";
+    if (o && o.dataset.task && task.value !== "auto") task.value = o.dataset.task;
+  });
+})();
+</script>
+{% endblock %}

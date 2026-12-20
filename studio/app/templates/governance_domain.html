@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, gov_badges, gov_chips, people_pick %}
+{% block title %}{{ d.name }} · Data Governance{% endblock %}
+{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span><span class="here">{{ d.name }}</span>{% endblock %}
+{% block content %}
+{% set owner_or_admin = 'owner' in powers or 'admin' in powers %}
+{% set may_term = 'owner' in powers or 'steward' in powers or 'admin' in powers %}
+<div class="page-head">
+  <div><h1>{{ d.name }}</h1>
+    <div class="sub">{% if d.description %}{{ d.description }}{% elif owner_or_admin %}<a href="#edit-domain">Add a description</a>{% else %}No description.{% endif %}</div></div>
+  {% if owner_or_admin %}<div class="actions">
+    <a role="button" class="secondary small" href="#edit-domain" id="edit-domain-button" onclick="location.hash = 'edit-domain'; setTimeout(() => document.querySelector('#edit-domain input[name=name]').focus(), 30); return false">Edit</a>
+    {% if 'admin' in powers %}<form method="post" action="/governance/domains/{{ d.id }}/delete" data-confirm="Delete the domain {{ d.name }}?">
+      <button class="secondary small danger" type="submit" {{ 'disabled' if d.workspaces or terms }} title="{{ 'Remove its workspaces and terms first' if d.workspaces or terms else 'Delete this domain' }}">Delete domain</button></form>
+    {% if d.workspaces or terms %}<small class="muted">Remove its workspaces and terms first.</small>{% endif %}{% endif %}</div>{% endif %}
+</div>
+
+<div class="gov-summary" id="summary" data-tour="summary">
+  <div class="stat"><b>{{ total.tables }}</b><span>tables</span></div>
+  <div class="stat"><b>{{ ((100 * total.described / total.tables) | round | int) if total.tables else '—' }}{{ '%' if total.tables }}</b><span>described</span></div>
+  <div class="stat"><b>{{ ((100 * total.owned / total.tables) | round | int) if total.tables else '—' }}{{ '%' if total.tables }}</b><span>with an owner</span></div>
+  <div class="stat"><b>{{ total.certified }}</b><span>certified{% if total.expired %} · {{ total.expired }} ran out{% endif %}</span></div>
+</div>
+
+{% if full %}<p class="domain-links"><a href="/governance/domains/{{ d.id }}/best-practices">Best-practice score</a> <small class="muted">(how its workspaces follow the best practices)</small>
+  · <a href="/governance/demand?scope=domain:{{ d.id }}">Demand map</a> <small class="muted">(what other workspaces read of its tables)</small></p>{% endif %}
+<nav class="tabs page-tabs" role="tablist" aria-label="{{ d.name }}">
+  <a role="tab" href="#attention" aria-controls="tab-attention">Needs attention <small class="muted">({{ problems | length }})</small></a>
+  <a role="tab" href="#workspaces" aria-controls="tab-workspaces">Workspaces <small class="muted">({{ hs | length }})</small></a>
+{% if dproducts %}  <a role="tab" href="#products" aria-controls="tab-products">Data products <small class="muted">({{ dproducts | length }})</small></a>
+{% endif %}{% if dq and dq.tables %}  <a role="tab" href="#quality" aria-controls="tab-quality">Quality</a>
+{% endif %}  <a role="tab" href="#terms" aria-controls="tab-terms">Terms <small class="muted">({{ terms | length }})</small></a>
+  <a role="tab" href="#members" aria-controls="tab-members">Members</a>
+  <a role="tab" href="#settings" aria-controls="tab-settings">Settings</a>
+</nav>
+<section role="tabpanel" id="tab-attention" aria-label="Needs attention">
+<span id="attention" data-tour="attention"></span>
+{{ gov_chips(counts, issue, '/governance/domains/' ~ d.id, 'attention') }}
+{% if problems %}
+<div class="scroll-list table-scroll"><table class="items panel">
+  <caption class="sr-only">Tables in {{ d.name }} that need attention</caption>
+  <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th></tr></thead>
+  <tbody>{% for x in problems %}
+    <tr><td class="name"><a href="/governance/t/{{ x.pid }}/{{ x.catalog }}/{{ x.schema }}/{{ x.table }}">{{ icon('table', 'sm') }} {{ x.schema }}.{{ x.table }}</a> <small class="muted">{{ x.catalog }}</small></td>
+      <td>{{ names[x.pid] }}</td><td>{{ gov_badges(x.pid, x, x.pid in visible) }}</td></tr>
+  {% endfor %}</tbody></table></div>
+{% else %}<p class="muted">{{ 'Nothing: every table is described and owned, and nothing has run out.' if total.tables else 'No tables yet.' }}</p>{% endif %}
+</section>
+<section role="tabpanel" id="tab-workspaces" aria-label="Workspaces" hidden>
+<span id="workspaces" data-tour="workspaces"></span>
+{% if hs %}
+<div class="table-scroll"><table class="items panel">
+  <caption class="sr-only">Workspaces in {{ d.name }}</caption>
+  <thead><tr><th>Workspace</th><th>Tables</th><th>Described</th><th>With an owner</th><th>Certified</th><th>Needs attention</th>{% if owner_or_admin %}<th></th>{% endif %}</tr></thead>
+  <tbody>{% for pid, h in hs.items() %}
+    <tr><td class="name">{% if pid in visible %}<a href="/w/{{ pid }}">{{ icon('workspace', 'sm') }} {{ names[pid] }}</a>{% else %}{{ icon('workspace', 'sm') }} {{ names[pid] }}{% endif %}
+        {% if pid not in ws_in %}<div><small class="muted">{{ h.tables }} of its tables {{ 'is' if h.tables == 1 else 'are' }} in {{ d.name }}; the workspace {{ 'is in another domain' if ws_domain_of.get(pid) else 'is in no domain' }}</small></div>{% endif %}</td>
+      <td>{{ h.tables }}</td>
+      <td>{% if h.tables %}{{ h.described }} of {{ h.tables }}{% endif %}</td><td>{% if h.tables %}{{ h.owned }} of {{ h.tables }}{% endif %}</td>
+      <td>{{ h.certified }}{% if h.expired %} <span class="badge gov-issue bad">{{ h.expired }} ran out</span>{% endif %}</td>
+      <td>{% if h.problems %}{{ h.problems | length }} table{{ 's' if h.problems | length != 1 }}{% elif h.tables %}<span class="status success">all good</span>{% endif %}</td>
+      {% if owner_or_admin %}<td class="item-actions">{% if pid in ws_in %}<form method="post" action="/governance/domains/{{ d.id }}/workspaces/{{ pid }}" data-confirm="Remove {{ names[pid] }} from {{ d.name }}? Its tables keep their descriptions and owners; tables given their own domain keep it.">
+        <input type="hidden" name="on" value="0"><button class="small secondary" type="submit" aria-label="Remove {{ names[pid] }} from {{ d.name }}">Remove</button></form>{% endif %}</td>{% endif %}</tr>
+  {% endfor %}</tbody></table></div>
+{% else %}<p class="muted">No workspaces in this domain yet.</p>{% endif %}
+{% if others %}
+<form method="post" class="gov-row" id="add-workspace" data-tour="add-workspace" onsubmit="this.action = '/governance/domains/{{ d.id }}/workspaces/' + this.ws.value">
+  <label>Add a workspace you administer <select name="ws" required><option value="">Choose…</option>{% for pid, n in others %}<option value="{{ pid }}">{{ n }}</option>{% endfor %}</select></label>
+  <button type="submit" class="small secondary">Add to {{ d.name }}</button></form>
+{% elif owner_or_admin %}<p><small class="muted">Every workspace you're in is in a domain already. A workspace's admin can also choose this domain in its Settings.</small></p>{% endif %}
+{% if not full %}<p><small class="muted">You see the workspaces of this domain you're a member of; its owners and stewards see them all.</small></p>{% endif %}
+</section>
+{% if dproducts %}<section role="tabpanel" id="tab-products" aria-label="Data products" hidden>
+<section class="panel domain-products" id="products" aria-labelledby="products-h">
+  <p id="products-h" class="muted" style="margin-top:0"><small>Data products with this domain's tables, shown here for what they hold.</small></p>
+  <div class="table-scroll"><table class="items">
+    <thead><tr><th>Product</th><th>Tables</th><th>Public</th><th>Subscribers</th><th>Warranty</th></tr></thead>
+    <tbody>{% for x in dproducts %}
+      <tr><td class="name"><a href="/products/{{ x.id }}">{{ x.name }}</a> <small class="muted">{{ x.version }}</small></td>
+        <td><small>{{ x.tables | join(', ') }}</small></td><td>{{ 'yes' if x.public else 'no' }}</td><td>{{ x.subscribers }}</td>
+        <td><small>{{ x.warranty }}</small></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+</section>
+{% endif %}
+{% if dq and dq.tables %}<section role="tabpanel" id="tab-quality" aria-label="Quality" hidden>
+{% if dq and dq.tables %}{% from "_quality_macros.html" import rollup_head, pct_text, score_class %}
+<p id="quality" class="muted"><small>({{ dq.tables }} table{{ 's' if dq.tables != 1 }} with checks; <a href="/governance/quality">rule templates</a>)</small></p>
+{{ rollup_head(dq) }}
+{% if dq.worst %}<table class="items"><thead><tr><th>Lowest scores</th><th class="n">Score</th><th class="n">Checks pass</th></tr></thead><tbody>
+{% for t in dq.worst[:5] %}<tr><td><a href="/w/{{ t.project_id }}/lh/{{ t.catalog }}?schema={{ t.schema | urlencode }}&table={{ t.table | urlencode }}#quality">{{ t.name }}</a></td><td class="n"><span class="{{ score_class(t.score) }}">{{ pct_text(t.score) }}</span></td><td class="n">{{ t.passing }} of {{ t.checks }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% endif %}
+</section>
+{% endif %}
+<section role="tabpanel" id="tab-terms" aria-label="Terms" hidden>
+<span id="terms" data-tour="terms"></span>
+{% if terms %}<ul class="plain gov-terms">{% for t in terms %}<li><a href="/governance/glossary/{{ t.id }}">{{ t.name }}</a>{% if t.status == 'draft' %} <span class="badge">draft</span>{% endif %} <small class="muted">{{ t.definition | truncate(120) }}</small></li>{% endfor %}</ul>
+{% else %}<p class="muted">None yet.{% if may_term %} <a href="/governance/glossary?domain={{ d.id }}#new-term">+ New term</a>{% endif %}</p>{% endif %}
+<p><a href="/governance/glossary?domain={{ d.id }}">Glossary of {{ d.name }}</a></p>
+</section>
+<section role="tabpanel" id="tab-members" aria-label="Members" hidden>
+<span id="members" data-tour="people"></span>
+<div class="gov-people">
+  {% for role, list_, help in [('owner', d.owners, 'Answer for the domain. Named by platform admins.'), ('steward', d.stewards, 'Keep its data described and certified, and its terms in order. Named by its owners.')] %}
+  {% set may_name = (role == 'owner' and 'admin' in powers) or (role == 'steward' and owner_or_admin) %}
+  {% set rgroups = role_groups | default([]) | selectattr('role', 'equalto', role) | list %}
+  <section class="panel" id="{{ role }}s" data-tour="{{ role }}s"><h3>{{ role | capitalize }}s <small class="muted">({{ list_ | length }})</small></h3>
+    <p class="muted"><small>{{ help }}</small></p>
+    {% set gnames = rgroups | map(attribute='name') | map('string') | list %}
+    <table class="items members-table"><thead><tr><th>{{ role | capitalize }}</th>{% if may_name %}<th class="item-actions"><span class="sr-only">Actions</span></th>{% endif %}</tr></thead><tbody>
+    {% for g in rgroups %}<tr><td><b>{{ g.name }}</b> <span class="chip static">Group</span>{% if g.directory %} <small class="muted">from the directory</small>{% endif %}</td>
+      {% if may_name %}<td class="item-actions"><form method="post" action="/governance/domains/{{ d.id }}/group-roles" class="inline" data-confirm="Stop making {{ g.name }}'s people {{ role }}s? The roles it gave go within a minute; one named by hand stays.">
+        <input type="hidden" name="group" value="{{ g.group_id }}"><input type="hidden" name="role" value="{{ role }}"><input type="hidden" name="on" value="0">
+        <button class="small secondary" type="submit" aria-label="Remove the group {{ g.name }} as {{ role }}s">Remove</button></form></td>{% endif %}</tr>
+      {% for x in list_ if x.by == 'group ' ~ g.name %}<tr class="via-group"><td><span class="indent" aria-hidden="true">–</span> {{ x.name }}<span class="sr-only"> (through {{ g.name }})</span></td>{% if may_name %}<td></td>{% endif %}</tr>{% endfor %}
+    {% endfor %}
+    {% for x in list_ if not (x.by and x.by.startswith('group ') and x.by[6:] in gnames) %}{% set from_group = x.by and x.by.startswith('group ') %}<tr><td>{{ x.name }}</td>
+      {% if may_name %}<td class="item-actions">{% if from_group %}
+        {% elif role == 'owner' and list_ | length == 1 %}<small class="muted" title="A domain keeps at least one owner">last owner</small>
+        {% else %}<form method="post" action="/governance/domains/{{ d.id }}/people" class="inline"><input type="hidden" name="person" value="{{ x.sub }}"><input type="hidden" name="role" value="{{ role }}"><input type="hidden" name="on" value="0">
+        <button class="small secondary" type="submit" aria-label="Remove {{ x.name }} as {{ role }}">Remove</button></form>{% endif %}</td>{% endif %}</tr>
+    {% endfor %}{% if not list_ and not rgroups %}<tr><td colspan="2" class="muted">Nobody yet.</td></tr>{% endif %}</tbody></table>
+    {% if may_name %}{% set taken = rgroups | map(attribute='group_id') | list %}{% set free = all_groups | default([]) | rejectattr('id', 'in', taken) | list %}
+    <div class="members-add">
+    <form method="post" action="/governance/domains/{{ d.id }}/people" class="gov-row"><input type="hidden" name="role" value="{{ role }}">
+      {{ people_pick("dom-add-" ~ role, "Add a person", "person", required=true, only=true, placeholder="Type a name", cls="grow", skip=list_ | map(attribute='sub') | list) }}
+      <button type="submit" class="small secondary">Add</button></form>
+    {% if free %}<form method="post" action="/governance/domains/{{ d.id }}/group-roles" class="gov-row"><input type="hidden" name="role" value="{{ role }}">
+      <label class="grow">Add a group <select name="group" required>{% for g in free %}<option value="{{ g.id }}">{{ g.name }} ({{ g.members | length }})</option>{% endfor %}</select></label>
+      <button type="submit" class="small secondary">Add</button></form>{% endif %}</div>{% endif %}
+  </section>{% endfor %}
+</div>
+
+
+{% if gview %}
+<section class="panel pad domain-groups" id="groups" aria-labelledby="groups-h">
+  <h2 id="groups-h">Groups <small class="muted">(for row rules and masks: a rule names a group instead of people one by one)</small></h2>
+  {% if gidp %}<p class="muted"><small>Groups come from the company identity provider here: their members change there.</small></p>
+  {% else %}<p class="muted"><small>Anyone in {{ d.name }}'s workspaces proposes who joins or leaves a group; one of its owners or stewards approves (never their own proposal). Everything is in the audit log.</small></p>{% endif %}
+  {% for g in dgroups %}{% set reqs = greqs | selectattr('group_id', 'equalto', g.id) | list %}{% set where = gused.get(g.ref, []) %}
+  <div class="card" id="g-{{ g.id }}" style="padding:10px 12px;margin:10px 0">
+    <h3 style="margin:0">{{ g.name }} <small class="muted">({{ g.members | length }} {{ 'person' if g.members | length == 1 else 'people' }}{% if where %}; in the rules of {{ where | length }} {{ 'table' if where | length == 1 else 'tables' }}{% endif %})</small></h3>
+    {% set link = glinked.get(g.id) %}{% if link %}<p class="muted dir-link"><small>Follows the directory group <b>{{ link.name }}</b>: its members change in {{ link.where }}, and Poldrix follows within a minute.</small></p>{% endif %}
+    <p>{% for m in g.members %}{{ m.name }}{% if m.email %} <small class="muted">{{ m.email }}</small>{% endif %}{% if gpropose and not gidp and not link %}
+      <form method="post" action="/governance/domains/{{ d.id }}/groups/{{ g.id }}/propose" class="inline"><input type="hidden" name="action" value="remove"><input type="hidden" name="email" value="{{ m.email or m.sub }}">
+        <button class="small secondary" aria-label="Propose taking {{ m.name }} out of {{ g.name }}">Propose taking out</button></form>{% endif %}{% if gpropose and not gidp and not link %}{% if not loop.last %}<br>{% endif %}{% else %}{{ ', ' if not loop.last }}{% endif %}{% else %}<span class="muted">Nobody yet.</span>{% endfor %}</p>
+    {% for r in reqs %}<div class="notice warning gov-row"><span>{{ r.by_name }} proposes to <b>{{ 'add' if r.action == 'add' else 'take out' }}</b> {% if r.name and r.name != r.email %}{{ r.name }}{% if r.email %} <small class="muted">{{ r.email }}</small>{% endif %}{% else %}{{ r.email or r.name }}{% endif %}{% if r.note %} <small class="muted">“{{ r.note }}”</small>{% endif %} <small class="muted">{{ r.at | rel }}</small></span>
+      {% if ganswer and r.by_sub != user.sub %}<form method="post" action="/governance/domains/{{ d.id }}/groups/requests/{{ r.id }}" class="inline"><input type="hidden" name="approve" value="1"><button class="small">Approve</button></form>
+      <form method="post" action="/governance/domains/{{ d.id }}/groups/requests/{{ r.id }}" class="inline"><input name="reason" required maxlength="500" placeholder="Why not" aria-label="Why it's declined"><button class="small secondary">Decline</button></form>
+      {% elif r.by_sub == user.sub %}<small class="muted">(waiting for another owner or steward)</small>{% endif %}</div>{% endfor %}
+    {% if gpropose and not gidp and not link %}{% set member_subs = g.members | map(attribute='sub') | list %}{% set others = gpeople | rejectattr('sub', 'in', member_subs) | list %}
+    {% if others %}<form method="post" action="/governance/domains/{{ d.id }}/groups/{{ g.id }}/propose" class="gov-row"><input type="hidden" name="action" value="add">
+      {{ people_pick("dg-" ~ g.id ~ "-add", "Propose adding", "email", src="#dg-" ~ g.id ~ "-people", required=true, only="Pick a guest or creator from the list.", placeholder="Type a name", cls="grow") }}
+      <script type="application/json" id="dg-{{ g.id }}-people">[{% for p in others %}{{ {"value": p.email or p.sub, "label": p.name or p.email} | tojson }}{{ "," if not loop.last }}{% endfor %}]</script>
+      <input name="note" maxlength="500" placeholder="Why (optional)" aria-label="Why"><button type="submit" class="small">Propose</button></form>{% endif %}{% endif %}
+  </div>
+  {% else %}<p class="muted">No groups in {{ d.name }} yet.</p>{% endfor %}
+  {% if gshape and dir_on %}<div class="dir-bring" id="bring-in"><h3 style="margin:12px 0 4px">Bring in a directory group</h3>
+    <p class="muted" style="margin:0 0 6px"><small>A group of this domain whose members follow a group of {{ dir_name }}, within a minute.</small></p>
+    <form method="get" action="/governance/domains/{{ d.id }}#groups" class="gov-row">
+      <label class="grow">Find a directory group <input name="dirq" value="{{ dirq }}" minlength="2" required placeholder="Finance" autocomplete="off"></label>
+      <button type="submit" class="small secondary">Search</button></form>
+    {% if derror %}<p class="notice error" role="alert">{{ derror }}</p>{% endif %}
+    {% if dfound is not none %}{% if dfound %}<table class="items panel"><tbody>{% for f in dfound %}
+      <tr><td class="name">{{ f.name }}{% if f.description %}<div class="meta">{{ f.description }}</div>{% endif %}</td>
+        <td class="item-actions">{% if f.id in dlinked %}<span class="muted">in already</span>{% else %}
+          <form method="post" action="/governance/domains/{{ d.id }}/groups/bring-in" class="inline"><input type="hidden" name="dir_group" value="{{ f.id }}">
+          <button class="small" aria-label="Bring in {{ f.name }}">Bring in</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>
+    {% elif not derror %}<p class="muted">No directory group with a word starting with “{{ dirq }}”.</p>{% endif %}{% endif %}</div>
+  {% elif gshape %}<form method="post" action="/governance/domains/{{ d.id }}/groups" class="gov-row">
+    <label class="grow">New group <input name="name" required maxlength="80" placeholder="Sales managers" autocomplete="off"></label><button type="submit" class="small">Make group</button></form>{% endif %}
+</section>
+{% endif %}
+</section>
+<section role="tabpanel" id="tab-settings" aria-label="Settings" hidden>
+{% with p = dlp_p, can = dlp_can, action = '/governance/domains/' ~ d.id ~ '/policy', platform = dlp_platform, scope_name = d.name %}{% include "_dlp_policy.html" %}{% endwith %}
+
+<section class="panel domain-brand" id="brand" aria-labelledby="brand-h">
+  <h2 id="brand-h" style="margin-top:0">Brand</h2>
+  <p class="muted"><small>The look of this domain's apps and reports: colours, font, chart palette, logo, and rules for reports and numbers
+    the app builder follows. Without one, they have the company theme. Platform admins make brands (Configuration › Brands).</small></p>
+  {% if brand %}<p class="brand-line">{% if brand.logo or brand.icon %}<img alt="{{ brand.name }} logo" src="{{ data_uri(brand.logo or brand.icon) }}" style="max-height:28px;max-width:160px;vertical-align:middle"> {% endif %}
+    <b>{{ brand.name }}</b>
+    <span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:middle;background:{{ brand.primary }}" title="Primary {{ brand.primary }}"></span>
+    {% for c in brand.palette %}<span style="display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:middle;background:{{ c }}" title="{{ c }}"></span>{% endfor %}</p>
+  {% else %}<p><b>None</b> <span class="muted">(the company theme)</span></p>{% endif %}
+  {% if all_brands %}<form method="post" action="/governance/domains/{{ d.id }}/brand" class="filters" style="align-items:end">
+    <label>Brand <select name="brand_id"><option value="">None: the company theme</option>
+      {% for b in all_brands %}<option value="{{ b.id }}" {{ 'selected' if brand and brand.id == b.id }}>{{ b.name }}</option>{% endfor %}</select></label>
+    <button type="submit" class="small">Save</button></form>
+  {% elif owner_or_admin %}<p class="muted"><small>There are no brands yet: a platform admin makes them in Configuration › Brands.</small></p>{% endif %}
+</section>
+
+
+{% if owner_or_admin %}
+<section class="panel gov-new" id="edit-domain" aria-labelledby="edit-domain-h"><h2 id="edit-domain-h" style="margin-top:0">Name and description</h2>
+  <form method="post" action="/governance/domains/{{ d.id }}" class="gov-row">
+    <label>Name <input name="name" value="{{ d.name }}" required maxlength="80"></label>
+    <label class="grow">Description <input name="description" value="{{ d.description or '' }}" maxlength="2000"></label>
+    <button type="submit" class="small">Save</button></form></section>
+{% endif %}
+</section>
+<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>
+{% endblock %}

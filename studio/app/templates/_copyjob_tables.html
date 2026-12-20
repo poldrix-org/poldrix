@@ -1,0 +1,87 @@
+<input type="hidden" name="for_connection" value="{{ connection }}">
+{% if missing %}<p class="notice warning">{{ missing | join(', ') }} {{ 'is' if missing | length == 1 else 'are' }} in this copy job but not in the
+  source any more. Saving leaves {{ 'it' if missing | length == 1 else 'them' }} out (what was copied stays in the lakehouse).</p>{% endif %}
+{% if not tables %}<p class="muted">{{ connection }} has no tables this connection's user can see.</p>
+{% else %}{% set usable = tables | selectattr('usable') | list %}
+{% if more %}<p class="notice warning">{{ connection }} has {{ '{:,}'.format(total) }} tables; the first {{ tables | length }} are listed. Copy the others with a second copy job, or a pipeline's Copy step.</p>{% endif %}
+{% if usable | length > max_tables %}<p class="muted"><small>At most {{ max_tables }} tables in one copy job.</small></p>{% endif %}
+<div class="list-head">
+  <label class="check"><input type="checkbox" data-cj-all> <span data-cj-all-label>All {{ usable | length }} tables</span></label>
+  {% if tables | length > 8 %}<input type="search" class="list-filter" data-filter="#cj-rows" data-filter-items="tr[data-name]" placeholder="Filter tables…" aria-label="Filter the source's tables by name">{% endif %}
+  <small class="muted" data-cj-count aria-hidden="true"></small>
+</div>
+<div class="table-scroll cj-scroll"><table class="items panel cj-table">
+  <caption class="sr-only">The source's tables: tick the ones to copy and say how</caption>
+  <thead><tr><th class="cj-pin"><span class="sr-only">Copy</span></th><th class="cj-pin cj-pin2">Source table</th><th>Into table</th><th>How</th>
+    <th>Column that grows <small class="muted">(e.g. updated_at)</small></th><th>Key columns</th><th>Rows gone from the source</th><th>What of it</th></tr></thead>
+  <tbody id="cj-rows">{% for t in tables %}{% set h = have.get(t.source) %}{% set g = h or t.guess %}{% set k = 't.' ~ t.source %}
+  <tr data-name="{{ t.source }}" data-cj-row>
+    <td class="cj-pin"><input type="checkbox" name="table" value="{{ t.source }}" {{ 'checked' if h }} {{ 'disabled' if not t.usable }}
+        aria-label="Copy {{ t.source }}"{% if not t.usable %} aria-describedby="cj-u{{ loop.index }}"{% endif %}></td>
+    <td class="name cj-pin cj-pin2"><code>{{ t.source }}</code>{% if t.view %} <small class="muted">view</small>{% endif %}
+      {% if not t.usable %}<div><small class="muted" id="cj-u{{ loop.index }}">Its name has characters a copy job can't use.</small></div>{% endif %}</td>
+    <td><input name="{{ k }}.target" value="{{ (h.target if h else target_name(t.table)) }}" pattern="[a-z][a-z0-9_]{0,62}" title="lowercase letters, digits and _, starting with a letter"
+        aria-label="Table in the lakehouse for {{ t.source }}" class="cj-in" data-cj-field></td>
+    <td><select name="{{ k }}.mode" data-cj-mode data-cj-field aria-label="How to copy {{ t.source }}">{% for m, label in modes.items() %}<option value="{{ m }}" {{ 'selected' if g.mode == m }}>{{ label }}</option>{% endfor %}</select></td>
+    <td><select name="{{ k }}.watermark" data-cj-for="append upsert" data-cj-field aria-label="Column that grows, for {{ t.source }}">
+        <option value="" data-cj-only="upsert">none: compare all rows</option>
+        {% for c in t.watermark_cols %}<option {{ 'selected' if g.watermark == c }}>{{ c }}</option>{% endfor %}
+        {% if g.watermark and g.watermark not in t.watermark_cols %}<option selected>{{ g.watermark }}</option>{% endif %}</select></td>
+    <td><input name="{{ k }}.keys" value="{{ g['keys'] or t['keys'] | join(',') }}" data-cj-for="upsert" data-cj-field placeholder="id" aria-label="Key columns of {{ t.source }}" class="cj-in"></td>
+    <td><select name="{{ k }}.deleted" data-cj-for="upsert" data-cj-field aria-label="Rows gone from {{ t.source }}">{% for d, label in deleted_opts.items() %}<option value="{{ d }}" {{ 'selected' if (h.deleted if h else '') == d }}>{{ label }}</option>{% endfor %}</select></td>
+    <td><details class="cj-what"{% if h and (h.columns or h.where or h.sql) %} open{% endif %}>
+      <summary>{% if h and h.sql %}Its own query{% elif h and (h.columns or h.where) %}{{ 'Some columns' if h.columns else 'All columns' }}{{ ', filtered' if h.where }}{% else %}Everything{% endif %}</summary>
+      <label><small>Columns <span class="muted">(comma-separated; empty: all)</span></small>
+        <input name="{{ k }}.columns" value="{{ h.columns if h else '' }}" data-cj-field class="cj-in" placeholder="{{ (t.columns | map('first') | list)[:3] | join(',') }}"
+          aria-label="Columns of {{ t.source }} to copy"></label>
+      <label><small>Filter <span class="muted">(a WHERE condition)</span></small>
+        <input name="{{ k }}.where" value="{{ h.where if h else '' }}" data-cj-field class="cj-in" placeholder="region = 'EU'" aria-label="Filter on the rows of {{ t.source }}"></label>
+      <label><small>Or a query of its own <span class="muted">(one SELECT)</span></small>
+        <textarea name="{{ k }}.sql" rows="2" data-cj-field class="cj-in" aria-label="Query to copy {{ t.source }} with" placeholder="SELECT id, name FROM {{ t.source }}">{{ h.sql if h else '' }}</textarea></label>
+    </details></td>
+  </tr>{% endfor %}
+  <tr class="list-none" hidden><td colspan="8" class="muted">No table matches.</td></tr></tbody></table></div>
+<ul class="plain cj-help"><li><small class="muted"><b>Everything, each time:</b> the table is copied whole and replaces what was there.</small></li>
+  <li><small class="muted"><b>Only new rows:</b> after the first copy, only rows whose column is above the highest one copied are added.</small></li>
+  <li><small class="muted"><b>New and changed rows:</b> rows are matched on the key columns; changed ones are updated, new ones added. With a column
+    like <code>updated_at</code>, only rows from its highest value copied are read.</small></li>
+  <li><small class="muted"><b>What of it:</b> everything, only some columns or the rows a filter keeps, or a query of its own (one
+    SELECT; it must return the column that grows and the keys). SQL Server map points (geography, geometry) arrive as
+    <code>&lt;column&gt;_latitude</code>/<code>_longitude</code> (<code>_x</code>/<code>_y</code>); other shapes are left out:
+    use a query with <code>.STAsText()</code> for them.</small></li>
+  <li><small class="muted">The suggestions come from each table's columns and primary key.</small></li></ul>
+{% endif %}
+<script>
+(() => {
+  const box = document.getElementById("copyjob-tables");
+  if (!box) return;
+  box.removeAttribute("aria-busy");
+  const rows = [...box.querySelectorAll("[data-cj-row]")];
+  const cb = (tr) => tr.querySelector('input[name="table"]');
+  const show = (tr) => {
+    const on = cb(tr).checked, mode = tr.querySelector("[data-cj-mode]").value;
+    tr.classList.toggle("cj-off", !on);
+    tr.querySelectorAll("[data-cj-field]").forEach((el) => {
+      el.disabled = !on || (el.dataset.cjFor && !el.dataset.cjFor.split(" ").includes(mode));
+    });
+    const none = tr.querySelector("[data-cj-only]");        // only new rows needs a column: no "none"
+    if (none) { none.hidden = none.disabled = mode !== "upsert"; if (none.disabled && none.selected) { const o = none.parentElement.options[1]; if (o) o.selected = true; } }
+  };
+  const all = box.querySelector("[data-cj-all]"), allLabel = box.querySelector("[data-cj-all-label]");
+  const status = document.getElementById("copyjob-status");
+  const count = (announce) => {
+    const usable = rows.filter((tr) => !cb(tr).disabled), shown = usable.filter((tr) => !tr.hidden);
+    const n = usable.filter((tr) => cb(tr).checked).length;
+    const c = box.querySelector("[data-cj-count]"); if (c) c.textContent = n + " chosen";
+    if (all) { const on = shown.filter((tr) => cb(tr).checked).length;
+      all.checked = shown.length > 0 && on === shown.length; all.indeterminate = on > 0 && on < shown.length;
+      allLabel.textContent = shown.length < usable.length ? "All " + shown.length + " shown" : "All " + usable.length + " tables"; }
+    if (announce && status) status.textContent = rows.length + " tables found, " + n + " chosen.";
+  };
+  rows.forEach((tr) => { show(tr); tr.addEventListener("change", () => { show(tr); count(); }); });
+  if (all) all.addEventListener("change", () => { rows.forEach((tr) => { if (!cb(tr).disabled && !tr.hidden) cb(tr).checked = all.checked; show(tr); }); count(); });
+  box.querySelectorAll("input.list-filter").forEach((f) => f.addEventListener("input", () => setTimeout(() => count(), 0)));
+  count(true);
+  if (window.initListFilters) window.initListFilters(box);
+})();
+</script>

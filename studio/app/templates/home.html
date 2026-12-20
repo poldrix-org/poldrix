@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Welcome{% if user %}, {{ (user.name or user.username).split(' ')[0] }}{% endif %}</h1>
+    <div class="sub">Workspaces hold your lakehouses, notebooks, pipelines, queries, reports and streams.</div></div>
+  {% if can_create %}<div class="actions"><a role="button" href="/workspaces/new">+ New workspace</a>{% if quota_left is not none %}<div class="muted" style="font-size:.8rem;text-align:right">{{ quota_left }} left</div>{% endif %}</div>{% endif %}
+</div>
+
+{% if monitor_failures %}<p class="notice error">{{ monitor_failures }} run{{ '' if monitor_failures == 1 else 's' }} failed since you last opened Monitor. <a href="/monitor?view=runs&status=failed">See what failed</a></p>{% endif %}
+<div hx-get="/find/home" hx-trigger="load"></div>
+<div class="list-head"><h2>Your workspaces{% if workspaces | length > 6 %} <small class="muted">({{ workspaces | length }})</small>{% endif %}</h2>
+  {% if workspaces | length > 6 %}<input type="search" class="list-filter" data-filter="#home-ws" data-filter-items=".card" placeholder="Filter workspaces…" aria-label="Filter your workspaces by name">{% endif %}</div>
+{% if workspaces %}
+<div class="cards scroll-list" id="home-ws">
+  {% for w in workspaces %}{% set on = w['project-id'] in pinned_ids %}
+  <div class="card ws-card" data-name="{{ w['project-name'] }}"><a class="ws-card-link" href="/w/{{ w['project-id'] }}">{{ icon('workspace', 'lg') }}
+    <strong title="{{ w['project-name'] }}">{{ w['project-name'] }}</strong></a>
+    <button type="button" class="star ws-card-star" data-pin="{{ w['project-id'] }}" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Favorite: {{ w['project-name'] }}"
+            title="{{ 'A favorite: first here, and pinned in the menu' if on else 'Favorite: first here, and pinned in the menu' }}">{{ '★' if on else '☆' }}</button></div>
+  {% endfor %}
+  <p class="muted list-none" hidden>No workspace matches.</p>
+</div>
+{% else %}
+<div class="empty">You don't have access to any workspace yet.
+  {% if can_create %}<a href="/workspaces/new">Create one</a>, or ask to be added to one.{% else %}Ask a workspace admin to add you, or a platform admin to let you create your own.{% endif %}</div>
+{% endif %}
+
+<h2>Recent runs</h2>
+{% if runs %}
+<table class="items panel">
+  <thead><tr><th>Pipeline</th><th>Workspace</th><th>Status</th><th>Started</th></tr></thead>
+  <tbody>{% for r in runs[:8] %}
+    <tr><td class="name"><a href="{{ r.url }}">{{ icon({'lakeview': 'view', 'job': 'lakehouse'}.get(r.kind, 'pipeline'), 'sm') }} {{ r.pipeline }}</a></td>
+      <td>{{ r.workspace }}</td><td><span class="status {{ r.status | lower }}">{{ r.status | lower }}</span></td>
+      <td><small>{{ r.start | ts if r.start else '' }}</small></td></tr>
+  {% endfor %}</tbody>
+</table>
+{% else %}<p class="muted">No pipeline runs yet.</p>{% endif %}
+
+<div class="tour-banner card">
+  <div><strong>New here? Take a guided tour.</strong>
+    <div class="muted"><small>Microsoft Fabric's tutorials and more, done step by step in a workspace of your own: lakehouse, medallion
+      layers, data warehouse, real-time, data science, fraud detection, a semantic model, data apps. A panel shows what to click and checks each step.</small></div></div>
+  <a role="button" class="small" href="/tours">See the tours</a>
+</div>
+
+<script>
+document.querySelectorAll('.ws-card-star').forEach(b => b.addEventListener('click', async () => {   // a workspace's star: a favorite (pinned)
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  const r = await fetch('/workspaces/' + encodeURIComponent(b.dataset.pin) + '/pin', {method: 'POST', credentials: 'same-origin',
+    headers: {'Accept': 'application/json'}, body: new URLSearchParams({on: on ? '1' : ''})});
+  if (r.ok) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '★' : '☆'; }
+}));
+</script>
+{% endblock %}

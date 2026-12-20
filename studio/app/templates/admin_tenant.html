@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Tenant settings{% endblock %}
+{% block crumbs %}<span class="here">Configuration</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Tenant settings</h1>
+  <p class="sub">Features you switch off for everyone on the platform. Off is enforced on the server, however people come in
+    (Studio, MCP, the REST API), and their buttons are hidden. Each change is in the audit log.</p></div></div>
+<table class="items panel tenant">
+  <thead><tr><th>Feature</th><th>State</th><th>Changed</th><th></th></tr></thead>
+  <tbody>{% for s in settings %}
+  <tr><td class="name">{{ s.label }}<div class="meta">{{ s.what }}</div></td>
+    <td>{% if s.on %}<span class="badge mark-certified">on</span>{% else %}<span class="badge gov-issue bad">off</span>{% endif %}</td>
+    <td>{% if s.by %}<small class="muted">{{ s.by }} {{ s.at | rel }}</small>{% else %}<small class="muted">never: on</small>{% endif %}</td>
+    <td>{% if s.fixed %}<small class="muted">{{ s.fixed }}</small>{% else %}<form method="post" action="/admin/tenant"><input type="hidden" name="key" value="{{ s.key }}"><input type="hidden" name="on" value="{{ '0' if s.on else '1' }}">
+      <button type="submit" class="small {{ 'secondary' if s.on }}" aria-label="Turn {{ s.label }} {{ 'off' if s.on else 'on' }}">Turn {{ 'off' if s.on else 'on' }}</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+<h2 id="embed">Reports in other sites</h2>
+<p class="muted">Sites that may show the platform's reports in their pages (a report's <b>Embed</b> code). Viewers sign in with
+  their own account and see what they may see; nothing is public. One per line, as <code>https://intranet.example.com</code>
+  or <code>https://*.example.com</code>. Browsers keep people signed in inside such a frame when the site is on the same
+  domain as the platform, or allows third-party cookies; otherwise the frame asks them to sign in.</p>
+<form method="post" action="/admin/tenant/embed" style="max-width:640px">
+  <textarea name="sites" rows="4" aria-label="Sites that may show reports" placeholder="https://intranet.example.com">{{ embed_sites | join('\n') }}</textarea>
+  <button type="submit">Save</button></form>
+{% endblock %}

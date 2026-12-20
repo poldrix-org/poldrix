@@ -1,0 +1,42 @@
+{# Who's working and what's running (status.activity, cached 20 s). #}
+{% macro unavailable(x) %}<small class="error">unavailable: {{ x.error }}</small>{% endmacro %}
+<h2>Activity</h2>
+<dl class="st-kv">
+  <dt>People in Studio</dt>
+  <dd><b>{{ a.sessions.active | length }}</b> active <small class="muted">in the last 10–15 min · {{ a.sessions.signed_in }} signed in</small>
+    {% if a.sessions.active %}<div><small>{{ a.sessions.active | join(', ') }}</small></div>{% endif %}</dd>
+
+  <dt>Notebooks</dt>
+  <dd>{% if a.hub.error %}{{ unavailable(a.hub) }}{% else %}
+    <b>{{ a.hub.servers | length }}</b> server{{ '' if a.hub.servers | length == 1 else 's' }} running ·
+    <b>{{ a.hub.kernels }}</b> kernel{{ '' if a.hub.kernels == 1 else 's' }}{% if a.hub.busy %} ({{ a.hub.busy }} running code){% endif %}
+    {% if a.hub.servers %}<div><small>{{ a.hub.servers | join(', ') }}</small></div>{% endif %}
+    <div><small><a href="/monitor?view=sessions">Sessions in Monitor</a></small></div>{% endif %}</dd>
+
+  <dt>SQL engine</dt>
+  <dd>{% if a.trino.error %}{{ unavailable(a.trino) }}{% else %}
+    <b>{{ a.trino.running }}</b> running · <b>{{ a.trino.queued }}</b> queued
+    {% if a.trino.failed %}· <span class="error">{{ a.trino.failed }} failed</span>{% endif %}
+    <small class="muted">· {{ a.trino.finished }} finished recently</small>
+    <div><small class="muted">Everyone's queries if you're a Trino admin (TRINO_ADMIN_USERS), else yours.</small></div>{% endif %}</dd>
+
+  <dt>Pipeline runs</dt>
+  <dd>{% if a.runs.error %}{{ unavailable(a.runs) }}{% else %}
+    <b>{{ a.runs.running }}</b> running · <b>{{ a.runs.queued }}</b> queued ·
+    {% if a.runs.failed %}<span class="error">{{ a.runs.failed | length }}{{ '+' if a.runs.failed | length >= 50 }} failed</span>{% else %}none failed{% endif %} <small class="muted">in 24 h</small>
+    <small class="muted">· at most {{ a.runs.limits.runs }} at once</small>
+    {% if a.runs.failed %}<ul class="st-list">{% for f in a.runs.failed[:5] %}
+      <li>{% if f.known %}<a href="/w/{{ f.pid }}/pipelines/{{ f.pipeline_id }}/runs/{{ f.run_id }}">{{ f.name }}</a>{% else %}{{ f.name }}{% if f.gone %} <small class="muted">(pipeline deleted)</small>{% endif %}{% endif %}
+        <small class="muted">{% if f.ws_known %}in <a href="/w/{{ f.pid }}">{{ f.workspace }}</a>{% elif f.gone %}in a deleted workspace{% endif %}{% if f.at %} · {{ f.at | rel }}{% endif %}</small></li>{% endfor %}</ul>{% endif %}
+    <div><small><a href="/admin/runs">The run queue: Admin › Runs</a></small></div>{% endif %}</dd>
+
+  <dt>Background jobs</dt>
+  <dd><b>{{ a.jobs.running | length }}</b> running{% if a.jobs.failed %} · <span class="error">{{ a.jobs.failed }} failed</span> <small class="muted">in 24 h</small>{% endif %}
+    {% if a.jobs.running %}<ul class="st-list">{% for j in a.jobs.running[:5] %}<li>{{ j.title }} <small class="muted">{{ j.who }} · {{ j.started | rel }}</small></li>{% endfor %}</ul>{% endif %}</dd>
+
+  <dt>Real-time</dt>
+  <dd>{% if a.realtime.error %}{{ unavailable(a.realtime) }}{% else %}
+    <b>{{ a.realtime.workspaces }}</b> workspace{{ '' if a.realtime.workspaces == 1 else 's' }} with an eventhouse
+    {% if a.realtime.sources is defined %}<div><small>{{ a.realtime.sources }} sources · {{ a.realtime.views }} materialized views · {{ a.realtime.sinks }} sinks</small></div>{% endif %}{% endif %}</dd>
+</dl>
+<small class="muted">Updated {{ a.t | ts }}</small>

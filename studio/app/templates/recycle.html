@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}Recycle bin{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws["project-name"] }}</a><span class="sep">/</span><span class="here">Recycle bin</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Recycle bin</h1><div class="sub">What was deleted from {{ ws['project-name'] }} in the last {{ days }} days. After that it's gone for good.</div></div></div>
+{% if entries %}
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Name</th><th>Type</th><th>Deleted</th><th>Gone for good</th><th></th></tr></thead><tbody>
+{% for r in entries %}<tr><td class="name">{{ icon(r.icon, 'sm') }} {{ r.name }}{% if r.error %}<div class="muted"><small>Couldn't be deleted for good yet: {{ r.error }}</small></div>{% endif %}</td>
+  <td><small>{{ r.label }}</small></td>
+  <td><small>{{ r.at | rel }}{% if r.by %} by {{ r.by }}{% endif %}</small></td>
+  <td><small>{{ r.expires | ts }}</small></td>
+  <td class="item-actions">{% if can_write %}<form method="post" action="/w/{{ P }}/recycle/{{ r.id }}/restore" class="inline"><button class="small secondary" aria-label="Restore {{ r.name }}">Restore</button></form>{% endif %}
+    {% if can_purge %}<form method="post" action="/w/{{ P }}/recycle/{{ r.id }}/purge" class="inline" data-confirm="Delete {{ r.name }} for good? This can't be undone."><button class="small danger" aria-label="Delete {{ r.name }} for good">Delete for good</button></form>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<p class="muted"><small>A restored pipeline has its schedules and triggers back. An eventstream's events are kept only as long as its retention. Links to a restored item work again.</small></p>
+{% elif not tables %}<div class="empty">Nothing here.</div>{% endif %}
+{% if tables %}
+<h2>Dropped tables</h2>
+<p class="muted">However they were dropped: in Studio, SQL or a notebook. Their space is freed when they're gone for good; until then, a schema that had them can't be dropped.</p>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Name</th><th>Type</th><th>Dropped</th><th>Gone for good</th><th></th></tr></thead><tbody>
+{% for t in tables %}{% set n = t.lakehouse ~ '.' ~ t.schema ~ '.' ~ t.name %}<tr><td class="name">{{ icon(t.kind, 'sm') }} {{ n }}</td><td><small>{{ t.kind }}</small></td><td><small>{{ t.at | rel }}</small></td><td><small>{{ t.expires | ts }}</small></td>
+  <td class="item-actions">{% if can_write %}<form method="post" action="/w/{{ P }}/recycle/tables/{{ t.id }}/restore" class="inline"><button class="small secondary" aria-label="Restore {{ n }}">Restore</button></form>{% endif %}
+    {% if can_purge %}<form method="post" action="/w/{{ P }}/recycle/tables/{{ t.id }}/purge" class="inline" data-confirm="Delete {{ n }} for good? This can't be undone."><button class="small danger" aria-label="Delete {{ n }} for good">Delete for good</button></form>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+{% endif %}
+{% endblock %}

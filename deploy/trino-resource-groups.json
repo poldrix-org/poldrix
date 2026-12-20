@@ -1,0 +1,13 @@
+{
+  "rootGroups": [
+    {"name": "all", "softMemoryLimit": "90%", "hardConcurrencyLimit": 24, "maxQueued": 600, "schedulingPolicy": "weighted_fair", "subGroups": [
+      {"name": "people", "softMemoryLimit": "80%", "hardConcurrencyLimit": 18, "maxQueued": 400, "schedulingWeight": 3, "schedulingPolicy": "fair", "subGroups": [
+        {"name": "$${USER}", "softMemoryLimit": "50%", "hardConcurrencyLimit": 6, "maxQueued": 80}]},
+      {"name": "runs", "softMemoryLimit": "70%", "hardConcurrencyLimit": 10, "maxQueued": 300, "schedulingWeight": 2, "schedulingPolicy": "fair", "subGroups": [
+        {"name": "$${USER}", "softMemoryLimit": "50%", "hardConcurrencyLimit": 6, "maxQueued": 120}]}]}
+  ],
+  "selectors": [
+    {"source": "pipeline:.*", "group": "all.runs.$${USER}"},
+    {"group": "all.people.$${USER}"}
+  ]
+}

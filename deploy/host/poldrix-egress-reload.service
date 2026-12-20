@@ -1,0 +1,7 @@
+[Unit]
+Description=poldrix: re-apply the user-code firewall (the gateway's allow list changed)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/poldrix-egress.sh

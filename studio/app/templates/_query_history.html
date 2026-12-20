@@ -1,0 +1,6 @@
+{% if items %}<table class="items panel qh"><thead><tr><th>Query</th><th>When</th><th>Took</th><th>Rows</th><th></th></tr></thead><tbody>{% for h in items %}
+  <tr{% if h.error %} class="st-failed"{% endif %}><td><code class="sql-snippet" title="{{ h.sql | truncate(800) }}">{{ h.sql | truncate(160) }}</code>{% if h.error %}<div><small class="error">{{ h.error | truncate(160) }}</small></div>{% endif %}</td>
+    <td><small title="{{ h.at | ts }}">{{ h.at | rel }}</small></td><td><small>{{ '%.1f' % h.secs }} s</small></td><td><small>{{ h.rows if h.rows is not none else '' }}</small></td>
+    <td><button type="button" class="small secondary" data-use-sql="{{ editor }}">Use</button><textarea hidden>{{ h.sql }}</textarea></td></tr>{% endfor %}</tbody></table>
+<form hx-post="/w/{{ pid }}/sql-history/clear" hx-target="closest .qh-body" hx-confirm="Clear your history here?"><input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="editor" value="{{ editor }}"><button type="submit" class="small secondary">Clear</button> <small class="muted">Only you see this. Kept 30 days.</small></form>
+{% else %}<p class="muted"><small>Nothing yet. Queries you run here are listed for 30 days; only you see them.</small></p>{% endif %}

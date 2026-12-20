@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_quality_macros.html" import pct_text, sparkline %}
+{% block title %}Incident #{{ i.id }} · Data quality{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}/quality">Data quality</a><span class="sep">/</span><span class="here">Incident #{{ i.id }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ i.title }}</h1>
+  <div class="sub"><span class="status {{ {'open': 'failure', 'accepted': 'started', 'closed': 'success'}[i.state] }}">{{ i.state }}</span>
+    · opened <span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% if i.reopened %} (reopened {{ i.reopened }}×){% endif %}
+    {% if i.closed_at %}· closed {{ i.closed_at | rel }}: {{ i.closed_how }}, after {{ ((i.closed_at - i.opened_at) / 3600) | round(1) }} hours{% endif %}
+    · {{ i.owner_name or 'nobody yet' }}</div></div>
+  <div class="actions"><a role="button" class="secondary" href="/w/{{ i.project_id }}/lh/{{ i.catalog }}?schema={{ i.schema_name | urlencode }}&table={{ i.table_name | urlencode }}#quality">Open the table</a></div></div>
+
+{% if i.state == 'accepted' %}<p class="notice warning">Accepted until {{ i.accepted_until }} by {{ i.by }}: “{{ i.note }}”. It comes back if a check gets worse than {{ pct_text(i.accepted_pct) }} or the date passes.</p>{% endif %}
+
+<table class="items panel"><thead><tr><th>Check</th><th>Role</th><th class="n">When it started</th><th class="n">Now</th><th class="n">Worst</th><th>Trend</th><th>Found</th></tr></thead><tbody>
+{% for c in i.checks %}<tr><td>{% if c.table %}<small class="muted">{{ c.table }}</small><br>{% endif %}{{ c.text_check }}</td>
+  <td><small>{{ 'the cause' if c.role == 'cause' else 'affected (written from it)' }}{% if not c.failing %}, passing {{ c.ok_runs }}×{% endif %}</small></td>
+  <td class="n">{{ pct_text(c.first_pct) }}<br><small class="muted">{{ c.first_at | rel }}</small></td><td class="n"><b>{{ pct_text(c.last_pct) }}</b></td><td class="n">{{ pct_text(c.worst_pct) }}</td>
+  <td>{{ sparkline(hist.get(c.check_id, []), 100, 140, 28) }}</td><td><small>{{ c.text }}</small></td></tr>{% endfor %}
+</tbody></table>
+
+{% if may and i.state != 'closed' %}
+<section class="card" style="margin-top:16px"><h2 style="margin-top:0">Act on it</h2>
+  {% if i.state == 'open' %}
+  <form method="post" class="gov-row"><input type="hidden" name="action" value="accept">
+    <label>Known: accept it until <input type="date" name="until" required></label>
+    <label class="grow">Why <input name="note" required maxlength="1000" placeholder="The supplier feed is fixed in the next release"></label>
+    <button type="submit" class="secondary">Accept</button></form>
+  {% else %}<form method="post"><input type="hidden" name="action" value="reopen"><button type="submit" class="secondary">Open it again</button></form>{% endif %}
+  {% if i.owner_sub != user.sub %}<form method="post" style="margin-top:.5rem"><input type="hidden" name="action" value="take"><button type="submit" class="small secondary">Make it mine</button></form>{% endif %}
+  <p class="muted" style="margin-bottom:0"><small>It closes by itself when its checks pass two runs in a row. Open the table's Quality tab and press <b>Explain why it fails</b> on a check to see where the failures are.</small></p>
+</section>{% endif %}
+{% endblock %}

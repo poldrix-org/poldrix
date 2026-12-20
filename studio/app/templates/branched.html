@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Branching out{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}/history">History</a><span class="sep">/</span><span class="here">Branching out</span>{% endblock %}
+{% block content %}<div class="page-head"><div><h1>Branching out</h1><div class="sub">{{ ws['project-name'] }} stays as it is.</div></div></div>
+{% with j=job, elapsed=0 %}{% include "_job.html" %}{% endwith %}{% endblock %}

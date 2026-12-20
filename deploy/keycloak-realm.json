@@ -1,0 +1,84 @@
+{
+  "realm": "poldrix",
+  "displayName": "Poldrix",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "loginWithEmailAllowed": true,
+  "groups": [{ "name": "poldrix-admins" }],
+  "clients": [
+    {
+      "clientId": "lakekeeper",
+      "name": "Lakekeeper UI",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://catalog.${DOMAIN}/ui/callback"],
+      "webOrigins": ["https://catalog.${DOMAIN}"],
+      "attributes": { "pkce.code.challenge.method": "S256", "oauth2.device.authorization.grant.enabled": "false", "post.logout.redirect.uris": "https://catalog.${DOMAIN}/ui/logout##https://catalog.${DOMAIN}/ui/" },
+      "protocolMappers": [
+        { "name": "aud-lakekeeper", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "lakekeeper", "access.token.claim": "true", "id.token.claim": "false" } }
+      ]
+    },
+    {
+      "clientId": "trino",
+      "name": "Trino",
+      "secret": "${TRINO_CLIENT_SECRET}",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://trino.${DOMAIN}/oauth2/callback"],
+      "attributes": { "post.logout.redirect.uris": "https://trino.${DOMAIN}/ui/logout/logout.html" },
+      "protocolMappers": [
+        { "name": "aud-trino", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "trino", "access.token.claim": "true", "id.token.claim": "false" } },
+        { "name": "aud-lakekeeper", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "lakekeeper", "access.token.claim": "true", "id.token.claim": "false" } }
+      ]
+    },
+    {
+      "clientId": "poldrix-ops",
+      "name": "poldrix operator (deploy-time automation)",
+      "secret": "${OPS_CLIENT_SECRET}",
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        { "name": "aud-lakekeeper", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "lakekeeper", "access.token.claim": "true", "id.token.claim": "false" } }
+      ]
+    },
+    {
+      "clientId": "oauth2-proxy",
+      "name": "SSO gate for tools without their own login",
+      "secret": "${OAUTH2_PROXY_CLIENT_SECRET}",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://oauth.${DOMAIN}/oauth2/callback"],
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } },
+        { "name": "aud-oauth2-proxy", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "oauth2-proxy", "access.token.claim": "true", "id.token.claim": "true" } }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "8c3e7a10-0c10-4c10-8c10-00000000a001",
+      "username": "${POLDRIX_ADMIN_USER:-admin}",
+      "enabled": true,
+      "groups": ["/poldrix-admins"],
+      "realmRoles": ["default-roles-poldrix"],
+      "requiredActions": ["UPDATE_PASSWORD"],
+      "credentials": [{ "type": "password", "value": "${POLDRIX_ADMIN_INITIAL_PASSWORD}", "temporary": true }]
+    },
+    { "id": "8c3e7a10-0c10-4c10-8c10-00000000b001", "username": "service-account-trino", "enabled": true, "serviceAccountClientId": "trino" },
+    { "id": "8c3e7a10-0c10-4c10-8c10-00000000b002", "username": "service-account-poldrix-ops", "enabled": true, "serviceAccountClientId": "poldrix-ops" }
+  ]
+}

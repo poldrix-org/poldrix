@@ -1,0 +1,44 @@
+{# Data quality: the % correct, its trend, a table's headline (docs/data-quality.md) #}
+{% macro pct_text(p) -%}{% if p is none %}no data{% elif p >= 100 %}100%{% elif p > 99.99 %}&gt;99.99%{% elif p < 0.01 and p > 0 %}&lt;0.01%{% else %}{{ '%.2f' | format(p) | replace('.00', '') }}%{% endif %}{%- endmacro %}
+
+{% macro pct_class(p, target, ok=none, severity='fail') -%}{% if p is none %}dq-none{% elif (ok if ok is not none else p >= target) %}dq-ok{% elif severity == 'warn' %}dq-warn{% else %}dq-bad{% endif %}{%- endmacro %}
+
+{# A score (a table's, a dimension's, a domain's): 99% and up fine, 95% and up a warning, below that bad. #}
+{% macro score_class(p) -%}{% if p is none %}dq-none{% elif p >= 99 %}dq-ok{% elif p >= 95 %}dq-warn{% else %}dq-bad{% endif %}{%- endmacro %}
+
+{# A trend line of a check's % (oldest left), with its target as a dashed line. #}
+{% macro sparkline(values, target=100, w=120, h=28) -%}
+{%- if values | length > 1 -%}
+{%- set lo = [([values | min, target] | min) - 1, 0] | max -%}{%- set hi = 100 -%}{%- set span = [hi - lo, 0.01] | max -%}
+<svg class="dq-spark" width="{{ w }}" height="{{ h }}" viewBox="0 0 {{ w }} {{ h }}" role="img" aria-label="% correct over the last {{ values | length }} runs">
+  {%- set ty = (h - 2) - ((target - lo) / span) * (h - 4) %}<line x1="0" x2="{{ w }}" y1="{{ ty | round(1) }}" y2="{{ ty | round(1) }}" class="dq-spark-target"/>
+  <polyline fill="none" points="{% for v in values %}{{ (loop.index0 * (w - 4) / (values | length - 1) + 2) | round(1) }},{{ ((h - 2) - ((v - lo) / span) * (h - 4)) | round(1) }} {% endfor %}"/>
+  {%- set lx = (w - 2) %}{% set ly = ((h - 2) - ((values[-1] - lo) / span) * (h - 4)) | round(1) %}<circle cx="{{ lx }}" cy="{{ ly }}" r="2.5" class="{{ 'dq-ok' if values[-1] >= target else 'dq-bad' }}"/>
+</svg>
+{%- elif values | length == 1 %}<small class="muted">one run</small>{% endif -%}
+{%- endmacro %}
+
+{# A table's headline: how many checks pass, and its quality score (the checks' % weighted), with the dimensions. #}
+{% macro headline(s, dims) -%}
+<div class="dq-head">
+  <div class="dq-big {{ 'dq-ok' if s.ran and s.passing == s.ran else 'dq-bad' if s.ran else 'dq-none' }}"><b>{{ s.passing }} of {{ s.checks }}</b><span>checks pass</span></div>
+  <div class="dq-big {{ score_class(s.score) }}"><b>{{ pct_text(s.score) }}</b><span>quality score</span></div>
+  {% if s.dimensions %}<div class="dq-dims">{% for d, v in s.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}" title="{{ dims[d] }}: the {{ dims[d] | lower }} checks' % correct, weighted">{{ dims[d] }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{# A score's trend over days ([{day, score}]), with a 99% line. #}
+{% macro score_trend(points, w=160, h=30) -%}
+{%- if points | length > 1 %}{{ sparkline(points | map(attribute='score') | list, 99, w, h) }}<small class="muted"> {{ points | length }} days</small>{% endif -%}
+{%- endmacro %}
+
+{# A rollup's headline (workspace, domain, product): score, tables clean, checks passing, dimensions, trend. #}
+{% macro rollup_head(r) -%}
+<div class="dq-head">
+  <div class="dq-big {{ score_class(r.score) }}"><b>{{ pct_text(r.score) }}</b><span>quality score</span></div>
+  <div class="dq-big {{ 'dq-ok' if r.scored and r.tables_passing == r.scored else 'dq-bad' if r.scored else 'dq-none' }}"><b>{{ r.tables_passing }} of {{ r.tables }}</b><span>tables clean</span></div>
+  <div class="dq-big {{ 'dq-ok' if r.checks and r.passing == r.checks else 'dq-warn' if r.checks else 'dq-none' }}"><b>{{ r.passing }} of {{ r.checks }}</b><span>checks pass</span></div>
+  {% if r.dimensions %}<div class="dq-dims">{% for d, v in r.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}">{{ d | capitalize }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</div>{% endif %}
+  <div class="dq-trend">{{ score_trend(r.trend) }}</div>
+</div>
+{%- endmacro %}

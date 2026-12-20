@@ -1,0 +1,24 @@
+{# Object storage and Docker's disk use (status.storage, cached 5 min). #}
+<h2>Storage</h2>
+<dl class="st-kv">
+  <dt>Object storage (SeaweedFS)</dt>
+  <dd>{% if s.seaweed.error %}<small class="error">unavailable: {{ s.seaweed.error }}</small>{% else %}
+    {% set lh = s.seaweed.collections.get(s.bucket) %}
+    {% if lh %}<b>{{ lh.size | bytes }}</b> in the <code>{{ s.bucket }}</code> bucket <small class="muted">· {{ '{:,}'.format(lh.files) }} files{% if lh.deleted %} · {{ lh.deleted | bytes }} deleted, not yet reclaimed{% endif %}</small>
+    {% else %}<small class="muted">No <code>{{ s.bucket }}</code> bucket volumes yet.</small>{% endif %}
+    {% set others = s.seaweed.collections | dictsort | rejectattr(0, 'equalto', s.bucket) | list %}
+    {% if others %}<div><small class="muted">Other: {% for name, c in others %}{{ name }} {{ c.size | bytes }}{{ ' · ' if not loop.last }}{% endfor %}</small></div>{% endif %}
+    {% if s.seaweed.max_slots %}<div><small class="muted">{{ s.seaweed.free_slots }} of {{ s.seaweed.max_slots }} volume slots free</small></div>{% endif %}{% endif %}</dd>
+
+  <dt>Docker</dt>
+  <dd>{% if s.docker.error %}<small class="error">unavailable: {{ s.docker.error }}</small>{% else %}
+    Images <b>{{ s.docker.images.size | bytes }}</b> <small class="muted">({{ s.docker.images.count }}{% if s.docker.images.unused %}, {{ s.docker.images.unused | bytes }} unused{% endif %})</small> ·
+    build cache <b>{{ s.docker.build_cache | bytes }}</b> · containers <b>{{ s.docker.containers.size | bytes }}</b>
+    <table class="st-vols">
+      {% for v in s.docker.volumes[:10] %}<tr><td><code>{{ v.name | replace('poldrix_', '') }}</code>{% if not v.in_use %} <small class="muted">unused</small>{% endif %}</td><td>{{ v.size | bytes }}</td></tr>{% endfor %}
+      {% if s.docker.volumes | length > 10 %}<tr><td><small class="muted">{{ s.docker.volumes | length - 10 }} more</small></td><td>{{ s.docker.volumes[10:] | sum(attribute='size') | bytes }}</td></tr>{% endif %}
+      {% if s.docker.volumes_other %}<tr><td><small class="muted">other volumes</small></td><td>{{ s.docker.volumes_other | bytes }}</td></tr>{% endif %}
+    </table>
+    <small class="muted">poldrix-db is the services' Postgres (Keycloak, Lakekeeper, OpenFGA, MLflow, Superset, OpenMetadata); studio-data Studio's own database (pipeline runs too).</small>{% endif %}</dd>
+</dl>
+<small class="muted">Updated {{ s.t | ts }}</small>

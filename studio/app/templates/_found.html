@@ -1,0 +1,4 @@
+{% from "_macros.html" import icon %}
+{% macro row(r) %}<a class="home-row" href="{{ r.url }}">{{ icon(r.type if r.type not in ('table', 'view') else 'lakehouse', 'sm') }}<span>{{ r.name }}</span><small class="muted">{{ r.label }} · {{ r.where }}</small></a>{% endmacro %}
+<section class="home-favs"><h2>Favorites{% if stars | length > 8 %} <small class="muted">({{ stars | length }})</small>{% endif %}</h2>
+<div class="panel home-list home-stars" id="home-stars">{% for r in stars %}{{ row(r) }}{% else %}<p class="muted"><small>Click the ☆ at the top of an item to keep it here.</small></p>{% endfor %}</div></section>

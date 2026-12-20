@@ -1,0 +1,32 @@
+{
+  "ServerProxy": {
+    "servers": {
+      "vscode": {
+        "command": [
+          "/opt/code-server/poldrix-code-server.sh",
+          "--auth",
+          "none",
+          "--bind-addr",
+          "127.0.0.1:{port}",
+          "--disable-telemetry",
+          "--disable-update-check",
+          "--disable-getting-started-override",
+          "--extensions-dir",
+          "/opt/code-server/extensions",
+          "/home/jovyan/work/.code-server/poldrix.code-workspace"
+        ],
+        "environment": {
+          "EXTENSIONS_GALLERY": "{{\"serviceUrl\": \"\", \"itemUrl\": \"\"}}"
+        },
+        "timeout": 60,
+        "absolute_url": false,
+        "new_browser_tab": true,
+        "launcher_entry": {
+          "enabled": true,
+          "title": "VS Code",
+          "icon_path": "/opt/code-server/vscode.svg"
+        }
+      }
+    }
+  }
+}

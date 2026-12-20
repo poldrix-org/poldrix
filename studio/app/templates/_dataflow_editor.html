@@ -1,0 +1,101 @@
+{# The dataflow editor (main.dataflow_editor): the dataflow as it is now travels in #df-state; every form here posts it. #}
+<div id="df-editor" class="dataflow">
+<div id="df-state" hidden><input type="hidden" name="spec" value="{{ spec_json }}"><input type="hidden" name="df_id" value="{{ df_id or '' }}"></div>
+{% if message %}<p class="notice error" role="alert">{{ message }}</p>{% endif %}
+{% set src = spec.source %}{% set last = cols_after[-1] if cols_after else [] %}
+<div class="df-grid">
+<section class="df-col">
+  <h2>1 · Source</h2>
+  <form hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta" class="df-card">
+    <input type="hidden" name="action" value="source">
+    <label>From <select name="kind" onchange="this.form.querySelectorAll('[data-kind]').forEach(e => e.hidden = e.dataset.kind !== this.value)">
+      {% for k, l in [('table', 'a lakehouse table'), ('file', 'a file in Files'), ('connection', 'a database or REST connection')] %}<option value="{{ k }}" {{ 'selected' if src.kind == k }}>{{ l }}</option>{% endfor %}</select></label>
+    <label data-kind="table" {{ 'hidden' if src.kind not in (none, 'table') }}>Lakehouse <select name="lakehouse">{% for l in lakehouses %}<option {{ 'selected' if src.lakehouse == l }}>{{ l }}</option>{% endfor %}</select></label>
+    <label data-kind="table" {{ 'hidden' if src.kind not in (none, 'table') }}>Table <input name="table" placeholder="dbo.orders" value="{{ src.table or '' }}"></label>
+    <label data-kind="file" {{ 'hidden' if src.kind != 'file' }}>File <input name="path" placeholder="Files/sales/2026.csv" value="{{ src.path or '' }}"></label>
+    <label data-kind="connection" {{ 'hidden' if src.kind != 'connection' }}>Connection <select name="connection">{% for c in connections %}<option {{ 'selected' if src.connection == c }}>{{ c }}</option>{% endfor %}</select></label>
+    <label data-kind="connection" {{ 'hidden' if src.kind != 'connection' }}>Query <textarea name="sql" rows="2" placeholder="SELECT * FROM orders">{{ src.sql or '' }}</textarea></label>
+    <button type="submit" class="small">Use this source</button>
+    {% if source_error %}<p class="error"><small>{{ source_error }}</small></p>{% elif cols_after %}<p class="muted"><small>{{ cols_after[0] | length }} columns: {{ cols_after[0] | map('first') | join(', ') }}</small></p>{% endif %}
+  </form>
+
+  <h2>2 · Steps</h2>
+  <ol class="df-steps">
+    <li class="{{ 'on' if at == 0 }}"><button type="button" class="link" hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta" hx-vals='{"action": "preview", "idx": 0}'>Source rows</button></li>
+    {% for st in steps %}<li class="{{ 'on' if at == loop.index }}">
+      <button type="button" class="link" title="The rows after this step" hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta" hx-vals='{"action": "preview", "idx": {{ loop.index }}}'>{{ describe(st) }}</button>
+      <span class="df-step-actions">{% for a, l in [('up', '↑'), ('down', '↓'), ('remove', '✕')] %}<button type="button" class="small secondary" aria-label="{{ a }} step {{ loop.index }}" hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta" hx-vals='{"action": "{{ a }}", "idx": {{ loop.index0 }}}'>{{ l }}</button>{% endfor %}</span></li>{% endfor %}
+  </ol>
+  {% if src.kind %}
+  <details class="df-card" open><summary>Add a step</summary>
+    <form hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta">
+      <input type="hidden" name="action" value="add">
+      <label>Step <select name="op" class="df-op" onchange="this.form.querySelectorAll('[data-op]').forEach(e => { e.hidden = !e.dataset.op.split(' ').includes(this.value); e.querySelectorAll('input, select, textarea').forEach(i => i.disabled = e.hidden); }); this.form.querySelectorAll('[data-other]').forEach(e => e.onchange && e.onchange())">{% for o in ops %}<option>{{ o }}</option>{% endfor %}</select></label>
+      {% macro colsel(name, multiple=False) %}<select name="{{ name }}" {{ 'multiple size=5' if multiple }} aria-label="Column">{% if not multiple %}<option value="">column…</option>{% endif %}{% for c, t in last %}<option>{{ c }}</option>{% endfor %}</select>{% endmacro %}
+      <div data-op="filter">{% for i in range(3) %}<div class="df-row">{{ colsel('c' ~ i ~ '_col') }}<select name="c{{ i }}_cmp" aria-label="Comparison">{% for c in compares %}<option>{{ c }}</option>{% endfor %}</select><input name="c{{ i }}_val" placeholder="value" aria-label="Value"></div>{% endfor %}
+        <label>Rows where <select name="match"><option value="all">all hold</option><option value="any">any holds</option></select></label></div>
+      <div data-op="select remove distinct" hidden><label>Columns {{ colsel('columns', True) }}</label></div>
+      <div data-op="rename" hidden><div class="df-row">{{ colsel('from') }}<input name="to" placeholder="new_name" aria-label="New name"></div></div>
+      <div data-op="type" hidden><div class="df-row">{{ colsel('column') }}<select name="to" aria-label="Type">{% for t in types %}<option>{{ t }}</option>{% endfor %}</select></div></div>
+      <div data-op="add" hidden><label>Name <input name="name" placeholder="total_with_tax"></label><label>Expression <input name="expression" placeholder="amount * 1.21"></label></div>
+      <div data-op="fill" hidden><div class="df-row">{{ colsel('column') }}<input name="value" placeholder="value for empty cells" aria-label="Value"></div></div>
+      <div data-op="replace" hidden><div class="df-row">{{ colsel('column') }}<input name="find" placeholder="find" aria-label="Find"><input name="with" placeholder="replace with" aria-label="Replace with"></div></div>
+      <div data-op="sort" hidden><div class="df-row">{{ colsel('column') }}<label><input type="checkbox" name="desc" value="1"> descending</label></div></div>
+      <div data-op="top" hidden><label>Rows <input name="n" inputmode="numeric" placeholder="100"></label></div>
+      <div data-op="group" hidden><label>Group by {{ colsel('by', True) }}</label>{% for i in range(3) %}<div class="df-row"><select name="m{{ i }}_fn" aria-label="Measure"><option value=""></option>{% for f in fns %}<option>{{ f }}</option>{% endfor %}</select>{{ colsel('m' ~ i ~ '_col') }}<input name="m{{ i }}_as" placeholder="name" aria-label="Name"></div>{% endfor %}</div>
+      <div data-op="pivot" hidden><div class="df-row">{{ colsel('pv_col') }}<input name="pv_values" placeholder="north, south, east" aria-label="Values that become columns"></div>
+        <div class="df-row"><select name="pv_fn" aria-label="Aggregate">{% for f in fns %}<option {{ 'selected' if f == 'sum' }}>{{ f }}</option>{% endfor %}</select>{{ colsel('pv_value') }}</div>
+        <p class="muted"><small>Each value becomes a column holding the aggregate of the second column; the other columns group the rows.</small></p></div>
+      <div data-op="unpivot" hidden><div class="df-row"><select name="up_mode" aria-label="Which columns"><option value="columns">these columns become rows</option><option value="keep">all but these become rows</option></select></div>
+        <label>Columns {{ colsel('up_cols', True) }}</label>
+        <div class="df-row"><input name="up_name" placeholder="attribute" aria-label="Name of the column of names"><input name="up_value" placeholder="value" aria-label="Name of the column of values"></div></div>
+      <div data-op="split" hidden><div class="df-row">{{ colsel('sp_col') }}<input name="sp_delim" placeholder="," aria-label="Delimiter" size="4">
+        <select name="sp_into" aria-label="Into"><option value="columns">into columns</option><option value="rows">into rows</option></select><input name="sp_n" inputmode="numeric" placeholder="2" aria-label="How many columns" size="3"></div>
+        <label><input type="checkbox" name="sp_trim" value="1"> trim spaces around each piece</label></div>
+      <div data-op="join append" hidden><div class="df-row"><select name="other" aria-label="From" data-other onchange="this.closest('[data-op]').querySelectorAll('[data-src]').forEach(e => { e.hidden = !e.dataset.src.split(' ').includes(this.value); [e, ...e.querySelectorAll('input, select, textarea')].filter(i => i.matches('input, select, textarea')).forEach(i => i.disabled = e.hidden || this.disabled); })">
+          <option value="table">a lakehouse table</option><option value="file">a file in Files</option><option value="connection">a connection's query</option></select>
+        <select name="lakehouse" aria-label="Lakehouse" data-src="table">{% for l in lakehouses %}<option>{{ l }}</option>{% endfor %}</select><input name="table" placeholder="dim.regions" aria-label="Table" data-src="table"></div>
+        <div class="df-row" data-src="file" hidden><select name="lakehouse" aria-label="Lakehouse of the file">{% for l in lakehouses %}<option>{{ l }}</option>{% endfor %}</select><input name="path" placeholder="Files/regions.csv" aria-label="File"></div>
+        <div class="df-row" data-src="connection" hidden><select name="connection" aria-label="Connection">{% for c in connections %}<option>{{ c }}</option>{% endfor %}</select><textarea name="sql" rows="2" placeholder="SELECT * FROM regions" aria-label="Query"></textarea></div>
+        <p class="muted" data-src="file connection" hidden><small>Staged by each run (like a file or connection source); previewed after the first run.</small></p></div>
+      <div data-op="join" hidden><div class="df-row"><select name="kind" aria-label="Join"><option>inner</option><option>left</option><option>right</option><option>full</option></select>{{ colsel('left') }}<span>=</span><input name="right" placeholder="its column" aria-label="Its column"></div></div>
+      <button type="submit" class="small">Add step</button>
+    </form>
+    <script>document.querySelectorAll("#df-editor select.df-op").forEach(s => s.onchange());</script>
+    <form class="df-ai" hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta" hx-indicator="#df-ai-busy">
+      <input type="hidden" name="action" value="suggest">
+      <label>✦ Or describe it <input name="ask" placeholder="only paid orders of 2026, total per region, biggest first"></label>
+      <button type="submit" class="small secondary">Suggest steps</button><span id="df-ai-busy" class="htmx-indicator muted"> thinking…</span>
+    </form>
+    {% if suggested %}<div class="df-card df-suggested"><p><b>Suggested</b> <small class="muted">(checked against the columns; look before you add)</small></p>
+      <ol>{% for st in suggested %}<li>{{ describe(st) }}</li>{% endfor %}</ol>
+      <button type="button" class="small" hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta" hx-vals='{"action": "add_many", "suggested": {{ suggested_json | tojson }}}'>Add these steps</button></div>{% endif %}
+  </details>
+  {% endif %}
+
+  <h2>3 · Destination</h2>
+  <form hx-post="/w/{{ P }}/dataflows/editor" hx-target="#df-editor" hx-swap="outerHTML" hx-include="#df-state, #df-meta" class="df-card">
+    <input type="hidden" name="action" value="destination">
+    {% set dst = spec.destination %}
+    <div class="df-row"><select name="dst_lakehouse" aria-label="Lakehouse">{% for l in lakehouses %}<option {{ 'selected' if dst.lakehouse == l }}>{{ l }}</option>{% endfor %}</select>
+      <input name="dst_table" placeholder="silver.orders_by_region" value="{{ dst.table or '' }}" aria-label="Table">
+      <select name="dst_mode" aria-label="Mode"><option value="overwrite" {{ 'selected' if dst.mode != 'append' }}>replace it</option><option value="append" {{ 'selected' if dst.mode == 'append' }}>add to it</option></select></div>
+    <button type="submit" class="small secondary">Set</button>
+  </form>
+  <form id="df-meta" class="df-card" hx-post="/w/{{ P }}/dataflows/save" hx-target="#df-save-msg" hx-include="#df-state">
+    <label>Name <input name="name" value="{{ name }}" required maxlength="120"></label>
+    <label>Schedule <small>(cron, e.g. 0 6 * * *; empty: Run now, or from another pipeline)</small><input name="schedule" value="{{ schedule }}" placeholder="0 6 * * *"></label>
+    <button type="submit">Save dataflow</button><div id="df-save-msg"></div>
+  </form>
+</section>
+<section class="df-col df-preview">
+  <h2>Preview{% if at is not none %} <small class="muted">{{ 'the source' if at == 0 else 'after step ' ~ at }}</small>{% endif %}</h2>
+  {% if preview %}
+    <div class="table-scroll"><table class="items panel"><thead><tr>{% for c in preview.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for r in preview.rows %}<tr>{% for v in r %}<td>{{ '' if v is none else v }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ preview.columns | length }}" class="muted">No rows.</td></tr>{% endfor %}</tbody></table></div>
+    <p class="muted"><small>First {{ preview.rows | length }} rows{{ ' of a sample' if preview.engine == 'sqlite' }}.</small></p>
+    <details><summary><small>SQL</small></summary><pre class="code">{{ preview.sql }}</pre></details>
+  {% else %}<p class="muted">Pick a source, then click a step to see the rows after it.</p>{% endif %}
+</section>
+</div>
+</div>

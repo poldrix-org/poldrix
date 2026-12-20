@@ -1,0 +1,10 @@
+<form method="post" action="/workspaces" class="card" style="max-width:820px">
+  <label>Name <input name="name" required placeholder="Sales analytics"></label>
+  <div class="tpl-grid">
+    <label class="tpl"><input type="radio" name="template" value="" checked><b>Empty workspace</b><small class="muted">Start from scratch.</small></label>
+    {% for t in workspace_templates %}
+    <label class="tpl"><input type="radio" name="template" value="{{ t.slug }}"><b>{{ t.title }}</b><small class="muted">{{ t.description }}</small></label>
+    {% endfor %}
+  </div>
+  <div class="actions" style="margin-top:12px"><button type="submit">Create workspace</button></div>
+</form>

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Report usage{% endblock %}
+{% set P = ws['project-id'] %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Report usage</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Report usage</h1><div class="sub">How often {{ ws['project-name'] }}'s reports are opened, in Studio or in Superset. {{ 'Only workspace admins see who.' if admin else 'Workspace admins also see who.' }}</div></div></div>
+{% if error %}<p class="notice error">{{ error }}</p>{% elif rows %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="Reports"><table class="items panel" id="usage"><thead><tr><th>Report</th><th>Opened, 30 days</th><th>30 days before</th><th>People, 30 days</th><th>Last 30 days</th><th>Last opened</th></tr></thead><tbody>
+{% for r in rows %}<tr><td class="name"><a href="/w/{{ P }}/report/{{ r.dash }}">{{ icon('report', 'sm') }} {{ r.title }}</a>{% if not r.opens %} <span class="status">not opened in {{ days }} days</span>{% endif %}
+{% if r.who %}<details><summary><small>Who ({{ r.people }})</small></summary><table class="items"><tbody>{% for w in r.who %}<tr><td>{{ w.name }}</td><td class="n">{{ w.n }}×</td><td><small>{{ w.last[:16] | replace('T', ' ') }} UTC</small></td></tr>{% endfor %}</tbody></table></details>{% endif %}</td>
+<td class="n"><b>{{ r.d30 }}</b></td><td class="n">{{ r.before }}</td><td class="n">{{ r.people30 }}</td>
+<td>{% set top = [r.days | max, 1] | max %}<svg width="150" height="28" viewBox="0 0 150 28" role="img" aria-label="{{ r.title }}: opened {{ r.d30 }} times in 30 days, {{ r.days | max }} on the busiest day">{% for n in r.days %}{% if n %}<rect class="usage-bar" x="{{ loop.index0 * 5 }}" y="{{ 28 - 28 * n / top }}" width="4" height="{{ 28 * n / top }}"><title>{{ n }}</title></rect>{% endif %}{% endfor %}</svg></td>
+<td><small>{{ (r.last[:16] | replace('T', ' ') ~ ' UTC') if r.last else 'never' }}</small></td></tr>{% endfor %}</tbody></table></div>
+<p class="muted"><small>Opening a report counts, also to change it. Days are in UTC.</small></p>
+{% else %}<div class="empty">No reports in this workspace.</div>{% endif %}
+{% endblock %}

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs, people_pick %}
+{% set P = ws['project-id'] %}{% set d = x.definition if x else d0 %}
+{% block item_meta %}{% if x %}<meta name="poldrix-item" content='{{ {"type": 'streamrule', "title": x.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endif %}{% endblock %}
+{% block title %}{{ x.name if x else 'New streaming alert' }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'streamrule:' ~ x.id) }}{% endif %}{{ icon('streamrule', 'sm') }}<span class="here">{{ x.name if x else 'New streaming alert' }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('streamrule', 'lg') }}<div><h1 style="margin:0">{{ x.name if x else 'New streaming alert' }}</h1>
+  <div class="sub">{% if x %}On <a href="/w/{{ P }}/eventstreams/{{ x.stream }}">{{ x.stream }}</a>: {{ text }}. {% else %}Watches an eventstream's events and reacts within seconds.{% endif %}</div></div></div>
+  {% if x and can_write %}<div class="actions"><form method="post" action="/w/{{ P }}/rules/{{ x.id }}/switch"><input type="hidden" name="on" value="{{ 0 if x.enabled else 1 }}"><button type="submit" class="small secondary">{{ 'Turn off' if x.enabled else 'Turn on' }}</button></form>
+    {{ item_menu(P, 'streamrule:' ~ x.id, x.name, 'streaming alert', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+{% if x %}<p><span class="status {{ 'success' if x.enabled and not x.error else 'failure' if x.error else '' }}">{{ 'watching' if x.enabled and not x.error else 'trying again' if x.enabled else 'off' }}</span>{% if x.error %} <small class="error">{{ x.error }}</small>{% endif %}</p>
+<div id="rule-live" hx-get="/w/{{ P }}/rules/{{ x.id }}/events" hx-trigger="load, every 5s"><p class="muted">Loading…</p></div>{% endif %}
+{% if can_write %}
+<details class="card" {{ 'open' if not x }} style="margin-top:14px"><summary>{{ 'Edit' if x else 'The rule' }}</summary>
+<form method="post" action="/w/{{ P }}/rules{{ '/' ~ x.id if x }}" id="rule-form" style="margin-top:12px">
+  <div class="grid"><label>Name <input name="name" required maxlength="100" value="{{ x.name if x }}" placeholder="Machine too hot"></label>
+    <label>Eventstream <select name="stream">{% for s in streams %}<option {{ 'selected' if s == (x.stream if x else stream) }}>{{ s }}</option>{% endfor %}</select></label>
+    <label>Per <small class="muted">(field that says which one; empty: all together)</small><input name="key" value="{{ d.key }}" placeholder="machine" spellcheck="false"></label></div>
+  <fieldset><legend>Events where</legend>
+    {% for i in range([3, (d.conditions | length) + 1] | max) %}{% set c = d.conditions[i] if d.conditions | length > i else none %}
+    <div class="grid"><input name="c_field" aria-label="Field {{ i + 1 }}" value="{{ c.field if c }}" placeholder="{{ 'temperature' if i == 0 else '(and…)' }}" spellcheck="false">
+      <select name="c_op" aria-label="Compare {{ i + 1 }}">{% for k, v in ops.items() %}<option value="{{ k }}" {{ 'selected' if c and c.op == k }}>{{ v }}</option>{% endfor %}</select>
+      <input name="c_value" aria-label="Value {{ i + 1 }}" value="{{ c.value if c and c.value is defined }}" placeholder="{{ '80' if i == 0 }}"></div>{% endfor %}</fieldset>
+  <div class="grid"><label>Fire <select name="kind" onchange="this.form.querySelectorAll('[data-k]').forEach(e => e.hidden = !e.dataset.k.split(' ').includes(this.value))">{% for k, v in kinds.items() %}<option value="{{ k }}" {{ 'selected' if d.kind == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label data-k="stays window absent" {{ 'hidden' if d.kind not in ('stays', 'window', 'absent') }}>Seconds <input name="seconds" inputmode="numeric" value="{{ d.seconds | default(60) }}"></label>
+    <label data-k="window" {{ 'hidden' if d.kind != 'window' }}>The <select name="fn">{% for f in fns %}<option {{ 'selected' if d.fn == f }}>{{ f }}</option>{% endfor %}</select></label>
+    <label data-k="window" {{ 'hidden' if d.kind != 'window' }}>of field <small class="muted">(not for count)</small><input name="field" value="{{ d.field }}" spellcheck="false"></label>
+    <label data-k="window" {{ 'hidden' if d.kind != 'window' }}>is <select name="op">{% for k in ('>', '>=', '<', '<=') %}<option value="{{ k }}" {{ 'selected' if d.op == k }}>{{ ops[k] }}</option>{% endfor %}</select></label>
+    <label data-k="window" {{ 'hidden' if d.kind != 'window' }}>value <input name="value" inputmode="decimal" value="{{ d.value }}"></label></div>
+  <div class="grid"><label>Quiet time <small class="muted">(seconds per {{ 'key' }} before it may fire again)</small><input name="cooldown" inputmode="numeric" value="{{ d.cooldown | default(0) }}"></label>
+    <label>At most <small class="muted">(times an hour; more are held back)</small><input name="per_hour" inputmode="numeric" value="{{ d.per_hour | default(60) }}"></label></div>
+  <h3>Then</h3>
+  <label>Call a webhook <small>(ntfy, Slack, Teams, Discord or any URL)</small><input name="webhook" type="url" value="{{ d.webhook }}" placeholder="https://ntfy.sh/my-topic"></label>
+  {% if mail %}{{ people_pick("rule-email", "Email", "email", src="/people/suggest?ws=" ~ P, value=a.email or "", multi=true, only="Only members of this workspace can be mailed.", hint="(members of this workspace)") }}{% endif %}
+  <div class="grid"><label>Run a pipeline <select name="pipeline"><option value="">none</option>{% for p in pipelines %}<option value="{{ p.id }}" {{ 'selected' if p.id == a.pipeline }}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>Its parameters <small>(name = value, one per line)</small><textarea name="pipeline_params" rows="2" spellcheck="false" placeholder="machine = {{ '{{ row.machine }}' }}">{{ a.pipeline_params }}</textarea></label></div>
+  <div class="grid"><label>Run a notebook <select name="notebook"><option value="">none</option>{% for n in notebooks %}<option value="{{ n }}" {{ 'selected' if n == a.notebook }}>{{ n | replace('.ipynb', '') }}</option>{% endfor %}</select></label>
+    <label>Its parameters <small>(name = value, one per line)</small><textarea name="notebook_params" rows="2" spellcheck="false">{{ a.notebook_params }}</textarea></label></div>
+  <p class="muted"><small>Parameters may use <code>{{ '{{ alert }}' }}</code> and the event's <code>{{ '{{ row.<field> }}' }}</code> (also <code>row.key</code> and <code>row.what</code>). Pipelines and notebooks run as the workspace identity.</small></p>
+  <button type="submit" class="small">{{ 'Save' if x else 'Create' }}</button> <button type="button" class="small secondary" hx-post="/w/{{ P }}/rules/test" hx-include="closest form" hx-target="#rule-test">Try on the last 1,000 events</button>
+  <div id="rule-test" style="margin-top:10px"></div>
+</form></details>
+{% endif %}
+{% endblock %}

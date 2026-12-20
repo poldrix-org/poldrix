@@ -1,0 +1,11 @@
+{
+  "cla_version": "1.0",
+  "recipient": "James B. Prins and their successors and assigns",
+  "owner_exempt": [
+    "z0d1ac"
+  ],
+  "exempt_coauthor_emails": [
+    "noreply@anthropic.com"
+  ],
+  "signatures": []
+}

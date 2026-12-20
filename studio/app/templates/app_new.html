@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}New app{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon('app', 'sm') }}<span class="here">New app</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('app', 'lg') }}<div><h1 style="margin:0">New app</h1>
+  <div class="sub">An app on this workspace's data, for everyone in the workspace. Each person sees only the data they may read.</div></div></div></div>
+<form id="app-new" class="card" style="max-width:760px" data-base="/w/{{ P }}/apps">
+  <label>Name <input id="an-name" required maxlength="60" placeholder="Sales explorer" pattern="[A-Za-z][A-Za-z0-9 _\-]*"
+    title="Letters, digits, spaces, _ and -, starting with a letter." autofocus></label>
+  {% if ai_on %}
+  <label for="an-ask">What should it show? <small class="muted">AI writes it from your workspace's tables, tries it out, and you take it from there.</small></label>
+  <textarea id="an-ask" rows="5" maxlength="4000" placeholder="Sales by month and region from the orders table, with a region filter, the total and average order on top, and the 20 latest orders."></textarea>
+  {% if tables %}{% set t = tables[0].split('.')[-1].replace('_', ' ') %}
+  <div class="chips" style="margin-top:6px">{% for s in ['A dashboard of ' ~ t ~ ': the key numbers on top and a chart over time', 'Let people filter ' ~ t ~ ' and see the matching rows'] %}
+    <button type="button" class="chip" data-s="{{ s }}">{{ s }}</button>{% endfor %}</div>{% endif %}
+  {% else %}
+  <p class="muted"><small>You start from a small example and write the app in Python (AI isn't on for you).</small></p>
+  {% endif %}
+  <p class="notice error" id="an-error" role="alert" hidden></p>
+  <div class="actions" style="justify-content:flex-start;align-items:center"><button type="submit" id="an-go">{{ 'Build it' if ai_on else 'Create' }}</button>
+    {% if ai_on %}<small class="muted">It takes 1 to 4 minutes. You can change anything after.</small>{% endif %}</div>
+</form>
+<script>
+(() => {
+  const $ = (i) => document.getElementById(i), form = $("app-new"), err = $("an-error");
+  document.querySelectorAll("#app-new .chip").forEach((c) => c.onclick = () => { const a = $("an-ask"); a.value = c.dataset.s; a.focus(); });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault(); err.hidden = true; $("an-go").disabled = true;
+    try {
+      const r = await fetch(form.dataset.base, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: $("an-name").value})});
+      const b = await r.json().catch(() => ({error: `Studio answered ${r.status}.`}));
+      if (!r.ok) { err.textContent = b.error; err.hidden = false; return; }
+      const ask = ($("an-ask") || {}).value || "";
+      try { if (ask.trim()) sessionStorage.setItem("app-ask:" + b.url, ask.trim()); } catch {}
+      location.href = b.url;
+    } catch { err.textContent = "Studio can't be reached."; err.hidden = false; }
+    finally { $("an-go").disabled = false; }
+  });
+})();
+</script>
+{% endblock %}

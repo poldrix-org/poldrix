@@ -1,0 +1,237 @@
+"""Finding things, the home page, the workspaces list, a workspace's page, its folders and moving items between them."""
+import asyncio
+import time
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
+from .. import bundle, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, pipelines as pl, realtime as rt, recycle, services as svc
+from ..auth import User, current_user
+from ..services import ApiError
+from .common import FOLDER_COOKIE, _asked, _workspace, _writer, flash_redirect, page, tpl
+
+router = APIRouter()
+
+
+# ── finding things (finder.py) ──
+@router.get("/find")
+async def find(q: str = "", user: User = Depends(current_user)):
+    return JSONResponse({"items": await finder.search(user, q[:200])}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/recent/gone")
+async def recent_gone(request: Request, user: User = Depends(current_user)):
+    """Which of a browser's Recent tabs lead nowhere any more."""
+    b = await _asked(request)
+    return JSONResponse({"gone": await itm.gone(user, b.get("urls") if isinstance(b.get("urls"), list) else [])}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/find/star")
+async def find_star(url: str = Form(...), on: str = Form(""), user: User = Depends(current_user)):
+    return {"on": await finder.star(user, url[:500], bool(on))}
+
+
+@router.get("/find/home", response_class=HTMLResponse)
+async def find_home(request: Request, user: User = Depends(current_user)):
+    return tpl.TemplateResponse(request, "_found.html", await finder.home(user))
+
+
+@router.get("/", response_class=HTMLResponse)
+async def home(request: Request, user: User = Depends(current_user)):
+    try:
+        runs = await itm.monitor(user, limit=8)
+    except Exception:
+        runs = []
+    pinned = finder.pinned(user.sub)
+    wss = sorted(await svc.my_workspaces(user), key=lambda w: (w["project-id"] not in pinned, w["project-name"].lower()))   # (favorites first)
+    return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned)
+
+
+async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
+    """The Workspaces page's columns: the person's role, members, items, last run and failures."""
+    out = {w["project-id"]: {} for w in wss}
+    try:
+        ops = await svc._ops()
+    except Exception:                              # noqa: BLE001 — the page opens without roles
+        ops = None
+    try:
+        runs = await mon.runs(user, {w["project-id"]: w["project-name"] for w in wss})
+    except Exception:                              # noqa: BLE001
+        runs = []
+    gate = asyncio.Semaphore(8)
+
+    async def one(pid):
+        d = out[pid]
+        async with gate:
+            try:
+                roles = await dataroles.workspace_roles(pid) if ops else {}      # (cached: my_workspaces just read them)
+                d["members"], d["role"] = len(roles), roles.get(user.lakekeeper_id, "")
+                d["admins"] = sum(r == "admin" for r in roles.values())
+            except Exception:                      # noqa: BLE001
+                d["members"], d["role"] = None, ""
+            try:
+                d["notebooks"] = sum(f["name"].endswith(".ipynb") for f in await nbstore.list_files(pid))
+            except Exception:                      # noqa: BLE001
+                d["notebooks"] = None
+        mine = [r for r in runs if r["pid"] == pid]
+        d["last"] = mine[0] if mine else None
+        d["failed"] = sum(r["status"] == "failed" and (r["start"] or 0) > time.time() - 7 * 86400 for r in mine)
+        d["lakehouses"] = db.q("select count(*) n from lakehouses where project_id=?", pid)[0]["n"]
+        d["pipelines"] = db.q("select count(*) n from pipelines where project_id=?", pid)[0]["n"]
+        try:
+            d["contents"] = itm.counts(pid, d.get("notebooks"))
+        except Exception:                          # noqa: BLE001 — (the page opens without it)
+            d["contents"] = None
+    await asyncio.gather(*(one(pid) for pid in out))
+    return out
+
+
+@router.get("/workspaces", response_class=HTMLResponse)
+async def workspaces_page(request: Request, user: User = Depends(current_user)):
+    wss = await svc.my_workspaces(user)
+    return await page(request, "workspaces.html", user, workspaces=wss, new=False, info=await _workspace_info(user, wss), deleted=await recycle.mine(user), bin_days=recycle.KEEP_DAYS,
+                      pinned_ids=finder.pinned(user.sub))
+
+
+@router.post("/workspaces/{pid}/pin")
+async def pin_workspace(request: Request, pid: str, on: str = Form(""), user: User = Depends(current_user)):
+    """The star on the Workspaces page: starred workspaces are pinned under Workspaces in the left nav."""
+    if bool(on) and not any(w["project-id"] == pid for w in await svc.my_workspaces(user)):
+        raise ApiError("Workspace not found.")
+    finder.pin(user.sub, pid, bool(on))
+    if request.headers.get("accept", "").startswith("application/json"):
+        return {"on": bool(on)}
+    return RedirectResponse("/workspaces", status_code=303)
+
+
+@router.get("/workspaces/new", response_class=HTMLResponse)
+async def workspaces_new(request: Request, user: User = Depends(current_user)):
+    from .. import workspace_templates as wt
+    wss = await svc.my_workspaces(user)
+    return await page(request, "workspaces.html", user, workspaces=wss, new=True, info=await _workspace_info(user, wss), deleted=await recycle.mine(user), bin_days=recycle.KEEP_DAYS,
+                      workspace_templates=wt.all_templates())
+
+
+@router.get("/welcome", response_class=HTMLResponse)
+async def welcome(request: Request, user: User = Depends(current_user)):
+    from .. import workspace_templates as wt
+    return await page(request, "welcome.html", user, workspace_templates=wt.all_templates())
+
+
+@router.post("/workspaces")
+async def new_workspace(name: str = Form(...), template: str = Form(""), user: User = Depends(current_user)):
+    from .. import workspace_templates as wt
+    if template and template not in wt.TEMPLATES:
+        raise ApiError("unknown template")
+    pid = await svc.create_workspace(user, name.strip())
+    try:
+        await pl.enable(user, pid, name.strip())
+    except ApiError as e:     # can be enabled later from the workspace page
+        print(f"studio: enabling pipelines for {pid} failed: {e}", flush=True)
+    try:
+        await rt.enable(pid, pl.identity(pid))
+    except Exception as e:   # can be enabled later from the workspace page
+        print(f"studio: enabling real-time for {pid} failed: {e!r}", flush=True)
+    if template:             # lakehouse names are global: this copy's get a suffix
+        try:
+            await bundle.import_(user, pid, name.strip(), wt.bundle(template), f"_{pid.replace('-', '')[-6:]}", "", False)
+        except Exception as e:
+            print(f"studio: template {template} into {pid} failed: {e!r}", flush=True)
+            return RedirectResponse(f"/w/{pid}?template_error=1", status_code=303)
+    return RedirectResponse(f"/w/{pid}", status_code=303)
+
+
+@router.get("/w/{pid}", response_class=HTMLResponse)
+async def workspace(request: Request, pid: str, folder: int = 0, user: User = Depends(current_user)):
+    ws = await _workspace(user, pid)
+    _, can_write = await nbstore.access(user, pid)
+    if folder:
+        folders.get(pid, folder)                       # (a folder of this workspace)
+    items = itm.listed(await itm.workspace_items(user, pid, ws["project-name"]))
+    placed = folders.placement(pid)
+    fs = folders.all_for(pid)
+    here = [it for it in items if (placed.get(it.get("ref")) if placed.get(it.get("ref")) in fs else None) == (folder or None)]
+    subs = folders.children(pid, folder or None)
+    counts = {}
+    for it in items:                                   # items per folder, for the folder rows
+        f = placed.get(it.get("ref"))
+        counts[f] = counts.get(f, 0) + 1
+    for f in fs.values():
+        counts[f["id"]] = counts.get(f["id"], 0) + sum(1 for x in fs.values() if x["parent_id"] == f["id"])
+    # the folders below this one as a tree, with their items: the list shows them folded, each folder opens in place
+    kids: dict = {}
+    for f in fs.values():
+        kids.setdefault(f["parent_id"], []).append(f)
+    inside: dict = {}
+    for it in items:
+        f = placed.get(it.get("ref"))
+        if f in fs:
+            inside.setdefault(f, []).append(it)
+
+    def node(f, anc):
+        return {"f": f, "anc": anc, "children": [node(c, anc + [f["id"]]) for c in sorted(kids.get(f["id"], []), key=lambda x: x["name"].lower())],
+                "items": sorted(inside.get(f["id"], []), key=lambda x: x["name"].lower())}
+    tree = [node(f, []) for f in sorted(kids.get(folder or None, []), key=lambda x: x["name"].lower())]
+    resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, all_count=len(items), starred_items=finder.starred_urls(user.sub),
+                      subfolders=subs, folder=folder or None, tree=tree, crumbs_path=folders.path(pid, folder or None),
+                      folder_counts=counts, move_targets=folders.tree(pid), item_types={**itm.TYPES, **itm.LIST_TYPES}, item_groups=itm.GROUPS, list_groups=itm.LIST_GROUPS, group_of=itm.GROUP_OF, binned=len(recycle.list_for(pid)),
+                      member=await svc.is_member(user, pid))
+    resp.set_cookie(FOLDER_COOKIE, f"{pid}:{folder or 0}", max_age=3600, path="/", secure=True, samesite="lax")
+    return resp
+
+
+@router.post("/w/{pid}/folders")
+async def folder_create(pid: str, name: str = Form(...), parent: int = Form(0), user: User = Depends(current_user)):
+    await _writer(user, pid)
+    try:
+        folders.create(pid, parent or None, name)
+    except ApiError as e:
+        return flash_redirect(f"/w/{pid}?folder={parent}" if parent else f"/w/{pid}", str(e), "error")
+    return flash_redirect(f"/w/{pid}?folder={parent}" if parent else f"/w/{pid}", f"Folder {name.strip()} created.")
+
+
+@router.post("/w/{pid}/folders/{fid}/rename")
+async def folder_rename(pid: str, fid: int, name: str = Form(...), user: User = Depends(current_user)):
+    await _writer(user, pid)
+    parent = folders.get(pid, fid)["parent_id"]
+    back = f"/w/{pid}?folder={parent}" if parent else f"/w/{pid}"
+    try:
+        old = folders.rename(pid, fid, name)
+    except ApiError as e:
+        return flash_redirect(back, str(e), "error")
+    return flash_redirect(back, f"Renamed {old} to {name.strip()}.")
+
+
+@router.post("/w/{pid}/folders/{fid}/delete")
+async def folder_delete(pid: str, fid: int, user: User = Depends(current_user)):
+    await _writer(user, pid)
+    parent = folders.get(pid, fid)["parent_id"]
+    back = f"/w/{pid}?folder={parent}" if parent else f"/w/{pid}"
+    try:
+        name = folders.delete(pid, fid)
+    except ApiError as e:
+        return flash_redirect(back, str(e), "error")
+    return flash_redirect(back, f"Deleted folder {name}; what was in it moved up a level.")
+
+
+@router.post("/w/{pid}/items/move")
+async def item_move(pid: str, ref: str = Form(...), to: int = Form(0), back: int = Form(0),
+                    return_to: str = Form(""), user: User = Depends(current_user)):
+    """Move an item (or a folder: ref "folder:<id>") into folder `to` (0: the top); back to the
+    folder `back` was showing, or to `return_to` (a page of this workspace: the item's own)."""
+    await _writer(user, pid)
+    if return_to.startswith(f"/w/{pid}/") and "//" not in return_to and "\\" not in return_to:
+        back_url = return_to
+    else:
+        back_url = f"/w/{pid}?folder={back}" if back else f"/w/{pid}"
+    dest = folders.path(pid, to or None)
+    where = " / ".join(f["name"] for f in dest) or "the top level"
+    try:
+        if ref.startswith("folder:"):
+            folders.move_folder(pid, int(ref.split(":", 1)[1]), to or None)
+        else:
+            ws = await _workspace(user, pid)
+            if not any(it.get("ref") == ref for it in await itm.workspace_items(user, pid, ws["project-name"])):
+                raise ApiError("That isn't an item of this workspace.")
+            folders.place(pid, ref, to or None)
+    except (ApiError, ValueError) as e:
+        return flash_redirect(back_url, str(e), "error")
+    return flash_redirect(back_url, f"Moved to {where}.")

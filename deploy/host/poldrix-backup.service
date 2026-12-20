@@ -1,0 +1,10 @@
+[Unit]
+Description=poldrix: a backup to BACKUP_TARGET (push, restic; docs/backup.md)
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/poldrix-backup run
+Nice=10
+IOSchedulingClass=idle

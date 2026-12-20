@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Alerts{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Alerts</h1><div class="sub">Everything that watches your data, across your workspaces.</div></div></div>
+<p>{% for s, l in states.items() %}{% set n = counts.get(s, 0) %}{% if n %}<a class="badge" href="/alerts?state={{ s }}">{{ n }} {{ l }}</a> {% endif %}{% endfor %}</p>
+<form class="filters" method="get" action="/alerts">
+  <label>Workspace <select name="ws" onchange="this.form.submit()"><option value="">All workspaces</option>{% for w in workspaces %}<option value="{{ w.pid }}" {{ 'selected' if w.pid == ws_id }}>{{ w.name }}</option>{% endfor %}</select></label>
+  <label>Kind <select name="kind" onchange="this.form.submit()"><option value="">All kinds</option>{% for k, l in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == kind }}>{{ l }}</option>{% endfor %}</select></label>
+  <label>State <select name="state" onchange="this.form.submit()"><option value="">All states</option>{% for k, l in states.items() %}<option value="{{ k }}" {{ 'selected' if k == state }}>{{ l | capitalize }}</option>{% endfor %}</select></label></form>
+{% if alerts %}<div class="table-scroll"><table class="items panel" id="alerts"><thead><tr><th>Alert</th><th>State</th><th>Watches</th><th>Last</th><th>Workspace</th><th></th></tr></thead><tbody>
+{% for a in alerts %}<tr><td class="name"><a href="{{ a.url }}">{{ icon({'alert': 'alert', 'stream': 'streamrule', 'quality': 'table'}[a.kind], 'sm') }} {{ a.name }}</a><div><small class="muted">{{ kinds[a.kind] }}</small></div></td>
+  <td><span class="status {{ {'firing': 'failure', 'error': 'failure', 'warning': 'started', 'watching': 'success'}.get(a.state, '') }}">{{ states[a.state] }}</span></td>
+  <td><small>{{ a.what }}</small></td>
+  <td>{% if a.last %}<small title="{{ a.last | ts }}">{{ a.last | rel }}</small>{% endif %}<div><small class="muted">{{ a.last_text | truncate(120) }}</small></div></td>
+  <td><a href="/w/{{ a.pid }}">{{ a.workspace }}</a></td>
+  <td style="text-align:right">{% if a.kind == 'stream' and a.write %}<form method="post" action="/w/{{ a.pid }}/rules/{{ a.id }}/switch"><input type="hidden" name="on" value="{{ 0 if a.on else 1 }}"><input type="hidden" name="back" value="/alerts"><button type="submit" class="small secondary" aria-label="{{ 'Turn off' if a.on else 'Turn on' }} {{ a.name }}">{{ 'Turn off' if a.on else 'Turn on' }}</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="empty">{{ 'Nothing matches.' if ws_id or kind or state else 'Nothing watches your data yet: make an alert (+ New item), a streaming alert, or data quality checks on a table.' }}</div>{% endif %}
+{% endblock %}

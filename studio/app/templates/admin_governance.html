@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Governance{% endblock %}
+{% block crumbs %}<span class="here">Configuration</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Governance</h1>
+  <p class="sub">What holds for the whole platform. Domains, their owners and stricter policies of their own are on the
+    <a href="/governance">Data Governance</a> page.</p></div></div>
+{% with p = dlp_p, can = true, action = '/admin/governance/policy' %}{% include "_dlp_policy.html" %}{% endwith %}
+{% endblock %}

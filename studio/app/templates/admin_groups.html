@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_macros.html" import people_pick %}
+{% block title %}Groups{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Groups</h1>
+  <div class="sub">Groups of people by what they do: Sales managers, Finance, Customer care. A table's row rules and masks can name a
+  group instead of people one by one; whoever is in the group then, and views the workspace, is covered, and the rules follow
+  when people join or leave (from the next query). A group gives nobody access to a workspace: who's in it is only who the rules are for.
+  Groups are kept in Keycloak (under <code>poldrix-groups</code>), so company sign-in can fill them later.</div></div></div>
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+{% if dir_on %}
+<section class="card" id="directory-groups" style="padding:12px 14px;margin:14px 0">
+  <h2 style="margin:0 0 6px">Bring in a directory group</h2>
+  <p class="muted" style="margin:0 0 8px"><small>A group here whose members follow a group of {{ dir_name }} (nested groups too), within a
+    minute. Its members change in the directory only. Give it a workspace role (a workspace's Settings › Members), make it a domain's
+    owners or stewards (the domain's page), or name it in row rules and masks.</small></p>
+  <form method="get" action="/admin/groups#directory-groups" class="gov-row">
+    <label class="grow">Find a directory group <input name="dir_q" value="{{ dir_q }}" minlength="2" required placeholder="Finance" autocomplete="off"></label>
+    <button type="submit" class="small secondary">Search</button></form>
+  {% if dir_found is not none %}{% if dir_found %}<table class="items panel"><tbody>{% for f in dir_found %}
+    <tr><td class="name">{{ f.name }}{% if f.description %}<div class="meta">{{ f.description }}</div>{% endif %}</td>
+      <td class="item-actions">{% if f.id in dir_linked.values() | map(attribute='dir_group') | list %}<span class="muted">in already</span>{% else %}
+        <form method="post" action="/admin/groups/bring-in" class="inline"><input type="hidden" name="dir_group" value="{{ f.id }}">
+        <button class="small">Bring in</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="muted">No directory group with a word starting with “{{ dir_q }}”.</p>{% endif %}{% endif %}
+</section>
+{% endif %}
+{% if not dir_on %}<form method="post" action="/admin/groups" class="gov-row" id="new-group">
+  <label class="grow">New group <input name="name" required maxlength="80" placeholder="Sales managers" autocomplete="off"></label>
+  <button type="submit" class="small">Make group</button></form>{% endif %}
+
+{% for g in groups %}{% set where = used.get(g.ref, []) %}{% set member_subs = g.members | map(attribute='sub') | list %}
+<section class="card" id="g-{{ g.id }}" style="padding:12px 14px;margin:14px 0">
+  <div class="gov-row" style="margin-top:0;justify-content:space-between">
+    <h2 style="margin:0">{{ g.name }} <small class="muted">({{ g.members | length }} {{ 'person' if g.members | length == 1 else 'people' }})</small></h2>
+    <div class="row-actions">
+      <form method="post" action="/admin/groups/{{ g.id }}/rename" class="inline"><input type="hidden" name="group" value="{{ g.name }}">
+        <input name="name" required maxlength="80" value="{{ g.name }}" aria-label="New name for {{ g.name }}" style="width:14rem"><button class="small secondary">Rename</button></form>
+      {% if where %}<button class="small secondary" type="button" disabled title="Rules name it: take it out of them first">Delete</button>
+      {% else %}<form method="post" action="/admin/groups/{{ g.id }}/delete" class="inline" data-confirm="Delete the group {{ g.name }}? No rule names it." data-confirm-yes="Delete" data-confirm-no="Keep it">
+        <input type="hidden" name="group" value="{{ g.name }}"><button class="small danger">Delete</button></form>{% endif %}
+    </div></div>
+  <form method="post" action="/admin/groups/{{ g.id }}/domain" class="gov-row"><label>Domain <select name="domain" onchange="this.form.submit()">
+    <option value="">None: platform-wide (platform admins change it)</option>{% for d in domains %}<option value="{{ d.id }}" {{ 'selected' if g.domain_id == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
+    <noscript><button class="small secondary">Save</button></noscript>
+    {% if g.domain_id %}<small class="muted">Its domain's owners shape it; its members change by proposal, answered on <a href="/governance/domains/{{ g.domain_id }}#groups">the domain's page</a>.</small>{% endif %}</form>
+  {% set reqs = greqs | selectattr('group_id', 'equalto', g.id) | list %}{% if reqs %}<p class="notice warning">{{ reqs | length }} member change{{ 's' if reqs | length != 1 }} waiting: <a href="/governance/domains/{{ g.domain_id }}#groups">answer on the domain's page</a>.</p>{% endif %}
+  {% set linked = (dir_linked | default({})).get(g.id) %}
+  {% if linked %}<p class="notice">Follows the directory group <b>{{ linked.name }}</b>{% if linked.gone %}, <span class="error">which is gone from
+    the directory: it has nobody now</span>{% endif %}. Its members change in {{ dir_label }}.</p>{% endif %}
+  <h3>People</h3>
+  {% if g.members %}<table class="items panel"><tbody>{% for m in g.members %}
+    <tr><td class="name">{{ m.name }}<div class="meta">{{ m.email }}</div></td>
+      <td class="item-actions">{% if not linked %}<form method="post" action="/admin/groups/{{ g.id }}/members/remove" class="inline"
+        data-confirm="Take {{ m.email or m.name }} out of {{ g.name }}?{% if where %} The rules of {{ where | length }} {{ 'table' if where | length == 1 else 'tables' }} then no longer hold for them: they may see fewer rows, or a column masked.{% endif %}" data-confirm-yes="Take out" data-confirm-no="Keep">
+        <input type="hidden" name="group" value="{{ g.name }}"><input type="hidden" name="email" value="{{ m.email or m.sub }}"><button class="small secondary" aria-label="Take {{ m.name }} out of {{ g.name }}">Take out</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody></table>{% else %}<p class="muted">Nobody yet.</p>{% endif %}
+  {% set others = people | rejectattr('sub', 'in', member_subs) | list %}
+  {% if others and not linked %}<form method="post" action="/admin/groups/{{ g.id }}/members" class="gov-row"><input type="hidden" name="group" value="{{ g.name }}">
+    {{ people_pick("g-" ~ g.id ~ "-add", "Add a person", "email", src="#g-" ~ g.id ~ "-people", required=true, only="Pick a guest or creator from the list.", placeholder="Type a name", cls="grow") }}
+    <script type="application/json" id="g-{{ g.id }}-people">[{% for p in others %}{{ {"value": p.email or p.sub, "label": p.name or p.email} | tojson }}{{ "," if not loop.last }}{% endfor %}]</script>
+    <button type="submit" class="small">Add</button></form>{% endif %}
+  <h3>Used in</h3>
+  {% if where %}<table class="items panel"><tbody>{% for u in where %}
+    <tr><td class="name"><a href="/w/{{ u.project_id }}/lh/{{ u.catalog }}?schema={{ u.schema | urlencode }}&table={{ u.table | urlencode }}">{{ u.catalog }}.{{ u.schema }}.{{ u.table }}</a>
+      <div class="meta">{{ workspaces.get(u.project_id, 'a workspace') }}</div></td>
+      <td>{{ {'rows': 'row rules', 'columns': 'masks (not masked for it)', 'rows and columns': 'row rules and masks'}[u.how] }}</td></tr>
+  {% endfor %}</tbody></table>{% else %}<p class="muted">No rule names it yet. Name it on a table's Security tab, in Who or Except.</p>{% endif %}
+</section>
+{% else %}<p class="muted">No groups yet: make one above.</p>{% endfor %}
+<small class="muted" style="display:block;margin-top:8px">Guests and creators can be put in a group here. Platform admins are put in groups in Keycloak's
+  admin console.</small>
+{% endblock %}

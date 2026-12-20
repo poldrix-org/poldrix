@@ -1,0 +1,67 @@
+{% set R = "/tours/run/" ~ run.id %}{% set n = t.steps | length %}
+{% if run.panel == 'min' %}
+<button type="button" class="tour-pill" hx-post="{{ R }}/panel" hx-vals='{"state": "open"}' hx-target="#tour-dock" title="Show the tour">
+  <span class="tour-dot{{ ' ok' if step.id in done }}"></span> Tour · {{ t.title }} · step {{ i + 1 }}/{{ n }}</button>
+{% else %}
+<div class="tour-card" data-tour-where="{{ where }}" data-tour-highlight="{{ step.highlight }}">
+  <div class="tour-head">
+    <div><small class="muted">Tour · <a href="/tours">{{ t.title }}</a></small>
+      <div class="tour-progress" aria-label="step {{ i + 1 }} of {{ n }}">{% for s in t.steps %}<span class="{{ 'ok' if s.id in done }}{{ ' here' if loop.index0 == i }}" title="{{ s.title }}"></span>{% endfor %}</div></div>
+    <div class="tour-head-actions">
+      <button type="button" class="icon-btn" title="Minimize" hx-post="{{ R }}/panel" hx-vals='{"state": "min"}' hx-target="#tour-dock">–</button>
+      <button type="button" class="icon-btn" title="Leave the tour (resume it any time from Tours)" hx-post="{{ R }}/exit">×</button>
+    </div>
+  </div>
+  {% if i == 0 and t.intro %}<p class="tour-intro">{{ t.intro | tourhtml }}</p>{% endif %}
+  <h3 class="tour-title"><small class="muted">{{ i + 1 }}.</small> {{ step.title }}</h3>
+  <div class="tour-body">{{ body | tourhtml }}</div>
+  {% if step.fabric %}<p class="tour-fabric"><small><b>In Fabric:</b> {{ step.fabric }}</small></p>{% endif %}
+  {% for label, text in snippets %}
+  <div class="tour-snippet">
+    <div class="tour-snippet-head"><small>{{ label }}</small>
+      <button type="button" class="small secondary" data-copy>Copy</button></div>
+    <pre class="code">{{ text }}</pre>
+  </div>
+  {% endfor %}
+  <div class="tour-actions">
+    {% if where %}<a role="button" class="small" href="{{ where }}" data-tour-go>Go there</a>{% endif %}
+    {% if step.check %}<button type="button" class="small secondary" hx-post="{{ R }}/check" hx-target="#tour-dock" hx-indicator="#tour-busy">Check</button>{% endif %}
+    {% if step.do %}<button type="button" class="small secondary" hx-post="{{ R }}/do" hx-target="#tour-dock" hx-indicator="#tour-busy"
+      title="The tour does this step as you, the same way the page would">Do this step for me</button>{% endif %}
+    {% if mcp %}<button type="button" class="small secondary" data-mcp-toggle aria-expanded="false" aria-controls="tour-mcp"
+      title="The MCP tool calls an AI agent makes for this step">Show the MCP calls</button>{% endif %}
+    <span id="tour-busy" class="htmx-indicator muted"><small>working…</small></span>
+  </div>
+  {% if mcp %}
+  <div class="tour-snippet tour-mcp" id="tour-mcp" hidden>
+    <div class="tour-snippet-head"><small><b>Over MCP</b> · {{ mcp | length }} call{{ 's' if mcp | length != 1 }}: {{ mcp | map(attribute='tool') | unique | join(', ') }}</small>
+      <button type="button" class="small secondary" data-copy>Copy</button></div>
+    <pre class="code">{% for c in mcp %}{{ c.tool }} {{ c.json }}{% if not loop.last %}
+
+{% endif %}{% endfor %}</pre>
+    <small class="muted">An AI agent connected to poldrix's MCP server (<a href="/tokens">connect one</a>) can do this step with
+      these calls, as you. Or ask it in plain words, e.g. “do step {{ i + 1 }} of the {{ t.title }} tour in workspace {{ run.ws_name }}”.</small>
+  </div>
+  {% endif %}
+  {% if result %}
+  <div class="tour-result {{ 'ok' if result.ok else ('wait' if running else '') }}"
+       {% if running %}hx-post="{{ R }}/check" hx-trigger="every 8s" hx-target="#tour-dock"{% endif %}>
+    {% if result.did and result.did is string %}<div><small>{{ result.did | tourhtml }}</small></div>{% endif %}
+    <small>{{ '✓ ' if result.ok else ('⏳ ' if running else '') }}{{ result.detail | tourhtml }}</small>
+  </div>
+  {% endif %}
+  <div class="tour-nav">
+    {% if i > 0 %}<button type="button" class="small secondary" hx-post="{{ R }}/step" hx-vals='{{ {"step": i - 1} | tojson }}' hx-target="#tour-dock">← Back</button>{% else %}<span></span>{% endif %}
+    {% if i + 1 < n %}
+    <button type="button" class="small{{ '' if step.id in done or not step.check else ' secondary' }}" hx-post="{{ R }}/step" hx-vals='{{ {"step": i + 1} | tojson }}' hx-target="#tour-dock">{{ 'Next →' if step.id in done or not step.check else 'Skip →' }}</button>
+    {% else %}
+    <button type="button" class="small" hx-post="{{ R }}/exit" hx-vals='{"finished": "1"}'>Finish tour</button>
+    {% endif %}
+  </div>
+  {% if i + 1 == n and t.outro and step.id in done %}<p class="tour-intro">{{ t.outro | tourhtml }}</p>{% endif %}
+  <details class="tour-steps"><summary><small>All steps ({{ done | length }}/{{ n }} done)</small></summary>
+    <ol>{% for s in t.steps %}<li class="{{ 'ok' if s.id in done }}{{ ' here' if loop.index0 == i }}">
+      <a href="#" hx-post="{{ R }}/step" hx-vals='{{ {"step": loop.index0} | tojson }}' hx-target="#tour-dock">{{ s.title }}</a>{% if s.id in done %} ✓{% endif %}</li>{% endfor %}</ol>
+  </details>
+</div>
+{% endif %}

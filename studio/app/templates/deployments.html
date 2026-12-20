@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% from "_deploy_form.html" import form with context %}
+{% block title %}Deployment pipelines{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><span class="here">Deployment</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Deployment pipelines</h1><div class="sub">Workspaces as stages, such as development, test and production: compare them and copy items to the next.</div></div><a class="btn" href="/handover">Hand over tables</a></div>
+{% if deployments %}<table class="items panel"><thead><tr><th>Name</th><th>Stages</th></tr></thead><tbody>{% for d in deployments %}<tr><td class="name"><a href="/deployments/{{ d.id }}">{{ icon('pipeline', 'sm') }} {{ d.name }}</a></td><td><small>{% for s in d.stages %}{{ s.label }}: {{ s.name or '(hidden)' }}{{ ' → ' if not loop.last }}{% endfor %}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
+<details class="card" {{ 'open' if not deployments }}><summary>New deployment pipeline</summary><div style="margin-top:12px">{{ form(none) }}</div></details>
+{% endblock %}

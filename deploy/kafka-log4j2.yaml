@@ -1,0 +1,18 @@
+# Kafka's log: warnings and errors only, to the container's output (Docker keeps it: x-logging in compose.yaml).
+# The startup line stays, so `docker logs` shows when it was ready.
+Configuration:
+  Appenders:
+    Console:
+      name: STDOUT
+      PatternLayout:
+        pattern: "[%d] %p %m (%c)%n"
+  Loggers:
+    Root:
+      level: WARN
+      AppenderRef:
+        - ref: STDOUT
+    Logger:
+      - name: kafka.server.KafkaRaftServer
+        level: INFO
+      - name: kafka.server.BrokerServer
+        level: INFO

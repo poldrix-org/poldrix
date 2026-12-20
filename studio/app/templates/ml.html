@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": kind, "title": title, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block contentclass %}full{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], item_ref | default('')) }}{{ icon(kind, 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
+{% block content %}
+<div class="embed-bar"><span class="ib-title">{{ icon(kind, 'sm') }}<b>{{ title }}</b>
+  <span class="muted">{{ 'ML experiment' if kind == 'experiment' else 'ML model' }} · in a notebook: <code>mlflow = poldrix.mlflow({% if kind == 'experiment' %}"{{ title }}", workspace="{{ ws['project-name'] }}"{% endif %})</code></span></span>
+  <a href="{{ src }}" target="_blank">Open in MLflow ↗</a></div>
+{% if kind == 'model' and can_write and endpoints %}
+<details class="card" id="score" style="margin:0 0 10px;padding:10px 14px"><summary><b>Score a table</b> <small class="muted">with this model</small></summary>
+  <form method="post" action="/w/{{ ws['project-id'] }}/ml/models/{{ full_name | urlencode }}/score" style="margin-top:10px">
+    <div class="grid"><label>Lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
+      <label>Table to score <input name="source" required placeholder="silver.customers"></label><label>Write to <input name="target" required placeholder="gold.customers_scored"></label>
+      <label>If it exists <select name="mode"><option>overwrite</option><option>append</option></select></label></div>
+    <div class="grid"><label>Version <select name="version"><option value="latest">latest</option>{% for v in versions %}<option>{{ v }}</option>{% endfor %}</select></label>
+      <label>Columns <small class="muted">(empty: the ones the model says it takes)</small><input name="columns" placeholder="age, income"></label><label>Prediction's column <input name="output" value="prediction"></label></div>
+    <small class="muted">Makes a notebook you can run, change and schedule.</small><div style="margin-top:8px"><button type="submit" class="small">Make the notebook</button></div></form></details>
+{% endif %}
+{% if kind == 'model' %}
+<details class="card" id="endpoint" style="margin:0 0 10px;padding:10px 14px"{% if endpoint %} open{% endif %}><summary><b>Endpoint</b>
+  <small class="muted">{% if endpoint %}on: version {{ endpoint.version }} · {{ endpoint.calls }} call{{ '' if endpoint.calls == 1 else 's' }}{% if endpoint.used %}, last {{ endpoint.used | rel }}{% endif %}{% if endpoint_loaded %} · loaded{% else %} · loads on the next call{% endif %}{% else %}real-time predictions over REST{% endif %}</small></summary>
+  {% if endpoint_error %}<p class="notice error" role="alert">{{ endpoint_error }}</p>{% endif %}
+  {% if can_write %}<form method="post" action="/w/{{ ws['project-id'] }}/ml/models/{{ full_name | urlencode }}/endpoint" class="inline" style="margin-top:10px">
+    <label>Version <select name="version">{% for v in versions %}<option {{ 'selected' if endpoint and endpoint.version == v|string }}>{{ v }}</option>{% endfor %}</select></label>
+    <button class="small" type="submit">{{ 'Use this version' if endpoint else 'Turn on' }}</button>
+    {% if endpoint %}<button class="small secondary" type="submit" name="off" value="1">Turn off</button>{% endif %}</form>{% endif %}
+  {% if endpoint %}
+  <p class="muted"><small>Loaded on demand (the first call after a while takes some seconds), unloaded after 30 minutes unused; at most two models are loaded on the platform at once.
+    Viewers and up can call it, with an access token:</small></p>
+  <pre class="code"><code>curl -X POST {{ request.base_url }}api/v1/models/{{ ws['project-id'] }}/{{ full_name | urlencode }}/predict \
+  -H "Authorization: Bearer $POLDRIX_TOKEN" -H "Content-Type: application/json" \
+  -d '{"rows": [{"column": "value"}]}'</code></pre>
+  <form hx-post="/w/{{ ws['project-id'] }}/ml/models/{{ full_name | urlencode }}/predict" hx-target="#endpoint-out">
+    <label>Try it: rows as JSON <textarea name="rows" rows="3" spellcheck="false" placeholder='[{"region": "North", "qty": 2}]'>{{ example or '' }}</textarea></label>
+    <button class="small" type="submit">Predict</button></form>
+  <div id="endpoint-out" aria-live="polite"></div>
+  {% elif not can_write %}<p class="muted">No endpoint: a contributor turns it on.</p>{% endif %}
+</details>
+{% endif %}
+<iframe class="lab" id="mlflow-frame"></iframe>
+<script>
+  // MLflow's UI sends the workspace it has active (localStorage, same origin as Studio)
+  try { localStorage.setItem("mlflow.activeWorkspace", {{ mlflow_ws | tojson }}); } catch (e) {}
+  document.getElementById("mlflow-frame").src = {{ src | tojson }};
+</script>
+{% endblock %}

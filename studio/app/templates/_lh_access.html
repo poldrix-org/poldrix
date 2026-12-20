@@ -1,0 +1,46 @@
+{% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
+<div class="page-head"><div><h1>Data access</h1>
+  <div class="sub">What the workspace's <b>readers</b> may read in <code>{{ catalog }}</code>. A reader sees the workspace's items but no data, except what a
+    role here gives: schemas (all their tables, new ones too), single tables, and Files folders. Viewers and up read everything; row and
+    column rules hold for readers as for viewers. Readers do see the workspace's items, notebooks with their saved outputs too, and
+    table names; and they don't read the eventhouse.</div></div>
+  {% if manage and editing == 0 %}<div class="actions"><button class="small" hx-get="{{ base }}/access?edit=-1" hx-target="#pane">New role</button></div>{% endif %}</div>
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% elif message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
+
+{% macro role_form(r) %}
+{% set d = draft if draft else {} %}
+<form class="card" hx-post="{{ base }}/access" hx-target="#pane" id="access-form" style="padding:14px 16px;margin:10px 0 16px">
+  <input type="hidden" name="id" value="{{ r.id if r else 0 }}">
+  <label>Name <input name="name" required maxlength="40" pattern="[A-Za-z][A-Za-z0-9 _\-]{0,39}" value="{{ d.name if d else (r.name if r else '') }}" placeholder="e.g. Sales readers" autocomplete="off"></label>
+  <fieldset><legend>Tables</legend>
+    {% if schemas %}{% for s in schemas %}
+      <div class="access-schema"><label class="check"><input type="checkbox" name="tables" value="{{ s.schema }}" {{ 'checked' if (d.tables and s.schema in d.tables) or (not d and r and s.schema in r.tables) }}>
+        <b>{{ s.schema }}</b> <small class="muted">the whole schema, new tables too</small></label>
+      <div class="access-tables">{% for t in s.tables %}<label class="check"><input type="checkbox" name="tables" value="{{ s.schema }}.{{ t.name }}" {{ 'checked' if (d.tables and (s.schema ~ '.' ~ t.name) in d.tables) or (not d and r and (s.schema ~ '.' ~ t.name) in r.tables) }}> {{ t.name }}{% if t.kind == 'view' %} <small class="muted">view</small>{% endif %}</label>{% endfor %}</div></div>
+    {% endfor %}{% else %}<p class="muted">No tables yet.</p>{% endif %}
+  </fieldset>
+  <label>Files folders <small class="muted">one per line, e.g. <code>Files/raw/sales</code>; <code>Files</code> for all of it (SQL on Files needs all)</small>
+    <textarea name="folders" rows="3" spellcheck="false">{{ d.folders if d else ((r.folders | join('\n')) if r else '') }}</textarea></label>
+  <fieldset><legend>Readers</legend>
+    {% if readers %}{% for m in readers %}<label class="check"><input type="checkbox" name="members" value="{{ m.id }}" {{ 'checked' if (d.members and m.id in d.members) or (not d and r and m.id in r.member_ids) }}> {{ m.name }}</label>{% endfor %}
+    {% else %}<p class="muted">Nobody in this workspace is a reader yet: give people that role under Settings → Members.</p>{% endif %}
+  </fieldset>
+  <div class="inline"><button type="submit" class="small">Save</button>
+    <button type="button" class="small secondary" hx-get="{{ base }}/access" hx-target="#pane">Cancel</button></div>
+</form>
+{% endmacro %}
+
+{% if manage and editing == -1 %}{{ role_form(None) }}{% endif %}
+<table class="items panel" id="data-roles"><thead><tr><th>Role</th><th>Reads</th><th>Readers</th><th></th></tr></thead><tbody>
+{% for r in roles %}
+  {% if manage and editing == r.id %}<tr><td colspan="4">{{ role_form(r) }}</td></tr>{% else %}
+  <tr><td><b>{{ r.name }}</b><div><small class="muted">by {{ r.by }}, {{ r.at | rel }}</small></div></td>
+    <td><small>{% for t in r.tables %}<code>{{ t }}{{ '.*' if '.' not in t }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if r.tables and r.folders %}<br>{% endif %}
+      {% for f in r.folders %}<code>{{ f }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if not r.tables and not r.folders %}<span class="muted">nothing yet</span>{% endif %}</small></td>
+    <td><small>{{ r.members | join(', ') if r.members else '—' }}</small></td>
+    <td style="text-align:right;white-space:nowrap">{% if manage %}<button class="small secondary" hx-get="{{ base }}/access?edit={{ r.id }}" hx-target="#pane" aria-label="Edit {{ r.name }}">Edit</button>
+      <form class="inline" hx-post="{{ base }}/access/delete" hx-target="#pane" data-confirm="Delete the role {{ r.name }}? Its readers stop reading what it gave (in about a minute)." data-confirm-yes="Delete role">
+        <input type="hidden" name="role" value="{{ r.id }}"><button class="small danger" aria-label="Delete {{ r.name }}">Delete</button></form>{% endif %}</td></tr>{% endif %}
+{% else %}<tr><td colspan="4" class="muted">No roles: readers of this workspace read nothing here.{% if not manage %} Workspace admins set roles.{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+{% if manage and others %}<p class="muted"><small>Everyone else here reads all of it: {% for m in others %}{{ m.name }} ({{ m.role }}){{ ', ' if not loop.last }}{% endfor %}.</small></p>{% endif %}

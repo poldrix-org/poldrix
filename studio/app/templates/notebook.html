@@ -1,0 +1,375 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, schedule_picker, folder_crumbs %}
+{% set nb_title = name.removesuffix('.ipynb') %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'notebook', "title": nb_title, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ nb_title }}{% endblock %}
+{% block contentclass %}full{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'notebook:' ~ name) }}{{ icon('notebook', 'sm') }}<span class="here">{{ nb_title }}</span>{% endblock %}
+{% block content %}
+{% set base = "/w/" ~ ws['project-id'] ~ "/nb/" ~ (name | urlencode) %}
+<div class="embed-bar nb-bar">
+  <span class="ib-title"><button type="button" class="small secondary nb-side-toggle" id="nb-toggle-side" aria-controls="nb-body"
+      title="Show or hide the lakehouse pane">{{ icon('lakehouse', 'sm flat') }}</button>{{ icon('notebook', 'sm') }}<b>{{ nb_title }}</b>
+    <details class="menu nb-kernel-menu"><summary class="nb-chip" id="nb-chip" title="Your kernel: it runs in your own notebook server, as you. Click to change it"><i class="dot"></i><span id="nb-chip-text">Starting…</span> ▾</summary>
+      <div class="menu-list" style="padding:8px 10px;min-width:280px">
+        <small class="muted">Kernel (saved with the notebook; variables start over)</small>
+        <a href="#" data-nb="set-kernel" data-name="python3"><b>PySpark (Python)</b><br><small class="muted">Python with Spark on the default lakehouse (starts on first use)</small></a>
+        <a href="#" data-nb="set-kernel" data-name="poldrix-python"><b>Python (no Spark)</b><br><small class="muted">Starts at once, less memory: pandas, polars, duckdb; %%sql on the SQL endpoint</small></a>
+        <a href="#" data-nb="set-kernel" data-name="poldrix-sql"><b>Spark SQL</b><br><small class="muted">Every cell is SQL; %%pyspark for a Python cell</small></a>
+        <small class="muted" style="display:block;margin-top:8px">Spark session (after a kernel restart)</small>
+        <a href="#" data-nb="set-shared" data-on="0"><b>This notebook's own</b><br><small class="muted">Its own Spark, started on first use</small></a>
+        <a href="#" data-nb="set-shared" data-on="1"><b>Shared with your other notebooks</b><br><small class="muted">One Spark for the notebooks that share it: ready in seconds when one runs, same temp views. Same default lakehouse only</small></a>
+      </div></details>
+    <span class="nb-chip nb-session" id="nb-session" hidden><span id="nb-session-text"></span></span>
+    <a class="nb-sparkui" id="nb-sparkui" hidden target="_blank" rel="noopener" title="This kernel's Spark UI: jobs, stages, storage, SQL plans">Spark UI ↗</a>
+    <span class="nb-dirty" id="nb-dirty" hidden title="Changes not saved yet">● unsaved</span></span>
+  <span class="nb-meta">
+    {% if can_write %}
+    <details class="menu"><summary role="button" class="btn small secondary">Schedule…</summary>
+      <div class="menu-list" style="padding:12px">
+        <form method="post" action="{{ base }}/schedule">
+          <p style="margin:0 0 6px">Run as the workspace identity:</p>{{ schedule_picker("0 6 * * *") }}
+          <button type="submit">Create schedule</button>
+        </form></div></details>
+    {% endif %}
+    {% if can_write %}{{ item_menu(ws['project-id'], 'notebook:' ~ name, nb_title, 'notebook', move=true, return_to=request.url.path) }}{% endif %}
+  </span>
+  <span class="nb-actions">
+    <button type="button" class="small" data-nb="run-all" disabled title="Run all cells">▶ Run all</button>
+    <button type="button" class="small secondary" data-nb="interrupt" disabled title="Stop the running cell (interrupt the kernel)">■ Stop</button>
+    <button type="button" class="small secondary" data-nb="restart" disabled title="Restart the kernel: variables and the Spark session start over">↻ Restart</button>
+    {% if can_write %}<button type="button" class="small secondary" data-nb="save" disabled title="Save to the workspace (Ctrl+S)">Save</button>{% endif %}
+    {% if ai_enabled %}<button type="button" class="small secondary" id="nb-ai-open" disabled title="Ask AI about this notebook: explain, fix an error, write code (it sees the cells and can look up your lakehouses)">✦ AI</button><button type="button" class="small secondary" id="nb-inline" aria-pressed="{{ 'true' if ai_inline else 'false' }}" title="Suggestions while you type, by {{ ai_model }}: Tab takes one. The cell and the ones before it go to the model. Only for you.">Suggestions {{ 'on' if ai_inline else 'off' }}</button>{% endif %}
+    <span class="nb-sep"></span>
+    {% if can_write %}
+    <form method="post" action="{{ base }}/run" style="margin:0" id="nb-run-now"
+          title="Run the saved notebook now, headless, as the workspace identity">
+      <button type="submit" class="small secondary">Run now</button></form>
+    {% endif %}
+    <details class="menu nb-more" id="nb-more"><summary role="button" class="btn small secondary">More</summary>
+      <div class="menu-list">
+        <button type="button" class="nb-more-b" id="nb-wrangler-open" disabled title="Clean a DataFrame of this notebook step by step (preview on a sample), then add the code">Data Wrangler</button>
+        {% if can_write %}<button type="button" class="nb-more-b" data-nb="toggle-params" disabled title="Make the selected cell this notebook's parameters cell (or stop it being one): Run now, schedules and pipelines can set its values per run">Parameters cell</button>
+        <details class="nb-more-d" hx-get="{{ base }}/parameters" hx-trigger="toggle" hx-target="find .nb-params-body"><summary>Run with parameters…</summary><div class="nb-params-body"><p class="muted" style="margin:0">Loading…</p></div></details>{% endif %}
+        <details class="nb-more-d" hx-get="{{ base }}/versions" hx-trigger="toggle" hx-target="find .nb-versions-body"><summary title="Every save is kept">Versions</summary><div class="nb-versions-body"><p class="muted" style="margin:0">Loading…</p></div></details>
+        <details class="nb-more-d" hx-get="{{ base }}/runs" hx-trigger="toggle once" hx-target="find .nb-runs-body"><summary>Runs</summary><div class="nb-runs-body"><p class="muted" style="margin:0">Loading runs…</p></div></details>
+        <a href="{{ lab_url }}" target="_blank" rel="noopener" title="The full JupyterLab: files, terminals, other notebooks">JupyterLab ↗</a>
+        <form method="post" action="/w/{{ ws['project-id'] }}/coedit" target="_blank" style="display:inline"><input type="hidden" name="nb" value="{{ name }}"><button type="submit" class="nb-more-b" title="Open it in the workspace's shared server: members edit it together, live (viewers watch)">Co-edit ↗</button></form>
+        {% if vscode_url %}<a href="{{ vscode_url }}" target="_blank" rel="noopener" title="VS Code in the browser, in your own notebook server: your own files and terminals (this workspace's notebooks are edited here or in JupyterLab)">VS Code ↗</a>{% endif %}
+      </div></details>
+  </span>
+</div>
+<div class="nb-hint" id="nb-restart-hint" hidden role="status">
+  <span id="nb-restart-hint-text">Lakehouses changed and saved with the notebook. Spark uses them after a kernel restart.</span>
+  <button type="button" class="small" data-nb="restart">↻ Restart kernel</button>
+  <button type="button" class="small secondary" id="nb-restart-hint-close" aria-label="Dismiss">✕</button>
+</div>
+<div class="nb-body" id="nb-body">
+  <aside class="nb-side" aria-label="Lakehouses, snippets and comments">
+    <div class="nb-side-tabs" role="tablist">
+      <button type="button" role="tab" class="nb-tab" data-side-tab="lakehouses" aria-selected="true">Lakehouses</button>
+      <button type="button" role="tab" class="nb-tab" data-side-tab="snippets" aria-selected="false">Snippets</button>
+      <button type="button" role="tab" class="nb-tab" data-side-tab="comments" aria-selected="false">Comments <span class="nbc-count" id="nbc-count"></span></button>
+    </div>
+    <div class="nb-side-panel" data-side-panel="lakehouses">
+      <div hx-get="{{ base }}/explorer" hx-trigger="load" hx-swap="outerHTML"><p class="muted" style="padding:12px">Loading lakehouses…</p></div>
+    </div>
+    <div class="nb-side-panel nb-snippets-panel" data-side-panel="snippets" hidden>
+      <input type="search" id="nb-snip-search" placeholder="Search snippets" aria-label="Search snippets" autocomplete="off">
+      <p class="muted nbx-hint"><small>Click to add below the current cell, or drag into a cell.</small></p>
+      {% for group, items in snippets %}<div class="nb-snip-group" data-snip-group><small class="muted">{{ group }}</small>
+        {% for title, code in items %}<a href="#" data-nb="insert" data-code="{{ code }}" data-search="{{ (group ~ ' ' ~ title ~ ' ' ~ code) | lower }}">
+          <span>{{ title }}</span><code class="nb-snip-code">{{ code.split('\n')[0] | truncate(60) }}</code></a>{% endfor %}</div>
+      {% endfor %}
+      <p class="muted nbx-empty" id="nb-snip-none" hidden><small>No snippet matches.</small></p>
+    </div>
+    <div class="nb-side-panel" data-side-panel="comments" hidden>
+      <div id="nb-comments" hx-get="{{ base }}/comments" hx-trigger="load" hx-swap="outerHTML"><p class="muted" style="padding:12px">Loading comments…</p></div>
+    </div>
+  </aside>
+  <div class="nb-main">
+    <section class="nb-overlay nb-wrangler" id="nb-wrangler" hidden aria-label="Data Wrangler"
+             data-code-url="{{ base }}/wrangler/code" data-ops='{{ wrangler_ops | tojson | forceescape }}'></section>
+    {% if ai_enabled %}<section class="nb-ai" id="nb-ai" hidden aria-label="AI" data-url="{{ base }}/ai" data-model="{{ ai_model }}"></section>{% endif %}
+    <div id="frame" hx-get="{{ base }}/frame" hx-trigger="load" hx-swap="outerHTML">
+      <p style="padding:18px" class="muted">Opening notebook…</p>
+    </div>
+  </div>
+</div>
+<script>
+// The notebook shell: Studio's buttons drive the embedded JupyterLab, which reports its kernel and
+// save state back (images/notebook/poldrix-embed.js). Messages go only to / come only from the
+// iframe's own origin and window.
+(function () {
+  const body = document.getElementById('nb-body');
+  const chip = document.getElementById('nb-chip'), chipText = document.getElementById('nb-chip-text');
+  const dirtyEl = document.getElementById('nb-dirty');
+  const explorerUrl = {{ (base ~ "/explorer") | tojson }};
+  let ready = false, dirty = false, lakehouse = null, attached = '', helloTimer = null, waitSaved = null;
+  try { if (localStorage.getItem('poldrix.nb.side') === 'hidden') body.classList.add('side-hidden'); } catch (e) {}
+
+  const frame = () => document.querySelector('#frame iframe.lab');
+  const origin = (f) => { try { return new URL(f.src).origin; } catch (e) { return null; } };
+  function send(msg) {
+    const f = frame();
+    if (f && f.contentWindow && origin(f)) f.contentWindow.postMessage(msg, origin(f));
+  }
+  function hello() {               // until JupyterLab answers (it may still be loading)
+    clearInterval(helloTimer);
+    let n = 0;
+    helloTimer = setInterval(() => { if (ready || ++n > 120) return clearInterval(helloTimer); send({poldrix: 'hello'}); }, 1000);
+    send({poldrix: 'hello'});
+  }
+  const LABELS = {idle: 'Idle', busy: 'Running', starting: 'Starting kernel…', restarting: 'Restarting…',
+                  initializing: 'Starting kernel…', unknown: 'No kernel', dead: 'Kernel died', terminating: 'Stopping…',
+                  autorestarting: 'Restarting…', disconnected: 'Disconnected', connecting: 'Connecting…'};
+  function setKernel(name) {
+    document.querySelectorAll('[data-nb="set-kernel"]').forEach(a => a.classList.toggle('current', a.dataset.name === name));
+  }
+  function setStatus(s, kernel) {
+    chip.dataset.state = s || 'unknown';
+    chipText.textContent = (LABELS[s] || s || 'No kernel') + (kernel ? ' · ' + kernel : '');
+  }
+  function setDirty(d) { dirty = !!d; dirtyEl.hidden = !dirty; }
+  function setShared(on) {
+    document.querySelectorAll('[data-nb="set-shared"]').forEach(a => a.classList.toggle('current', (a.dataset.on === '1') === !!on));
+  }
+  const sess = document.getElementById('nb-session'), sessText = document.getElementById('nb-session-text');
+  const gb = (b) => (b / 1073741824).toFixed(1);
+  function showSession(d) {
+    // "Spark on · 1.3 GB" (this kernel, its Spark driver included); the server's total in the tooltip
+    if (d.mem_used == null) return;
+    const share = d.mem_limit ? d.mem_used / d.mem_limit : 0;
+    sessText.textContent = (d.shared ? 'Shared Spark' : d.spark ? 'Spark on' : 'Python') + (d.rss != null ? ' · ' + gb(d.rss) + ' GB' : '');
+    sess.title = `This notebook's kernel: ${d.rss != null ? gb(d.rss) + ' GB' : 'not running'}${d.spark ? ' (its Spark driver included)' : ''}.\n` +
+      (d.shared ? `It uses the Spark session your notebooks share${d.shared_rss ? ' (' + gb(d.shared_rss) + ' GB' : ' ('}, ${d.shared_kernels} notebook${d.shared_kernels === 1 ? '' : 's'}).\n` : '') +
+      `Your notebook server: ${gb(d.mem_used)}${d.mem_limit ? ' of ' + gb(d.mem_limit) : ''} GB in use by ${d.kernels} kernel${d.kernels === 1 ? '' : 's'}` +
+      (d.idle_timeout ? `; an idle kernel stops after ${Math.round(d.idle_timeout / 60)} minutes.` : '.') +
+      (share > 0.85 ? '\nAlmost full: stop kernels you don\'t use (Monitor, or close their notebooks).' : '');
+    sess.dataset.state = share > 0.85 ? 'dead' : share > 0.7 ? 'busy' : 'idle';
+    sess.hidden = false;
+    const ui = document.getElementById('nb-sparkui');
+    let ok = false;
+    try { ok = d.spark_ui && new URL(d.spark_ui).origin === origin(frame()); } catch (e) {}
+    if (ok) ui.href = d.spark_ui;
+    ui.hidden = !ok;
+  }
+  // the editor in Studio's look: its colours, fonts and light/dark (JupyterLab's own variables)
+  const JP = {
+    '--jp-layout-color0': 'panel', '--jp-layout-color1': 'panel', '--jp-layout-color2': 'panel-2', '--jp-layout-color3': 'border-strong',
+    '--jp-border-color0': 'border-strong', '--jp-border-color1': 'border', '--jp-border-color2': 'border', '--jp-border-color3': 'border',
+    '--jp-ui-font-color0': 'text', '--jp-ui-font-color1': 'text', '--jp-ui-font-color2': 'muted', '--jp-ui-font-color3': 'faint',
+    '--jp-content-font-color0': 'text', '--jp-content-font-color1': 'text', '--jp-content-font-color2': 'muted', '--jp-content-font-color3': 'faint',
+    '--jp-brand-color0': 'accent-2', '--jp-brand-color1': 'accent', '--jp-brand-color2': 'accent-soft', '--jp-brand-color3': 'accent-soft',
+    '--jp-accent-color1': 'accent', '--jp-cell-editor-background': 'code', '--jp-cell-editor-border-color': 'border',
+    '--jp-cell-editor-active-background': 'code', '--jp-cell-editor-active-border-color': 'accent',
+    '--jp-notebook-select-background': 'panel-2', '--jp-rendermime-table-row-hover-background': 'accent-soft',
+    '--jp-rendermime-table-row-background': 'panel-2', '--jp-cell-inprompt-font-color': 'accent', '--jp-cell-outprompt-font-color': 'muted',
+    '--jp-cell-prompt-not-active-font-color': 'faint', '--jp-error-color1': 'danger', '--jp-warn-color1': 'warn', '--jp-success-color1': 'ok',
+    '--jp-rendermime-error-background': 'danger-soft', '--jp-input-active-border-color': 'accent', '--jp-input-border-color': 'border-strong',
+    '--jp-toolbar-border-color': 'border', '--jp-toolbar-background': 'panel'
+  };
+  function sendStyle() {
+    const cs = getComputedStyle(document.documentElement), vars = {};
+    Object.entries(JP).forEach(([k, v]) => { const x = cs.getPropertyValue('--' + v).trim(); if (x) vars[k] = x; });
+    const body = getComputedStyle(document.body);
+    vars['--jp-ui-font-family'] = vars['--jp-content-font-family'] = body.fontFamily;
+    vars['--jp-code-font-family'] = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    vars['--jp-code-font-size'] = '13px'; vars['--jp-content-font-size1'] = '14px'; vars['--jp-ui-font-size1'] = '13px';
+    send({poldrix: 'style', vars, dark: cs.colorScheme.includes('dark')});
+  }
+  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (ready) setTimeout(sendStyle, 50); }); } catch (e) {}
+  function enable(on) {
+    document.querySelectorAll('.nb-actions [data-nb], #nb-wrangler-open, #nb-ai-open').forEach(b => b.disabled = !on);
+  }
+
+  // requests the Data Wrangler and the AI pane make through the bridge (answered by id)
+  const pending = new Map();
+  let seq = 0;
+  function ask(msg, timeoutMs) {
+    if (!ready) return Promise.reject(new Error('The notebook is still opening.'));
+    const id = 'r' + (++seq);
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { pending.delete(id); reject(new Error('The kernel didn\'t answer in time (is a cell still running?).')); }, timeoutMs || 120000);
+      pending.set(id, (d) => { clearTimeout(t); pending.delete(id); resolve(d); });
+      send(Object.assign({id}, msg));
+    });
+  }
+  {% if ai_enabled %}
+  // suggestions while typing: JupyterLab asks through the bridge, Studio answers as the person
+  const inlineBtn = document.getElementById('nb-inline');
+  let inlineOn = {{ 'true' if ai_inline else 'false' }}, inlineAbort = null;
+  function sendInline() { send({poldrix: 'inline-ai', on: inlineOn}); }
+  async function completeInline(d) {
+    if (inlineAbort) inlineAbort.abort();
+    const a = inlineAbort = new AbortController();
+    let text = '';
+    try {
+      const r = await fetch({{ (base ~ "/complete") | tojson }}, {method: 'POST', signal: a.signal, headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({before: d.before, after: d.after, cells: d.cells, kernel: d.kernel})});
+      if (r.ok) text = (await r.json()).text || '';
+    } catch (e) { /* a newer one, or not there */ }
+    send({poldrix: 'inline-result', id: d.id, text});
+  }
+  inlineBtn.addEventListener('click', async () => {
+    const r = await fetch('/account/inline-ai', {method: 'POST', body: new URLSearchParams({on: inlineOn ? '' : '1'})});
+    if (!r.ok) return;
+    inlineOn = (await r.json()).on;
+    inlineBtn.setAttribute('aria-pressed', inlineOn); inlineBtn.textContent = 'Suggestions ' + (inlineOn ? 'on' : 'off');
+    sendInline();
+  });
+  {% endif %}
+  window.__nbShell = {
+    exec: (code, timeoutMs) => ask({poldrix: 'exec', code}, timeoutMs),
+    notebook: () => ask({poldrix: 'get-notebook'}, 15000),
+    insert: (code) => send({poldrix: 'insert-cell', code}),
+    setCell: (index, code) => send({poldrix: 'set-cell', index, code}),
+    toast: (text, kind) => toast(text, kind),
+    lakehouses: () => ({lakehouse, attached: attached ? attached.split(',') : []}),
+    isReady: () => ready
+  };
+  window.addEventListener('message', (ev) => {
+    const f = frame();
+    if (!f || ev.source !== f.contentWindow || ev.origin !== origin(f)) return;
+    const d = ev.data || {};
+    {% if ai_enabled %}if (d.poldrix === 'event' && d.type === 'complete') { if (inlineOn) completeInline(d); else send({poldrix: 'inline-result', id: d.id, text: ''}); return; }
+    if (d.poldrix === 'event' && d.type === 'ready') setTimeout(sendInline, 0);{% endif %}
+    if (d.poldrix !== 'event') return;
+    if ((d.type === 'exec-result' || d.type === 'notebook') && pending.has(d.id)) return pending.get(d.id)(d);
+    if (d.type === 'ready') { ready = true; enable(true); setStatus(d.status, d.kernel); setKernel(d.kernel_name); setDirty(d.dirty); lakehouse = d.lakehouse; setShared(d.shared);
+      attached = (d.lakehouses || []).join(',');
+      sendStyle(); showMarks(); }
+    else if (d.type === 'status') { setStatus(d.status, d.kernel); if (d.kernel_name) setKernel(d.kernel_name); }
+    else if (d.type === 'dirty') setDirty(d.dirty);
+    else if (d.type === 'saved') { setDirty(false); if (waitSaved) { const go = waitSaved; waitSaved = null; go(); } }
+    else if (d.type === 'lakehouse' && (d.lakehouse !== lakehouse || (d.lakehouses || []).join(',') !== attached)) {
+      lakehouse = d.lakehouse; attached = (d.lakehouses || []).join(',');
+      const x = document.getElementById('nb-explorer');
+      if (x) htmx.ajax('GET', explorerUrl + '?live=1&default=' + encodeURIComponent(lakehouse || '') +
+                       '&attached=' + encodeURIComponent(attached), {target: x, swap: 'outerHTML'});
+      document.getElementById('nb-restart-hint-text').textContent = 'Lakehouses changed and saved with the notebook. Spark uses them after a kernel restart.';
+      document.getElementById('nb-restart-hint').hidden = false;
+    } else if (d.type === 'shared') {
+      setShared(d.on);
+      document.getElementById('nb-restart-hint-text').textContent = d.on
+        ? 'This notebook now shares its Spark session with your other notebooks (saved with it). Restart the kernel to switch.'
+        : 'This notebook now has its own Spark session (saved with it). Restart the kernel to switch.';
+      document.getElementById('nb-restart-hint').hidden = false;
+    } else if (d.type === 'session') showSession(d);
+    else if (d.type === 'params') toast(d.has ? 'The selected cell is now the parameters cell (save to keep it).'
+                                                 : 'This notebook has no parameters cell now (save to keep it).');
+    else if (d.type === 'error') toast(d.message, 'error');
+    else if (d.type === 'cell') { cell = {id: d.id || '', excerpt: d.excerpt || ''}; if (sidePane() === 'comments') loadComments(); }
+    else if (d.type === 'comment-open') { cell = {id: d.id || '', excerpt: d.excerpt || ''}; sideTab('comments'); loadComments(); }
+  });
+  // comments on cells (nbcomments.py): the selected cell's form, badges on the cells with comments, "go to the cell"
+  const commentsUrl = {{ (base ~ "/comments") | tojson }};
+  let cell = {id: '', excerpt: ''}, marks = {}, showResolved = 0;
+  const sidePane = () => (document.querySelector('[data-side-tab][aria-selected="true"]') || {}).dataset?.sideTab;
+  function loadComments(focus) {
+    const x = document.getElementById('nb-comments');
+    if (!x) return;
+    const box = x.querySelector('[name="resolved"]');
+    if (box) showResolved = box.value;
+    htmx.ajax('GET', commentsUrl + '?cell=' + encodeURIComponent(cell.id) + '&excerpt=' + encodeURIComponent(cell.excerpt) +
+              '&resolved=' + showResolved + (focus ? '&focus=' + focus : ''), {target: x, swap: 'outerHTML'});
+  }
+  function showMarks() {
+    const n = Object.values(marks).reduce((a, b) => a + b, 0), c = document.getElementById('nbc-count');
+    if (c) c.textContent = n ? String(n) : '';
+    if (ready) send({poldrix: 'comment-marks', marks});
+  }
+  document.body.addEventListener('htmx:afterSwap', (ev) => {
+    const x = document.getElementById('nb-comments');
+    if (!x || !x.dataset.marks || !(ev.target === x || ev.target.contains?.(x) || ev.detail?.target?.id === 'nb-comments')) return;
+    try { marks = JSON.parse(x.dataset.marks); } catch (e) { marks = {}; }
+    showMarks();
+    const f = x.dataset.focus && document.getElementById('nbc-' + x.dataset.focus);
+    if (f) f.scrollIntoView({block: 'nearest'});
+  });
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('[data-go-cell]');
+    if (b) { ev.preventDefault(); send({poldrix: 'go-cell', id: b.dataset.goCell}); }
+  });
+  {
+    const want = new URLSearchParams(location.search).get('comment');    // (a link from a mention's mail)
+    if (want && /^\d+$/.test(want)) { showResolved = 1; setTimeout(() => { sideTab('comments'); loadComments(want); }, 0); }
+  }
+  document.body.addEventListener('htmx:afterSwap', (ev) => { if (frame() && !ready) hello(); });
+  // a version was restored: reload the editor (it reads the notebook afresh)
+  document.body.addEventListener('nb-restored', () => {
+    const f = frame();
+    if (f) { ready = false; enable(false); f.src = f.src; }
+  });
+  document.addEventListener('load', (ev) => { if (ev.target === frame()) { ready = false; enable(false); hello(); } }, true);
+
+  const toast = (text, kind) => document.body.dispatchEvent(new CustomEvent('toast', {detail: {text, kind: kind || 'ok'}}));
+  // drag a table, file or snippet into the notebook: the editor inserts the code where it's dropped
+  document.addEventListener('dragstart', (ev) => {
+    const el = ev.target.closest && ev.target.closest('[data-nb="insert"]');
+    if (!el) return;
+    ev.dataTransfer.clearData();
+    ev.dataTransfer.setData('text/plain', el.dataset.code || '');
+    ev.dataTransfer.effectAllowed = 'copy';
+  });
+  document.addEventListener('click', (ev) => {
+    const el = ev.target.closest('[data-nb]');
+    if (!el) return;
+    ev.preventDefault();
+    if (!ready) return toast('The notebook is still opening: try again in a moment.', 'error');
+    const kind = el.dataset.nb;
+    if (kind === 'insert') send({poldrix: 'insert-cell', code: el.dataset.code || ''});
+    else if (kind === 'restart') { document.getElementById('nb-restart-hint').hidden = true; send({poldrix: kind}); }
+    else if (kind === 'set-kernel') { el.closest('details.menu')?.removeAttribute('open'); send({poldrix: kind, name: el.dataset.name}); }
+    else if (kind === 'set-shared') { el.closest('details.menu')?.removeAttribute('open'); send({poldrix: kind, on: el.dataset.on === '1'}); }
+    else if (kind === 'set-lakehouse' || kind === 'add-lakehouse' || kind === 'remove-lakehouse') {
+      el.closest('details.menu')?.removeAttribute('open');
+      send({poldrix: kind, lakehouse: el.dataset.lakehouse, workspace: el.dataset.workspace || ''});
+    }
+    else send({poldrix: kind});
+  });
+  // Run now (with or without parameters) runs the saved copy: save first, then submit
+  document.addEventListener('submit', (ev) => {
+    const form = ev.target;
+    if (!(form.id === 'nb-run-now' || form.classList.contains('nb-params')) || !ready || !dirty) return;
+    ev.preventDefault();
+    waitSaved = () => form.submit();
+    setTimeout(() => { if (waitSaved) { waitSaved = null; form.submit(); } }, 10000);
+    send({poldrix: 'save'});
+  }, true);
+  // side pane tabs (Lakehouses | Snippets), remembered per browser; snippet search
+  function sideTab(name) {
+    document.querySelectorAll('[data-side-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.sideTab === name)));
+    document.querySelectorAll('[data-side-panel]').forEach(p => p.hidden = p.dataset.sidePanel !== name);
+    try { localStorage.setItem('poldrix.nb.sidetab', name); } catch (e) {}
+  }
+  document.querySelectorAll('[data-side-tab]').forEach(b => b.addEventListener('click', () => sideTab(b.dataset.sideTab)));
+  try { const t = localStorage.getItem('poldrix.nb.sidetab'); if (t === 'snippets' || t === 'comments') sideTab(t); } catch (e) {}
+  const search = document.getElementById('nb-snip-search');
+  search.addEventListener('input', () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let any = false;
+    document.querySelectorAll('[data-snip-group]').forEach(g => {
+      let n = 0;
+      g.querySelectorAll('a[data-search]').forEach(a => {
+        const on = words.every(w => a.dataset.search.includes(w));
+        a.hidden = !on; n += on ? 1 : 0;
+      });
+      g.hidden = !n; any = any || n > 0;
+    });
+    document.getElementById('nb-snip-none').hidden = any;
+  });
+  document.getElementById('nb-restart-hint-close').addEventListener('click', () => { document.getElementById('nb-restart-hint').hidden = true; });
+  const toggle = document.getElementById('nb-toggle-side');
+  toggle.setAttribute('aria-pressed', String(!body.classList.contains('side-hidden')));
+  toggle.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const hidden = body.classList.toggle('side-hidden');
+    toggle.setAttribute('aria-pressed', String(!hidden));
+    try { localStorage.setItem('poldrix.nb.side', hidden ? 'hidden' : 'shown'); } catch (e) {}
+  });
+})();
+</script>
+<script src="/static/nb-wrangler.js?v={{ static_v }}" defer></script>
+{% if ai_enabled %}<script src="/static/nb-ai.js?v={{ static_v }}" defer></script>{% endif %}
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'sqldb', "title": d.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ d.name }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(P, 'sqldb:' ~ d.id) }}{{ icon('sqldb', 'sm') }}<span class="here">{{ d.name }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('sqldb', 'lg') }}<div><h1 style="margin:0">{{ d.name }}</h1>
+  <div class="sub">SQL database (Postgres) <code>{{ d.dbname }}</code> · {{ d.bytes | filesizeformat }} of {{ max_bytes | filesizeformat }}{% if d.checked %} <span class="muted">(measured {{ d.checked | rel }})</span>{% endif %}</div></div></div>
+  {% if can_write %}<div class="actions">{{ item_menu(P, 'sqldb:' ~ d.id, d.name, 'sqldb', can_rename=false, move=true, return_to='/w/' ~ P) }}</div>{% endif %}</div>
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+{% if d.read_only %}<p class="notice" role="status">This database is over {{ max_bytes | filesizeformat }}, so it's read-only until it's smaller again (delete rows or tables, then VACUUM).</p>{% endif %}
+
+<div class="grid-2">
+<section class="card">
+  <h2>Connect</h2>
+  {% if can_read %}
+  <p class="muted"><small>{% if can_write %}You can create tables and change data.{% else %}As a viewer you read it.{% endif %} Your own login works from notebooks and
+    pipeline runs on the platform (<code>sqldb:5432</code>), not from outside. Asking again gives a new password (the old one stops working).</small></p>
+  <form hx-post="/w/{{ P }}/sqldb/{{ d.id }}/connect" hx-target="#sqldb-login"><button class="small" type="submit">Show my login</button></form>
+  <div id="sqldb-login" aria-live="polite"></div>
+  {% else %}<p class="muted">Readers don't connect to SQL databases: viewers read them, contributors and up change them.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>Into a lakehouse</h2>
+  {% if mirror %}<p>Mirrored: <a href="/w/{{ P }}/pipelines/{{ mirror }}">Mirror of {{ d.name }}</a>, its changes follow every 5 minutes.</p>
+  {% elif can_write and lakehouses %}
+  <form method="post" action="/w/{{ P }}/sqldb/{{ d.id }}/mirror" class="inline">
+    <label>Lakehouse <select name="lakehouse">{% for l in lakehouses %}<option>{{ l }}</option>{% endfor %}</select></label>
+    <button class="small" type="submit">Mirror it</button></form>
+  <p class="muted"><small>Its tables are copied into the lakehouse, then every 5 minutes only the rows that changed: SQL, reports and notebooks
+    read them there (Fabric: SQL database mirroring). Tables without a primary key are copied whole each time.</small></p>
+  {% elif can_write %}<p class="muted">Make a lakehouse first, then mirror this database into it.</p>
+  {% else %}<p class="muted">Not mirrored.</p>{% endif %}
+</section>
+</div>
+
+<h2>Tables</h2>
+<table class="items panel" id="sqldb-tables"><thead><tr><th>Table</th><th>Rows <small class="muted">(estimated)</small></th><th>Size</th></tr></thead><tbody>
+{% for t in tables %}<tr><td>{{ t.schema }}.{{ t.name }}{% if t.kind == 'view' %} <small class="muted">view</small>{% endif %}</td><td><small>{{ t.rows }}</small></td><td><small>{{ t.bytes | filesizeformat }}</small></td></tr>
+{% else %}<tr><td colspan="3" class="muted">No tables yet{% if can_write %}: CREATE TABLE below, or from a notebook{% endif %}.</td></tr>{% endfor %}</tbody></table>
+
+{% if can_read %}
+<h2>SQL</h2>
+<form hx-post="/w/{{ P }}/sqldb/{{ d.id }}/sql" hx-target="#sqldb-result" class="sql-box">
+  <textarea name="query" rows="6" spellcheck="false" aria-label="SQL" placeholder="{{ 'CREATE TABLE orders (id serial PRIMARY KEY, customer text, amount numeric(10, 2), at timestamptz DEFAULT now());' if can_write else 'SELECT * FROM orders LIMIT 100;' }}"></textarea>
+  <button type="submit" class="small">Run</button> <small class="muted">One statement, as you{% if not can_write %} (read-only){% endif %}; 30 seconds at most.</small>
+</form>
+<div id="sqldb-result" aria-live="polite"></div>
+{% endif %}
+{% endblock %}

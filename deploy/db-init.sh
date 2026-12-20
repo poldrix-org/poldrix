@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+set -e
+psql -v ON_ERROR_STOP=1 -U postgres <<SQL
+CREATE ROLE lakekeeper LOGIN PASSWORD '$LAKEKEEPER_DB_PASSWORD';
+CREATE DATABASE lakekeeper OWNER lakekeeper;
+CREATE ROLE keycloak LOGIN PASSWORD '$KEYCLOAK_DB_PASSWORD';
+CREATE DATABASE keycloak OWNER keycloak;
+CREATE ROLE openfga LOGIN PASSWORD '$OPENFGA_DB_PASSWORD';
+CREATE DATABASE openfga OWNER openfga;
+SQL

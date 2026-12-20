@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Hand over tables{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><span class="here">Hand over tables</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Hand over tables</h1><div class="sub">Move tables, and the pipelines and notebooks that build them, to the team that owns them. Everyone who reads them keeps reading; the old name forwards to the new one.</div></div></div>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+{% if done %}
+<div class="card"><h3>Handed over to {{ done.to }}</h3><p>{{ done.tables|join(', ') }}</p>
+<ul>{% for l in done.log %}<li><small>{{ l }}</small></li>{% endfor %}</ul></div>
+{% endif %}
+<form method="post" action="/handover" class="card">
+  <datalist id="lhs">{% for l in lakehouses %}<option value="{{ l.catalog }}">{{ l.workspace }}</option>{% endfor %}</datalist>
+  <label>From lakehouse <input name="source" list="lhs" value="{{ form.source or '' }}" required></label>
+  <label>Tables <small>(schema.table, one per line)</small><textarea name="tables" rows="5" required>{{ form.tables or '' }}</textarea></label>
+  <label>To lakehouse <input name="target" list="lhs" value="{{ form.target or '' }}" required></label>
+  <label>More items to move <small>(optional: pipeline:&lt;name&gt; or notebook:&lt;name&gt;, one per line; the ones that write these tables are found)</small><textarea name="items" rows="2">{{ form.items or '' }}</textarea></label>
+  <div class="actions"><button class="btn">Show the plan</button></div>
+</form>
+{% if plan %}
+<div class="card">
+  <h3>The plan: {{ plan.source.workspace }} · {{ plan.source.lakehouse }} → {{ plan.target.workspace }} · {{ plan.target.lakehouse }}</h3>
+  {% if plan.problems %}<div class="flash error"><b>It can't be handed over yet</b><ul>{% for p in plan.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+  <table class="items"><thead><tr><th>Table</th><th>Shared with (kept)</th><th>Shortcuts to it (re-pointed)</th></tr></thead><tbody>
+  {% for c in plan.consumers %}<tr><td>{{ icon('table', 'sm') }} {{ c.table }}</td><td><small>{{ c.shared_with|join(', ') or '—' }}</small></td>
+    <td><small>{% for s in c.shortcuts %}{{ s.lakehouse }}.{{ s.name }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</small></td></tr>{% endfor %}
+  </tbody></table>
+  <p><b>Items that move along:</b> {% for i in plan['items'] %}{{ i.kind }} {{ i.name }}{{ ', ' if not loop.last }}{% else %}none{% endfor %}</p>
+  {% if plan.lake_views %}<p><b>Lake views</b> (made again in {{ plan.target.lakehouse }} from their definitions and refreshed there): {{ plan.lake_views|join(', ') }}</p>{% endif %}
+  {% if plan.lake_views_repointed %}<p><b>Lake views that read them</b> (made again to read them at their new place): {{ plan.lake_views_repointed|join(', ') }}</p>{% endif %}
+  {% if plan.shortcuts_in_target %}<p><b>Shortcuts made in {{ plan.target.lakehouse }}</b> (tables the moved items read that stay): {{ plan.shortcuts_in_target|join(', ') }}</p>{% endif %}
+  {% if plan.shares_for_target %}<p><b>Shared with {{ plan.target.workspace }}</b> (the moved items read them): {{ plan.shares_for_target|join(', ') }}</p>{% endif %}
+  <p><small>Carried along: row and column rules, quality checks, descriptions, owners, glossary terms, certification, contracts, private-data findings. The old tables go to the dropped tables (restorable); their names forward to the new ones. A moved table starts a new history.</small></p>
+  {% if plan.notes %}<ul>{% for n in plan.notes %}<li><small>{{ n }}</small></li>{% endfor %}</ul>{% endif %}
+  {% if not plan.problems %}
+  <form method="post" action="/handover">
+    {% for k in ('source', 'tables', 'target', 'items') %}<input type="hidden" name="{{ k }}" value="{{ form[k] }}">{% endfor %}
+    <input type="hidden" name="plan_id" value="{{ plan.plan_id }}"><input type="hidden" name="apply" value="1">
+    <label class="check"><input type="checkbox" name="rewrite" value="1" checked> Change other workspaces' items that name these tables in full</label>
+    <div class="actions"><button class="btn primary">Hand over</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+{% if past %}
+<h3>Earlier hand-overs</h3>
+<table class="items panel"><thead><tr><th>When</th><th>Tables</th><th>From → to</th><th>By</th></tr></thead><tbody>
+{% for h in past %}<tr><td><small>{{ h.at|ts }}</small></td><td><small>{{ h.tables|join(', ') }}</small></td>
+<td><small>{{ names.get(h.source_pid, '') }} · {{ h.source_lh }} → {{ names.get(h.target_pid, '') }} · {{ h.target_lh }}</small></td><td><small>{{ h.by }}</small></td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% endblock %}

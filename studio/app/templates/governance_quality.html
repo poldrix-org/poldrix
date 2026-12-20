@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_quality_macros.html" import pct_text, score_class, score_trend %}
+{% block title %}Data quality · Data Governance{% endblock %}
+{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span><span class="here">Data quality</span>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Data quality</h1>
+    <div class="sub">Every domain's quality score (its tables' scores averaged; a table's is its checks' % correct, weighted), and rule templates: a check written once, applied to every column of a glossary term, every table of a domain, or columns you pick.</div></div>
+  {% if makes %}<div class="actions"><a role="button" href="#new-template" onclick="const d = document.getElementById('new-template'); d.open = true; d.querySelector('input[name=tname]').focus(); return false">+ New template</a></div>{% endif %}
+</div>
+
+<h2 id="domains">Domains</h2>
+<div class="table-scroll"><table class="items panel">
+  <thead><tr><th>Domain</th><th class="n">Score</th><th>Last 30 days</th><th class="n">Tables clean</th><th class="n">Checks pass</th><th>By dimension</th></tr></thead>
+  <tbody>{% for d in scores %}
+    <tr><td class="name"><a href="/governance/domains/{{ d.id }}#quality">{{ d.name }}</a></td>
+      <td class="n"><b class="dq-pct {{ score_class(d.score) }}">{{ pct_text(d.score) if d.tables else '—' }}</b></td>
+      <td>{{ score_trend(d.trend, 140, 26) }}</td>
+      <td class="n">{{ d.tables_passing }} of {{ d.tables }}</td><td class="n">{{ d.passing }} of {{ d.checks }}</td>
+      <td>{% for k, v in d.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}">{{ dims[k] }} <b>{{ pct_text(v) }}</b></span> {% endfor %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">No domains you can see.</td></tr>{% endfor %}</tbody>
+</table></div>
+
+<h2 id="templates">Rule templates <small class="muted">({{ templates | length }})</small></h2>
+{% for t in templates %}
+<section class="panel pad dq-template" id="template-{{ t.id }}">
+  <div class="list-head"><h3>{{ t.name }} <small class="muted">· {{ t.text }}{% if t.definition.params.target is defined and t.definition.params.target < 100 %} (target {{ t.definition.params.target }}%){% endif %} · {{ dims[t.definition.dimension] }}{% if t.domain_id %} · {{ (domains | selectattr('id', 'equalto', t.domain_id) | first or {}).name }} only{% endif %}</small></h3>
+    {% if admin or t.domain_id in (makes | map(attribute='id') | list) %}<form method="post" action="/governance/quality/templates/{{ t.id }}/delete" data-confirm="Remove {{ t.name }} and the {{ t.checks }} checks it made?"><button class="small secondary danger">Remove</button></form>{% endif %}</div>
+  {% if t.description %}<p><small>{{ t.description }}</small></p>{% endif %}
+  <p><b>{{ t.checks }}</b> check{{ 's' if t.checks != 1 }} made from it{% if t.uses %}, applied to:{% else %}; not applied anywhere yet.{% endif %}</p>
+  {% if t.uses %}<ul class="dq-uses">{% for u in t.uses %}<li>{{ u.label }} <small class="muted">by {{ u.by }}</small>
+    <form method="post" action="/governance/quality/uses/{{ u.id }}/delete" class="inline"><button class="small secondary">Take off</button></form></li>{% endfor %}</ul>{% endif %}
+  {% if t.skipped %}<details><summary><small>{{ t.skipped | length }} place{{ 's' if t.skipped | length != 1 }} it doesn't fit</small></summary>{% for s in t.skipped %}<div><small class="muted">{{ s }}</small></div>{% endfor %}</details>{% endif %}
+  <details class="dq-apply"><summary>Apply it</summary>
+    <form method="post" action="/governance/quality/templates/{{ t.id }}/use" class="gov-row">
+      <label>To <select name="how" onchange="this.form.querySelectorAll('[data-how]').forEach(e => e.hidden = e.dataset.how !== this.value)">
+        <option value="term">the columns of a glossary term</option><option value="domain">the tables of a domain</option><option value="columns">columns of one table</option></select></label>
+      <label data-how="term">Term <select name="term">{% for g in terms if not t.domain_id or g.domain_id in (none, t.domain_id) %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></label>
+      <label data-how="domain" hidden>Domain <select name="domain">{% for d in makes if not t.domain_id or d.id == t.domain_id %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></label>
+      <label data-how="domain" hidden>Tables with a column <input name="column" placeholder="updated_at (empty: every table)"></label>
+      <label data-how="columns" hidden>Table <input name="table" placeholder="lakehouse.schema.table"></label>
+      <label data-how="columns" hidden>Columns <input name="columns" placeholder="vat_number, ship_vat"></label>
+      <button type="submit" class="small">Apply</button>
+    </form></details>
+</section>
+{% else %}<p class="muted">No templates yet.{% if makes %} Make one below: say {column} where the column goes.{% else %} Platform admins and domain owners and stewards make them.{% endif %}</p>{% endfor %}
+
+{% if makes %}
+<details class="panel gov-new" id="new-template" {{ 'open' if not templates }}><summary>New template</summary>
+  <form method="post" action="/governance/quality/templates" id="dq-template-form">
+    <div class="gov-row"><label>Name <input name="tname" required maxlength="120" placeholder="EU VAT number"></label>
+      <label>Check <select name="kind" onchange="this.form.querySelectorAll('[data-k]').forEach(e => { const on = e.dataset.k.split(' ').includes(this.value); e.hidden = !on; e.querySelectorAll('input,select').forEach(i => i.disabled = !on) })">
+        {% for k in template_kinds %}<option value="{{ k }}">{{ kinds[k] }}</option>{% endfor %}</select></label>
+      <label>Domain <select name="domain">{% if admin %}<option value="">every domain</option>{% endif %}{% for d in makes %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></label></div>
+    <div class="gov-row">
+      <label data-k="range" hidden>Minimum <input name="min" disabled placeholder="0"></label><label data-k="range" hidden>Maximum <input name="max" disabled placeholder="100"></label>
+      <label data-k="pattern" hidden class="grow">Pattern <input name="pattern" disabled placeholder="^[A-Z]{2}[0-9A-Z]{8,12}$"></label>
+      <label data-k="in_list" hidden class="grow">One of <input name="values" disabled placeholder="EUR, USD, GBP"></label>
+      <label data-k="rule" hidden class="grow">Condition <small class="muted">({column} is the column)</small> <input name="condition" disabled placeholder="{column} >= 0"></label>
+      <label data-k="fresh" hidden>At most hours old <input name="hours" disabled placeholder="24"></label>
+      <label data-k="volume" hidden>Rows at least <input name="min" disabled placeholder="1"></label>
+    </div>
+    <div class="gov-row"><label>Target % <input name="target" type="number" min="0" max="100" step="0.01" value="100"></label>
+      <label>Dimension <select name="dimension"><option value="">as the kind says</option>{% for k, v in dims.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label>Weight <select name="weight"><option value="1">low</option><option value="2" selected>medium</option><option value="3">high</option></select></label>
+      <label>If it fails <select name="severity"><option value="fail">fail</option><option value="warn">warn only</option></select></label></div>
+    <label>What it's for <input name="description" maxlength="2000" placeholder="Invoices to EU customers need a valid VAT number."></label>
+    <button type="submit">Save template</button>
+  </form>
+</details>
+<script>document.querySelector('#dq-template-form [name=kind]').dispatchEvent(new Event('change'))</script>
+{% endif %}
+{% endblock %}

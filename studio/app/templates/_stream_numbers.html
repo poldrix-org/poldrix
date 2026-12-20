@@ -1,0 +1,5 @@
+{% if error %}<p class="muted"><small>{{ error }}</small></p>{% else %}<div class="stream-numbers">
+  {% for v, l in [(n.minute, 'in the last minute'), (n.hour, 'in the last hour'), (n.day, 'in the last day'), (n.events, 'kept')] %}<div><b>{{ '{:,}'.format(v) }}</b><small class="muted">{{ l }}</small></div>{% endfor %}
+  <div><b>{{ n.newest | rel if n.newest else 'never' }}</b><small class="muted">newest event</small></div></div>
+{% if n.readers %}<table class="items panel" style="margin-top:8px"><thead><tr><th>Reader (Kafka group)</th><th>Behind</th></tr></thead><tbody>{% for x in n.readers %}<tr><td><code>{{ x.group }}</code></td><td>{{ '{:,}'.format(x.behind) }} event{{ 's' if x.behind != 1 }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted"><small>No Kafka reader has recorded its position. (Eventhouse tables keep theirs inside the eventhouse.)</small></p>{% endif %}{% endif %}

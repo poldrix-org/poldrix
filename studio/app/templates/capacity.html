@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Capacity{% endblock %}
+{% macro line(c, title, unit, sub='') %}<section class="cap-chart"><h3>{{ title }}</h3>
+{% if c %}<p class="cap-now"><b>{{ show(c.now, unit) }}</b> <small class="muted">now · {{ show(c.avg, unit) }} on average · {{ show(c.max, unit) }} at most{{ sub }}</small></p>
+<div class="cap-plot" data-points='{{ c.points | tojson }}' data-unit="{{ unit }}"><span class="cap-top muted">{{ show(c.top, unit) }}</span>
+<svg viewBox="0 0 {{ c.w }} {{ c.h }}" preserveAspectRatio="none" role="img" aria-label="{{ title }}: {{ show(c.now, unit) }} now, {{ show(c.avg, unit) }} on average, {{ show(c.max, unit) }} at most"><line x1="0" x2="{{ c.w }}" y1="{{ c.h - 1 }}" y2="{{ c.h - 1 }}" class="axis"/><path d="{{ c.path }}"/><line class="cross" y1="0" y2="{{ c.h }}" hidden/></svg><span class="cap-tip" hidden></span></div>
+<p class="cap-ends muted"><small>{{ c.from | ts }}</small><small>{{ c.to | ts }}</small></p>
+{% else %}<p class="muted">Not enough readings yet.</p>{% endif %}</section>{% endmacro %}
+{% macro show(v, unit) %}{% if unit == 'bytes' %}{{ (v or 0) | filesizeformat(true) }}{% else %}{{ '%.0f' % (v or 0) }}%{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-head"><div><h1>Capacity</h1><div class="sub">What the platform and its workspaces use. Readings every minute, kept {{ days }} days.</div></div></div>
+<form class="filters" method="get" action="/admin/capacity"><label>Time <select name="range" onchange="this.form.submit()">{% for k, (l, _) in ranges.items() %}<option value="{{ k }}" {{ 'selected' if range == k }}>{{ l }}</option>{% endfor %}</select></label><label class="check"><input type="checkbox" name="tests" value="1" {{ 'checked' if tests }} onchange="this.form.submit()"> Also the tests'</label></form>
+<div class="cap-charts">{{ line(cpu, 'CPU, all cores', '%') }}{{ line(mem, 'Memory', 'bytes', ' · of ' ~ (mem_total | filesizeformat(true)) if mem_total else '') }}{{ line(disk, 'Disk', 'bytes', ' · of ' ~ (disk_total | filesizeformat(true)) if disk_total else '') }}</div>
+
+<h2>Workspaces</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Workspaces"><table class="items panel" data-sort="cap-ws" data-sort-first="1 desc"><thead><tr><th>Workspace</th><th>Storage</th><th>Change</th><th>SQL CPU</th><th>Queries</th><th>Read</th><th>Runs</th><th>Run time</th><th>Failed</th></tr></thead><tbody>
+{% for w in workspaces %}<tr><td class="name" data-v="{{ w.name | lower }}">{% if w.pid in names %}<a href="/w/{{ w.pid }}">{{ w.name }}</a>{% else %}<span class="muted">{{ w.name }}</span>{% endif %}</td><td class="n" data-v="{{ w.bytes or 0 }}">{{ w.bytes | filesizeformat(true) }}</td>
+  <td class="n" data-v="{{ (w.bytes - w.before) if w.before is not none else '' }}">{% if w.before is not none %}{{ '+' if w.bytes >= w.before else '−' }}{{ (w.bytes - w.before) | abs | filesizeformat(true) }}{% endif %}</td><td class="n" data-v="{{ w.sql or 0 }}">{{ w.sql | dur1 }}</td><td class="n" data-v="{{ w.queries or 0 }}">{{ w.queries }}</td><td class="n" data-v="{{ w.read or 0 }}">{{ w.read | filesizeformat(true) }}</td><td class="n" data-v="{{ w.runs or 0 }}">{{ w.runs }}</td><td class="n" data-v="{{ w.secs or 0 }}">{{ w.secs | dur1 }}</td><td class="n" data-v="{{ w.failed or 0 }}">{{ w.failed or '' }}</td></tr>
+{% else %}<tr><td colspan="9" class="muted">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted"><small>Storage counts everything a lakehouse keeps: tables with their history, dropped tables that wait, and Files; once a day. A query that touches two workspaces counts in both. SQL is known since query insights started.</small></p>
+
+<h2>Services</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Services"><table class="items panel" data-sort="cap-sv" data-sort-first="2 desc"><thead><tr><th>What</th><th>Kind</th><th>Memory, average</th><th>Memory, most</th><th>CPU, average</th><th>CPU, most</th></tr></thead><tbody>
+{% for r in services if r.mem_max %}<tr><td class="name" data-v="{{ r.name | lower }}">{{ r.name }}</td><td data-v="{{ r.kind }}"><small>{{ r.kind }}</small></td><td class="n" data-v="{{ r.mem or 0 }}">{{ r.mem | filesizeformat(true) }}</td><td class="n" data-v="{{ r.mem_max or 0 }}">{{ r.mem_max | filesizeformat(true) }}</td><td class="n" data-v="{{ r.cpu or 0 }}">{{ '%.1f' % r.cpu }}%</td><td class="n" data-v="{{ r.cpu_max or 0 }}">{{ '%.0f' % r.cpu_max }}%</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted"><small>CPU is in percent of one core. A notebook server counts only while it runs.</small></p>
+
+<h2>What uses most</h2>
+<div class="cap-tops">
+<section><h3>Pipelines, by run time</h3><table class="items panel"><tbody>{% for p in items.pipelines %}<tr><td>{{ p.name }}<div class="muted"><small>{{ names.get(p.project_id, '(deleted)') }}</small></div></td><td class="n">{{ p.secs | dur1 }}</td><td class="n"><small>{{ p.n }} run{{ 's' if p.n != 1 }}</small></td></tr>{% else %}<tr><td class="muted">No runs.</td></tr>{% endfor %}</tbody></table></section>
+<section><h3>Queries, by CPU</h3><table class="items panel"><tbody>{% for q in items.queries %}<tr><td><code>{{ q.sql.split() | join(' ') | truncate(90) }}</code></td><td class="n">{{ q.cpu | dur1 }}</td><td class="n"><small>{{ q.n }}×</small></td></tr>{% else %}<tr><td class="muted">No queries.</td></tr>{% endfor %}</tbody></table></section>
+<section><h3>Tables, by size</h3><table class="items panel"><tbody>{% for t in items.tables %}<tr><td>{{ t.catalog }}.{{ t.schema_name }}.{{ t.table_name }}</td><td class="n">{{ t.bytes | filesizeformat(true) }}</td><td class="n"><small>{% if t.rows is not none %}{{ '{:,}'.format(t.rows) }} rows{% endif %}</small></td></tr>{% else %}<tr><td class="muted">Known after the nightly maintenance.</td></tr>{% endfor %}</tbody></table></section>
+</div>
+<script src="/static/sorttable.js?v={{ static_v }}" defer></script>
+<script>
+// a crosshair and the reading under the pointer (or the arrow keys)
+document.querySelectorAll(".cap-plot").forEach((box) => {
+  const pts = JSON.parse(box.dataset.points), svg = box.querySelector("svg"), cross = svg.querySelector(".cross"), tip = box.querySelector(".cap-tip"), w = svg.viewBox.baseVal.width;
+  const bytes = (v) => { const u = ["B", "KiB", "MiB", "GiB", "TiB"]; let i = 0; while (v >= 1024 && i < 4) { v /= 1024; i++; } return `${v.toFixed(i > 2 ? 1 : 0)} ${u[i]}`; };
+  let at = pts.length - 1;
+  const show = (i) => { at = Math.max(0, Math.min(pts.length - 1, i)); const p = pts[at]; cross.setAttribute("x1", p[2]); cross.setAttribute("x2", p[2]); cross.removeAttribute("hidden");
+    tip.textContent = `${box.dataset.unit === "bytes" ? bytes(p[1]) : p[1].toFixed(0) + "%"} · ${new Date(p[0] * 1000).toLocaleString([], {dateStyle: "short", timeStyle: "short"})}`;
+    tip.hidden = false; tip.style.left = `${Math.min(80, Math.max(0, p[2] / w * 100 - 10))}%`; };
+  const hide = () => { cross.setAttribute("hidden", ""); tip.hidden = true; };
+  box.addEventListener("pointermove", (e) => { const x = (e.clientX - svg.getBoundingClientRect().left) / svg.getBoundingClientRect().width * w; let best = 0; pts.forEach((p, i) => { if (Math.abs(p[2] - x) < Math.abs(pts[best][2] - x)) best = i; }); show(best); });
+  box.addEventListener("pointerleave", hide); box.addEventListener("blur", hide);
+  box.tabIndex = 0; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Readings: left and right arrow keys");
+  box.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); show(at + (e.key === "ArrowLeft" ? -1 : 1)); } });
+});
+</script>
+{% endblock %}

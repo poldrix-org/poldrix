@@ -1,0 +1,10 @@
+{# A workspace's data quality incidents: open, accepted, closed in the last 30 days. #}
+<section class="panel dq-incidents" id="incidents"><h2>Incidents <small class="muted">({{ incidents | selectattr('state', 'equalto', 'open') | list | length }} open)</small></h2>
+<table class="items"><thead><tr><th>#</th><th>Incident</th><th>State</th><th>Who</th><th>Since</th></tr></thead><tbody>
+{% for i in incidents %}<tr><td>{{ i.id }}</td><td><a href="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}">{{ i.title }}</a>{% if i.affected %} <small class="muted">· affects {{ i.affected | join(', ') }}</small>{% endif %}</td>
+  <td><span class="status {{ {'open': 'failure', 'accepted': 'started', 'closed': 'success'}[i.state] }}">{{ 'accepted until ' ~ i.accepted_until if i.state == 'accepted' else ('closed: ' ~ i.closed_how if i.state == 'closed' else 'open') }}</span></td>
+  <td><small>{{ i.owner_name or '—' }}</small></td>
+  <td><small><span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% if i.closed_at %}; took {{ ((i.closed_at - i.opened_at) / 3600) | round(1) }} h{% endif %}</small></td></tr>{% endfor %}
+</tbody></table>
+<p class="muted"><small>One incident per table at most; a table written from one with an open incident joins it. They close by themselves after two passing runs; warnings don't open any.</small></p>
+</section>

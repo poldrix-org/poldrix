@@ -1,0 +1,14 @@
+{% set base = "/w/" ~ pid ~ "/report/" ~ dash_id ~ "/alert" %}
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if charts %}
+<form method="post" action="{{ base }}">
+  <label>Chart <select name="chart" hx-get="{{ base }}" hx-trigger="change" hx-target="closest .menu-list" hx-indicator="#ca-busy">{% for c in charts %}<option value="{{ c.id }}" {{ 'selected' if c.id == chart }}>{{ c.name }}</option>{% endfor %}</select></label>
+  {% if columns %}
+  <label>When <select name="column" required>{% for c in columns | sort(attribute='number', reverse=true) %}<option value="{{ c.name }}">{{ c.name }}</option>{% endfor %}</select></label>
+  <div class="grid"><label>is <select name="op">{% for k, v in ops.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <label>Value <input name="value" required inputmode="decimal" placeholder="1000"></label></div>
+  <small class="muted" style="display:block;margin-bottom:8px">It fires when any of the chart's rows is like that. Next: how often, and what it does.</small>
+  <button type="submit">Continue</button>
+  {% endif %} <span id="ca-busy" class="htmx-indicator muted">loading…</span>
+</form>
+{% else %}<p class="muted">There are no charts on this report.</p>{% endif %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Move to {{ plan.to }} · {{ p.name }}{% endblock %}
+{% block crumbs %}<a href="/products">Data Products</a><span class="sep">/</span><a href="/products/{{ p.id }}">{{ p.name }}</a><span class="sep">/</span><span class="here">Move {{ ws_name }} to {{ plan.to }}</span>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ icon('product') }} Move {{ ws_name }} from {{ plan.from }} to {{ plan.to }}</h1>
+    <div class="sub">{{ p.name }} · {{ s.lakehouse }} · nothing changes until you move</div></div>
+</div>
+
+<section class="panel prod-move" aria-labelledby="h-views">
+  <h2 id="h-views">The views</h2>
+  <div class="table-scroll"><table class="items">
+    <thead><tr><th>Now</th><th>After the move</th><th>What changed ({{ p.owner_name }})</th></tr></thead>
+    <tbody>{% for x in plan.views %}
+      <tr><td><code>{{ x.from }}</code></td><td>{% if x.to %}<code>{{ x.to }}</code>{% else %}<span class="badge prod-move-needs">gone</span> {{ x.gone }}{% endif %}</td>
+        <td><small>{% for c, said in x.changes.items() %}<div><b>{{ c }}</b> {{ said }}</div>{% else %}<span class="muted">nothing a query could notice</span>{% endfor %}</small></td></tr>
+    {% endfor %}</tbody></table></div>
+</section>
+
+<section class="panel prod-move" aria-labelledby="h-items">
+  <h2 id="h-items">What {{ ws_name }} built on it <small class="muted">{{ plan['items'] | length }} item{{ 's' if plan['items'] | length != 1 }}</small></h2>
+  {% if not plan['items'] %}<p class="muted">Nothing in {{ ws_name }} names these views: only the views move.</p>{% endif %}
+  <p class="prod-move-sum">{% if plan.moves %}<span class="badge prod-move-moves">{{ plan.moves }} repointed</span> {% endif %}
+    {% if plan.needs_you %}<span class="badge prod-move-needs">{{ plan.needs_you }} need{{ 's' if plan.needs_you == 1 }} you</span> {% endif %}
+    {% if plan.check %}<span class="badge prod-move-check">{{ plan.check }} to check</span>{% endif %}</p>
+  {% for i in plan['items'] %}
+  <details class="prod-move-item" {{ 'open' if i.state != 'moves' or loop.index <= 3 }}>
+    <summary><span class="badge prod-move-{{ {'moves': 'moves', 'needs you': 'needs', 'check': 'check'}[i.state] }}">{{ i.state }}</span> {{ i.kind }} <b>{{ i.name }}</b></summary>
+    {% for x in i.problems %}<p class="notice error">{{ x }}</p>{% endfor %}
+    {% for x in i.notes %}<p class="notice warning">{{ x }}</p>{% endfor %}
+    {% if i.diff %}<pre class="diff">{% for line in i.diff.splitlines()[2:] %}<span class="{{ {'+': 'add', '-': 'del', '@': 'at'}.get(line[:1], '') }}">{{ line }}
+</span>{% endfor %}</pre>{% endif %}
+  </details>
+  {% endfor %}
+  <p class="muted"><small>Renamed columns keep their old names where they're a result (<code>phone_number AS phone</code>), so charts and dataframes reading them don't notice; <code>SELECT *</code> reads the new view through a subquery with the old names. Each change is made as you, so notebooks and apps keep a version, and you can undo the move while {{ plan.from }} isn't retired.</small></p>
+</section>
+
+<section class="panel prod-move">
+  <form method="post" action="/products/{{ p.id }}/subs/{{ s.id }}/migrate" class="prod-form">
+    <input type="hidden" name="version" value="{{ plan.to }}"><input type="hidden" name="plan_id" value="{{ plan.plan_id }}">
+    {% if plan.needs_you %}<label class="check"><input type="checkbox" name="leave_broken" required> Move anyway: I'll change the {{ plan.needs_you }} item{{ 's' if plan.needs_you != 1 }} that need{{ 's' if plan.needs_you == 1 }} me by hand (their other references move)</label>{% endif %}
+    <div class="gov-row"><button type="submit">Move to {{ plan.to }}{{ ' and repoint ' ~ plan.moves ~ ' item' ~ ('s' if plan.moves != 1) if plan.moves }}</button>
+      <a class="button secondary" href="/products/{{ p.id }}#subscribe">Not now</a></div>
+  </form>
+</section>
+{% endblock %}

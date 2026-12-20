@@ -1,0 +1,170 @@
+# Running Poldrix
+
+Everyday care of an installation made with `./poldrix setup` ([install.md](install.md)). Commands run on the server,
+in the repository folder.
+
+## Is it healthy?
+
+- **Status › Status** in Studio: every service, the server's memory, disk and load, the backups' age, mail. Platform
+  admins get an email when something goes wrong there, and again when it's fixed.
+- `docker compose -p poldrix ps -a`: the containers; `scripts/logs.sh <service>` (e.g. `studio`, `traefik`,
+  `poldrix-init`) a service's log.
+- `./poldrix check`: the server, DNS and certificate checks of the install, again.
+- **Slow or failing requests** (the app hangs, a page errors): the edge logs every request that failed (5xx, 429), was
+  retried, or took longer than 3 seconds, as one JSON line: `scripts/logs.sh traefik | grep DownstreamStatus`. Each says
+  which router and service (`RouterName`, `ServiceName`), how long it took (`Duration`, in ns), and where the error came
+  from: `OriginStatus` is what the service answered, 0 when Traefik answered itself (a forwardAuth guard that refused or
+  failed, a service that couldn't be reached). Paths are logged with their query; headers are not.
+
+## Upgrades
+
+```bash
+./poldrix upgrade                      # the newest release (else the newest code); or ./poldrix upgrade <version>
+```
+
+It takes a backup first (and stops if that fails, or if backups aren't set up: `--no-backup` to go on without),
+checks out the version, adds the settings it brings to `.env` (new secrets random, yours kept), runs its one-time
+steps that this installation needs ([upgrades/](../upgrades/README.md)), pulls its images, starts it and waits until
+it's ready. The stack's own databases (Studio, Keycloak, Superset, Lakekeeper, OpenMetadata) migrate
+themselves at the start. Every upgrade is a line in `.poldrix/upgrades`.
+
+If it goes wrong: `./poldrix upgrade --rollback` goes back to the version before: its code, settings and one-time
+steps. The data stays as
+the newer version left it; when the older version can't work with that, it prints how to restore the backup taken
+just before the upgrade (which replaces the data). A failing one-time step stops the upgrade with the command that
+goes on once you've fixed what it says.
+
+**Releases** are git tags named `YYYY.MM.N` (`2026.12.0`), published with Poldrix's own images under the same tag
+(`ghcr.io/poldrix-org/poldrix-*:2026.12.0`). A checkout of a release runs that release's images; any other checkout
+(the `main` branch, a commit) runs `:latest`, the newest images built from `main`. `STUDIO_TAG` in `.env` overrides
+both, for example to stay on one release's images while testing a branch. So an upgrade or a rollback to a release
+changes the images with the code; read what changed first ([CHANGELOG.md](../CHANGELOG.md), its upgrade notes).
+
+## The server's own updates
+
+`scripts/setup-host.sh --auto-updates` (the first step of the [install](install.md#install), with that flag) sets
+these up. Without the flag the server's own updates stay yours to run, as on any server you look after.
+
+- **Ubuntu security updates every night**: `unattended-upgrades` at 03:30 (the server's clock), security updates only;
+  the log is in `/var/log/unattended-upgrades/`.
+- **A reboot when an update needs one** (a kernel, libc), at 04:30. The stack is healthy again a few minutes after it;
+  open notebook servers stop.
+- **Docker held back**: its packages (`docker-ce`, `containerd.io`, the plugins) aren't updated automatically, because
+  an update restarts every container. Update them deliberately, at a quiet time:
+  `sudo apt-get update && sudo apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`.
+
+## Backups
+
+```bash
+./poldrix backups setup                # where to (a folder, S3-compatible, SFTP, restic REST), how often, the password
+./poldrix backups now                  # one now
+./poldrix backups list                 # the snapshots
+```
+
+A backup holds every database, the files in the lakehouses, people's notebooks, the stream state and the platform's
+settings (`.env`), encrypted with your password (restic). Hourly by default. A failed backup mails
+`BACKUP_ALERT_EMAIL` (the first admin's address unless you change it in `.env`); Status › Status shows the age of the
+last good one. **Keep the password outside the server**: without it nothing can be restored.
+
+### Restoring
+
+On the same server:
+
+```bash
+./poldrix backups fetch latest /var/tmp/restore         # or a snapshot id from `list`
+docker compose -p poldrix down -v                       # removes the stack AND its data
+sudo scripts/restore.sh /var/tmp/restore/var/backups/poldrix
+```
+
+`restore.sh` lists any volumes still in the way (people's notebook volumes, `poldrix-nb-*`) with the command that
+removes them. It puts the data back and starts the stack as it was at the backup, but first makes sure the
+[firewall for people's code](#the-firewall-for-peoples-code) is in place (installing it if need be): without it,
+it restores nothing (`NO_FIREWALL=1` for a host that isolates them another way; `NO_START=1` puts the data back
+without starting anything).
+
+On a new server: clone the repository, run `scripts/setup-host.sh`, then
+`./poldrix backups fetch latest /var/tmp/restore --target <where the backups are> --password <the encryption password>`
+and the same `restore.sh`, which also puts the backup's `.env` into the repository folder. Then point DNS at the server
+and run `./poldrix harden` and `./poldrix backups setup`.
+
+What is and isn't in a backup, the targets and the details of a restore: [backup.md](backup.md).
+
+## People and admins
+
+- **Inviting**: Configuration › People (platform admins invite anyone), or a workspace's Settings → Members
+  (workspace admins). Without mail, the invitation shows a temporary password to pass on.
+- **Another platform admin**: in Keycloak's admin console, `https://auth.<domain>/admin`, signed in as `admin` with
+  `KEYCLOAK_ADMIN_PASSWORD` from `.env`: realm **poldrix** → Users → the person → Groups → join `poldrix-admins`.
+  It takes effect at their next sign-in.
+- **Someone lost their second factor** (a new laptop, a lost phone, no recovery codes): check it's really them asking (a
+  call, in person), then reset it. A guest or creator: Configuration › People → **Reset 2FA** (or MCP
+  `reset_second_factor`). A platform admin, also the only one, on the server: `./poldrix reset-2fa <username or email>`
+  (it asks you to type the name again; `--yes` for a script). Their passkeys, authenticator apps and recovery codes go
+  and they're signed out; their password stays, and at the next sign-in Studio asks them to set up a new one. Every
+  reset is in the audit log. Keep two platform admins, so one can ask the other.
+- **Someone leaves**: Configuration › People → disable. Their sessions and tokens end; what they made stays in the
+  workspaces. Their keys (Kafka, events) are listed for workspace admins on the workspace's Settings.
+- **With a directory** (SCIM 2.0 / OpenID Connect: [install-your-way.md](install-your-way.md#6-sign-in)),
+  people join, leave and change roles there: Configuration › People › **Directory** shows where they come from, when
+  Studio last applied it, accounts it couldn't make or leaves alone (a username already taken: link it, or rename one; a
+  directory id on two accounts: take it off the wrong one in Keycloak's console; a sign-in link Keycloak has for another
+  account: unlink it there; every round tries again), the SCIM endpoint
+  and its tokens (*Make a SCIM token*, *Retire*), and the **to-dos**: a leaver's things to hand over (their pipeline
+  schedules are paused until someone takes them over), a domain left without an owner. *Apply now* doesn't wait for the
+  minute. When the directory can't be read for ten minutes, a platform alert says so; nothing changes meanwhile.
+  Moving a running installation from its own accounts to a directory: `./poldrix link-directory plan`, then
+  `./poldrix link-directory apply <check>` (by username, never by e-mail). With a directory there is no *Forgot
+  password?* on the sign-in page: a local admin who lost theirs gets a new one in Keycloak's console (master realm's
+  `admin`, `KEYCLOAK_ADMIN_PASSWORD`).
+- Kinds of accounts, quotas and invitations in detail: [onboarding.md](onboarding.md).
+
+## Changing settings
+
+`./poldrix setup` again changes the mail, the certificates or the AI server: every other answer and every secret is
+kept. Other settings are in `.env` (see `.env.example` for what each does); after a change, `./poldrix setup --yes`
+applies it. One to look at first: `PIPELINES_TIMEZONE`, the platform's time zone (an IANA name such as
+`Europe/Berlin`). Schedules without a zone of their own, the night jobs and the audit log's days go by it; empty is
+UTC.
+
+**The domain and the first admin can't be changed on a running installation** (`./poldrix setup` refuses): the
+name is in the sign-in settings, the certificates, stored links and people's tokens, and a backup carries it too, so
+restoring into an installation under a new name doesn't change it either. Choose the name you'll keep; adding more
+platform admins (above) is how the first admin's role is shared or handed over.
+
+## The firewall for people's code
+
+Notebooks and pipeline runs run code people write. A host firewall (`deploy/host/poldrix-egress.sh`, the systemd unit
+`poldrix-egress.service`) keeps that code off your internal network. `./poldrix setup` and `scripts/restore.sh` put it
+in place before they start the stack, and refuse to start it without (setup's `--no-firewall` and restore's
+`NO_FIREWALL=1` are for a host whose operator isolates the user-code networks another way); `./poldrix harden`
+installs or updates it on its own and checks it; an upgrade warns when it isn't in place. On the server,
+`sudo /usr/local/sbin/poldrix-egress.sh --check` says whether its rules are there now and in order: the bridges' jumps ahead of every other rule (IPv4 and IPv6), the refusals complete and nothing allowed ahead of them except the gateway's entries and DNS, and exactly those: an exception the configuration doesn't make (added by hand, or left over from a removed gateway entry) fails the check until the firewall is applied again (`sudo systemctl restart poldrix-egress.service`). A rule another tool puts on top of ours (ufw, your own `DOCKER-USER` rules) fails the check, and the next time the firewall applies, its jumps go back on top: put your own exceptions in the gateway instead. Traffic from the user-code networks (`poldrix-nb`, `poldrix-pl`) may reach the internet and the platform's
+own public names. It is refused to private addresses (10/8, 172.16/12, 192.168/16), CGNAT (100.64/10, e.g. Tailscale),
+link-local and multicast addresses, and to the server itself. DNS to the network's resolver stays open.
+
+**The gateway** is the exception: a platform admin allows a private server by host and TCP port under
+**Configuration › Gateway** (a database server, a file share). Studio writes the list, the firewall applies it within
+seconds, and the page shows what was applied. The server itself, its Docker networks, loopback, link-local and
+multicast addresses can't be added. The same list decides which private servers connections, webhooks, Git servers and
+S3 shortcuts may reach. An entry opens that host and port to the code of every workspace, not one: add only servers
+that check who connects (a database with its own logins, a bucket with keys).
+
+`./poldrix harden` again checks the firewall from the inside (`scripts/check-egress.sh`: throwaway containers on the
+two networks try the LAN, the host and the internet).
+
+## Sizing
+
+The platform needs about 10 GB of memory when idle and settles there; notebooks, pipeline runs and Spark jobs take
+more while they run (each person's notebook server up to a few GB). 16 GB is comfortable for a team; more for heavy
+Spark work. Disk: the lakehouses' files plus about 20 GB for the images.
+
+**At least 4 CPU cores**: `./poldrix setup` and `./poldrix check` refuse fewer. RisingWave (the eventhouse) is held to
+four of them, because beyond 4 cores and 20 GiB its free licence no longer covers the features Poldrix uses (its
+secret storage; [THIRD-PARTY.md](../THIRD-PARTY.md)). Which four: the first four the host lets Docker use, found at
+deploy time; `RISINGWAVE_CPUSET` in `.env` names others (`2-5`), for example to keep it off the cores a busy
+neighbour uses.
+
+**Networks**: Studio reaches the workspaces' SQL databases on an internal Docker network with a fixed range,
+`10.231.66.0/24`, because the database server lets its superuser in from that range only. If the host or its VPN uses
+that range already (Docker then says "Pool overlaps with other one on this server"), set `SQLDB_SUBNET` in `.env` to a
+free `/24` and run `./poldrix setup --yes`.

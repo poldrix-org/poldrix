@@ -1,0 +1,19 @@
+{# The table list beside Query Studio (main.sql_explorer): click a name to put it in the SQL, or in Visual to start from it,
+   join it, group by a column or add a measure. #}
+<div class="qs-x-head"><b>Tables</b> <input type="search" class="qs-x-find" placeholder="Find" aria-label="Find a table or column"
+  oninput="const q=this.value.toLowerCase();this.closest('.qs-explorer').querySelectorAll('.qs-x-t').forEach(t=>{t.hidden=!!q&&!t.textContent.toLowerCase().includes(q)})"></div>
+{% for t in tables %}
+<details class="qs-x-t">
+  <summary><button type="button" class="qs-x-name" data-qs-insert="{{ t.name }}" data-kind="table" title="{{ t.name }}: {{ t.description or 'put its name in the SQL; in Visual: start from it or join it' }}">{{ t.name }}</button>
+    {% if t.state == 'certified' %}<span class="badge cert" title="Certified">Certified</span>{% elif t.state == 'promoted' %}<span class="badge prom" title="Promoted">Promoted</span>{% endif %}
+    {% if t.rows_limited %}<span class="badge lock" title="Row rules show you only some of its rows">rows</span>{% endif %}</summary>
+  {% if t.description %}<p class="qs-x-d">{{ t.description }}</p>{% endif %}
+  <ul class="qs-x-cols">{% for c in t.columns %}<li><button type="button" data-qs-insert="{{ c.name }}" data-kind="column" title="{{ c.description or (c.name ~ ' · ' ~ c.type) }}">{{ c.name }}</button>
+    <span class="qs-typ">{{ c.type }}</span>{% if c.masked %} <span class="badge lock" title="Masked for you (column rule)">masked</span>{% endif %}</li>{% endfor %}</ul>
+</details>
+{% else %}<p class="muted"><small>No tables here yet.</small></p>{% endfor %}
+{% if measures %}
+<div class="qs-x-head"><b>Measures</b></div>
+{% for m in measures %}<div class="qs-x-m"><button type="button" class="qs-x-name" data-qs-insert="{{ m.name }}" data-kind="measure" data-model="{{ m.model_id }}"
+  title="{{ m.model }}: {{ m.expression }}{{ ' · ' ~ m.description if m.description }}. In Visual: add it to the Group step">{{ m.name }}</button> <small class="muted">{{ m.model }}</small></div>{% endfor %}
+{% endif %}

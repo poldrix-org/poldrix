@@ -1,0 +1,10 @@
+{# The result of trying a model connection (admin_ai.html). #}
+<div class="ai-test {{ 'pass' if r.ok else 'fail' }}">
+  <div><b>{{ '✓ Works' if r.ok else '✗ Failed' }}</b>
+    {% if r.first_s is not none %} · first answer after {{ r.first_s }} s{% endif %} · {{ r.total_s }} s in all
+    {% if r.tool_calling is not none %} · tool calling: {{ 'yes' if r.tool_calling else 'no' }}{% endif %}</div>
+  {% if r.error %}<div class="error">{{ r.error }}</div>{% endif %}
+  {% if r.tool_calling == false and not r.error %}<div class="muted"><small>The model answered without calling the test tool:
+    the notebook assistant needs tool calling to look up tables and Files.</small></div>{% endif %}
+  {% if r.answer %}<pre class="ai-answer">{{ r.answer }}</pre>{% endif %}
+</div>

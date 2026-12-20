@@ -1,0 +1,9 @@
+[Unit]
+Description=poldrix: check backup freshness every 30 minutes
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target

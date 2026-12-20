@@ -1,0 +1,186 @@
+"""Apps (apps.py; the builder: chat (appai.py), code, a live preview of the draft, publish)."""
+import asyncio
+import json
+import re
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from .. import aiconfig, apps, audit, db, nbstore
+from ..auth import User, current_user
+from ..services import ApiError
+from .common import _file_new, _json_error, _workspace, _writer, page
+
+router = APIRouter()
+
+
+# ── apps (apps.py; the builder: chat (appai.py), code, a live preview of the draft, publish) ──
+async def _app_page(request, user, pid, x, edit: bool = False):
+    ws = await _workspace(user, pid)
+    if x is None:
+        from .. import appai
+        try:
+            tables = sorted(await asyncio.wait_for(appai.tables(user, pid), 8))[:6]
+        except Exception:                                  # noqa: BLE001
+            tables = []
+        return await page(request, "app_new.html", user, ws=ws, ai_on=aiconfig.allowed(user) and aiconfig.default_model() is not None, tables=tables)
+    if edit and (await nbstore.access(user, pid))[1]:
+        from .. import appai
+        try:                                               # (for starting suggestions: the workspace's tables, as the person)
+            tables = sorted(await asyncio.wait_for(appai.tables(user, pid), 8), key=lambda t: t.count("."))[:6] if not x["code"] else []
+        except Exception:                                  # noqa: BLE001
+            tables = []
+        return await page(request, "app_ide.html", user, ws=ws, x=x, host=apps.host_of(pid, x["id"]), chat=apps.chat_of(pid, x["id"]), tables=tables,
+                          versions=apps.versions(pid, x["id"]), ai_on=aiconfig.allowed(user) and aiconfig.default_model() is not None,
+                          ai_model=aiconfig.describe(aiconfig.model_for("apps")), example=apps.EXAMPLE)
+    can_edit = (await nbstore.access(user, pid))[1]
+    return await page(request, "app_view.html", user, ws=ws, x=x, can_edit=can_edit,
+                      use=apps.usage(pid, x["id"]).get(x["id"]) if can_edit else None)
+
+
+@router.get("/w/{pid}/apps/new", response_class=HTMLResponse)
+async def new_app(request: Request, pid: str, user: User = Depends(current_user)):
+    await _writer(user, pid)
+    return await _app_page(request, user, pid, None)
+
+
+@router.get("/w/{pid}/apps/{aid}", response_class=HTMLResponse)
+async def app_page(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    """The app itself, for everyone who may open it (builders too: they edit from ⋯ > Edit, or the Edit button)."""
+    await _workspace(user, pid)
+    return await _app_page(request, user, pid, apps.get(pid, aid))
+
+
+@router.get("/w/{pid}/apps/{aid}/edit", response_class=HTMLResponse)
+async def app_edit(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    """The builder: chat, preview, code, publish (contributors and up; others get the app)."""
+    await _workspace(user, pid)
+    x = apps.get(pid, aid)
+    if not (await nbstore.access(user, pid))[1]:
+        return RedirectResponse(f"/w/{pid}/apps/{aid}", status_code=303)
+    return await _app_page(request, user, pid, x, edit=True)
+
+
+@router.post("/w/{pid}/apps")
+async def create_app(request: Request, pid: str, user: User = Depends(current_user)):
+    """A new app: {name} gives a draft to build on; {name, code} publishes that code at once (MCP, scripts)."""
+    await _writer(user, pid)
+    b = await request.json()
+    try:
+        if b.get("code"):
+            n = await apps.save(user, pid, None, str(b.get("name") or ""), str(b.get("code") or ""))
+        else:
+            n = await apps.create(user, pid, str(b.get("name") or ""))
+    except ApiError as e:
+        return _json_error(e)
+    _file_new(request, pid, f"app:{n}")
+    return {"url": f"/w/{pid}/apps/{n}/edit"}
+
+
+async def _app_json(request) -> dict:
+    if not request.headers.get("content-type", "").startswith("application/json"):
+        raise HTTPException(415, "JSON expected")
+    b = await request.json()
+    return b if isinstance(b, dict) else {}
+
+
+@router.post("/w/{pid}/apps/{aid}/draft")
+async def app_draft(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    """Keep the editor's code as the draft (what Run previews)."""
+    await _writer(user, pid)
+    try:
+        await apps.save_draft(user, pid, aid, str((await _app_json(request)).get("code") or ""))
+    except ApiError as e:
+        return _json_error(e)
+    return {"ok": True}
+
+
+@router.post("/w/{pid}/apps/{aid}/publish")
+async def app_publish(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    await _writer(user, pid)
+    try:
+        b = await _app_json(request)
+        if "code" in b:
+            await apps.save_draft(user, pid, aid, str(b.get("code") or ""))
+        x = await apps.publish(user, pid, aid)
+    except ApiError as e:
+        return _json_error(e)
+    return {"ok": True, "published_at": x["published_at"], "versions": apps.versions(pid, aid)}
+
+
+@router.post("/w/{pid}/apps/{aid}/rename")
+async def app_rename(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    await _writer(user, pid)
+    name = " ".join(str((await _app_json(request)).get("name") or "").split())
+    if not apps.NAME.match(name):
+        return _json_error(ApiError("An app's name: letters, digits, spaces, _ and -, starting with a letter."))
+    if db.q("select 1 from apps where project_id=? and lower(name)=lower(?) and id<>?", pid, name, aid):
+        return _json_error(ApiError(f"There's an app called {name} already."))
+    apps.get(pid, aid)
+    db.x("update apps set name=? where project_id=? and id=?", name, pid, aid)
+    return {"ok": True, "name": name}
+
+
+@router.post("/w/{pid}/apps/{aid}/restore")
+async def app_restore(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    await _writer(user, pid)
+    try:
+        code = await apps.restore(user, pid, aid, int((await _app_json(request)).get("version") or 0))
+    except (ApiError, ValueError) as e:
+        return _json_error(ApiError(str(e)))
+    return {"code": code}
+
+
+@router.post("/w/{pid}/apps/{aid}/test")
+async def app_test(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    """The editor's code run once, headless, as you: what it showed, what failed."""
+    await _writer(user, pid)
+    apps.get(pid, aid)
+    try:
+        t = await apps.test(user, pid, str((await _app_json(request)).get("code") or ""), 60)
+    except ApiError as e:
+        return _json_error(e)
+    return {**t, "summary": apps.summary(t)}
+
+
+@router.post("/w/{pid}/apps/{aid}/ai")
+async def app_ai(request: Request, pid: str, aid: int, user: User = Depends(current_user)):
+    """Build or change the app by describing it (appai.py), streamed; the conversation is kept with the app."""
+    from .. import appai
+    await _writer(user, pid)
+    if not aiconfig.allowed(user):
+        raise HTTPException(403, "AI isn't available to you (a platform admin sets that up in Configuration › AI).")
+    apps.get(pid, aid)
+    b = await _app_json(request)
+    prompt, code = str(b.get("prompt") or "").strip()[:4000], str(b.get("code") or "")
+    if not prompt:
+        raise HTTPException(400, "Describe what the app should do.")
+    history = [{"role": m["role"], "content": m["content"]} for m in apps.chat_of(pid, aid)]
+    apps.chat_add(pid, aid, "user", prompt, user.username)
+    audit.record(user.username, user.sub, "studio", "Built an app with AI", pid, str(aid), detail={"prompt": prompt[:200]})   # (before: a stopped run counts too)
+
+    async def stream():
+        said, made = "", None
+        try:
+            async for line in appai.generate(user, pid, prompt, code if code.strip() and code.strip() != apps.EXAMPLE.strip() else "", history):
+                e = json.loads(line)
+                if e.get("t") == "text":
+                    said += e.get("v") or ""
+                if e.get("t") == "code":
+                    made = e
+                    try:
+                        await apps.save_draft(user, pid, aid, e["v"])
+                    except ApiError:
+                        pass
+                yield line
+        finally:                                          # (stopped, or the connection dropped: the chat still says what happened)
+            note = re.sub(r"```.*?(```|$)", "", said, flags=re.S).strip()[:2000]
+            if made:
+                note = (note + "\n\n" if note else "") + f"[app.py: {made.get('summary') or ''}]"
+            apps.chat_add(pid, aid, "assistant", note or ("(stopped)" if not made else ""), "AI")
+    return StreamingResponse(stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/w/{pid}/apps/{aid}/open")
+async def open_app(pid: str, aid: int, draft: int = 0, user: User = Depends(current_user)):
+    """To the app's own address, with a one-time ticket (apps.py); draft=1: the draft (the builder's preview)."""
+    await _workspace(user, pid)
+    return RedirectResponse(await apps.ticket(user, pid, aid, bool(draft)), status_code=303)

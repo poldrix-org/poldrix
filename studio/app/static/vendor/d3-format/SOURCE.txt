@@ -1,0 +1,4 @@
+d3-format 3.1.0 (ISC License, Copyright 2010-2021 Mike Bostock, see LICENSE), from
+https://cdn.jsdelivr.net/npm/d3-format@3.1.0/dist/d3-format.min.js. Unchanged. report.html loads it with this sha384 as
+its integrity attribute (tests/unit/test_vendored_scripts.py keeps the two equal):
+d3-format.min.js sha384-p/FCFGkjE9nXZlfZuZGVvw4WBJQrbiCEYfCH7gcqJd/e6Lo5FVgv4FXayGJuVu9o

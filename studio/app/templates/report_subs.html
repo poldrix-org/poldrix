@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, folder_crumbs, schedule_picker, people_pick %}
+{% block title %}Subscriptions: {{ title }}{% endblock %}
+{# A report's or an app's subscriptions (subs.py): what = "report" or "app", item = its page, base = this page. #}
+{% set what = what or 'report' %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon(what, 'sm') }}<a href="{{ item or ('/w/' ~ ws['project-id'] ~ '/report/' ~ dash_id) }}">{{ title }}</a><span class="sep">/</span><span class="here">subscriptions</span>{% endblock %}
+{% block content %}
+{% set P = ws['project-id'] %}{% set base = base or ('/w/' ~ P ~ '/report/' ~ dash_id ~ '/subscriptions') %}{% set what = what or 'report' %}
+<div class="page-head"><div><h1>Subscriptions</h1><div class="sub"><b>{{ title }}</b>{{ ' (a snapshot of the app)' if what == 'app' }} by email, on a schedule, to members of this workspace.</div></div></div>
+{% if not mail %}<p class="notice error">Email isn't set up on this platform yet.</p>{% endif %}
+<table class="items panel"><thead><tr><th>To</th><th>When</th><th>As</th><th>Shown as</th><th></th></tr></thead><tbody>{% for s in subs %}
+  <tr><td><a href="/w/{{ P }}/pipelines/{{ s.pipeline_id }}">{{ s.to | join(', ') }}</a>{% if s.note %}<div><small class="muted">{{ s.note }}</small></div>{% endif %}</td>
+    <td><small>{{ trigger_lines(s.pipeline) | join(' · ') or 'off' }}</small></td><td><small>{{ formats[s.format] }}</small></td><td><small>each recipient sees it</small></td>
+    <td class="item-actions">{% if can_write %}<form method="post" action="/w/{{ P }}/pipelines/{{ s.pipeline_id }}/run"><button type="submit" class="small secondary" title="Sends it to everyone listed, now">Send now</button></form>{% endif %}
+      {% if s.owner_sub == user.sub %}<a role="button" class="btn small secondary" href="{{ base }}?edit={{ s.pipeline_id }}">Edit</a>{% endif %}
+      {% if can_write or s.owner_sub == user.sub %}<form method="post" action="{{ base }}/{{ s.pipeline_id }}/delete" data-confirm="Remove this subscription?"><button type="submit" class="small secondary">Remove</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No subscriptions yet.</td></tr>{% endfor %}</tbody></table>
+{% if not mail %}<p class="muted">Email isn't set up on this platform, so subscriptions can't be sent.</p>{% endif %}
+{% if mail %}
+<h2>{{ 'Change the subscription' if e else 'New subscription' }}</h2>
+{% if not granted %}
+<div class="card" style="max-width:760px"><p>{{ 'Apps' if what == 'app' else 'Reports' }} show what their viewer may see, so {{ 'an app' if what == 'app' else 'a report' }} sent on a schedule is opened <b>as each recipient</b>, also when they're away: you get it as you see it, and so does everyone else it's sent to (subscriptions others make for you too). Allow that once; you can withdraw it here at any time.</p>
+  <form method="post" action="{{ base }}/allow"><button type="submit">Allow</button></form></div>
+{% else %}
+<form class="card" style="max-width:760px" method="post" action="{{ base }}">
+  {% if e %}<input type="hidden" name="id" value="{{ e.pipeline_id }}">{% endif %}
+  {% if can_write %}{{ people_pick("sub-to", "To", "to", src="/people/suggest?ws=" ~ P, value=(e.to | join(", ")) if e else "", multi=true, only="Only members of this workspace can be mailed.", hint="(members of this workspace)", required=true) }}
+  {% else %}<label>To <small>(you: as a viewer you subscribe yourself, at most once an hour)</small><input name="to" readonly value="{{ (user.claims or {}).get('email', '') }}"></label>{% endif %}
+  {{ schedule_picker(e.pipeline.schedule if e else "0 7 * * 1", label="Send") }}
+  <label>As <select name="format">{% for k, v in formats.items() %}<option value="{{ k }}" {{ 'selected' if e and e.format == k }}>{{ v }}</option>{% endfor %}</select></label>
+  <label>Message <small>(optional)</small><textarea name="note" rows="2" maxlength="1000">{{ e.note if e else '' }}</textarea></label>
+  <p class="muted"><small>Everyone you list gets the {{ what }} opened as them: what they may see, not what you see. Someone who hasn't allowed that on this page, or who may not open the workspace's {{ what }}s, gets nothing; the run and your own copy say who.</small></p>
+  <button type="submit">{{ 'Save' if e else 'Subscribe' }}</button>{% if e %} <a role="button" class="secondary" href="{{ base }}">Cancel</a>{% endif %}
+</form>
+<form method="post" action="{{ base }}/withdraw" style="margin-top:14px" data-confirm="Withdraw your permission? Your subscriptions, on every report and app, stop until you allow it again.">
+  <small class="muted">You allow Studio to open reports and apps as you while you're away.</small> <button type="submit" class="small secondary">Withdraw</button></form>
+{% endif %}{% endif %}
+{% endblock %}

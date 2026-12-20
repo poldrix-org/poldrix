@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Welcome{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Welcome to Poldrix{% if user %}, {{ (user.name or user.username).split(' ')[0] }}{% endif %}</h1>
+  <div class="sub">Lakehouses, notebooks, pipelines, SQL, reports, real-time streams and machine learning, in workspaces you share with others.</div></div></div>
+{% if nav_workspaces %}
+<h2>Your workspaces</h2>
+<div class="cards">{% for w in nav_workspaces %}<a class="card" href="/w/{{ w['project-id'] }}"><div><strong>{{ w['project-name'] }}</strong></div></a>{% endfor %}</div>
+{% endif %}
+{% if can_create %}
+<h2>Start a workspace</h2>
+<p class="muted">Empty, or from one of the tutorials: you get its lakehouse, notebooks and pipeline, and running the pipeline loads the data.{% if quota_left is not none %} You can create {{ quota_left }} more.{% endif %}</p>
+{% include "_templates.html" %}
+{% elif not nav_workspaces %}
+<div class="empty">You're a guest: you work in workspaces others add you to. Ask a workspace admin to add you, or a platform admin to let you create your own.</div>
+{% endif %}
+<h2>Next steps</h2>
+<ul>
+  {% if can_create %}<li><a href="/tours">Take a guided tour</a>: seven of Microsoft Fabric's tutorials, step by step on the real pages, in a workspace of your own.</li>{% endif %}
+  <li><a href="/account">Your account</a>: appearance, password, 2FA and sessions.</li>
+  <li><a href="/tokens">Access tokens</a>: let Claude (the MCP server) or scripts work as you.</li>
+</ul>
+{% endblock %}

@@ -1,0 +1,9 @@
+{# One AI eval run's cases (aievals.py), under the scoreboard on Configuration › AI. #}
+{% if run %}
+<section class="panel ai-eval-cases" aria-label="Cases of the {{ run.suite }} evals">
+  <h3>{{ run.suite }}: {{ run.passed }}/{{ run.total }} with <code>{{ run.model }}</code> <small class="muted">{{ run.at | rel }}, {{ run.seconds }} s</small></h3>
+  {% if run.error %}<p class="notice error">{{ run.error }}</p>{% endif %}
+  <ul>{% for c in run.details %}<li class="{{ 'ok' if c.ok else 'wrong' }}"><span aria-hidden="true">{{ '✓' if c.ok else '✗' }}</span>
+    <span class="sr-only">{{ 'right' if c.ok else 'wrong' }}:</span> {{ c.case }}{% if c.detail %}<div class="meta"><code>{{ c.detail }}</code></div>{% endif %}</li>{% endfor %}</ul>
+</section>
+{% else %}<p class="muted">Not run yet.</p>{% endif %}

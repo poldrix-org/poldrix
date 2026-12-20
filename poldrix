@@ -1,0 +1,876 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Poldrix on this machine: install, check, backups, hardening, upgrades (docs/install.md, docs/operate.md).
+#
+#   ./poldrix setup     ask (or take as flags) the domain, the first admin, certificates and mail; write .env; check the
+#                       host and DNS; put the user-code firewall in place (as ./poldrix harden); start the stack and wait
+#                       until it's ready. Rerun it to change mail or certificates: secrets and earlier answers are kept.
+#   ./poldrix check     only the checks (host, DNS, settings), changes nothing
+#   ./poldrix backups   setup (where to, how often; then the first backup) | now | list | fetch [<snapshot>] <dir>
+#   ./poldrix harden    the user-code firewall (notebooks and pipelines can't reach your network) and its check
+#   ./poldrix upgrade   [<version>] a backup, then that version (default: the newest release, else the newest code),
+#                       its one-time steps (upgrades/), the stack, until it's ready | --rollback: the version before
+#   ./poldrix reset-2fa <username or email> [--yes]   someone lost their second factor (also a platform admin, also the
+#                       last one): their passkeys, authenticator apps and recovery codes go; they set up a new one at the next sign-in
+#   ./poldrix link-directory export|plan|apply <check> [<people.json>]   an installation that had its own accounts, now
+#                       connected to a directory: its accounts linked to the directory's people by username, previewed
+#                       (plan), then applied with the plan's check value; never by e-mail (docs/directory.md)
+#   ./poldrix help      this text and every flag
+#
+# Run it on the server itself, from the repository, as a user that may use Docker. Requirements: Linux with Docker
+# Engine and Compose 2.23.1 or newer, python3, openssl; 4 CPU cores and 16 GB of memory or more; 60 GB of free disk;
+# DNS for <domain> and *.<domain> pointing at this server; ports 80 and 443 (and 9093 for Kafka clients) reachable.
+set -euo pipefail
+cd "$(dirname "$0")"
+. scripts/lib/egress.sh
+
+FLAGS='Flags for setup (each is asked when missing, unless --yes):
+  --domain NAME           the platform address: Studio at https://NAME, services at https://<service>.NAME
+  --admin USER            the first platform admin (default admin)
+  --admin-email ADDRESS   their email address (platform alerts, mail)
+  --tls MODE              dns:<provider> (Let'"'"'s Encrypt wildcard through your DNS provider'"'"'s API), http (Let'"'"'s Encrypt per
+                          address, port 80 open to the internet) or manual (your own certificate)
+  --tls-var KEY=VALUE     a DNS provider credential (repeat it): CF_DNS_API_TOKEN, AWS_ACCESS_KEY_ID, ... For a provider
+                          the platform has no list for, --tls-vars KEY1,KEY2 names them first
+  --tls-cert-dir DIR      manual: the folder with fullchain.pem and privkey.pem (default /etc/poldrix/tls)
+  --mail none|resend|smtp outgoing mail; resend: --resend-key KEY; smtp: --smtp-host, --smtp-port, --smtp-security
+                          (ssl|starttls|none), --smtp-user, --smtp-password
+  --mail-from ADDRESS     the sender (default noreply@<domain>)
+  --admin-sources LIST    who reaches Keycloak'"'"'s administration: addresses or networks, comma-separated (your
+                          administrators'"'"' VPN), or none (default: only this server itself, through an SSH tunnel)
+  --yes                   no questions: flags, then earlier answers, then defaults; fails on what is still missing
+  --no-start              write .env and check, but do not start the stack
+  --no-firewall           start without the user-code firewall (deploy/host/poldrix-egress.sh), which setup otherwise
+                          installs first and checks: only on a host that keeps notebooks and pipeline runs off your
+                          network and off the server itself some other way (docs/security.md)
+  --skip-dns-check        do not stop when DNS does not point here yet (e.g. behind NAT with split DNS)
+  --ai-url URL            an Ollama server for the AI features (e.g. http://10.0.0.12:11434); --ai-model NAME (else
+                          the first one it has). Without: none, until a platform admin adds one (Studio: Admin → AI)
+  --sign-in poldrix|scim  people sign in with Poldrix accounts (default), or with your own directory (Okta, JumpCloud,
+                          OneLogin, ...: it pushes people and groups by SCIM, they sign in at it by OpenID Connect).
+                          scim: --oidc-issuer URL, --oidc-client-id ID, --oidc-client-secret SECRET
+                          (docs/install-your-way.md, "Sign-in"). The first admin stays a local account, for emergencies
+
+Flags for backups setup (asked when missing, unless --yes):
+  --target WHERE          a folder (/mnt/backup/poldrix), s3:https://<host>/<bucket>/<path> (any S3-compatible store;
+                          --s3-key, --s3-secret), sftp:user@host:/path (the SSH key of root) or rest:https://user:pw@host/path
+  --password PASSWORD     the encryption password of the backups (default: a new random one; keep it outside this server)
+  --schedule hourly|daily (default hourly)
+  --keep "FLAGS"          retention, as restic flags (default --keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12)
+  --no-run                set up, without the first backup
+
+Flags for upgrade:
+  --no-backup             without a backup first (when backups are not set up here; a restore needs one)
+  --no-start              check out the version and run its steps that come before the start, but do not start
+  --rollback              back to the version before the last upgrade (its code, settings and images: a release runs
+                          its own release'"'"'s images; the data stays as it is; the backup taken before the upgrade is
+                          named, with how to restore it)
+
+A secret given as a flag (--smtp-password, --resend-key, --tls-var, --oidc-client-secret,
+--password, --s3-secret) is visible to the server'"'"'s other users while setup runs (ps) and stays in your shell'"'"'s
+history: leave it out to be asked for it.'
+
+# ── output ──
+if [ -t 1 ]; then B=$'\e[1m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m'; else B='' G='' Y='' R='' N=''; fi
+say()  { printf '%s── %s%s\n' "$B" "$*" "$N"; }
+good() { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; WARNINGS=$((WARNINGS + 1)); }
+bad()  { printf '  %s✗%s %s\n' "$R" "$N" "$*"; PROBLEMS=$((PROBLEMS + 1)); }
+die()  { printf '%s✗ %s%s\n' "$R" "$*" "$N" >&2; exit 1; }
+WARNINGS=0 PROBLEMS=0
+
+# ── .env ──
+env_get() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -1 || true; }
+# values go into .env as they are: compose would read $ as a variable and # after a space as a comment
+env_ok() { case "$1" in *'$'*|*'"'*|*"'"*|*'\'*|*' #'*|*$'\n'*) return 1 ;; esac; }
+declare -A STAGED=()
+env_set() {   # staged: nothing is written until every answer is in and checked (env_commit)
+  env_ok "$2" || die "$1: a value with \$, quotes, backslashes or ' #' can't go into .env"
+  STAGED[$1]=$2
+}
+declare -A DROPPED=()
+env_drop() { DROPPED[$1]=1; }   # staged too: the setting goes from .env
+env_commit() {
+  local k v
+  for k in "${!DROPPED[@]}"; do
+    grep -v "^$k=" .env > .env.tmp || true
+    cat .env.tmp > .env && rm -f .env.tmp                 # (cat: .env keeps its owner and mode 600)
+  done
+  DROPPED=()
+  for k in "${!STAGED[@]}"; do
+    v=${STAGED[$k]}
+    if grep -q "^$k=" .env; then
+      awk -v k="$k" -v v="$v" 'index($0, k "=") == 1 && !done { print k "=" v; done = 1; next } { print }' .env > .env.tmp
+      cat .env.tmp > .env && rm -f .env.tmp               # (cat: .env keeps its owner and mode 600)
+    else
+      printf '%s=%s\n' "$k" "$v" >> .env
+    fi
+  done
+  STAGED=()
+}
+
+# ── asking ──
+YES='' NO_START='' SKIP_DNS='' NO_FIREWALL=''
+ask() {   # ask VAR "question" default [secret]: the flag's value, else the question (or the default with --yes)
+  local var=$1 q=$2 def=$3 secret=${4:-} ans
+  [ -n "${!var:-}" ] && return 0
+  if [ -n "$YES" ] || [ ! -t 0 ]; then
+    [ -n "$def" ] || die "$q: missing (give it as a flag: ./poldrix help)"
+    printf -v "$var" '%s' "$def"; return 0
+  fi
+  while :; do
+    if [ -n "$secret" ]; then
+      read -r -s -p "  $q${def:+ [keep the current one]}: " ans; echo
+    else
+      read -r -p "  $q${def:+ [$def]}: " ans
+    fi
+    ans=${ans:-$def}
+    [ -n "$ans" ] && break
+    echo "  (needed)"
+  done
+  printf -v "$var" '%s' "$ans"
+}
+choose() {   # choose VAR "question" default option...: one of the options
+  local var=$1 q=$2 def=$3; shift 3
+  ask "$var" "$q ($(IFS=/; echo "$*"))" "$def"
+  local o; for o in "$@"; do [ "${!var}" = "$o" ] && return 0; done
+  if [ -n "$YES" ] || [ ! -t 0 ]; then die "$q: ${!var} is not one of: $*"; fi
+  echo "  (one of: $*)"; printf -v "$var" '%s' ""; choose "$var" "$q" "$def" "$@"
+}
+
+valid_domain() { [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$ ]]; }
+valid_email() { [[ $1 =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]]; }
+
+# ── the DNS providers whose credentials the platform knows (scripts/render_compose.py DNS_VARS) ──
+dns_vars_of() {
+  python3 -c 'import sys; sys.path.insert(0, "scripts"); from render_compose import DNS_VARS; print(" ".join(DNS_VARS.get(sys.argv[1], [])))' "$1"
+}
+
+# ── checks ──
+host_checks() {
+  say "this host"
+  command -v docker >/dev/null || { bad "Docker isn't installed (scripts/setup-host.sh does it on Ubuntu)"; return; }
+  docker info >/dev/null 2>&1 || { bad "Docker doesn't answer for $(id -un): start it, or add yourself to the docker group"; return; }
+  local v; v=$(docker compose version --short 2>/dev/null | sed 's/^v//') || v=""
+  if [ -z "$v" ]; then bad "Docker Compose (the plugin) isn't installed"
+  elif [ "$(printf '%s\n2.23.1\n' "$v" | sort -V | head -1)" != 2.23.1 ]; then bad "Docker Compose $v: 2.23.1 or newer is needed"
+  else good "Docker $(docker version --format '{{.Server.Version}}'), Compose $v"; fi
+  for c in python3 openssl curl; do command -v $c >/dev/null || bad "$c isn't installed"; done
+  local mem; mem=$(awk '/MemTotal/ {printf "%d", $2 / 1048576 + 0.5}' /proc/meminfo)
+  if [ "$mem" -lt 8 ]; then bad "${mem} GB of memory: the platform needs about 10 GB, 16 GB or more is advised"
+  elif [ "$mem" -lt 15 ]; then warn "${mem} GB of memory: it runs, but 16 GB or more leaves room for notebooks, pipelines and ML training"
+  else good "${mem} GB of memory"; fi
+  # (nproc: the CPUs this host lets processes use; RisingWave is pinned to four of them, scripts/render_compose.py)
+  local cores; cores=$(nproc)
+  if [ "$cores" -lt 4 ]; then bad "$cores CPU core(s): the platform needs 4 or more (the eventhouse alone is given 4)"
+  else good "$cores CPU cores"; fi
+  local p ours; ours=$(docker ps -q --filter name=^poldrix-traefik-1$)
+  local root; root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)
+  local free; free=$(df -Pk "$root" 2>/dev/null | awk 'NR==2 {printf "%d", $4 / 1048576}')
+  if [ -z "$ours" ] && [ "${free:-0}" -lt 60 ]; then bad "${free:-?} GB free for Docker ($root): at least 60 GB free before installing (100 GB+ disk recommended)"
+  elif [ -n "$ours" ] && [ "${free:-0}" -lt 15 ]; then bad "${free:-?} GB free for Docker ($root): below 15 GB free; free up disk space before upgrading or loading data"
+  else good "${free} GB free for Docker ($root)"; fi
+  for p in 80 443 9093; do
+    if ss -Hltn "sport = :$p" 2>/dev/null | grep -q . && [ -z "$ours" ]; then bad "port $p is taken by something else (ss -ltnp 'sport = :$p')"; fi
+  done
+  [ -n "$ours" ] && good "the platform's own edge holds ports 80/443" || good "ports 80, 443 and 9093 are free"
+}
+
+dns_checks() {
+  local d=$1 tls=$2 mine addrs a probe
+  say "DNS for $d"
+  mine=$(ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u)
+  probe="check-$(openssl rand -hex 3).$d"
+  for a in "$d" "$probe"; do
+    addrs=$(getent ahostsv4 "$a" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
+    if [ -z "$addrs" ]; then
+      [ "$a" = "$probe" ] && a="*.$d (tried $probe)"
+      if [ -n "$SKIP_DNS" ]; then warn "$a doesn't resolve yet (--skip-dns-check)"; else bad "$a doesn't resolve: add an A record for $d and one for *.$d"; fi
+    elif ! grep -qxF -f <(tr ' ' '\n' <<<"$addrs" | grep .) <<<"$mine"; then
+      [ "$a" = "$probe" ] && a="*.$d"
+      warn "$a points to ${addrs% }, not to an address of this host (fine behind NAT with a port forward)"
+    else
+      [ "$a" = "$probe" ] && a="*.$d"
+      good "$a → ${addrs% }"
+    fi
+  done
+  [ "$tls" = http ] && warn "TLS_MODE=http: Let's Encrypt must reach this host on port 80 from the internet, for every name"
+  return 0
+}
+
+tls_checks() {
+  local d=$1 mode=$2 dir
+  say "certificates ($mode)"
+  case "$mode" in
+    manual)
+      dir=$(env_get TLS_CERT_DIR); dir=${dir:-/etc/poldrix/tls}
+      if [ ! -r "$dir/fullchain.pem" ] || [ ! -r "$dir/privkey.pem" ]; then
+        bad "$dir/fullchain.pem and privkey.pem: not there or not readable"; return
+      fi
+      local n; for n in "$d" "x.$d"; do
+        openssl x509 -in "$dir/fullchain.pem" -noout -checkhost "$n" 2>/dev/null | grep -q 'does match' \
+          && good "the certificate covers $n" || bad "the certificate doesn't cover $n (it needs $d and *.$d)"
+      done
+      openssl x509 -in "$dir/fullchain.pem" -noout -checkend 1209600 >/dev/null 2>&1 \
+        || warn "the certificate runs out within two weeks: $(openssl x509 -in "$dir/fullchain.pem" -noout -enddate | cut -d= -f2)"
+      [ "$(openssl x509 -in "$dir/fullchain.pem" -noout -pubkey 2>/dev/null | openssl sha256)" = \
+        "$(openssl pkey -in "$dir/privkey.pem" -pubout 2>/dev/null | openssl sha256)" ] \
+        && good "privkey.pem belongs to it" || bad "privkey.pem isn't the key of fullchain.pem"
+      openssl verify -untrusted "$dir/fullchain.pem" "$dir/fullchain.pem" >/dev/null 2>&1 \
+        && good "publicly trusted (the platform's own containers check it too)" \
+        || bad "not publicly trusted (or the chain is incomplete): the platform's containers would refuse it" ;;
+    *) good "Let's Encrypt, when the stack starts (the first one can take a minute or two)" ;;
+  esac
+  local out; out=$(python3 scripts/render_compose.py 2>&1 >/dev/null) && good "the settings render" || bad "$out"
+}
+
+mail_summary() {
+  if [ -n "$(env_get SMTP_HOST)" ]; then echo "$(env_get SMTP_HOST):$(env_get SMTP_PORT)"
+  elif [ -n "$(env_get RESEND_API_KEY)" ]; then echo "Resend"
+  else echo "none (invitations show a temporary password)"; fi
+}
+
+# ── setup ──
+setup() {
+  local DOMAIN_IN='' ADMIN='' ADMIN_EMAIL='' TLS='' TLS_VARS_IN='' TLS_CERT_DIR_IN='' MAIL='' RESEND='' SMTP_H='' SMTP_P=''
+  local SMTP_S='' SMTP_U='' SMTP_PW='' MAIL_FROM_IN='' AI_URL_IN='' AI_MODEL_IN='' kv=()
+  local SIGN_IN='' O_ISSUER='' O_CLIENT='' O_SECRET='' TEST_SITE='' ADMIN_SRC=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --admin-sources) ADMIN_SRC=$2; shift ;;
+      --domain) DOMAIN_IN=$2; shift ;;
+      --admin) ADMIN=$2; shift ;;
+      --admin-email) ADMIN_EMAIL=$2; shift ;;
+      --tls) TLS=$2; shift ;;
+      --tls-var) kv+=("$2"); shift ;;
+      --tls-vars) TLS_VARS_IN=$2; shift ;;
+      --tls-cert-dir) TLS_CERT_DIR_IN=$2; shift ;;
+      --mail) MAIL=$2; shift ;;
+      --resend-key) RESEND=$2; shift ;;
+      --smtp-host) SMTP_H=$2; shift ;;
+      --smtp-port) SMTP_P=$2; shift ;;
+      --smtp-security) SMTP_S=$2; shift ;;
+      --smtp-user) SMTP_U=$2; shift ;;
+      --smtp-password) SMTP_PW=$2; shift ;;
+      --mail-from) MAIL_FROM_IN=$2; shift ;;
+      --ai-url) AI_URL_IN=$2; shift ;;
+      --ai-model) AI_MODEL_IN=$2; shift ;;
+      --sign-in) SIGN_IN=$2; shift ;;
+      --oidc-issuer) O_ISSUER=$2; shift ;;
+      --oidc-client-id) O_CLIENT=$2; shift ;;
+      --oidc-client-secret) O_SECRET=$2; shift ;;
+      --test-site) TEST_SITE=1 ;;
+      --yes) YES=1 ;;
+      --no-start) NO_START=1 ;;
+      --no-firewall) NO_FIREWALL=1 ;;
+      --skip-dns-check) SKIP_DNS=1 ;;
+      *) die "unknown flag $1 (./poldrix help)" ;;
+    esac
+    shift
+  done
+  local site; site=$(env_get POLDRIX_SITE)
+  [ -z "$site" ] || die ".env names the site $site (POLDRIX_SITE): setup installs on this machine; use a clone without it"
+
+  say "settings"
+  local first=1; [ -f .env ] && first=''
+  scripts/gen-env.sh >/dev/null                                   # (.env with fresh secrets, or the keys it lacks)
+  local old_domain; old_domain=$(env_get DOMAIN); [ "$old_domain" = data.example.com ] && old_domain=''
+
+  ask DOMAIN_IN "Platform address (a domain or subdomain you control)" "$old_domain"
+  DOMAIN_IN=${DOMAIN_IN,,}
+  valid_domain "$DOMAIN_IN" || die "$DOMAIN_IN isn't a domain name"
+  if [ -n "$old_domain" ] && [ "$old_domain" != "$DOMAIN_IN" ] && docker volume inspect poldrix_poldrix-db >/dev/null 2>&1; then
+    die "this installation runs at $old_domain; moving it to $DOMAIN_IN isn't supported by setup yet (sign-in clients, reports and stored addresses keep the old name)"
+  fi
+  local cur_admin; cur_admin=$(env_get POLDRIX_ADMIN_USER)
+  ask ADMIN "First platform admin's username" "${cur_admin:-admin}"
+  [[ $ADMIN =~ ^[a-z0-9][a-z0-9._-]{1,40}$ ]] || die "$ADMIN: lowercase letters, digits, . _ - (2 to 41)"
+  if [ -n "$cur_admin" ] && [ "$cur_admin" != "$ADMIN" ] && docker volume inspect poldrix_poldrix-db >/dev/null 2>&1; then
+    die "the first admin is $cur_admin already (add more admins in Studio: Admin → People)"
+  fi
+  ask ADMIN_EMAIL "Their email address" "$(env_get POLDRIX_ADMIN_EMAIL)"
+  valid_email "$ADMIN_EMAIL" || die "$ADMIN_EMAIL isn't an email address"
+
+  # certificates
+  local cur_tls; cur_tls=$(env_get TLS_MODE)
+  [ "$cur_tls" = dns:cloudflare ] && [ -z "$(env_get CF_DNS_API_TOKEN)" ] && [ -n "$first" ] && cur_tls=''   # (the template's example)
+  if [ -z "$TLS" ] && [ -z "$YES" ] && [ -t 0 ]; then
+    echo "  Certificates: dns:<provider> (recommended: a wildcard through your DNS provider's API; e.g. dns:cloudflare,"
+    echo "  dns:route53, dns:digitalocean, dns:porkbun, or any of https://doc.traefik.io/traefik/https/acme/#providers),"
+    echo "  http (one per address, port 80 open to the internet), manual (your own wildcard certificate)"
+  fi
+  ask TLS "Certificates" "${cur_tls:-}"
+  TLS=${TLS,,}
+  case "$TLS" in
+    dns:*)
+      local provider=${TLS#dns:} names n v
+      [[ $provider =~ ^[a-z0-9]+$ ]] || die "dns:<provider>: a provider name like cloudflare"
+      names=$(dns_vars_of "$provider")
+      if [ -z "$names" ]; then
+        local cur_vars; cur_vars=$(env_get TLS_DNS_VARS)
+        if [ -z "$TLS_VARS_IN" ] && [ -z "$YES" ] && [ -t 0 ]; then
+          echo "  $provider's variables: https://go-acme.github.io/lego/dns/$provider/ (comma-separated; a trailing ? for an optional one)"
+        fi
+        ask TLS_VARS_IN "Its credential variables" "$cur_vars"
+        env_set TLS_DNS_VARS "$TLS_VARS_IN"
+        names=$(tr ',' ' ' <<<"$TLS_VARS_IN")
+      fi
+      for n in $names; do
+        local opt=''; [[ $n == *'?' ]] && opt=1 && n=${n%'?'}
+        v=''
+        for x in "${kv[@]+"${kv[@]}"}"; do [ "${x%%=*}" = "$n" ] && v=${x#*=}; done
+        if [ -z "$v" ] && [ -n "$opt" ]; then continue; fi
+        if [ -z "$v" ]; then local _v=''; ask _v "$n" "$(env_get "$n")" secret; v=$_v; fi
+        env_set "$n" "$v"
+      done ;;
+    http) ;;
+    manual)
+      local cur_dir; cur_dir=$(env_get TLS_CERT_DIR)
+      ask TLS_CERT_DIR_IN "Folder with fullchain.pem and privkey.pem" "${cur_dir:-/etc/poldrix/tls}"
+      env_set TLS_CERT_DIR "$TLS_CERT_DIR_IN" ;;
+    *) die "certificates: dns:<provider>, http or manual" ;;
+  esac
+  if [ "$TLS" = http ] && [ "$(env_get NOTEBOOKS_USER_SUBDOMAINS)" = true ]; then
+    env_set NOTEBOOKS_USER_SUBDOMAINS false; warn "per-person notebook addresses are off: they need a wildcard certificate"
+  fi
+
+  # who reaches Keycloak's administration (the master realm: the keys to everything) through the edge
+  admin_sources "$first" "$ADMIN_SRC"
+
+  # mail
+  local cur_mail=none
+  [ -n "$(env_get RESEND_API_KEY)" ] && cur_mail=resend
+  [ -n "$(env_get SMTP_HOST)" ] && cur_mail=smtp
+  choose MAIL "Outgoing mail" "$cur_mail" none resend smtp
+  case "$MAIL" in
+    none) env_set SMTP_HOST ""; env_set RESEND_API_KEY "" ;;
+    resend)
+      ask RESEND "Resend API key (a sending-only key for your domain)" "$(env_get RESEND_API_KEY)" secret
+      env_set RESEND_API_KEY "$RESEND"; env_set SMTP_HOST "" ;;
+    smtp)
+      if [ -z "$SMTP_H" ] && [ -z "$YES" ] && [ -t 0 ]; then
+        echo "  e.g. smtp.office365.com (port 587), smtp.gmail.com (587, an app password), your own relay"
+      fi
+      ask SMTP_H "SMTP server" "$(env_get SMTP_HOST)"
+      local cur_p; cur_p=$(env_get SMTP_PORT)
+      ask SMTP_P "Port (587: STARTTLS, 465: TLS)" "${cur_p:-587}"
+      [[ ${SMTP_P:-587} =~ ^[0-9]+$ ]] || die "port: a number"
+      [ -n "$SMTP_S" ] || SMTP_S=$(env_get SMTP_SECURITY)
+      [ -z "$SMTP_S" ] || [[ $SMTP_S =~ ^(ssl|starttls|none)$ ]] || die "--smtp-security: ssl, starttls or none"
+      local cur_u; cur_u=$(env_get SMTP_USER)
+      if [ -z "$SMTP_U" ] && [ -z "$YES" ] && [ -t 0 ]; then read -r -p "  Username (empty: none)${cur_u:+ [$cur_u]}: " SMTP_U; fi
+      SMTP_U=${SMTP_U:-$cur_u}
+      if [ -n "$SMTP_U" ]; then ask SMTP_PW "Password" "$(env_get SMTP_PASSWORD)" secret; fi
+      env_set SMTP_HOST "$SMTP_H"; env_set SMTP_PORT "$SMTP_P"; env_set SMTP_SECURITY "${SMTP_S:-}"
+      env_set SMTP_USER "${SMTP_U:-}"; env_set SMTP_PASSWORD "${SMTP_PW:-}"; env_set RESEND_API_KEY "" ;;
+  esac
+  if [ "$MAIL" != none ]; then
+    local cur_from; cur_from=$(env_get MAIL_FROM)
+    ask MAIL_FROM_IN "Sender address" "${cur_from:-noreply@$DOMAIN_IN}"
+    valid_email "$MAIL_FROM_IN" || die "$MAIL_FROM_IN isn't an email address"
+    env_set MAIL_FROM "$MAIL_FROM_IN"
+  fi
+
+  # AI (optional): an Ollama server seeds Studio's first AI connection; everything else is set up in Studio (Admin → AI)
+  local cur_ai; cur_ai=$(env_get POLDRIX_AI_URL)
+  if [ -z "$AI_URL_IN" ] && [ -z "$cur_ai" ] && [ -z "$YES" ] && [ -t 0 ]; then
+    read -r -p "  An Ollama server for the AI features (e.g. http://10.0.0.12:11434; empty: later, in Studio): " AI_URL_IN
+  fi
+  AI_URL_IN=${AI_URL_IN:-$cur_ai}
+  if [ -n "$AI_URL_IN" ]; then
+    AI_URL_IN=${AI_URL_IN%/}
+    [[ $AI_URL_IN =~ ^https?://[^[:space:]/]+(:[0-9]+)?$ ]] || die "$AI_URL_IN: http(s)://host:port"
+    AI_MODEL_IN=${AI_MODEL_IN:-$(env_get POLDRIX_AI_MODEL)}
+    if [ -z "$AI_MODEL_IN" ]; then
+      AI_MODEL_IN=$(curl -s --max-time 5 "$AI_URL_IN/api/tags" 2>/dev/null |
+        python3 -c 'import json, sys; m = json.load(sys.stdin).get("models") or []; print(m[0]["name"] if m else "")' 2>/dev/null || true)
+    fi
+    [ -n "$AI_MODEL_IN" ] || die "no model found on $AI_URL_IN (ollama pull <model> there, or name one: --ai-model)"
+    env_set POLDRIX_AI_URL "$AI_URL_IN"; env_set POLDRIX_AI_MODEL "$AI_MODEL_IN"
+  fi
+
+  # a test installation (staging, test sites): the test directory may run there; never undone by setup
+  [ -n "$TEST_SITE" ] && env_set POLDRIX_TEST_SITE 1
+  local test_site; test_site=${TEST_SITE:-$(env_get POLDRIX_TEST_SITE)}; [ "$test_site" = 1 ] || test_site=''
+  test_secrets "$test_site"
+
+  # sign-in: Poldrix's own accounts, your directory (scim) or, on test sites,
+  # the test directory (sim; docs/directory.md); asked only on a first install
+  local cur_sign; cur_sign=$(env_get DIRECTORY_SOURCE)
+  [ -n "$cur_sign" ] || cur_sign=poldrix
+  [ "$cur_sign" = builtin ] && cur_sign=poldrix
+  if [ -z "$SIGN_IN" ] && [ -n "$first" ] && [ -z "$YES" ] && [ -t 0 ]; then
+    read -r -p "  Sign-in: poldrix (its own accounts) or scim (your directory: Okta, JumpCloud, ...) [poldrix]: " SIGN_IN
+  fi
+  SIGN_IN=${SIGN_IN:-$cur_sign}
+  local running=''; [ -z "$first" ] && docker volume inspect poldrix_poldrix-db >/dev/null 2>&1 && running=1
+  if [ "$SIGN_IN" != "$cur_sign" ] && [ -n "$running" ]; then
+    case "$cur_sign:$SIGN_IN" in
+      poldrix:sim|sim:poldrix) [ -n "$test_site" ] || die "the test directory is for test sites only (--test-site)" ;;
+      poldrix:scim) echo "  Switching a running installation to your directory: its accounts are linked to the directory's people"
+                    echo "  afterwards with ./poldrix link-directory plan, then apply (docs/directory.md)." ;;
+      *) die "switching sign-in from $cur_sign to $SIGN_IN isn't supported by setup yet (docs/directory.md)" ;;
+    esac
+  fi
+  case "$SIGN_IN" in
+    poldrix)
+      env_set DIRECTORY_SOURCE "" ;;
+    scim)
+      O_ISSUER=${O_ISSUER:-$(env_get DIRECTORY_OIDC_ISSUER)}; O_CLIENT=${O_CLIENT:-$(env_get DIRECTORY_OIDC_CLIENT_ID)}
+      O_SECRET=${O_SECRET:-$(env_get DIRECTORY_OIDC_CLIENT_SECRET)}
+      ask O_ISSUER "Your directory's OpenID Connect issuer (e.g. https://yourcompany.okta.com, https://accounts.google.com)" "$O_ISSUER"
+      ask O_CLIENT "The client id of Poldrix's app there" "$O_CLIENT"
+      ask O_SECRET "Its client secret" "$O_SECRET" secret
+      O_ISSUER=${O_ISSUER%/}
+      [[ $O_ISSUER =~ ^https://[^[:space:]]+$ ]] || die "$O_ISSUER: the issuer is an https:// address"
+      [ -n "$O_CLIENT" ] && [ -n "$O_SECRET" ] || die "the client id and secret are needed"
+      env_set DIRECTORY_OIDC_ISSUER "$O_ISSUER"; env_set DIRECTORY_OIDC_CLIENT_ID "$O_CLIENT"
+      env_set DIRECTORY_OIDC_CLIENT_SECRET "$O_SECRET"; env_set DIRECTORY_OIDC_INTERNAL ""
+      env_set DIRECTORY_SOURCE scim ;;
+    sim)
+      [ -n "$test_site" ] || die "the test directory runs only on test sites: add --test-site (never on a real installation)"
+      env_set DIRECTORY_SOURCE sim; env_set COMPOSE_PROFILES test-directory
+      env_set DIRECTORY_OIDC_ISSUER "https://directory.$DOMAIN_IN"; env_set DIRECTORY_OIDC_INTERNAL "http://directory-sim:8000"
+      env_set DIRECTORY_OIDC_CLIENT_ID poldrix
+      local k; for k in DIRECTORY_OIDC_CLIENT_SECRET DIRECTORY_SIM_ADMIN_TOKEN DIRECTORY_SIM_SCIM_TOKEN; do
+        [ -n "$(env_get $k)" ] || env_set "$k" "$(openssl rand -hex 24)"
+      done ;;
+    *) die "--sign-in: poldrix or scim (sim: the test directory, test sites only)" ;;
+  esac
+
+  env_set DOMAIN "$DOMAIN_IN"; env_set POLDRIX_ADMIN_USER "$ADMIN"; env_set POLDRIX_ADMIN_EMAIL "$ADMIN_EMAIL"
+  env_set TLS_MODE "$TLS"
+  [ -n "$(env_get BACKUP_ALERT_EMAIL)" ] || env_set BACKUP_ALERT_EMAIL "$ADMIN_EMAIL"
+  env_commit
+  good ".env written (secrets: $( [ -n "$first" ] && echo 'new, random' || echo 'kept' ))"
+
+  checks
+  if [ "$PROBLEMS" -gt 0 ]; then die "$PROBLEMS problem(s) above: fix them and run ./poldrix setup again (your answers are kept)"; fi
+  [ -n "$NO_START" ] && { say "not started (--no-start): ./poldrix setup starts it"; return; }
+  user_code_firewall
+
+  say "starting (the first time downloads the images: several GB)"
+  local t0; t0=$(date +%s)
+  POLDRIX_SITE='' scripts/deploy.py || die "the stack didn't start: docker compose -p poldrix ps -a, scripts/logs.sh <service>"
+  say "waiting until it's ready (up to 15 minutes)"
+  POLDRIX_SITE='' scripts/wait-ready.sh "$t0" || die "not ready in 15 minutes: docker compose -p poldrix ps -a; scripts/logs.sh poldrix-init"
+  done_text "$DOMAIN_IN" "$ADMIN"
+}
+
+# Before the stack starts: people's code (notebooks, pipeline runs, functions, apps) would reach the network and this
+# server from its first minute without the user-code firewall. Installed here if need be (as ./poldrix harden, which
+# then also checks it from the inside); without it, nothing starts, unless --no-firewall.
+user_code_firewall() {
+  say "the user-code firewall: notebooks and pipeline runs reach the internet, not your network or this server"
+  if [ -n "$NO_FIREWALL" ]; then
+    warn "not checked (--no-firewall): this host must keep them off your network and off itself some other way"
+    return
+  fi
+  egress_ensure || die "it isn't in place, so the stack doesn't start: people's notebooks and pipeline runs could reach your network and this server. Fix what the lines above say and run ./poldrix setup again (your answers are kept); on a host that keeps them off another way: --no-firewall"
+  good "in place (deploy/host/poldrix-egress.sh; ./poldrix harden also checks it from the inside)"
+}
+
+checks() {
+  local d; d=$(env_get DOMAIN)
+  host_checks
+  dns_checks "$d" "$(env_get TLS_MODE)"
+  tls_checks "$d" "$(python3 -c 'import sys; sys.path.insert(0, "scripts"); from render_compose import dotenv, tls_mode; print(tls_mode(dotenv())[0])' 2>/dev/null || echo '?')"
+  say "mail: $(mail_summary)"
+}
+
+sign_in_summary() {   # domain, admin
+  case "$(env_get DIRECTORY_SOURCE)" in
+    scim) echo "your directory ($(env_get DIRECTORY_OIDC_ISSUER)): make its SCIM token in Studio (Configuration > People > Directory) and give it https://$1/scim/v2; $2 is the local emergency admin: https://$1/login?local=1" ;;
+    sim) echo "the test directory, https://directory.$1 (its API token: DIRECTORY_SIM_ADMIN_TOKEN in .env); $2 is the local emergency admin: https://$1/login?local=1" ;;
+    *) echo "Poldrix's own accounts" ;;
+  esac
+}
+
+done_text() {
+  local d=$1 admin=$2 pw todo=() t; pw=$(env_get POLDRIX_ADMIN_INITIAL_PASSWORD)
+  # what's left: only what isn't done yet (a rerun of setup on a running installation)
+  [ -n "$(env_get BACKUP_TARGET)" ] || todo+=("backups (./poldrix backups setup)")
+  systemctl is-enabled --quiet poldrix-egress.service 2>/dev/null || todo+=("the user-code firewall (./poldrix harden)")
+  [ -n "$(env_get POLDRIX_AI_URL)" ] || todo+=("an AI model, if you want one (Studio: Admin → AI)")
+  todo+=("more people (Admin → People)")
+  t=$(printf '%s, ' "${todo[@]}"); t=${t%, }
+  cat <<EOF
+
+${G}${B}Poldrix is running at https://$d${N}
+
+  Sign in as ${B}$admin${N} with the first password ${B}$pw${N} (you choose a new one and set up a second
+  factor at the first sign-in; this password stops working then).
+
+  Mail:          $(mail_summary)
+  Sign-in:       $(sign_in_summary "$d" "$admin")
+  Certificates:  $(env_get TLS_MODE)
+  Still to do:   $(echo "$t." | fold -s -w 100 | sed '2,$s/^/                 /')
+  Later:         ./poldrix setup again changes mail or certificates; ./poldrix check looks at the host and DNS.
+EOF
+}
+
+# ── backups (push, restic: deploy/host/poldrix-backup.sh) ──
+backups() {
+  local sub=${1:-}; shift || true
+  # a restore onto a new server: nothing installed yet, so fetch with the target and password given here
+  if [ "$sub" = fetch ] && { [ -z "$(env_get BACKUP_TARGET)" ] || ! command -v poldrix-backup >/dev/null; }; then
+    backups_fetch_new "$@"; return
+  fi
+  [ -f .env ] || die "no .env yet: ./poldrix setup"
+  case "$sub" in
+    setup) backups_setup "$@" ;;
+    now) sudo poldrix-backup run && say "stored: $(sudo cat /var/backups/poldrix/last-ok)" ;;
+    list) sudo poldrix-backup list ;;
+    fetch) sudo poldrix-backup fetch "$@" ;;
+    *) die "./poldrix backups setup | now | list | fetch [<snapshot>|latest] <dir>" ;;
+  esac
+}
+
+backups_fetch_new() {   # fetch [<snapshot>|latest] <dir> --target T --password P [--s3-key K --s3-secret S]
+  local TARGET='' PASSWORD='' S3K='' S3S='' pos=() d rc
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --target) TARGET=$2; shift ;;
+      --password) PASSWORD=$2; shift ;;
+      --s3-key) S3K=$2; shift ;;
+      --s3-secret) S3S=$2; shift ;;
+      --yes) YES=1 ;;
+      -*) die "unknown flag $1 (./poldrix help)" ;;
+      *) pos+=("$1") ;;
+    esac
+    shift
+  done
+  [ ${#pos[@]} -ge 1 ] || die "./poldrix backups fetch [<snapshot>|latest] <dir> (on a new server also --target and --password)"
+  say "fetching a backup onto this server"
+  ask TARGET "Backup target (as it was set up: a folder, s3:..., sftp:..., rest:...)" "$(env_get BACKUP_TARGET)"
+  ask PASSWORD "The backups' encryption password" "$(env_get BACKUP_PASSWORD)" secret
+  if [[ $TARGET == s3:* ]]; then
+    ask S3K "S3 access key" "$(env_get BACKUP_S3_ACCESS_KEY)"
+    ask S3S "S3 secret key" "$(env_get BACKUP_S3_SECRET_KEY)" secret
+  fi
+  if ! command -v restic >/dev/null; then
+    command -v apt-get >/dev/null || die "install restic (https://restic.net) first"
+    say "installing restic"; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq restic >/dev/null
+  fi
+  d=$(mktemp -d); chmod 700 "$d"
+  { echo "BACKUP_TARGET=$TARGET"; echo "BACKUP_PASSWORD=$PASSWORD"
+    [ -z "$S3K" ] || { echo "BACKUP_S3_ACCESS_KEY=$S3K"; echo "BACKUP_S3_SECRET_KEY=$S3S"; }; } > "$d/env"
+  chmod 600 "$d/env"
+  rc=0; sudo env POLDRIX_BACKUP_ENV="$d/env" bash deploy/host/poldrix-backup.sh fetch "${pos[@]}" || rc=$?
+  rm -rf "$d"
+  [ "$rc" -eq 0 ] || die "the fetch didn't work (the target and password as the backups were set up?)"
+}
+
+backups_setup() {
+  local TARGET='' PASSWORD='' S3K='' S3S='' SCHEDULE='' KEEP='' run=1 cur gen=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --target) TARGET=$2; shift ;;
+      --password) PASSWORD=$2; shift ;;
+      --s3-key) S3K=$2; shift ;;
+      --s3-secret) S3S=$2; shift ;;
+      --schedule) SCHEDULE=$2; shift ;;
+      --keep) KEEP=$2; shift ;;
+      --no-run) run='' ;;
+      --yes) YES=1 ;;
+      *) die "unknown flag $1 (./poldrix help)" ;;
+    esac
+    shift
+  done
+  [ -z "$(env_get POLDRIX_SITE)" ] || die ".env names a site (POLDRIX_SITE): its backups are the site's (deploy/sites/<site>/)"
+  say "backups"
+  if [ -z "$TARGET" ] && [ -z "$YES" ] && [ -t 0 ]; then
+    echo "  Where to: a folder (another disk or a mounted share: /mnt/backup/poldrix), S3 or S3-compatible storage"
+    echo "  (s3:https://s3.eu-central-1.amazonaws.com/<bucket>/poldrix, Backblaze B2, Wasabi, MinIO), SFTP"
+    echo "  (sftp:user@host:/backups/poldrix, with root's SSH key) or a restic REST server (rest:https://...)."
+    echo "  Not on this server's own disk only: a backup should survive the server."
+  fi
+  ask TARGET "Backup target" "$(env_get BACKUP_TARGET)"
+  case "$TARGET" in
+    /*|s3:*|sftp:*|rest:*|b2:*|azure:*|gs:*|swift:*) ;;
+    *) die "$TARGET: a folder (/...), s3:..., sftp:..., rest:..." ;;
+  esac
+  if [[ $TARGET == s3:* ]]; then
+    ask S3K "S3 access key" "$(env_get BACKUP_S3_ACCESS_KEY)"
+    ask S3S "S3 secret key" "$(env_get BACKUP_S3_SECRET_KEY)" secret
+    env_set BACKUP_S3_ACCESS_KEY "$S3K"; env_set BACKUP_S3_SECRET_KEY "$S3S"
+  fi
+  [[ $TARGET == sftp:* ]] && warn "sftp: root on this server logs in with its own SSH key (sudo ssh-keygen; the key in the target's authorized_keys)"
+  cur=$(env_get BACKUP_PASSWORD)
+  if [ -z "$PASSWORD" ] && [ -z "$cur" ]; then
+    if [ -n "$YES" ] || [ ! -t 0 ]; then PASSWORD=$(openssl rand -hex 24); gen=1
+    else
+      read -r -s -p "  Encryption password (empty: a new random one): " PASSWORD; echo
+      [ -n "$PASSWORD" ] || { PASSWORD=$(openssl rand -hex 24); gen=1; }
+    fi
+  fi
+  PASSWORD=${PASSWORD:-$cur}
+  [ "${#PASSWORD}" -ge 12 ] || die "the encryption password: 12 characters or more"
+  cur=$(env_get BACKUP_SCHEDULE)
+  choose SCHEDULE "How often" "${cur:-hourly}" hourly daily
+  cur=$(env_get BACKUP_KEEP)
+  KEEP=${KEEP:-${cur:---keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12}}
+  [[ $KEEP =~ ^(--keep-(last|hourly|daily|weekly|monthly|yearly)\ [0-9]+\ ?)+$ ]] || die "--keep: restic's --keep-... flags with numbers"
+  env_set BACKUP_TARGET "$TARGET"; env_set BACKUP_PASSWORD "$PASSWORD"; env_set BACKUP_SCHEDULE "$SCHEDULE"; env_set BACKUP_KEEP "$KEEP"
+  [ -n "$(env_get BACKUP_ALERT_EMAIL)" ] || env_set BACKUP_ALERT_EMAIL "$(env_get POLDRIX_ADMIN_EMAIL)"
+  env_commit
+  good ".env: $SCHEDULE backups to $TARGET"
+  if [ -n "$gen" ]; then
+    printf '\n  %sThe encryption password: %s%s\n  Keep it outside this server (a password manager): without it no backup can be read.\n\n' "$B" "$PASSWORD" "$N"
+  fi
+  say "installing (sudo)"
+  sudo scripts/install-host-backup.sh || die "install-host-backup.sh failed"
+  if [ -n "$run" ]; then
+    say "the first backup (a while: everything is copied once)"
+    sudo poldrix-backup run || die "the first backup failed: journalctl -u poldrix-backup.service, or sudo poldrix-backup run"
+    good "stored $(sudo cat /var/backups/poldrix/last-ok); the next ones only send what changed"
+  fi
+  good "restore: ./poldrix backups fetch latest <dir>, then scripts/restore.sh (docs/backup.md)"
+}
+
+# ── hardening ──
+harden() {
+  [ -z "$(env_get POLDRIX_SITE)" ] || die ".env names a site: scripts/install-host-firewall.sh works on it"
+  say "the user-code firewall (deploy/host/poldrix-egress.sh): notebooks and pipeline runs reach the internet, not your network"
+  scripts/install-host-firewall.sh
+  say "checking it"
+  scripts/check-egress.sh
+  good "allow a server on your network for them: Studio, Admin → Gateway"
+}
+
+# ── upgrade (docs/operate.md; upgrades/README.md) ──
+# The old version checks, backs up and checks out the new one; the new version's `./poldrix upgrade --continue` does
+# the rest, so each version's own steps (upgrades/*.sh) and start run as that version knows them. Every upgrade is
+# a line in .poldrix/upgrades: when, from, to, the backup taken before.
+UPLOG=.poldrix/upgrades
+upgrade() {
+  local target='' backup=1 start=1 rollback='' cont='' from snap a
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-backup) backup='' ;;
+      --no-start) start='' ;;
+      --rollback) rollback=1 ;;
+      --continue) cont=1; from=$2; snap=$3; shift 2 ;;
+      -*) die "unknown flag $1 (./poldrix help)" ;;
+      *) target=$1 ;;
+    esac
+    shift
+  done
+  [ -f .env ] || die "no .env yet: ./poldrix setup"
+  [ -z "$(env_get POLDRIX_SITE)" ] || die ".env names a site (POLDRIX_SITE): its upgrades are the site's (deploy/sites/<site>/)"
+  if [ -n "$cont" ]; then upgrade_continue "$from" "$snap" "$start"; return; fi
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || die "the repository has changes of its own (git status): an upgrade replaces them; commit or undo them first"
+  from=$(git rev-parse HEAD)
+  if [ -n "$rollback" ]; then
+    a=$(grep -v ' rollback$' "$UPLOG" 2>/dev/null | tail -1 || true)
+    [ -n "$a" ] || die "no upgrade to roll back ($UPLOG)"
+    read -r _ target _ snap <<<"$a"
+    [ "$target" != "$from" ] || die "this is the version from before the last upgrade already"
+    say "back to $(git log -1 --format='%h %s' "$target")"
+  else
+    say "the versions"
+    git fetch --quiet --tags origin || die "git fetch didn't work: the repository's remote (git remote -v)"
+    if [ -z "$target" ]; then
+      target=$(git tag --list --sort=-v:refname | grep -E '^v?[0-9]{4}\.[0-9]{1,2}\.[0-9]+$' | head -1 || true)
+      [ -n "$target" ] || target=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null || echo origin/main)
+    fi
+    git rev-parse --verify --quiet "$target^{commit}" >/dev/null || die "no version $target (git tag --list, or a branch or commit)"
+    if [ "$(git rev-parse "$target^{commit}")" = "$from" ]; then good "this is $target already"; return; fi
+    git merge-base --is-ancestor "$from" "$target" || warn "$target isn't newer than this version: going there anyway"
+    good "from $(git log -1 --format='%h (%cs)' "$from") to $target, $(git rev-list --count "$from..$target") change(s)"
+    snap=-
+    if [ -n "$backup" ]; then
+      [ -n "$(env_get BACKUP_TARGET)" ] || die "backups aren't set up here (./poldrix backups setup), so a failed upgrade can't be undone: set them up, or --no-backup"
+      say "a backup first"
+      sudo poldrix-backup run || die "the backup failed: not upgrading (journalctl -u poldrix-backup.service -n 50)"
+      snap=$(sudo poldrix-backup last-id)
+      good "backup $snap"
+    fi
+  fi
+  say "checking out $target"
+  git -c advice.detachedHead=false checkout --quiet --detach "$target"
+  mkdir -p .poldrix
+  if [ -n "$rollback" ]; then echo "$(date -u +%FT%TZ) $from $(git rev-parse HEAD) - rollback" >> "$UPLOG"
+  else echo "$(date -u +%FT%TZ) $from $(git rev-parse HEAD) $snap" >> "$UPLOG"; fi
+  if [ -n "$rollback" ]; then
+    upgrade_continue "$from" - "$start" rollback
+    [ "$snap" = - ] || cat <<EOF
+
+The data is as the newer version left it. If this version can't work with it, restore the backup taken before the
+upgrade (this deletes the current data):
+  docker compose -p poldrix down -v
+  ./poldrix backups fetch $snap /var/tmp/poldrix-restore
+  sudo scripts/restore.sh /var/tmp/poldrix-restore/var/backups/poldrix
+EOF
+    return
+  fi
+  # the new version goes on (its own ./poldrix: what it knows about its steps and its start)
+  local more=(); [ -n "$start" ] || more=(--no-start)
+  exec ./poldrix upgrade --continue "$from" "$snap" "${more[@]}"
+}
+
+upgrade_steps() {   # upgrade_steps before|after from snap: this version's one-time steps (upgrades/*.sh) this installation needs
+  local when=$1 s
+  for s in upgrades/*.sh; do
+    [ -e "$s" ] || continue
+    if bash "$s" needed >/dev/null 2>&1; then
+      say "upgrade step $(basename "$s" .sh) ($when the start)"
+      bash "$s" "$when" || die "the step $(basename "$s" .sh) failed: fix what it says, then ./poldrix upgrade --continue $2 $3 (or --rollback)"
+    fi
+  done
+}
+
+# Keycloak's administration (scripts/render_compose.py, ADMIN_SOURCES): only the server itself by default (an SSH tunnel);
+# asked on a first install. An installation from before with ADMIN_SOURCES empty had every private range: it keeps that,
+# said, until someone narrows it.
+admin_sources() {   # admin_sources <first install: 1 or empty> [the --admin-sources flag]
+  local first=${1:-} want=${2:-} cur; cur=$(env_get ADMIN_SOURCES)
+  if [ -z "$want" ] && [ -n "$first" ] && [ -z "$YES" ] && [ -t 0 ]; then
+    echo "  Keycloak's administration (all accounts and sign-in settings): from which addresses or networks, comma-separated"
+    echo "  (e.g. your administrators' VPN, 10.8.0.0/24)? none: only this server itself, through an SSH tunnel."
+    read -r -p "  Addresses for Keycloak's administration [none]: " want
+    want=${want:-none}
+  fi
+  if [ -n "$want" ]; then
+    [[ ${want,,} =~ ^(none|private|[0-9a-f.:/]+([[:space:]]*,[[:space:]]*[0-9a-f.:/]+)*)$ ]] || die "--admin-sources: none, private, or addresses and networks (10.0.0.5, 10.8.0.0/24)"
+    env_set ADMIN_SOURCES "$want"
+  elif [ -z "$cur" ] && [ -z "$first" ]; then
+    env_set ADMIN_SOURCES private
+    warn "Keycloak's administration stays open to every private range, as before (ADMIN_SOURCES=private in .env): set your"
+    warn "administrators' addresses there, or none (an SSH tunnel), then ./poldrix setup --yes (docs/install-your-way.md)"
+  fi
+}
+
+# The tests' own secrets (tests/smoke.py, scripts/test-fixtures.sh, the end-to-end tests): made on a test site, and taken
+# out of .env anywhere else, so nothing is made for them there (deploy/init.sh, compose.yaml). Staged: env_commit writes.
+TEST_SECRETS=(SMOKE_CLIENT_SECRET E2E_DEV_PASSWORD POLDRIX_TEST_PG_ADMIN_PASSWORD POLDRIX_TEST_HUB_TOKEN)
+test_secrets() {   # test_secrets <1 on a test site, else empty>
+  local k
+  for k in "${TEST_SECRETS[@]}"; do
+    if [ "${1:-}" = 1 ]; then
+      [ -n "$(env_get "$k")" ] || env_set "$k" "$(openssl rand -hex 24)"
+    elif [ -n "$(env_get "$k")" ]; then
+      env_drop "$k"
+    fi
+  done
+}
+
+upgrade_continue() {   # from snap start [rollback]
+  local from=$1 snap=$2 start=$3 t0
+  scripts/gen-env.sh >/dev/null                                   # (settings this version adds, with fresh secrets)
+  test_secrets "$(env_get POLDRIX_TEST_SITE)"; admin_sources ""; env_commit
+  [ -n "${4:-}" ] || upgrade_steps before "$from" "$snap"
+  if [ -z "$start" ]; then
+    if [ -n "${4:-}" ]; then say "not started (--no-start): ./poldrix setup --yes starts it"
+    else say "not started (--no-start): ./poldrix upgrade --continue $from $snap starts it"; fi
+    return
+  fi
+  egress_in_place || warn "the user-code firewall isn't in place here: people's notebooks and pipeline runs can reach your network (./poldrix harden)"
+  say "starting $(git log -1 --format='%h (%cs)') (new images first)"
+  t0=$(date +%s)
+  PULL=1 POLDRIX_SITE='' scripts/deploy.py || die "the stack didn't start: docker compose -p poldrix ps -a; ./poldrix upgrade --rollback goes back"
+  say "waiting until it's ready (up to 15 minutes)"
+  POLDRIX_SITE='' scripts/wait-ready.sh "$t0" || die "not ready in 15 minutes: docker compose -p poldrix ps -a; scripts/logs.sh <service>; ./poldrix upgrade --rollback goes back"
+  [ -n "${4:-}" ] || upgrade_steps after "$from" "$snap"
+  good "running $(git log -1 --format='%h (%cs) %s')"
+}
+
+# ── a lost second factor (docs/onboarding.md): Studio resets guests' and creators' (Admin → People); a platform admin's only
+# here, with the server's Keycloak admin, since Studio's own Keycloak account may never change admins ──
+reset_2fa() {   # <username or email> [--yes]
+  local who='' yes='' again out sub n
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) yes=1 ;;
+      -*) die "unknown flag $1 (./poldrix help)" ;;
+      *) [ -z "$who" ] || die "one person at a time"; who=$1 ;;
+    esac
+    shift
+  done
+  [ -n "$who" ] || die "./poldrix reset-2fa <username or email> [--yes]"
+  [ -f .env ] || die "no .env here: run it in the installation's folder"
+  if [ -z "$yes" ]; then
+    [ -t 0 ] || die "confirm with --yes"
+    echo "  This removes $who's passkeys, authenticator apps and recovery codes and signs them out everywhere; their password"
+    echo "  stays, and at their next sign-in they set up a new second factor. Check it's really them asking (a call, in person)."
+    read -r -p "  Type $who again to go on: " again
+    [ "$again" = "$who" ] || die "not confirmed: nothing changed"
+  fi
+  # in Keycloak's own container, with its admin (from its environment: nothing secret on this command line)
+  out=$(docker compose -p poldrix exec -T -e WHO="$who" keycloak bash -c '
+    K=/opt/keycloak/bin/kcadm.sh C="--config /tmp/kcadm-reset-2fa.config"
+    trap "rm -f /tmp/kcadm-reset-2fa.config" EXIT
+    $K config credentials $C --server http://localhost:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME"       --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1 || { echo "ERR Keycloak'"'"'s admin sign-in failed"; exit 0; }
+    case "$WHO" in *@*) by=email ;; *) by=username ;; esac
+    U=$($K get users -r poldrix $C -q "$by=$WHO" -q exact=true --fields id --format csv --noquotes | head -1)
+    [ -n "$U" ] || { echo "ERR no account with the $by $WHO"; exit 0; }
+    n=0
+    for c in $($K get users/$U/credentials -r poldrix $C --format csv --noquotes --fields id,type |
+               grep -E ",(otp|webauthn|webauthn-passwordless|recovery-authn-codes)$" | cut -d, -f1); do
+      $K delete users/$U/credentials/$c -r poldrix $C && n=$((n + 1))
+    done
+    lo=1; $K create users/$U/logout -r poldrix $C -b "{}" >/dev/null 2>&1 || lo=0
+    echo "OK $U $n $lo"' 2>&1) || die "Keycloak isn't reachable: docker compose -p poldrix ps keycloak"
+  case "$out" in
+    *"ERR "*) die "${out##*ERR }" ;;
+    *"OK "*) read -r sub n lo <<<"${out##*OK }" ;;
+    *) die "unexpected answer from Keycloak: $out" ;;
+  esac
+  # Studio: no remembered second factor or session left, and the reset in the audit log
+  docker compose -p poldrix exec -T -e SUB="$sub" -e WHO="$who" -e BY="$(id -un)@$(hostname)" studio python -c '
+import os
+import asyncio
+from app import audit, db, people, reports
+s = os.environ["SUB"]; people.end_locally(s); db.x("delete from second_factor where sub=?", s)
+if not asyncio.run(reports.sign_out(s)): print("  Superset did not take the sign-out yet: Studio sends it again every 10 minutes")
+audit.record(os.environ["BY"], "", "server", "Reset the second factor of " + os.environ["WHO"], detail={"sub": os.environ["SUB"]})' \
+    && studio=1 || { studio=0; warn "Studio didn't take note: its sessions and personal access tokens for $who may still work (run again)"; }
+  [ "$lo" = 1 ] || warn "Keycloak's sign-out of $who failed: their Keycloak sessions may last until they end (run again)"
+  if [ "$lo" = 1 ] && [ "$studio" = 1 ]; then
+    good "$who: second factor reset ($n removed), signed out everywhere; at the next sign-in they set up a new one"
+  else
+    good "$who: second factor reset ($n removed); NOT signed out everywhere (above); at the next sign-in they set up a new one"
+  fi
+}
+
+# ── an installation's accounts linked to its newly connected directory (docs/directory.md, studio/app/directory/link.py):
+# by username, previewed, then applied with the plan's check value; with the server's Keycloak admin (Studio's own account
+# may not change admins), its password from .env on stdin, never on a command line ──
+link_directory() {   # export | plan [<people.json>] | apply <check> [<people.json>]
+  local what=${1:-} file='' args=()
+  case "$what" in
+    export) args=(export) ;;
+    plan) args=(plan); file=${2:-} ;;
+    apply) [ -n "${2:-}" ] || die "./poldrix link-directory apply <check>: the check value the plan printed"
+           args=(apply "$2"); file=${3:-} ;;
+    *) die "./poldrix link-directory export | plan [<people.json>] | apply <check> [<people.json>]" ;;
+  esac
+  [ -f .env ] || die "no .env here: run it in the installation's folder"
+  local pw; pw=$(env_get KEYCLOAK_ADMIN_PASSWORD)
+  [ -n "$pw" ] || die "KEYCLOAK_ADMIN_PASSWORD isn't in .env"
+  # (the first admin stays a local account, for emergencies: never exported, never linked; LINK_KEEP: more, space-separated)
+  local k; for k in $(env_get POLDRIX_ADMIN_USER) ${LINK_KEEP:-}; do args+=(--keep "$k"); done
+  # (people.json: the directory's people, [{id, username, email}]; without it, the directory's own copy in Studio)
+  if [ -n "$file" ]; then
+    [ -f "$file" ] || die "$file: no such file"
+    { printf '%s\n' "$pw"; cat "$file"; } | docker compose -p poldrix exec -T studio python -m app.directory.link "${args[@]}" --people -
+  else
+    printf '%s\n' "$pw" | docker compose -p poldrix exec -T studio python -m app.directory.link "${args[@]}"
+  fi
+}
+
+case "${1:-help}" in
+  setup) shift; setup "$@" ;;
+  link-directory) shift; link_directory "$@" ;;
+  backups) shift; backups "$@" ;;
+  harden) harden ;;
+  reset-2fa) shift; reset_2fa "$@" ;;
+  upgrade) shift; upgrade "$@" ;;
+  check)
+    [ -f .env ] || die "no .env yet: ./poldrix setup"
+    checks
+    if [ "$PROBLEMS" -gt 0 ]; then die "$PROBLEMS problem(s)"; fi
+    say "ok$( [ "$WARNINGS" -gt 0 ] && echo " ($WARNINGS warning(s))")" ;;
+  help|-h|--help) sed -n '3,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; echo; echo "$FLAGS" ;;
+  *) die "unknown command $1 (./poldrix help)" ;;
+esac

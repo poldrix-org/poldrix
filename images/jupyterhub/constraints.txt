@@ -1,0 +1,11 @@
+# what jupyterhub's build installed (scripts/freeze-constraints.sh): every package pinned, dependencies too
+docker==7.2.0
+dockerspawner==14.0.0
+escapism==1.1.0
+jupyterhub-idle-culler==2.0.0
+oauthenticator==17.5.0
+pycurl==7.45.7
+PyJWT==2.15.1
+ruamel.yaml==0.19.1
+setuptools==84.2.1
+wheel==0.46.3

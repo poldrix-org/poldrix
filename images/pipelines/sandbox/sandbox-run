@@ -1,0 +1,16 @@
+#!/opt/conda/bin/python
+"""Runs as the unprivileged `runner` user (via sudo from the pipeline run): exec a command with
+exactly the environment in the JSON file given first (the run's environment minus its secrets),
+in the step's work directory. The run process's own environment and memory belong to another
+user, so user code can't read the run's connection key from /proc."""
+import json
+import os
+import sys
+
+if len(sys.argv) < 3:
+    sys.exit("usage: sandbox-run <env.json> <command> [args...]")
+with open(sys.argv[1]) as f:
+    env = json.load(f)
+os.chdir(env.pop("__cwd__", "/tmp"))
+os.umask(0o007)
+os.execvpe(sys.argv[2], sys.argv[2:], {str(k): str(v) for k, v in env.items()})

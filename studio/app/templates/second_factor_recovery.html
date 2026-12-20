@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recovery codes · Poldrix</title>
+  <link rel="icon" href="/static/poldrix.svg?v={{ static_v }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
+  <style>
+    .sf { max-width: 640px; margin: 48px auto; padding: 0 16px; }
+    .sf .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 24px; }
+    .sf .brand img { border-radius: 5px; }
+    .sf ul { padding-left: 20px; }
+    .sf-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 24px 0; }
+  </style>
+</head>
+<body>
+<main class="sf">
+  <div class="brand"><img src="/static/poldrix.svg?v={{ static_v }}" alt="" width="24" height="24"> Poldrix</div>
+  <h1>One more thing: recovery codes</h1>
+  <p>Your second factor is set up. If you ever lose it (a new laptop, a lost phone), a recovery code gets you in
+    instead, once per code.</p>
+  <ul>
+    <li>Keycloak shows twelve codes once: download or print them, or keep them in your password manager.</li>
+    <li>At the sign-in, choose <b>Try another way</b> and enter one.</li>
+    <li>You can make new ones later under Account → Password and 2FA (the old ones stop working).</li>
+  </ul>
+  <div class="sf-actions">
+    <form method="post" action="/second-factor/start">
+      <input type="hidden" name="method" value="codes">
+      <button type="submit">Make recovery codes</button>
+    </form>
+    <a href="/">Not now</a>
+  </div>
+  <p class="muted"><small>Without codes, a platform admin can reset your second factor, so you set up a new one.</small></p>
+</main>
+</body>
+</html>

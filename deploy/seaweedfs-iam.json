@@ -1,0 +1,37 @@
+{
+  "sts": {
+    "tokenDuration": "1h",
+    "maxSessionLength": "12h",
+    "issuer": "poldrix-sts",
+    "accountId": "000000000000",
+    "signingKey": "${STS_SIGNING_KEY:?set STS_SIGNING_KEY}"
+  },
+  "policy": { "defaultEffect": "Deny" },
+  "policies": [
+    {
+      "name": "LakehouseData",
+      "document": {
+        "Version": "2012-10-17",
+        "Statement": [
+          { "Effect": "Allow", "Action": ["s3:*"],
+            "Resource": ["arn:aws:s3:::${S3_BUCKET:-lakehouse}", "arn:aws:s3:::${S3_BUCKET:-lakehouse}/*"] }
+        ]
+      }
+    }
+  ],
+  "roles": [
+    {
+      "roleName": "LakekeeperVending",
+      "roleArn": "arn:aws:iam::000000000000:role/LakekeeperVending",
+      "description": "Assumed by Lakekeeper to vend per-table credentials",
+      "trustPolicy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          { "Effect": "Allow", "Principal": { "AWS": "arn:aws:iam::000000000000:user/lakekeeper" },
+            "Action": ["sts:AssumeRole"] }
+        ]
+      },
+      "attachedPolicies": ["LakehouseData"]
+    }
+  ]
+}

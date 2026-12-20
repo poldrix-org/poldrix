@@ -1,0 +1,19 @@
+# One-time upgrade steps
+
+`./poldrix upgrade` runs, for the version it upgrades to, every script here that the installation needs, in name
+order (so names start with the date). Each takes one argument:
+
+| Argument | Does |
+|---|---|
+| `needed` | exits 0 when this installation still needs the step (it looks at the installation, not at versions: a step that's done, or never applied, says no) |
+| `before` | runs before the new version starts (the old stack may still be running) |
+| `after` | runs once the new version is ready |
+
+A failing step stops the upgrade with the command that goes on from there (`./poldrix upgrade --continue …`) or
+back (`./poldrix upgrade --rollback`). Database migrations of the stack's own parts (Studio, Keycloak's realm,
+Superset, Lakekeeper, OpenFGA, OpenMetadata) need no step: each runs its own at every start.
+
+## The steps
+
+None yet: 2026.12.0 is the first release. A step a later release needs is added here, with what it does and how to
+check it went well.

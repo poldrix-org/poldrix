@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: check
+
+# Every pull request: scripts/check.sh, as a contributor runs it (the stack renders and validates in every certificate
+# mode, shellcheck, the configs parse, Python compiles, images pinned, the unit tests). No secrets, read-only: a fork's
+# pull request runs it the same way. Without a .env, check.sh makes a throwaway one from .env.example.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: tools check.sh uses
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-yaml >/dev/null
+      - name: scripts/check.sh
+        run: scripts/check.sh

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block crumbs %}{% if ws is defined %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Audit log</span>{% else %}<span class="here">Audit log</span>{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Audit log</h1><div class="sub">{% if ws is defined %}What people did in {{ ws['project-name'] }}{% else %}What people did on the platform{% endif %}, in Studio, its API and through MCP; kept {{ days }} days. SQL is under Query insights.</div></div>
+  <div class="actions"><a role="button" class="secondary" href="{{ base }}.csv{{ '?' ~ keep if keep }}">Download CSV</a></div></div>
+<form class="filters" method="get" action="{{ base }}">
+  <label>Person <input type="search" name="who" value="{{ f.who }}"></label>
+  <label class="grow">Action or item <input type="search" name="q" value="{{ f.q }}"></label>
+  <label>From <input type="date" name="since" value="{{ f.since }}"></label>
+  <label>Until <input type="date" name="until" value="{{ f.until }}"></label>
+  <label>Through <select name="via"><option value="">anything</option>{% for v, l in [('studio', 'Studio'), ('api', 'API'), ('mcp', 'MCP'), ('odata', 'Excel (OData)'), ('keycloak', 'Sign-in')] %}<option value="{{ v }}" {{ 'selected' if f.via == v }}>{{ l }}</option>{% endfor %}</select></label>
+  <label class="check"><input type="checkbox" name="failed" value="1" {{ 'checked' if f.failed }}> Refused or failed</label>
+  {% if ws is not defined %}<label class="check"><input type="checkbox" name="tests" value="1" {{ 'checked' if f.tests }}> Also the tests'</label>{% endif %}
+  <button type="submit" class="small secondary">Apply</button>{% if keep %} <a class="small clear" href="{{ base }}">Clear</a>{% endif %}
+</form>
+{% if rows %}
+<div class="table-scroll"><table class="items panel"><thead><tr><th>When</th><th>Person</th><th>Action</th>{% if ws is not defined %}<th>Workspace</th>{% endif %}<th>On</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td><small title="{{ r.at | ts }}">{{ r.at | rel }}</small></td><td>{{ r.who }}<div class="muted"><small>{{ {'studio': 'Studio', 'api': 'API', 'mcp': 'MCP', 'odata': 'Excel (OData)', 'keycloak': 'Sign-in'}.get(r.via, r.via) }}</small></div></td>
+  <td>{{ r.action }}{% if r.n > 1 %} <small class="muted">{{ r.n }} times</small>{% endif %}</td>
+  {% if ws is not defined %}<td><small>{% if r.project_id in names %}<a href="/w/{{ r.project_id }}">{{ names[r.project_id] }}</a>{% elif r.project_id %}<span class="muted" title="Workspace {{ r.project_id }} (deleted, or not known)">…{{ r.project_id[-8:] }}</span>{% endif %}</small></td>{% endif %}
+  <td><small>{{ r.target }}{% for k, v in r.detail.items() if k != 'error' %}<div class="muted">{{ k.replace('_', ' ') }}: {{ v }}</div>{% endfor %}</small></td>
+  <td>{% if not r.ok %}<span class="status failure">refused</span>{% if r.detail.error %}<div class="muted"><small>{{ r.detail.error }}</small></div>{% endif %}{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<p>{% if f.page %}<a href="{{ base }}?{{ keep }}{{ '&' if keep }}page={{ f.page - 1 }}">Newer</a>{% endif %} {% if more %}<a href="{{ base }}?{{ keep }}{{ '&' if keep }}page={{ f.page + 1 }}">Older</a>{% endif %}</p>
+{% else %}<div class="empty">Nothing{% if keep %} matches{% else %} yet{% endif %}.</div>{% endif %}
+{% endblock %}

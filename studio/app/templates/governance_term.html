@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ t.name }} · Glossary{% endblock %}
+{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span><a href="/governance/glossary">Glossary</a><span class="sep">/</span><span class="here">{{ t.name }}</span>{% endblock %}
+{% block content %}
+{% set dn = {} %}{% for d in domains %}{% set _ = dn.update({d.id: d.name}) %}{% endfor %}
+<div class="page-head">
+  <div><h1>{{ t.name }}{% if t.status == 'draft' %} <span class="badge">draft</span>{% endif %}</h1>
+    <div class="sub">{% if t.domain_id %}A term of <a href="/governance/domains/{{ t.domain_id }}">{{ dn.get(t.domain_id) }}</a>{% else %}Shared by all domains{% endif %} · changed by {{ t.by }} {{ t.at | rel }}</div></div>
+</div>
+<p class="description">{{ t.definition or 'No definition yet.' }}</p>
+{% if t.synonyms %}<p><span class="muted">Also called</span> {% for s in t.synonyms %}<span class="badge">{{ s }}</span> {% endfor %}</p>{% endif %}
+
+<nav class="tabs page-tabs" role="tablist" aria-label="{{ t.name }}">
+  <a role="tab" href="#uses" aria-controls="tab-uses">Used in <small class="muted">({{ uses | length }})</small></a>
+  <a role="tab" href="#rules" aria-controls="tab-rules">Quality rules <small class="muted">({{ rules | length }})</small></a>
+  {% if may_edit %}<a role="tab" href="#settings" aria-controls="tab-settings">Settings</a>{% endif %}
+</nav>
+<section role="tabpanel" id="tab-uses" aria-label="Used in" data-tour="uses">
+<p class="muted" style="margin-top:0"><small>The columns linked to {{ t.name }} ({{ uses | length }} column{{ 's' if uses | length != 1 }}).</small></p>
+{% if uses %}<div class="table-scroll"><table class="items panel"><caption class="sr-only">Columns that hold {{ t.name }}</caption><thead><tr><th>Column</th><th>Table</th><th>Workspace</th></tr></thead>
+  <tbody>{% for u in uses %}<tr><td><code>{{ u.col }}</code></td>
+    <td><a href="/governance/t/{{ u.pid }}/{{ u.catalog }}/{{ u.schema }}/{{ u.table }}">{{ u.schema }}.{{ u.table }}</a> <small class="muted">{{ u.catalog }}</small></td>
+    <td>{{ names.get(u.pid, '') }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">No columns use it yet: link one from a table's Columns tab.</p>{% endif %}
+<p><a href="/catalog?q={{ t.name | urlencode }}">Find tables that mention “{{ t.name }}”</a>{% for s in t.synonyms[:3] %} · <a href="/catalog?q={{ s | urlencode }}">“{{ s }}”</a>{% endfor %}</p>
+{% if hidden %}<p><small class="muted">{{ hidden }} more in workspaces you can't see.</small></p>{% endif %}
+</section>
+
+<section role="tabpanel" id="tab-rules" aria-label="Quality rules" hidden>
+{% for r in rules %}
+<section class="panel term-rule" aria-labelledby="rule-{{ r.use_id }}">
+  <div class="list-head"><h3 id="rule-{{ r.use_id }}"><a href="/governance/quality#template-{{ r.id }}">{{ r.name }}</a>
+      <span class="badge {{ 'gov-issue bad' if r.severity == 'fail' else 'gov-issue' }}" title="What a failure does: {{ 'the check fails' if r.severity == 'fail' else 'a warning only' }}">{{ 'severity fail' if r.severity == 'fail' else 'severity warn' }}</span></h3>
+    {% if may_edit %}<form method="post" action="/governance/quality/uses/{{ r.use_id }}/delete" data-confirm="Take {{ r.name }} off {{ t.name }}? The checks it made on the term's columns go; their history goes with them.">
+      <input type="hidden" name="back" value="/governance/glossary/{{ t.id }}#rules"><button class="secondary small" type="submit">Take off</button></form>{% endif %}</div>
+  <p>{{ r.text | replace('{column}', 'the column') }}{% if r.description %} <span class="muted">· {{ r.description }}</span>{% endif %}</p>
+  <p><small class="muted">On every column linked to {{ t.name }}, now and later · applied by {{ r.by }} {{ r.at | rel }}</small></p>
+  {% if r.columns %}<div class="table-scroll"><table class="items"><caption class="sr-only">{{ r.name }} on the columns that hold {{ t.name }}</caption>
+    <thead><tr><th>Column</th><th>Table</th><th>Last check</th></tr></thead>
+    <tbody>{% for c in r.columns %}<tr><td><code>{{ c.col }}</code></td>
+      <td><a href="/w/{{ c.pid }}/lh/{{ c.catalog }}?schema={{ c.schema | urlencode }}&table={{ c.table | urlencode }}#quality">{{ c.schema }}.{{ c.table }}</a> <small class="muted">{{ c.catalog }}</small></td>
+      <td>{% if c.last %}<span class="status {{ 'success' if c.last.ok else 'failure' }}">{{ 'passing' if c.last.ok else 'failing' }}</span> <small class="muted">{{ c.last.text | truncate(120) }} · {{ c.last.at | rel }}</small>
+        {% elif c.check_id %}<small class="muted">not run yet: it runs with the table's other checks</small>
+        {% elif c.skipped %}<small class="muted">skipped: {{ c.skipped }}</small>
+        {% else %}<small class="muted">not made yet: within ten minutes of the link</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="muted"><small>No columns you can see are linked to the term yet.</small></p>{% endif %}
+</section>
+{% else %}<p class="muted">No quality rules on this term yet. A rule template applied here checks every column linked to {{ t.name }}, now and later.</p>{% endfor %}
+{% if may_edit and offer %}
+<form method="post" class="inline term-rule-add" id="add-rule" onsubmit="this.action = '/governance/quality/templates/' + this.elements.tid.value + '/use'">
+  <input type="hidden" name="how" value="term"><input type="hidden" name="term" value="{{ t.id }}"><input type="hidden" name="back" value="/governance/glossary/{{ t.id }}#rules">
+  <select name="tid" aria-label="Rule template" required>{% for x in offer %}<option value="{{ x.id }}">{{ x.name }} · {{ x.text | truncate(80) }}</option>{% endfor %}</select>
+  <button type="submit" class="secondary">Apply to {{ t.name }}</button>
+  <small class="muted">or <a href="/governance/quality#templates">make a rule template</a></small>
+</form>
+{% elif may_edit %}<p><small class="muted"><a href="/governance/quality#templates">Make a rule template</a> to apply it here.</small></p>{% endif %}
+
+</section>
+
+{% if may_edit %}
+<section role="tabpanel" id="tab-settings" aria-label="Settings" hidden>
+<section class="panel gov-new" id="change-term" aria-labelledby="change-term-h"><h2 id="change-term-h" style="margin-top:0">Change the term</h2>
+  <form method="post" action="/governance/glossary"><input type="hidden" name="tid" value="{{ t.id }}">
+    <div class="gov-row"><label>Term <input name="name" value="{{ t.name }}" required maxlength="80"></label>
+      <label>Domain <select name="domain_id">{% if shared_ok %}<option value="">Shared by all</option>{% endif %}{% for d in editable %}<option value="{{ d.id }}" {{ 'selected' if t.domain_id == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
+      <label>Status <select name="status">{% for s in ['draft', 'approved'] %}<option {{ 'selected' if t.status == s }}>{{ s }}</option>{% endfor %}</select></label></div>
+    <label>Definition <textarea name="definition" rows="3" maxlength="4000">{{ t.definition or '' }}</textarea></label>
+    <div class="gov-row"><label class="grow">Synonyms <input name="synonyms" value="{{ t.synonyms | join(', ') }}" maxlength="600"></label><button type="submit">Save</button></div>
+  </form></section>
+<div class="gov-row" style="margin-top:12px"><form method="post" action="/governance/glossary/{{ t.id }}/delete" data-confirm="Delete the term {{ t.name }}? Columns linked to it keep their descriptions.">
+    <button class="secondary small danger" type="submit">Delete term</button></form></div>
+</section>
+{% endif %}
+<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>
+{% endblock %}

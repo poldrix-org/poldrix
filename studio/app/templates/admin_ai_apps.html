@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}AI apps{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ icon('app') }} AI apps</h1>
+  <div class="sub">The company's rules for every app people build. Both texts go into every prompt of the app builder, ahead of
+  what a builder asks and above it: a request can't turn them off, and when it conflicts, the AI builds the closest app that
+  follows them and says what it left out. What a program can check of the safety rules is checked on every try-out and every
+  publish, however the app was written.</div></div></div>
+
+{% for key, title, what in [('guidelines', 'App guidelines', 'The look and feel all apps share: layout, numbers, charts, words.'),
+                           ('safety', 'App safety', 'The rules every app is held to. The proposed text is a start: make it yours.')] %}
+{% set d = docs[key] %}
+<section class="card guide" id="{{ key }}">
+  <div class="guide-head"><div><h2 style="margin:0">{{ title }}</h2><div class="sub">{{ what }}</div></div>
+    <small class="muted">{% if d.meta.at %}Changed by {{ d.meta.by }}, {{ d.meta.at | ts }}{% else %}The proposed text, not changed yet{% endif %}</small></div>
+  <form method="post" action="/admin/ai-apps" class="guide-form">
+    <input type="hidden" name="what" value="{{ key }}">
+    <div class="guide-tabs" role="tablist" aria-label="{{ title }}">
+      <button type="button" role="tab" aria-selected="true" data-show="edit">Edit</button>
+      <button type="button" role="tab" aria-selected="false" data-show="preview" tabindex="-1">Preview</button>
+      <span style="flex:1"></span><small class="muted guide-count"></small></div>
+    <textarea name="text" rows="22" maxlength="20000" class="code" spellcheck="true" aria-label="{{ title }} (Markdown)">{{ d.text }}</textarea>
+    <div class="guide-preview" hidden></div>
+    <div class="actions" style="justify-content:flex-start;align-items:center">
+      <button type="submit">Save</button>
+      <button type="submit" name="reset" value="1" class="secondary" formnovalidate
+        title="Back to the text proposed with the platform (the current one is kept in the history)">Use the proposed text</button>
+      {% if d.history %}<details class="guide-hist"><summary class="muted">Earlier versions ({{ d.history | length }})</summary>
+        <ul>{% for h in d.history %}<li>{{ h.at | ts }} · before {{ h.by }}'s change · {{ h.size }} characters</li>{% endfor %}</ul></details>{% endif %}
+    </div>
+  </form>
+</section>
+{% endfor %}
+
+<section class="card" id="theme">
+  <h2 style="margin-top:0">Theme</h2>
+  <p class="sub" style="margin-top:0">Written into every app's Streamlit settings, so apps look alike even when written by hand. Apps start
+  with the new theme the next time they're opened.</p>
+  <form method="post" action="/admin/ai-apps" class="filters" style="align-items:end">
+    <input type="hidden" name="what" value="theme">
+    <label>Primary colour <input type="color" name="primary" value="{{ app_theme.primaryColor }}"></label>
+    <label>Light or dark <select name="base">
+      <option value="" {{ 'selected' if not app_theme.base }}>As the viewer's browser has it</option>
+      <option value="light" {{ 'selected' if app_theme.base == 'light' }}>Light</option>
+      <option value="dark" {{ 'selected' if app_theme.base == 'dark' }}>Dark</option></select></label>
+    <label>Font <select name="font">{% for f in fonts %}<option {{ 'selected' if app_theme.font == f }}>{{ f }}</option>{% endfor %}</select></label>
+    <button type="submit">Save</button>
+  </form>
+</section>
+
+
+<section class="card" id="packages">
+  <h2 style="margin-top:0">Packages apps may import</h2>
+  <p class="sub" style="margin-top:0">Apps have {{ base_pkgs | join(', ') if base_pkgs else 'Streamlit, pandas, numpy, Altair, Plotly and pyarrow' }}. Approve more
+    here: Studio installs the package (wheels only: nothing is built), tries it in the apps sandbox, and only then can apps (and the AI
+    builder) import it. It comes after the apps' own packages, so it can't replace one of them; one that needs other versions of them is refused.</p>
+  {% if packages %}<table class="items">
+    <thead><tr><th>Package</th><th>Version</th><th>Import as</th><th>State</th><th>Approved by</th><th></th></tr></thead>
+    <tbody>{% for p in packages %}<tr><td class="name"><code>{{ p.name }}</code></td><td>{{ p.version or '—' }}</td>
+      <td><small>{% for m in p.modules[:5] %}<code>{{ m }}</code>{{ ', ' if not loop.last }}{% endfor %}</small></td>
+      <td>{% if p.status == 'ok' %}<span class="badge mark-certified">ready</span> <small class="muted">{{ (p.bytes / 1048576) | round(1) }} MB</small>{% if p.error %}<div class="meta">{{ p.error }}</div>{% endif %}
+          {% elif p.status == 'installing' %}<span class="muted" role="status">installing and trying…</span>
+          {% else %}<span class="badge gov-issue bad">failed</span><div class="meta">{{ p.error }}</div>{% endif %}</td>
+      <td><small>{{ p.by }} {{ p.at | rel }}</small></td>
+      <td>{% if p.status != 'installing' %}<form method="post" action="/admin/ai-apps/packages/remove"><input type="hidden" name="name" value="{{ p.name }}">
+        <button type="submit" class="small danger" aria-label="Remove {{ p.name }}">Remove</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+  <form method="post" action="/admin/ai-apps/packages" class="filters" style="align-items:end;margin-top:10px">
+    <label>Package (as on PyPI) <input name="name" required maxlength="100" placeholder="scikit-learn"></label>
+    <label>Version <small class="muted">(empty: the latest)</small><input name="version" maxlength="40" placeholder="1.5.2"></label>
+    <button type="submit">Approve and install</button>
+  </form>
+</section>
+
+<section class="card" id="fn-packages">
+  <h2 style="margin-top:0">Packages functions may import</h2>
+  <p class="sub" style="margin-top:0">User data functions have {{ fn_base_pkgs | join(', ') if fn_base_pkgs else 'pandas, numpy, python-dateutil and pydantic' }}. Approve
+    more here, apart from the apps' list (the functions image is another one): Studio installs the package (wheels only), pinned to the
+    functions image's versions, tries a function that imports it in the functions sandbox, and only then can functions import it. It
+    comes after their own packages, so it can't replace one of them. Functions still have no network: a package that needs it won't work.</p>
+  {% if fn_packages %}<table class="items">
+    <thead><tr><th>Package</th><th>Version</th><th>Import as</th><th>State</th><th>Approved by</th><th></th></tr></thead>
+    <tbody>{% for p in fn_packages %}<tr><td class="name"><code>{{ p.name }}</code></td><td>{{ p.version or '—' }}</td>
+      <td><small>{% for m in p.modules[:5] %}<code>{{ m }}</code>{{ ', ' if not loop.last }}{% endfor %}</small></td>
+      <td>{% if p.status == 'ok' %}<span class="badge mark-certified">ready</span> <small class="muted">{{ (p.bytes / 1048576) | round(1) }} MB</small>{% if p.error %}<div class="meta">{{ p.error }}</div>{% endif %}
+          {% elif p.status == 'installing' %}<span class="muted" role="status">installing and trying…</span>
+          {% else %}<span class="badge gov-issue bad">failed</span><div class="meta">{{ p.error }}</div>{% endif %}</td>
+      <td><small>{{ p.by }} {{ p.at | rel }}</small></td>
+      <td>{% if p.status != 'installing' %}<form method="post" action="/admin/ai-apps/packages/remove"><input type="hidden" name="target" value="functions"><input type="hidden" name="name" value="{{ p.name }}">
+        <button type="submit" class="small danger" aria-label="Remove {{ p.name }} from functions">Remove</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+  <form method="post" action="/admin/ai-apps/packages" class="filters" style="align-items:end;margin-top:10px">
+    <input type="hidden" name="target" value="functions">
+    <label>Package (as on PyPI) <input name="name" required maxlength="100" placeholder="scipy"></label>
+    <label>Version <small class="muted">(empty: the latest)</small><input name="version" maxlength="40" placeholder="1.14.1"></label>
+    <button type="submit">Approve for functions</button>
+  </form>
+</section>
+
+<details class="card"><summary><b>What's checked, whatever the text says</b></summary>
+<p class="muted" style="margin-bottom:6px"><small>These hold for every app, written by the AI, by hand or by an agent over MCP: a try-out
+reports them and Publish refuses the app. (Apps also run in a sandbox with no network, and read data only as the person
+viewing them.)</small></p>
+<ul>
+  <li>No imports of <code>{{ checks.modules | join('</code>, <code>') }}</code>: data only through <code>poldrix_app</code>, no network, processes or other databases.</li>
+  <li>No <code>{{ checks.calls | join('()</code>, <code>') }}()</code>, no <code>os.system</code>, <code>os.popen</code>, <code>os.environ</code> or <code>os.getenv</code>.</li>
+  <li>No Streamlit components (their own HTML and JavaScript), and no <code>unsafe_allow_html</code> with text that isn't fixed.</li>
+  <li>No addresses outside the platform in the code.</li>
+</ul></details>
+
+<style>
+.guide-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.guide-tabs { display: flex; gap: 4px; align-items: center; margin-bottom: 6px; }
+.guide-tabs [role=tab] { margin: 0; background: transparent; border: 1px solid transparent; color: var(--muted); padding: 4px 12px; font-size: 13px; }
+.guide-tabs [role=tab][aria-selected=true] { border-color: var(--border); background: var(--panel-2); color: var(--text); font-weight: 600; }
+.guide textarea { width: 100%; font-size: 13px; line-height: 1.5; resize: vertical; }
+.guide-preview { border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 18px; max-height: 560px; overflow: auto; background: var(--bg); }
+.guide-preview h1 { font-size: 20px; } .guide-preview h2 { font-size: 16px; margin-top: 18px; } .guide-preview li { margin: 2px 0; }
+.guide-hist { margin-left: auto; } .guide-hist ul { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
+</style>
+<script>
+(() => {
+  // a small Markdown preview: headings, lists, paragraphs, **bold**, `code`; built with textContent only
+  const el = (t, text) => { const e = document.createElement(t); if (text !== undefined) e.textContent = text; return e; };
+  function inline(into, text) {
+    for (const p of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+      if (/^\*\*[^*]+\*\*$/.test(p)) into.append(el("b", p.slice(2, -2)));
+      else if (/^`[^`]+`$/.test(p)) into.append(el("code", p.slice(1, -1)));
+      else if (p) into.append(p);
+    }
+  }
+  function render(md, into) {
+    into.replaceChildren();
+    let list = null, para = null;
+    const end = () => { list = null; para = null; };
+    for (const raw of md.split("\n")) {
+      const line = raw.replace(/\s+$/, "");
+      let m;
+      if (!line.trim()) { end(); continue; }
+      if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) { end(); const h = el("h" + (m[1].length + 1)); inline(h, m[2]); into.append(h); continue; }
+      if ((m = /^\s*(?:[-*]|(\d+)\.)\s+(.*)$/.exec(line))) {
+        const want = m[1] ? "OL" : "UL";
+        if (!list || list.tagName !== want) { list = el(want.toLowerCase()); into.append(list); para = null; }
+        const li = el("li"); inline(li, m[2]); list.append(li); continue;
+      }
+      if (list && /^\s{2,}\S/.test(raw)) { list.lastChild.append(" "); inline(list.lastChild, line.trim()); continue; }
+      if (!para) { para = el("p"); into.append(para); list = null; } else para.append(" ");
+      inline(para, line.trim());
+    }
+  }
+  document.querySelectorAll(".guide-form").forEach((form) => {
+    const ta = form.querySelector("textarea"), pv = form.querySelector(".guide-preview"), count = form.querySelector(".guide-count");
+    const tabs = [...form.querySelectorAll("[role=tab]")];
+    const n = () => { count.textContent = `${ta.value.length.toLocaleString()} / 20,000`; };
+    ta.addEventListener("input", n); n();
+    tabs.forEach((t) => t.addEventListener("click", () => {
+      const show = t.dataset.show;
+      tabs.forEach((x) => { x.setAttribute("aria-selected", String(x === t)); x.tabIndex = x === t ? 0 : -1; });
+      ta.hidden = show !== "edit"; pv.hidden = show !== "preview";
+      if (show === "preview") render(ta.value, pv);
+    }));
+    let saved = ta.value;
+    form.addEventListener("submit", () => { saved = ta.value; });
+    addEventListener("beforeunload", (e) => { if (ta.value !== saved) { e.preventDefault(); e.returnValue = ""; } });
+  });
+})();
+</script>
+{% endblock %}

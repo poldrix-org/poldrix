@@ -3,6 +3,16 @@
 Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
 ([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
 
+## 2026.12.2 (2026-12-25): zero-domain evaluation mode (`--try`) & AI/MCP onboarding
+
+- **Zero-domain evaluation mode (`./poldrix setup --try`, `TLS_MODE=local`)**:
+  - Lets evaluators spin up Poldrix on a local 16 GB Ubuntu VM with zero domain registration, zero DNS API credentials, and no public port 80 required.
+  - Auto-detects host IP and uses `<ip>.sslip.io` wildcard DNS, automatically falling back to `poldrix.local` when home-router DNS rebind protection blocks `sslip.io`.
+  - Generates a per-install, ephemeral **30-day**, **X.509 name-constrained** local evaluation CA (`scripts/local_ca.py`, keys `0600` strictly on host, never baked into images) and mounts only the public trust bundle (`trust/ca-certificates.crt` + JVM `cacerts`) into services and spawned notebook/pipeline containers — keeping internal TLS verification strictly enabled (zero `INSECURE` bypasses).
+  - Prints a clear evaluation-only banner with a 5-second `curl --cacert` verification command, browser trust / TOTP guidance, and the one-line production Let's Encrypt upgrade command.
+- **AI & MCP onboarding clarity**:
+  - Updated `./poldrix setup` and `docs/install.md` to clarify that no Ollama/GPU server is needed — evaluators can press Enter and connect Anthropic (Claude), OpenAI, or OpenAI-compatible API keys in Studio, or connect Claude Code / Desktop / Cursor directly to Poldrix's 300+ MCP tools.
+
 ## 2026.12.1 (2026-12-25): CI supply-chain pin refresh
 
 Maintenance release on top of `2026.12.0` with updated SHA-pinned GitHub Actions workflows and freshly built

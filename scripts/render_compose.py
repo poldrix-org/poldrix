@@ -50,7 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FILE_RE = re.compile(r"^(?P<ind>\s+)file:\s+(?P<path>deploy/\S+)\s*$")
 MARK_RE = re.compile(r"\s+# tls:(?P<modes>[a-z,]+)\s*$")
 ENV_RE = re.compile(r"^(?P<ind>\s*)# tls:dns-env\s*$")
-MODES = ("dns", "http", "manual")
+MODES = ("dns", "http", "manual", "local")
 # the credentials of a few DNS providers (lego's names: https://go-acme.github.io/lego/dns/); others: TLS_DNS_VARS
 DNS_VARS = {
     "cloudflare": ["CF_DNS_API_TOKEN"],
@@ -154,10 +154,10 @@ def tls_mode(env: dict) -> tuple[str, str, list[str]]:
     """(mode, DNS provider, its variables) from TLS_MODE, checked."""
     raw = (env.get("TLS_MODE") or "").strip().lower()
     if not raw:
-        raise SystemExit("TLS_MODE is not set in .env: dns:<provider>, http or manual (scripts/render_compose.py)")
+        raise SystemExit("TLS_MODE is not set in .env: dns:<provider>, http, manual or local (scripts/render_compose.py)")
     mode, _, provider = raw.partition(":")
     if mode not in MODES:
-        raise SystemExit(f"TLS_MODE={raw}: dns:<provider>, http or manual")
+        raise SystemExit(f"TLS_MODE={raw}: dns:<provider>, http, manual or local")
     if mode != "dns":
         if provider:
             raise SystemExit(f"TLS_MODE={raw}: only dns takes a provider")
@@ -200,6 +200,102 @@ def tls(text: str, env: dict | None) -> str:
     return "\n".join(out)
 
 
+LOCAL_CA_SERVICES = frozenset({
+    "tls-gate", "oauth2-proxy", "keycloak", "lakekeeper-migrate", "lakekeeper",
+    "poldrix-init", "opa", "trino", "studio", "jupyterhub", "superset",
+    "mlflow", "risingwave", "openmetadata-migrate", "openmetadata-server", "metadata-sync",
+})
+LOCAL_CA_JVM_SERVICES = frozenset({"keycloak", "trino", "openmetadata-migrate", "openmetadata-server"})
+
+
+def local_ca_trust(text: str, env: dict | None) -> str:
+    """When TLS_MODE=local, mount public-only evaluation CA trust bundle (never private keys) into HTTPS-calling services."""
+    if not env:
+        return text
+    mode, _, _ = tls_mode(env)
+    if mode != "local":
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    in_services = False
+    cur_svc: str | None = None
+    svc_lines: list[str] = []
+
+    def flush_service(name: str, block: list[str]) -> list[str]:
+        if name not in LOCAL_CA_SERVICES:
+            return block
+        env_adds = [
+            "      SSL_CERT_FILE: /etc/poldrix-local-ca/ca-certificates.crt",
+            "      REQUESTS_CA_BUNDLE: /etc/poldrix-local-ca/ca-certificates.crt",
+            "      CURL_CA_BUNDLE: /etc/poldrix-local-ca/ca-certificates.crt",
+            "      NODE_EXTRA_CA_CERTS: /etc/poldrix-local-ca/ca-certificates.crt",
+        ]
+        if name == "jupyterhub":
+            env_adds.append("      POLDRIX_TLS_MODE: local")
+        if name in LOCAL_CA_JVM_SERVICES:
+            env_adds.append(
+                "      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/poldrix-local-ca/cacerts -Djavax.net.ssl.trustStorePassword=changeit"
+            )
+        vol_line = "      - ${TLS_CERT_DIR:-/etc/poldrix/tls}/trust:/etc/poldrix-local-ca:ro"
+
+        env_hdr_re = re.compile(r"^    environment:(?:\s+&[A-Za-z0-9_-]+)?\s*$")
+        env_alias_re = re.compile(r"^    environment:\s+(\*[A-Za-z0-9_-]+)\s*$")
+        vol_hdr_re = re.compile(r"^    volumes:(?:\s+&[A-Za-z0-9_-]+)?\s*$")
+        vol_inline_re = re.compile(r"^    volumes:\s*\[(?P<inner>[^\]]*)\](?P<rest>.*)$")
+        vol_spec = '"${TLS_CERT_DIR:-/etc/poldrix/tls}/trust:/etc/poldrix-local-ca:ro"'
+
+        has_env = any(env_hdr_re.match(l) or env_alias_re.match(l) for l in block)
+        has_vols = any(vol_hdr_re.match(l) or vol_inline_re.match(l) for l in block)
+        res: list[str] = []
+        for l in block:
+            if am := env_alias_re.match(l):
+                res.append("    environment:")
+                res.append(f"      <<: {am.group(1)}")
+                res.extend(env_adds)
+                continue
+            if vm := vol_inline_re.match(l):
+                inner = vm.group("inner").strip()
+                joined = f"{inner}, {vol_spec}" if inner else vol_spec
+                res.append(f"    volumes: [{joined}]{vm.group('rest')}")
+                continue
+            res.append(l)
+            if env_hdr_re.match(l):
+                res.extend(env_adds)
+            if vol_hdr_re.match(l):
+                res.append(vol_line)
+        if not has_env:
+            res.append("    environment:")
+            res.extend(env_adds)
+        if not has_vols:
+            res.append("    volumes:")
+            res.append(vol_line)
+        return res
+
+    for line in lines:
+        if re.match(r"^\S", line):
+            if cur_svc is not None:
+                out.extend(flush_service(cur_svc, svc_lines))
+                cur_svc, svc_lines = None, []
+            in_services = line.startswith("services:")
+            out.append(line)
+            continue
+        if in_services:
+            m = re.match(r"^  ([a-z0-9-]+):\s*$", line)
+            if m:
+                if cur_svc is not None:
+                    out.extend(flush_service(cur_svc, svc_lines))
+                cur_svc, svc_lines = m.group(1), [line]
+                continue
+            if cur_svc is not None:
+                svc_lines.append(line)
+                continue
+        out.append(line)
+
+    if cur_svc is not None:
+        out.extend(flush_service(cur_svc, svc_lines))
+    return "\n".join(out)
+
+
 def render(text: str, root: Path = ROOT, env: dict | None = None, cpus=None, tag: str | None = None) -> str:
     """cpus: the CPU ids of the host the stack runs on (None: leave RisingWave's default); tag: the default tag of
     Poldrix's images (None: the release this checkout is)."""
@@ -207,7 +303,7 @@ def render(text: str, root: Path = ROOT, env: dict | None = None, cpus=None, tag
     vals = {"STUDIO_TAG": tag or release(root)}
     if cpus is not None:
         vals["RISINGWAVE_CPUSET"] = cpuset(cpus)
-    text = edge(tls(defaults(text, vals), env), env)
+    text = local_ca_trust(edge(tls(defaults(text, vals), env), env), env)
     out, in_configs, names, current = [], False, {}, None
     for line in text.split("\n"):
         if re.match(r"^\S", line):

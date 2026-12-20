@@ -31,7 +31,8 @@ from render_compose import dotenv, render
 tmp, env = sys.argv[1], dotenv(path=Path(sys.argv[2]))
 for name, extra in {"dns": {"TLS_MODE": "dns:cloudflare", "CF_DNS_API_TOKEN": "x"},
                     "http": {"TLS_MODE": "http", "NOTEBOOKS_USER_SUBDOMAINS": "false"},
-                    "manual": {"TLS_MODE": "manual"}}.items():
+                    "manual": {"TLS_MODE": "manual"},
+                    "local": {"TLS_MODE": "local", "TLS_CERT_DIR": "/tmp/poldrix-eval-ca"}}.items():
     e = {**env, **extra}
     open(f"{tmp}/{name}.yaml", "w").write(render(open("compose.yaml").read(), env=e))
     open(f"{tmp}/{name}.env", "w").write("".join(f"{k}={v}\n" for k, v in e.items()))

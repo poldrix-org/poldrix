@@ -138,7 +138,7 @@ services:
       - --entrypoints.websecure.http.tls.certresolver=le                       # tls:dns,http
       - --entrypoints.websecure.http.tls.domains[0].main=${DOMAIN}             # tls:dns
       - --entrypoints.websecure.http.tls.domains[0].sans=*.${DOMAIN}           # tls:dns
-      - --entrypoints.websecure.http.tls=true                                  # tls:manual
+      - --entrypoints.websecure.http.tls=true                                  # tls:manual,local
       - --entrypoints.websecure.http.middlewares=security-headers@file
       - --entrypoints.kafka.address=:9093
       - --certificatesresolvers.le.acme.storage=/data/acme.json                # tls:dns,http
@@ -154,7 +154,7 @@ services:
     volumes:
       - traefik:/data
       - edge-routes:/etc/traefik/dynamic
-      - ${TLS_CERT_DIR:-/etc/poldrix/tls}:/certs:ro                           # tls:manual,dns
+      - ${TLS_CERT_DIR:-/etc/poldrix/tls}:/certs:ro                           # tls:manual,dns,local
     ports: ["80:80", "443:443", "9093:9093"]
     networks:
       poldrix:

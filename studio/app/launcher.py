@@ -43,14 +43,24 @@ def _image() -> str:
 
 def create_body(run_id: str, nonce: str, memory: int | None = None) -> dict:
     """The container create request of a run (`memory`: bytes, at most MAX_MEMORY; default MEMORY)."""
+    env = [f"POLDRIX_DOMAIN={config.DOMAIN}", f"POLDRIX_RUN_ID={run_id}", f"POLDRIX_RUN_NONCE={nonce}",
+           f"PIPELINES_TIMEZONE={schedules.TZ}"]
+    hc: dict = {"NetworkMode": NETWORK, "Memory": min(memory or MEMORY, MAX_MEMORY), "CapDrop": ["ALL"], "CapAdd": CAPS, "AutoRemove": False,
+                **({"NanoCpus": int(CPUS * 1e9)} if CPUS else {}),
+                "LogConfig": {"Type": "json-file", "Config": {"max-size": "20m", "max-file": "2"}}}
+    if config.TLS_MODE == "local":
+        env += [
+            "SSL_CERT_FILE=/etc/poldrix-local-ca/ca-certificates.crt",
+            "REQUESTS_CA_BUNDLE=/etc/poldrix-local-ca/ca-certificates.crt",
+            "CURL_CA_BUNDLE=/etc/poldrix-local-ca/ca-certificates.crt",
+            "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/poldrix-local-ca/cacerts -Djavax.net.ssl.trustStorePassword=changeit",
+        ]
+        hc["Binds"] = ["poldrix-nb-local-ca:/etc/poldrix-local-ca:ro"]
     return {
         "Image": _image(), "Cmd": COMMAND,
-        "Env": [f"POLDRIX_DOMAIN={config.DOMAIN}", f"POLDRIX_RUN_ID={run_id}", f"POLDRIX_RUN_NONCE={nonce}",
-                f"PIPELINES_TIMEZONE={schedules.TZ}"],
+        "Env": env,
         "Labels": {"poldrix.role": "pipeline-run", "poldrix.run_id": run_id},
-        "HostConfig": {"NetworkMode": NETWORK, "Memory": min(memory or MEMORY, MAX_MEMORY), "CapDrop": ["ALL"], "CapAdd": CAPS, "AutoRemove": False,
-                       **({"NanoCpus": int(CPUS * 1e9)} if CPUS else {}),
-                       "LogConfig": {"Type": "json-file", "Config": {"max-size": "20m", "max-file": "2"}}},
+        "HostConfig": hc,
     }
 
 

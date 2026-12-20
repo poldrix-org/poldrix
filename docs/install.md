@@ -6,7 +6,24 @@ when a check fails. Day-to-day running (upgrades, backups, admins) is in [operat
 Your situation off the straight road (DNS on Windows Server, mail through Microsoft 365, your own certificate,
 no internet access, a proxy in front): [install-your-way.md](install-your-way.md).
 
-## What you need
+## Quick evaluation (no domain, no DNS API, no Ollama required)
+
+Want to try Poldrix on a local 16 GB Ubuntu VM without buying a domain or configuring Let's Encrypt first?
+
+```bash
+git clone https://github.com/poldrix-org/poldrix.git && cd poldrix
+bash scripts/setup-host.sh
+# log out and in again (or run: newgrp docker)
+./poldrix setup --try
+```
+
+`--try` detects your VM's IP, uses wildcard DNS (`<ip>.sslip.io` — a neutral public IP-DNS service — or falls back automatically to `poldrix.local` if your router blocks DNS rebinding), generates a **per-install, 30-day, name-constrained local evaluation CA** (private keys stay `0600` on the host, never inside images, and internal TLS verification stays fully enabled), and skips mail and Ollama.
+
+- **No Ollama / GPU required:** Connect Anthropic (Claude), OpenAI, or any OpenAI-compatible API key later in Studio (**Admin → AI**), or connect Claude Code / Claude Desktop / Cursor directly to Poldrix's 300+ MCP tools using your existing subscription.
+- **Browser sign-in:** Import `.poldrix-local-ca/local-ca.crt` into your browser/OS trust store for green HTTPS and Passkeys, or click through the evaluation certificate warning and choose **Authenticator App (TOTP)** as your 2FA.
+- **Moving to production:** Re-run `./poldrix setup` with your own domain and Let's Encrypt (`--tls dns:<provider>` or `--tls http`).
+
+## What you need (production)
 
 | | |
 |---|---|
@@ -40,8 +57,7 @@ Run `./poldrix setup` on the server itself, as a user that may use Docker. It as
    end; at the first sign-in they choose a new one and a second factor (a passkey or an authenticator app).
 3. **Certificates** (below).
 4. **Mail** (below): none, Resend, or any SMTP server.
-5. **AI** (optional): an Ollama server on your network for the AI features; or none, and a platform admin adds a
-   model later (Configuration › AI).
+5. **AI** (optional): no Ollama or GPU server is required — press Enter to skip, then add Anthropic (Claude), OpenAI, or any OpenAI-compatible key in Studio (**Configuration › AI**), or point Claude Code / Claude Desktop / Cursor directly at Poldrix's 300+ MCP tools. If you do run an Ollama server on your network, you can supply its URL here.
 
 Then it checks the server and DNS, puts the firewall for people's code in place (it asks for your `sudo` password;
 [operate.md](operate.md#the-firewall-for-peoples-code)), starts the stack (the first start downloads the images:

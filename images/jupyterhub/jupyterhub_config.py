@@ -139,6 +139,15 @@ c.DockerSpawner.remove = True
 c.DockerSpawner.name_template = "poldrix-nb-{username}"
 c.DockerSpawner.notebook_dir = "/home/jovyan/work"
 c.DockerSpawner.volumes = {"poldrix-nb-{username}": "/home/jovyan/work"}
+if os.environ.get("POLDRIX_TLS_MODE") == "local":
+    c.DockerSpawner.volumes["poldrix-nb-local-ca"] = {"bind": "/etc/poldrix-local-ca", "mode": "ro"}
+    c.DockerSpawner.environment = {
+        **(getattr(c.DockerSpawner, "environment", None) or {}),
+        "SSL_CERT_FILE": "/etc/poldrix-local-ca/ca-certificates.crt",
+        "REQUESTS_CA_BUNDLE": "/etc/poldrix-local-ca/ca-certificates.crt",
+        "CURL_CA_BUNDLE": "/etc/poldrix-local-ca/ca-certificates.crt",
+        "JAVA_TOOL_OPTIONS": "-Djavax.net.ssl.trustStore=/etc/poldrix-local-ca/cacerts -Djavax.net.ssl.trustStorePassword=changeit",
+    }
 c.DockerSpawner.mem_limit = os.environ.get("NOTEBOOK_MEM_LIMIT", "2G")
 c.DockerSpawner.cpu_limit = float(os.environ.get("NOTEBOOK_CPU_LIMIT", "2"))
 c.DockerSpawner.http_timeout = 120

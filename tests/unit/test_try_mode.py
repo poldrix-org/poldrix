@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Unit tests for `./poldrix setup --try` (TLS_MODE=local) ephemeral evaluation CA & compose rendering."""
+from __future__ import annotations
+
+import stat
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import local_ca
+from render_compose import render
+
+
+def test_local_ca_generate_and_verify(tmp_path: Path) -> None:
+    domain = "192-168-2-71.sslip.io"
+    res = local_ca.generate_local_ca(domain, tmp_path, host_ip="192.168.2.71", days=30, build_jvm=False, sync_volume=False)
+    assert res["domain"] == domain
+
+    # 1. Verify passes cleanly
+    errs = local_ca.verify_local_ca(tmp_path, domain)
+    assert errs == [], errs
+
+    # 2. Private keys strictly 0600 and absent from public trust/ dir
+    assert stat.S_IMODE((tmp_path / "local-ca.key").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "privkey.pem").stat().st_mode) == 0o600
+    trust_names = {p.name for p in (tmp_path / "trust").iterdir()}
+    assert "ca-certificates.crt" in trust_names
+    assert "local-ca.key" not in trust_names and "privkey.pem" not in trust_names
+
+
+def test_render_compose_local_mode_has_zero_insecure_and_mounts_public_trust() -> None:
+    env = {"TLS_MODE": "local", "DOMAIN": "192-168-2-71.sslip.io", "TLS_CERT_DIR": "/tmp/eval-ca"}
+    rendered = render((ROOT / "compose.yaml").read_text(), root=ROOT, env=env, tag="2026.12.2")
+
+    assert "--entrypoints.websecure.http.tls=true" in rendered
+    assert "defaultCertificate:" in rendered
+    assert "/etc/poldrix-local-ca/ca-certificates.crt" in rendered
+    assert "JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/poldrix-local-ca/cacerts" in rendered
+    assert "/trust:/etc/poldrix-local-ca:ro" in rendered
+    # Ensure TLS verification is never disabled in local mode
+    assert "INSECURE_SKIP_VERIFY" not in rendered.upper()
+    assert "CURL_INSECURE" not in rendered.upper()
+
+
+def test_render_compose_dns_mode_unaffected_by_local_ca() -> None:
+    env = {"TLS_MODE": "dns:cloudflare", "CF_DNS_API_TOKEN": "tok", "DOMAIN": "example.test"}
+    rendered = render((ROOT / "compose.yaml").read_text(), root=ROOT, env=env, tag="2026.12.2")
+    assert "/etc/poldrix-local-ca" not in rendered
+    assert "JAVA_TOOL_OPTIONS:" not in rendered

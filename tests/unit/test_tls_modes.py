@@ -48,7 +48,7 @@ def test_providers_and_their_variables():
 
 @pytest.mark.parametrize("env, says", [
     ({}, "TLS_MODE is not set"),
-    ({"TLS_MODE": "ftp"}, "dns:<provider>, http or manual"),
+    ({"TLS_MODE": "ftp"}, "dns:<provider>, http, manual or local"),
     ({"TLS_MODE": "dns:"}, "dns:<provider>"),
     ({"TLS_MODE": "dns:Cloud flare"}, "dns:<provider>"),
     ({"TLS_MODE": "http:x"}, "only dns takes a provider"),

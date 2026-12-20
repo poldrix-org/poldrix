@@ -6,7 +6,7 @@ tcp:
       service: kafka
       tls: { certResolver: le, domains: [{ main: "${DOMAIN}", sans: ["*.${DOMAIN}"] }] }   # tls:dns
       tls: { certResolver: le, domains: [{ main: "kafka.${DOMAIN}" }] }                     # tls:http
-      tls: {}                                                                                # tls:manual
+      tls: {}                                                                                # tls:manual,local
   services:
     kafka: { loadBalancer: { servers: [{ address: "kafka:9093" }] } }
 http:
@@ -105,7 +105,7 @@ http:
       service: jupyterhub
       tls: { certResolver: le, domains: [{ main: "${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}", sans: ["*.${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}"] }] }   # tls:dns
       tls: { certResolver: le, domains: [{ main: "${NOTEBOOKS_HOST:-notebooks.${DOMAIN}}" }] }   # tls:http
-      tls: {}                                                                                      # tls:manual
+      tls: {}                                                                                      # tls:manual,local
     reports:    { rule: "Host(`reports.${DOMAIN}`)",  service: superset }
     notebooks-old: { rule: "Host(`notebooks.${DOMAIN}`)", service: jupyterhub, middlewares: [notebooks-moved], priority: 1 }
     # platform admins only (poldrix-admins): the catalog spans every workspace, and OpenMetadata
@@ -128,10 +128,10 @@ http:
     superset:     { loadBalancer: { servers: [{ url: "http://superset:8088" }] } }
     openmetadata: { loadBalancer: { servers: [{ url: "http://openmetadata-server:8585" }] } }
     directory-sim: { loadBalancer: { servers: [{ url: "http://directory-sim:8000" }] } }
-# TLS_MODE=manual: the certificate you bring, for every name (scripts/render_compose.py)
-tls:                                                                    # tls:manual
-  stores:                                                               # tls:manual
-    default:                                                            # tls:manual
-      defaultCertificate: { certFile: /certs/fullchain.pem, keyFile: /certs/privkey.pem }   # tls:manual
-  certificates:                                                         # tls:manual
-    - { certFile: /certs/fullchain.pem, keyFile: /certs/privkey.pem }   # tls:manual
+# TLS_MODE=manual or local: certificate from TLS_CERT_DIR, for every name (scripts/render_compose.py)
+tls:                                                                    # tls:manual,local
+  stores:                                                               # tls:manual,local
+    default:                                                            # tls:manual,local
+      defaultCertificate: { certFile: /certs/fullchain.pem, keyFile: /certs/privkey.pem }   # tls:manual,local
+  certificates:                                                         # tls:manual,local
+    - { certFile: /certs/fullchain.pem, keyFile: /certs/privkey.pem }   # tls:manual,local

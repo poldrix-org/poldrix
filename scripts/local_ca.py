@@ -136,8 +136,13 @@ def generate_local_ca(
     days: int = 30,
     build_jvm: bool = True,
     sync_volume: bool = False,
+    force: bool = False,
 ) -> dict[str, str]:
-    """Generate ephemeral per-install Root CA + wildcard server cert + public trust bundle."""
+    """Generate ephemeral per-install Root CA + wildcard server cert + public trust bundle.
+
+    Idempotent by default: if a valid local CA for `domain` already exists in `out_dir`, keeps it
+    so re-running `./poldrix setup --try` does not rotate the CA out from under Traefik or browsers.
+    """
     out_dir = out_dir.resolve()
     trust_dir = out_dir / "trust"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -152,6 +157,21 @@ def generate_local_ca(
     combined_pem = trust_dir / "ca-certificates.crt"
     trust_ca_crt = trust_dir / "local-ca.crt"
     cacerts_path = trust_dir / "cacerts"
+
+    if not force and verify_local_ca(out_dir, domain) == []:
+        jvm_mode = "kept" if cacerts_path.is_file() else (_build_jvm_cacerts(ca_crt, cacerts_path, allow_docker=build_jvm) if build_jvm else "skipped")
+        vol_synced = sync_docker_trust_volume(trust_dir) if sync_volume else False
+        return {
+            "domain": domain,
+            "host_ip": host_ip or "",
+            "cert_dir": str(out_dir),
+            "ca_crt": str(ca_crt),
+            "fullchain": str(fullchain),
+            "combined_pem": str(combined_pem),
+            "jvm_cacerts": jvm_mode,
+            "volume_synced": str(vol_synced),
+            "reused": "True",
+        }
 
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
@@ -301,6 +321,7 @@ def main() -> int:
     pg.add_argument("--days", type=int, default=30)
     pg.add_argument("--no-jvm", action="store_true")
     pg.add_argument("--sync-volume", action="store_true")
+    pg.add_argument("--force", action="store_true")
 
     pv = sub.add_parser("verify")
     pv.add_argument("--domain", required=True)
@@ -315,6 +336,7 @@ def main() -> int:
             days=args.days,
             build_jvm=not args.no_jvm,
             sync_volume=args.sync_volume,
+            force=args.force,
         )
         print("LOCAL_CA_READY", " ".join(f"{k}={v}" for k, v in res.items()))
         return 0

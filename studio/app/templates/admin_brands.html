@@ -1,12 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon %}
-{% block title %}Brands{% endblock %}
+{% block title %}Brands &amp; Theme{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>{{ icon('brand') }} Brands</h1>
-  <div class="sub">One look for every report and app of a company or brand on the platform: colours, font, a palette for charts,
-  a logo, and the brand's rules for reports and numbers (the app builder follows them). A domain's owners give their domain a brand
-  (Data Governance › the domain); its workspaces' apps carry it the next time they're opened, and their reports get its colours and
-  logo. Workspaces without a brand keep the company theme (Configuration › AI apps).</div></div></div>
+<div class="page-head"><div><h1>{{ icon('brand') }} Brands &amp; Theme</h1>
+  <div class="sub">Visual identity for reports and apps: domain brands and the default company theme.
+    <details class="sub-more"><summary>How it works</summary><span>A domain's owners assign a brand under Data Governance › the domain; its workspaces' apps carry it the next time they're opened, and their reports get its colours and logo. Workspaces without a brand inherit the default company theme below.</span></details></div></div></div>
 
 <section class="card" id="brands">
   {% if brands %}<table class="items">
@@ -55,6 +53,24 @@
       <a role="button" class="secondary" href="/admin/brands">Cancel</a></div>
   </form>{% endif %}
 </section>
+
+{% if app_theme is defined %}
+<section class="card" id="theme" style="margin-top:16px">
+  <h2 style="margin-top:0">Default company theme</h2>
+  <p class="sub" style="margin-top:0">Applied to every app in workspaces whose domain has no brand of its own. Takes effect the next time an app is opened.</p>
+  <form method="post" action="/admin/ai-apps" class="filters" style="align-items:end">
+    <input type="hidden" name="what" value="theme">
+    <input type="hidden" name="return_to" value="/admin/brands#theme">
+    <label>Primary colour <input type="color" name="primary" value="{{ app_theme.primaryColor }}"></label>
+    <label>Light or dark <select name="base">
+      <option value="" {{ 'selected' if not app_theme.base }}>As the viewer's browser has it</option>
+      <option value="light" {{ 'selected' if app_theme.base == 'light' }}>Light</option>
+      <option value="dark" {{ 'selected' if app_theme.base == 'dark' }}>Dark</option></select></label>
+    <label>Font <select name="font">{% for f in fonts %}<option {{ 'selected' if app_theme.font == f }}>{{ f }}</option>{% endfor %}</select></label>
+    <button type="submit">Save</button>
+  </form>
+</section>
+{% endif %}
 
 <style>
 .swatch { display: inline-block; width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); vertical-align: middle; }

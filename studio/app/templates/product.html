@@ -29,13 +29,11 @@
   <a role="tab" href="#about" aria-controls="tab-about">About{% if ws_.state == 'degraded' %} <span class="badge prod-w-degraded">{{ ws_.label }}</span>{% endif %}</a>
   <a role="tab" href="#tables" aria-controls="tab-tables">Tables <small class="muted">({{ v.tables | length }})</small></a>
   <a role="tab" href="#subscribe" aria-controls="tab-subscribe">Use it{% if my_subs %} <small class="muted">({{ my_subs | length }})</small>{% endif %}</a>
-  <a role="tab" href="#versions" aria-controls="tab-versions">Versions <small class="muted">({{ lines | length }})</small></a>
+  <a role="tab" href="#versions" aria-controls="tab-versions">Versions <small class="muted">({{ lines | length }})</small>{% if show_draft and p.status == 'review' %} <span class="badge prod-review">in review</span>{% elif show_draft and p.status == 'draft' %} <span class="badge prod-draft">draft</span>{% endif %}</a>
 {% if score %}{% set q = score.quality.score if score.quality and score.quality.tables else none %}{% set kept = score.warranty.kept_pct %}
   <a role="tab" href="#scorecard" aria-controls="tab-scorecard">Scorecard{% if q is not none %} <b class="dq-pct {{ score_class(q) }}" title="Data quality">{{ pct_text(q) }}</b>{% elif kept is not none %} <b class="dq-pct {{ score_class(kept) }}" title="Warranty kept">{{ pct_text(kept) }}</b>{% endif %}</a>
 {% endif %}{% if decide %}  <a role="tab" href="#subscribers" aria-controls="tab-subscribers">Subscribers <small class="muted">({{ subs | length }})</small>{% if waiting %} <span class="badge prod-sub-requested">{{ waiting }} waiting</span>{% endif %}</a>
-{% endif %}{% if show_draft %}  <a role="tab" href="#draft" aria-controls="tab-draft">Next version{% if p.status == 'review' %} <span class="badge prod-review">in review</span>{% elif p.status == 'draft' %} <span class="badge prod-draft">draft changes</span>{% endif %}</a>
-{% endif %}  <a role="tab" href="#certification" aria-controls="tab-certification">Certification</a>
-{% if settings %}  <a role="tab" href="#settings" aria-controls="tab-settings">Settings</a>
+{% endif %}{% if settings %}  <a role="tab" href="#settings" aria-controls="tab-settings">Settings</a>
 {% endif %}</nav>
 
 <section role="tabpanel" id="tab-about" aria-label="About">
@@ -66,6 +64,24 @@
     {% for t, cols in (v.changes.columns or {}).items() %}{% for c, x in cols.items() %}<li><code>{{ t }}.{{ c }}</code>
       {% if x.to %}renamed to <code>{{ x.to }}</code>{% elif x.expr %}made from <code>{{ x.expr }}</code>{% else %}removed: {{ x.gone }}{% endif %}</li>{% endfor %}{% endfor %}</ul>
   <p class="muted"><small>Subscribers moving from an older version get their queries, notebooks, reports and agents repointed from this.</small></p>{% endif %}
+</section>
+<section class="panel prod-cert" id="certification" aria-labelledby="h-cert" style="margin-top:14px">
+  <h2 id="h-cert">Certification</h2>
+  {% if cert.state == 'certified' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}{% if cert.until %} · until {{ cert.until }}{% endif %}{% if cert.reason %} · “{{ cert.reason }}”{% endif %}</small></p>
+  {% elif cert.state == 'promoted' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}: endorsed, not certified by its domain. A public product needs certification.</small></p>
+  {% else %}<p>{{ uncertified_badge('This product') }} <small class="muted">Its domain's owners and stewards haven't certified it. Others may use it; it can't be made public until it's certified.</small></p>{% endif %}
+  {% if may_certify or (p.owner_sub == user.sub and cert.state != 'certified') %}
+  <form method="post" action="/products/{{ p.id }}/certify" class="inline prod-cert-form">
+    <label>State <select name="state">
+      <option value="" {{ 'selected' if not cert.state }}>Not endorsed</option>
+      <option value="promoted" {{ 'selected' if cert.state == 'promoted' }}>Promoted</option>
+      {% if may_certify %}<option value="certified" {{ 'selected' if cert.state == 'certified' or not cert.state }}>Certified</option>{% endif %}</select></label>
+    {% if may_certify %}<label>Why <input name="reason" value="{{ cert.reason }}" maxlength="300" placeholder="Reconciled with the ledger; owner and steward named"></label>
+    <label>Until <input type="date" name="until" value="{{ cert.until or year_on }}"></label>{% endif %}
+    <button type="submit" class="small">Save</button>
+  </form>
+  <small class="muted">{% if may_certify %}As one of the domain's owners or stewards you certify it.{% else %}You may promote it; its domain's owners and stewards certify it.{% endif %}{% if p.public %} Taking certification back makes it ask first again.{% endif %}</small>
+  {% endif %}
 </section>
 </section>
 
@@ -135,6 +151,9 @@
 </section>
 
 <section role="tabpanel" id="tab-versions" aria-label="Versions" hidden>
+{% if show_draft %}<section class="panel" id="draft" aria-labelledby="h-draft" style="margin-bottom:14px">
+{% include "_product_draft.html" %}
+</section>{% endif %}
 <section class="panel prod-versions" id="versions" aria-labelledby="h-versions">
   <h2 id="h-versions">Versions</h2>
   <div class="table-scroll"><table class="items"><thead><tr><th>Version</th><th>State</th><th>Subscribers</th><th>Published</th><th></th></tr></thead>
@@ -206,34 +225,6 @@
 </section>
 </section>
 {% endif %}
-
-{% if show_draft %}<section role="tabpanel" id="tab-draft" aria-label="Next version" hidden>
-<section class="panel" id="draft" aria-labelledby="h-draft">
-{% include "_product_draft.html" %}
-</section>
-</section>
-{% endif %}
-
-<section role="tabpanel" id="tab-certification" aria-label="Certification" hidden>
-<section class="panel prod-cert" id="certification" aria-labelledby="h-cert">
-  <h2 id="h-cert">Certification</h2>
-  {% if cert.state == 'certified' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}{% if cert.until %} · until {{ cert.until }}{% endif %}{% if cert.reason %} · “{{ cert.reason }}”{% endif %}</small></p>
-  {% elif cert.state == 'promoted' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}: endorsed, not certified by its domain. A public product needs certification.</small></p>
-  {% else %}<p>{{ uncertified_badge('This product') }} <small class="muted">Its domain's owners and stewards haven't certified it. Others may use it; it can't be made public until it's certified.</small></p>{% endif %}
-  {% if may_certify or (p.owner_sub == user.sub and cert.state != 'certified') %}
-  <form method="post" action="/products/{{ p.id }}/certify" class="inline prod-cert-form">
-    <label>State <select name="state">
-      <option value="" {{ 'selected' if not cert.state }}>Not endorsed</option>
-      <option value="promoted" {{ 'selected' if cert.state == 'promoted' }}>Promoted</option>
-      {% if may_certify %}<option value="certified" {{ 'selected' if cert.state == 'certified' or not cert.state }}>Certified</option>{% endif %}</select></label>
-    {% if may_certify %}<label>Why <input name="reason" value="{{ cert.reason }}" maxlength="300" placeholder="Reconciled with the ledger; owner and steward named"></label>
-    <label>Until <input type="date" name="until" value="{{ cert.until or year_on }}"></label>{% endif %}
-    <button type="submit" class="small">Save</button>
-  </form>
-  <small class="muted">{% if may_certify %}As one of the domain's owners or stewards you certify it.{% else %}You may promote it; its domain's owners and stewards certify it.{% endif %}{% if p.public %} Taking certification back makes it ask first again.{% endif %}</small>
-  {% endif %}
-</section>
-</section>
 
 {% if settings %}<section role="tabpanel" id="tab-settings" aria-label="Settings" hidden>
 {% if hand_over %}<section class="panel prod-owner" id="owner" aria-labelledby="h-owner">

@@ -1,0 +1,107 @@
+"""2027.1 Core Studio UI Simplification & Consolidation invariants:
+- Configuration consolidated to 6 top-level tabs with server-routed sub-chips (zero broken routes)
+- Status consolidated to 5 uniform document tabs + prominent Launch Observatory button on Platform status
+- Catalog has zero duplicate header search bar and collapses secondary facets into Filters (N)
+- Brands & Theme carries the default company theme and preserves POST /admin/ai-apps auth + audit
+- Every consolidated policy route still refuses non-admins (403) and requires fresh step-up on POST."""
+import asyncio
+import base64
+import json
+import re
+import time
+
+import pytest
+from starlette.requests import Request
+
+from app import auth
+from app.auth import User
+from app.main import tpl
+from app.services import Forbidden
+from app.web import admin_ai, governance
+
+
+def _req(path: str, method: str = "GET", body: bytes = b"") -> Request:
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    headers = [(b"content-type", b"application/x-www-form-urlencoded")] if body else []
+    return Request({"type": "http", "path": path, "query_string": b"", "headers": headers,
+                    "scheme": "https", "server": ("poldrix", 443), "method": method}, receive)
+
+
+def _user(groups=(), signed_in_ago: float = 60.0) -> User:
+    claims = {"sub": "u1", "groups": list(groups), "auth_time": time.time() - signed_in_ago}
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return User(sid="s", sub="u1", username="ann", name="Ann", token=f"h.{body}.s")
+
+
+def test_configuration_consolidated_to_six_tabs_with_sub_chips():
+    html = tpl.get_template("error.html").render(
+        request=_req("/admin/governance"), user=None, nav_workspaces=[], account_kind="admin", error="x")
+    cfg_nav = html.split('aria-label="Configuration"')[1].split("</nav>")[0]
+    tabs = re.findall(r'<a href="(/admin/[a-z-]+)"', cfg_nav)
+    assert tabs == ["/admin/people", "/admin/workspaces", "/admin/brands", "/admin/gateway", "/admin/ai", "/admin/tenant"]
+    assert 'href="/admin/tenant" class="active"' in cfg_nav
+    assert 'aria-label="Platform policy"' in html
+    assert 'href="/admin/governance"' in html and "Private data (DLP)" in html
+
+    html_grp = tpl.get_template("error.html").render(
+        request=_req("/admin/groups"), user=None, nav_workspaces=[], account_kind="admin", error="x")
+    assert 'aria-label="People and groups"' in html_grp
+    assert 'href="/admin/people" class="active"' in html_grp.split('aria-label="Configuration"')[1].split("</nav>")[0]
+
+    html_ai = tpl.get_template("error.html").render(
+        request=_req("/admin/ai-apps"), user=None, nav_workspaces=[], account_kind="admin", error="x")
+    assert 'aria-label="AI and runtime"' in html_ai
+
+
+def test_status_has_five_tabs_and_observatory_launches_from_status_page():
+    html = tpl.get_template("error.html").render(
+        request=_req("/admin/status"), user=None, nav_workspaces=[], account_kind="admin", error="x")
+    st_nav = html.split('aria-label="Status"')[1].split("</nav>")[0]
+    tabs = re.findall(r'<a href="(/admin/[a-z-]+)"', st_nav)
+    assert tabs == ["/admin/status", "/admin/runs", "/admin/capacity", "/admin/queries", "/admin/audit"]
+    assert "/admin/observatory" not in st_nav
+
+
+def test_catalog_has_no_duplicate_header_search_and_has_deployments_in_nav():
+    html = tpl.get_template("catalog.html").render(
+        request=_req("/catalog"), user=None, nav_workspaces=[], tables=[], all_domains=[], all_tags=[],
+        q="", mark="", tag="", quality="", limited="", private="", dom_filter="", owner="", described="")
+    assert 'placeholder="Search tables…"' not in html
+    assert 'id="catalog-more"' in html
+    assert 'href="/deployments"' in html
+
+
+def test_consolidated_policy_routes_enforce_403_and_step_up(monkeypatch):
+    creator = _user(["poldrix-creators"])
+    stale_admin = _user(["poldrix-admins"], signed_in_ago=2 * 86400)
+
+    # Non-admin refused across all consolidated configuration policy routes
+    with pytest.raises(Forbidden):
+        asyncio.run(admin_ai.admin_ai_apps_save(_req("/admin/ai-apps", "POST", b"what=theme"), user=creator))
+    with pytest.raises(Forbidden):
+        asyncio.run(admin_ai.admin_tenant(_req("/admin/tenant"), user=creator))
+    with pytest.raises(Forbidden):
+        asyncio.run(governance.admin_governance(_req("/admin/governance"), user=creator))
+    r_refused = asyncio.run(governance.gov_policy(level="warn", user=creator))
+    assert r_refused.status_code == 303 and "Only+platform+admins" in r_refused.headers.get("set-cookie", "") or "Only%20platform%20admins" in r_refused.headers.get("set-cookie", "")
+
+    # Stale admin session (older than 24h) is re-challenged via StepUpRequired on policy writes
+    with pytest.raises(auth.StepUpRequired):
+        asyncio.run(admin_ai.admin_ai_apps_save(_req("/admin/ai-apps", "POST", b"what=theme&return_to=/admin/brands#theme"), user=stale_admin))
+    with pytest.raises(auth.StepUpRequired):
+        asyncio.run(governance.gov_policy(level="warn", user=stale_admin))
+
+
+def test_theme_save_redirects_back_to_brands_when_requested(monkeypatch):
+    from app import appguides, audit
+    saved = []
+    monkeypatch.setattr(appguides, "set_theme", lambda *a: saved.append(a))
+    monkeypatch.setattr(audit, "record", lambda *a, **k: None)
+    fresh_admin = _user(["poldrix-admins"], signed_in_ago=60.0)
+    r = asyncio.run(admin_ai.admin_ai_apps_save(
+        _req("/admin/ai-apps", "POST", b"what=theme&primary=%230f7b6c&base=light&font=sans+serif&return_to=/admin/brands%23theme"),
+        user=fresh_admin))
+    assert r.status_code == 303 and r.headers["location"] == "/admin/brands#theme"
+    assert len(saved) == 1

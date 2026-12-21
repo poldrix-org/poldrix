@@ -3,14 +3,17 @@
 {% block title %}Tools{% endblock %}
 {% macro card(url, ic, name, what, out=true) %}<a class="card" href="{{ url }}"{% if out %} target="_blank"{% endif %}>{{ icon(ic, 'lg') }}<div><strong>{{ name }}{{ ' ↗' if out }}</strong><div class="meta">{{ what }}</div></div></a>{% endmacro %}
 {% block content %}
-<div class="page-head"><div><h1>Tools</h1><div class="sub">What Studio is built on, opened on its own, and what goes across workspaces.</div></div></div>
+<div class="page-head"><div><h1>Tools</h1><div class="sub">Developer interfaces and direct UIs for the underlying engines. Deployment pipelines live in the left menu under Deployments; personal access tokens live under <a href="/account">Account</a>.</div></div></div>
+<h2 class="tools-section">Developer</h2>
 <div class="cards">
-{{ card('/deployments', 'pipeline', 'Deployment pipelines', 'From development to test to production', false) }}
+{{ card('/api', 'tool', 'API and command line', 'REST endpoints, MCP server and the poldrix CLI', false) }}
+{{ card('/tokens', 'connection', 'Access tokens', 'Personal tokens for MCP agents, scripts and git clone (also in Account)', false) }}
+</div>
+<h2 class="tools-section">Engines</h2>
+<div class="cards">
 {{ card(notebooks_url ~ '/hub/home', 'notebook', 'JupyterLab', 'All your notebooks, files and terminals') }}
 {{ card(superset_url ~ '/dashboard/list/', 'report', 'Superset', 'Reports and SQL Lab') }}
 {{ card('/mlflow/', 'experiment', 'MLflow', 'Experiments and models') }}
-{{ card('/tokens', 'connection', 'Access tokens', 'For agents, scripts and git clone', false) }}
-{{ card('/api', 'tool', 'API and command line', 'REST endpoints and the poldrix command line for scripts', false) }}
 {% if account_kind == 'admin' %}{{ card('https://trino.' ~ domain ~ '/ui/', 'query', 'Trino', 'The query engine, with what runs now') }}{{ card('https://catalog.' ~ domain ~ '/ui', 'catalog', 'Lakekeeper', 'The catalog behind the lakehouses') }}{{ card('https://governance.' ~ domain, 'governance', 'OpenMetadata', 'A copy of descriptions and lineage (Governance is kept in Studio)') }}{% endif %}
 </div>
 {% endblock %}

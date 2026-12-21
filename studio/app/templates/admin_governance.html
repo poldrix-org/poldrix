@@ -1,9 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Governance{% endblock %}
+{% block title %}Private data policy{% endblock %}
 {% block crumbs %}<span class="here">Configuration</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Governance</h1>
-  <p class="sub">What holds for the whole platform. Domains, their owners and stricter policies of their own are on the
-    <a href="/governance">Data Governance</a> page.</p></div></div>
+<div class="page-head"><div><h1>Private data policy (DLP)</h1>
+  <p class="sub">Platform-wide masking policy for private data. Domains, owners and stricter per-domain rules live in <a href="/governance">Data Governance</a>.</p></div></div>
 {% with p = dlp_p, can = true, action = '/admin/governance/policy' %}{% include "_dlp_policy.html" %}{% endwith %}
 {% endblock %}

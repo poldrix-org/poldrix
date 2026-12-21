@@ -67,9 +67,9 @@ async def admin_ai_apps(request: Request, brand: str = "", user: User = Depends(
 
 @router.get("/admin/brands", response_class=HTMLResponse)
 async def admin_brands(request: Request, brand: str = "", user: User = Depends(current_user)):
-    """Configuration > Brands: one look per company or brand for its domains' reports and apps (brands.py; ?brand=<id> or
-    new: the form)."""
-    from .. import brands
+    """Configuration > Brands & Theme: one look per company or brand for its domains' reports and apps (brands.py; ?brand=<id> or
+    new: the form), plus the default company theme for workspaces without a brand."""
+    from .. import appguides, brands
     _admin(user)
     try:
         edit_brand = brands.brand(brand) if brand.isdigit() else ({} if brand == "new" else None)
@@ -77,7 +77,8 @@ async def admin_brands(request: Request, brand: str = "", user: User = Depends(c
         edit_brand = None
     domain_names = {d["id"]: d["name"] for d in datagov.domains()}
     return await page(request, "admin_brands.html", user, brands=brands.brands(), edit_brand=edit_brand,
-                      brand_fonts=brands.FONTS, domain_names=domain_names, data_uri=brands.data_uri)
+                      brand_fonts=brands.FONTS, domain_names=domain_names, data_uri=brands.data_uri,
+                      app_theme=appguides.theme(), fonts=appguides.FONTS)
 
 
 @router.post("/admin/brands")
@@ -217,6 +218,8 @@ async def admin_ai_apps_save(request: Request, user: User = Depends(current_user
     _admin(user)
     form = await request.form()
     what = str(form.get("what") or "")
+    back = str(form.get("return_to") or "")
+    dest = back if what == "theme" and back.startswith("/admin/brands") else f"/admin/ai-apps#{what}"
     try:
         if what in ("guidelines", "safety"):
             if form.get("reset"):
@@ -228,10 +231,10 @@ async def admin_ai_apps_save(request: Request, user: User = Depends(current_user
         else:
             raise ValueError("Nothing to save.")
     except ValueError as e:
-        return flash_redirect(f"/admin/ai-apps#{what}", str(e), "error")
+        return flash_redirect(dest, str(e), "error")
     audit.record(user.username, user.sub, "studio", f"Changed the company's app {'theme' if what == 'theme' else what}"
                  + (" (back to the proposed text)" if form.get("reset") else ""), detail={"what": what})
-    return RedirectResponse(f"/admin/ai-apps#{what}", status_code=303)
+    return RedirectResponse(dest, status_code=303)
 
 
 @router.post("/admin/ai/features")

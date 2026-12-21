@@ -1768,3 +1768,31 @@ dialog.lh-del-dialog p { margin: 0 0 10px; font-size: 13.5px; }
 dialog.lh-del-dialog label { display: block; font-size: 13px; margin: 12px 0 0; }
 dialog.lh-del-dialog input { width: 100%; margin: 6px 0 14px; }
 .lh-del-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Data agent: Settings modal + grouped, searchable Tables picker */
+dialog.agent-dialog { max-width: 780px; width: calc(100vw - 32px); max-height: 88vh; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 20px 56px rgba(0,0,0,.24); overflow: hidden; }
+dialog.agent-dialog[open] { display: flex; flex-direction: column; }
+dialog.agent-dialog::backdrop { background: rgba(15, 23, 42, .45); }
+.agent-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.agent-dialog-head h2 { margin: 0; font-size: 17px; display: inline-flex; align-items: center; gap: 8px; }
+.agent-dialog-body { padding: 16px 20px 20px; overflow-y: auto; flex: 1 1 auto; }
+.agent-settings-form > label, .agent-settings-form > fieldset { margin-bottom: 14px; }
+.agent-settings-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); margin-top: 4px; }
+.agent-tables-box { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px 12px; margin: 0 0 14px; }
+.agent-tables-box legend { padding: 0 6px; font-weight: 600; font-size: 13px; }
+.agent-tables-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.agent-tables-bar input[type=search] { flex: 1 1 220px; margin: 0; min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.agent-tables-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+.agent-tgroup { border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.agent-tgroup > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; cursor: pointer; list-style: none; font-size: 13px; }
+.agent-tgroup > summary::-webkit-details-marker { display: none; }
+.agent-tgroup-name { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.agent-tgroup-name::before { content: "▸"; font-size: 11px; color: var(--muted); }
+.agent-tgroup[open] .agent-tgroup-name::before { content: "▾"; }
+.agent-tgroup-acts { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; flex-shrink: 0; }
+.agent-tgroup-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 4px 12px; padding: 6px 10px 10px; border-top: 1px solid var(--border); background: var(--panel); border-radius: 0 0 6px 6px; }
+label.agent-trow { display: flex; align-items: center; gap: 8px; margin: 0; padding: 5px 7px; border-radius: 5px; font-weight: 400; font-size: 13px; cursor: pointer; min-width: 0; }
+label.agent-trow:hover { background: var(--panel-2); }
+label.agent-trow[hidden] { display: none; }
+label.agent-trow input[type=checkbox] { width: auto; min-height: 0; margin: 0; flex-shrink: 0; }
+.agent-tname { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

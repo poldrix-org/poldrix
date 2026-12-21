@@ -5,9 +5,82 @@
 {% block title %}{{ a.name if a else 'New data agent' }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if a %}{{ folder_crumbs(P, 'agent:' ~ a.id) }}{% endif %}{{ icon('agent', 'sm') }}<span class="here">{{ a.name if a else 'New data agent' }}</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('agent', 'lg') }}<div><h1 style="margin:0">{{ a.name if a else 'New data agent' }}</h1>
-  <div class="sub">{% if a %}Answers questions from {% if a.model_id %}{% for m in models if m.id == a.model_id %}the semantic model <a href="/w/{{ P }}/models/{{ m.id }}">{{ m.name }}</a>{% endfor %}{{ ' and ' if a.tables }}{% endif %}{% if a.tables or not a.model_id %}{{ a.tables | length }} table{{ 's' if a.tables | length != 1 }}{% endif %}, with queries that run as you.{% else %}Questions in plain language about the tables you pick, answered with data.{% endif %}</div></div></div>
-  {% if a and can_write %}<div class="actions">{{ item_menu(P, 'agent:' ~ a.id, a.name, 'agent', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+{% macro agent_form(in_modal=false) %}
+<form method="post" action="/w/{{ P }}/agents{{ '/' ~ a.id if a }}" class="agent-settings-form" id="agent-settings-form">
+  <label>Name <input name="name" required maxlength="100" value="{{ a.name if a }}" placeholder="Sales questions"></label>
+  {% if models %}<label>Semantic model <small class="muted">its measures are what numbers mean here; tables are optional then</small><select name="model_id"><option value="0">none</option>{% for m in models %}<option value="{{ m.id }}" {{ 'selected' if a and a.model_id == m.id }}>{{ m.name }}</option>{% endfor %}</select></label>{% endif %}
+  <fieldset class="agent-tables-box">
+    <legend>Tables</legend>
+    {% if tables %}
+    <div class="agent-tables-bar">
+      <input type="search" id="agent-tbl-q" placeholder="Filter tables or schemas…" aria-label="Filter tables" autocomplete="off">
+      <span class="badge" id="agent-tbl-count">{{ (a.tables | length) if a else 0 }} selected</span>
+      <button type="button" class="chip" id="agent-tbl-selected" aria-pressed="false">Selected only</button>
+      <button type="button" class="small secondary" id="agent-tbl-clear">Clear</button>
+    </div>
+    {% set selected_set = a.tables if a else [] %}
+    {% set ns = namespace(groups=[], cur=none) %}
+    {% for t in tables | sort %}
+      {% set parts = t.rsplit('.', 1) %}
+      {% set grp = parts[0] if parts | length == 2 else '' %}
+      {% set short = parts[1] if parts | length == 2 else t %}
+      {% if ns.cur is none or ns.cur.grp != grp %}
+        {% set ns.cur = {'grp': grp, 'rows': [], 'sel': 0} %}
+        {% set _ = ns.groups.append(ns.cur) %}
+      {% endif %}
+      {% set is_sel = t in selected_set %}
+      {% if is_sel %}{% set _ = ns.cur.update({'sel': ns.cur.sel + 1}) %}{% endif %}
+      {% set _ = ns.cur.rows.append({'full': t, 'short': short, 'sel': is_sel}) %}
+    {% endfor %}
+    <div class="agent-tables-list" id="agent-tables-list">
+      {% for g in ns.groups %}
+      <details class="agent-tgroup" data-group="{{ g.grp | lower }}"{{ ' open' if g.sel > 0 or (ns.groups | length <= 3) or loop.first }}>
+        <summary>
+          <span class="agent-tgroup-name"><code>{{ g.grp | replace('.', ' · ') }}</code> <small class="muted">({{ g.rows | length }})</small>{% if g.sel %} <span class="badge agent-tgroup-sel">{{ g.sel }} selected</span>{% else %}<span class="badge agent-tgroup-sel" hidden></span>{% endif %}</span>
+          <span class="agent-tgroup-acts">
+            <button type="button" class="as-link agent-tgroup-all">All</button>
+            <span class="muted">·</span>
+            <button type="button" class="as-link agent-tgroup-none">None</button>
+          </span>
+        </summary>
+        <div class="agent-tgroup-grid">
+          {% for item in g.rows %}
+          <label class="agent-trow" data-text="{{ item.full | lower }}" title="{{ item.full }}">
+            <input type="checkbox" name="tables" value="{{ item.full }}" {{ 'checked' if item.sel }}>
+            <span class="agent-tname">{{ item.short }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </details>
+      {% endfor %}
+      <p class="muted" id="agent-tbl-none" hidden><small>No tables match.</small></p>
+    </div>
+    {% else %}<p class="muted">No tables in this workspace's lakehouses yet.</p>{% endif %}
+  </fieldset>
+  <label>Instructions <small class="muted">what columns mean, which rows count, how to say numbers</small><textarea name="instructions" rows="4" maxlength="6000" placeholder="Revenue is amount minus discount. Leave out canceled orders (status = 'X').">{{ a.instructions if a }}</textarea></label>
+  <label>Example questions <small class="muted">one per line, shown as buttons</small><textarea name="examples" rows="3">{{ a.examples | join('\n') if a }}</textarea></label>
+  <div class="agent-settings-actions">
+    {% if in_modal %}<button type="button" class="secondary" id="agent-settings-cancel">Cancel</button>{% endif %}
+    <button type="submit">{{ 'Save' if a else 'Create' }}</button>
+  </div>
+</form>
+{% endmacro %}
+
+<div class="page-head">
+  <div style="display:flex;gap:12px;align-items:center">{{ icon('agent', 'lg') }}<div><h1 style="margin:0">{{ a.name if a else 'New data agent' }}</h1>
+    <div class="sub">{% if a %}Answers questions from {% if a.model_id %}{% for m in models if m.id == a.model_id %}the semantic model <a href="/w/{{ P }}/models/{{ m.id }}">{{ m.name }}</a>{% endfor %}{{ ' and ' if a.tables }}{% endif %}{% if a.tables or not a.model_id %}{{ a.tables | length }} table{{ 's' if a.tables | length != 1 }}{% endif %}, with queries that run as you.{% else %}Questions in plain language about the tables you pick, answered with data.{% endif %}</div></div></div>
+  {% if a %}
+  <div class="actions">
+    {% if can_write %}
+    <button type="button" class="secondary" id="agent-settings-btn" aria-haspopup="dialog">{{ icon('settings', 'sm flat') }} Settings</button>
+    {{ item_menu(P, 'agent:' ~ a.id, a.name, 'agent', can_rename=false, move=true, return_to=request.url.path) }}
+    {% else %}
+    <button type="button" class="secondary" id="agent-info-btn" aria-haspopup="dialog">{{ icon('table', 'sm flat') }} Tables &amp; instructions</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
 {% if a %}
 {% if model %}
 <div id="agent" class="sql-ai agent" data-url="/w/{{ P }}/agents/{{ a.id }}/ask">
@@ -19,18 +92,102 @@
   <small class="muted">{{ model }} gets your question, the tables' columns and the results of its queries. Check the numbers that matter. The conversation isn't kept.</small>
 </div>
 <script src="/static/agent.js?v={{ static_v }}" defer></script>
-{% else %}<p class="notice">AI isn't available to you: a platform admin sets that up in Admin, AI.</p>{% endif %}
-{% endif %}
+{% else %}<p class="notice">AI isn't available to you: a platform admin sets that up in Configuration › AI &amp; Runtime.</p>{% endif %}
+
 {% if can_write %}
-<details class="card" {{ 'open' if not a }}><summary>{{ 'Settings' if a else 'What it answers from' }}</summary>
-<form method="post" action="/w/{{ P }}/agents{{ '/' ~ a.id if a }}" style="margin-top:12px">
-  <label>Name <input name="name" required maxlength="100" value="{{ a.name if a }}" placeholder="Sales questions"></label>
-  {% if models %}<label>Semantic model <small class="muted">its measures are what numbers mean here; tables are optional then</small><select name="model_id"><option value="0">none</option>{% for m in models %}<option value="{{ m.id }}" {{ 'selected' if a and a.model_id == m.id }}>{{ m.name }}</option>{% endfor %}</select></label>{% endif %}
-  <fieldset><legend>Tables</legend>{% if tables %}<div class="agent-tables">{% for t in tables %}<label class="check"><input type="checkbox" name="tables" value="{{ t }}" {{ 'checked' if a and t in a.tables }}> <code>{{ t }}</code></label>{% endfor %}</div>
-    {% else %}<p class="muted">No tables in this workspace's lakehouses yet.</p>{% endif %}</fieldset>
-  <label>Instructions <small class="muted">what columns mean, which rows count, how to say numbers</small><textarea name="instructions" rows="5" maxlength="6000" placeholder="Revenue is amount minus discount. Leave out canceled orders (status = 'X').">{{ a.instructions if a }}</textarea></label>
-  <label>Example questions <small class="muted">one per line, shown as buttons</small><textarea name="examples" rows="3">{{ a.examples | join('\n') if a }}</textarea></label>
-  <button type="submit">{{ 'Save' if a else 'Create' }}</button>
-</form></details>
-{% elif a %}<details class="card"><summary>Tables and instructions</summary><ul>{% for t in a.tables %}<li><code>{{ t }}</code></li>{% endfor %}</ul>{% if a.instructions %}<p style="white-space:pre-wrap">{{ a.instructions }}</p>{% endif %}</details>{% endif %}
+<dialog id="agent-settings-dialog" class="agent-dialog" aria-labelledby="agent-settings-title">
+  <div class="agent-dialog-head">
+    <h2 id="agent-settings-title">{{ icon('settings', 'sm flat') }} Agent settings</h2>
+    <button type="button" class="small secondary" id="agent-settings-close" aria-label="Close">×</button>
+  </div>
+  <div class="agent-dialog-body">{{ agent_form(in_modal=true) }}</div>
+</dialog>
+{% else %}
+<dialog id="agent-info-dialog" class="agent-dialog" aria-labelledby="agent-info-title">
+  <div class="agent-dialog-head">
+    <h2 id="agent-info-title">Tables and instructions</h2>
+    <button type="button" class="small secondary" id="agent-info-close" aria-label="Close">×</button>
+  </div>
+  <div class="agent-dialog-body">
+    <ul class="plain">{% for t in a.tables %}<li><code>{{ t }}</code></li>{% endfor %}</ul>
+    {% if a.instructions %}<h3>Instructions</h3><p style="white-space:pre-wrap">{{ a.instructions }}</p>{% endif %}
+  </div>
+</dialog>
+{% endif %}
+
+{% elif can_write %}
+<section class="card">
+  <h2 style="margin-top:0">What it answers from</h2>
+  {{ agent_form(in_modal=false) }}
+</section>
+{% endif %}
+
+<script>
+(() => {
+  // Open Settings (or read-only Tables & instructions) modal from the top-right header button
+  const wireDlg = (openId, dlgId, closeIds) => {
+    const btn = document.getElementById(openId), dlg = document.getElementById(dlgId);
+    if (!btn || !dlg) return;
+    btn.addEventListener("click", () => dlg.showModal());
+    closeIds.forEach((id) => document.getElementById(id)?.addEventListener("click", () => dlg.close()));
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  };
+  wireDlg("agent-settings-btn", "agent-settings-dialog", ["agent-settings-close", "agent-settings-cancel"]);
+  wireDlg("agent-info-btn", "agent-info-dialog", ["agent-info-close"]);
+
+  // Grouped Tables picker: live search, Selected-only filter, per-schema All/None, live counts
+  const list = document.getElementById("agent-tables-list");
+  if (!list) return;
+  const q = document.getElementById("agent-tbl-q"), count = document.getElementById("agent-tbl-count");
+  const selBtn = document.getElementById("agent-tbl-selected"), clearBtn = document.getElementById("agent-tbl-clear");
+  const noneMsg = document.getElementById("agent-tbl-none");
+  let onlySelected = false;
+
+  function sync() {
+    const words = (q?.value || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
+    let totalSel = 0, visibleGroups = 0;
+    list.querySelectorAll(".agent-tgroup").forEach((g) => {
+      let gSel = 0, gVis = 0;
+      g.querySelectorAll(".agent-trow").forEach((row) => {
+        const cb = row.querySelector("input[type=checkbox]");
+        if (cb.checked) gSel++;
+        const matchText = !words.length || words.every((w) => row.dataset.text.includes(w));
+        const show = matchText && (!onlySelected || cb.checked);
+        row.hidden = !show;
+        if (show) gVis++;
+      });
+      totalSel += gSel;
+      const badge = g.querySelector(".agent-tgroup-sel");
+      if (badge) { badge.textContent = gSel + " selected"; badge.hidden = gSel === 0; }
+      g.hidden = gVis === 0;
+      if (gVis > 0) {
+        visibleGroups++;
+        if (words.length || onlySelected) g.open = true;
+      }
+    });
+    if (count) count.textContent = totalSel + " selected";
+    if (noneMsg) noneMsg.hidden = visibleGroups > 0;
+  }
+
+  list.addEventListener("change", (e) => { if (e.target.matches("input[type=checkbox]")) sync(); });
+  q?.addEventListener("input", sync);
+  selBtn?.addEventListener("click", () => {
+    onlySelected = !onlySelected;
+    selBtn.classList.toggle("active", onlySelected);
+    selBtn.setAttribute("aria-pressed", String(onlySelected));
+    sync();
+  });
+  clearBtn?.addEventListener("click", () => {
+    list.querySelectorAll("input[type=checkbox]").forEach((cb) => { cb.checked = false; });
+    sync();
+  });
+  list.querySelectorAll(".agent-tgroup-all, .agent-tgroup-none").forEach((b) => b.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const on = b.classList.contains("agent-tgroup-all");
+    b.closest(".agent-tgroup").querySelectorAll(".agent-trow:not([hidden]) input[type=checkbox]").forEach((cb) => { cb.checked = on; });
+    sync();
+  }));
+  sync();
+})();
+</script>
 {% endblock %}

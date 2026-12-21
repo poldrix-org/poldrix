@@ -121,3 +121,25 @@ def test_lakehouse_option2_toolbar_and_delete_modal():
     gear_html = html.split('class="menu item-menu lh-menu lh-gear"')[1].split("</details>")[0]
     assert "<form" not in gear_html and 'name="confirm_name"' not in gear_html
     assert 'id="lh-del-dialog"' in html and 'name="confirm_name"' in html.split('id="lh-del-dialog"')[1]
+
+
+def test_data_agent_settings_button_and_grouped_tables_picker():
+    tables = [
+        "chain_analysis.gold_bitcoin.utxo_adj_sales_daily",
+        "chain_analysis.gold_bitcoin.utxo_by_age_latest",
+        "chain_analysis.gold_market.btc_price_15m",
+    ]
+    agent = {"id": 7, "name": "Chain Helper", "model_id": 0, "tables": [tables[0]], "instructions": "Be brief.", "examples": ["Latest price?"]}
+    html = tpl.get_template("agent.html").render(
+        request=_req("/w/p1/agents/7"), user=None, nav_workspaces=[],
+        ws={"project-id": "p1", "project-name": "Chain Analysis"},
+        a=agent, can_write=True, model="gemma4", models=[], tables=tables)
+    # Settings button sits in top-right header actions and opens a modal dialog
+    head = html.split('class="page-head"')[1].split('id="agent"')[0]
+    assert 'id="agent-settings-btn"' in head
+    assert 'id="agent-settings-dialog"' in html
+    # Tables grouped by catalog · schema with full value preserved and clean short display name
+    assert "chain_analysis · gold_bitcoin" in html and "chain_analysis · gold_market" in html
+    assert 'value="chain_analysis.gold_bitcoin.utxo_adj_sales_daily" checked' in html
+    assert '<span class="agent-tname">utxo_adj_sales_daily</span>' in html
+    assert 'id="agent-tbl-q"' in html and 'id="agent-tbl-selected"' in html

@@ -148,3 +148,11 @@ def test_data_agent_settings_button_and_grouped_tables_picker():
     assert '<details class="agent-tgroup" data-group="chain_analysis.bronze_alt">' in html
     assert '<details class="agent-tgroup" data-group="chain_analysis.gold_bitcoin" open>' in html
     assert '<details class="agent-tgroup" data-group="chain_analysis.gold_market">' in html
+
+
+def test_mlflow_theme_syncs_with_studio_appearance():
+    html = tpl.get_template("error.html").render(
+        request=_req("/"), user=None, nav_workspaces=[], theme="light", error="x")
+    assert 'data-theme="light"' in html
+    assert "_mlflow_dark_mode_toggle_enabled" in html
+    assert "databricks-dark-mode-pref" in html

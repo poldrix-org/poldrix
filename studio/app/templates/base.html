@@ -6,7 +6,8 @@
   <title>{% block title %}Studio{% endblock %} · Poldrix</title>
   <link rel="icon" href="/static/poldrix.svg?v={{ static_v }}" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
-  <script>try { const w = +localStorage.getItem("navW"); if (w >= 180 && w <= 480) document.documentElement.style.setProperty("--nav-w", w + "px"); } catch (e) {}</script>
+  <script>try { const w = +localStorage.getItem("navW"); if (w >= 180 && w <= 480) document.documentElement.style.setProperty("--nav-w", w + "px"); } catch (e) {}
+  try { const t = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); localStorage.setItem("_mlflow_dark_mode_toggle_enabled", t === "dark" ? "true" : "false"); localStorage.setItem("databricks-dark-mode-pref", t); } catch (e) {}</script>
   {% block item_meta %}{% endblock %}
   <script src="/static/vendor/htmx/htmx.min.js?v={{ static_v }}" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"></script>
 </head>

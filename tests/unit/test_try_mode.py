@@ -14,8 +14,8 @@ from render_compose import render
 
 
 def test_local_ca_generate_and_verify(tmp_path: Path) -> None:
-    domain = "192-168-2-71.sslip.io"
-    res = local_ca.generate_local_ca(domain, tmp_path, host_ip="192.168.2.71", days=30, build_jvm=False, sync_volume=False)
+    domain = "198-51-100-42.sslip.io"
+    res = local_ca.generate_local_ca(domain, tmp_path, host_ip="198.51.100.42", days=30, build_jvm=False, sync_volume=False)
     assert res["domain"] == domain
 
     # 1. Verify passes cleanly
@@ -31,7 +31,7 @@ def test_local_ca_generate_and_verify(tmp_path: Path) -> None:
 
 
 def test_render_compose_local_mode_has_zero_insecure_and_mounts_public_trust() -> None:
-    env = {"TLS_MODE": "local", "DOMAIN": "192-168-2-71.sslip.io", "TLS_CERT_DIR": "/tmp/eval-ca"}
+    env = {"TLS_MODE": "local", "DOMAIN": "198-51-100-42.sslip.io", "TLS_CERT_DIR": "/tmp/eval-ca"}
     rendered = render((ROOT / "compose.yaml").read_text(), root=ROOT, env=env, tag="2026.12.2")
 
     assert "--entrypoints.websecure.http.tls=true" in rendered

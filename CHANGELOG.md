@@ -3,6 +3,22 @@
 Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
 ([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
 
+## 2026.12.3 (2026-12-25): Studio UI simplification, consolidation & polish
+
+- **Streamlined Admin & Navigation**:
+  - Consolidated `Configuration` from 9 tabs to 6 cohesive tabs (`People & Groups`, `Workspaces`, `Brands & Theme`, `Gateway`, `AI & Runtime`, `Platform policy`) with server-routed sub-chips so every existing URL, audit entry, and step-up auth guard stays intact.
+  - Unified the default company theme with `Brands & Theme`, separated `Apps & packages` (with clear in-page chips for `App guidelines & safety` and `Packages (Apps & Functions)`), and split `AI` into `Models & routing`, `AI evals`, and `Who may use AI`.
+  - Consolidated `Status` to 5 uniform document tabs with a prominent **`◆ Launch Observatory ↗`** button on Platform status.
+  - Promoted **`Deployments`** into the left sidebar under `Activity` and organized `Tools` into `Developer` and `Engines`.
+- **Cleaner Day-1 & Data Workflows**:
+  - **`+ New item`** opens to a 6-item `Start here` tier with an expandable `All 25 item types` section (instant type-to-search still searches all 25 immediately) and folds the 1-item `Models` group into `Reports & models`.
+  - **Catalog**: Removed the duplicate header search box and condensed secondary governance facets into a collapsible `Filters (N)` chip drawer.
+  - **Data Products**: Collapsed above-the-fold to-do stacks into a single `Needs you (N)` summary bar, renamed the inner tab to `Published`, consolidated Product detail tabs (`Certification` under `About`, `Next version` draft under `Versions`), and added responsive `…` overflow to `.page-tabs`.
+  - **Lakehouse Explorer**: Replaced the wrapped 4-button actions bar and inline Delete form with a single-row `+ New ▾` · `SQL | ▾` split button · right-aligned `⚙` Manage toolbar and a centered `<dialog>` Delete confirmation modal; consolidated table actions into `Visualize`, `Use in Excel`, and `Analyze ▾`.
+  - **Data Agents**: Moved Settings into a top-right `⚙ Settings` modal with a searchable, schema-grouped Tables picker (`catalog · schema`, short readable table names, `Selected only`, per-schema `All · None`).
+  - **Notebooks, Pipelines & MLflow**: Synced MLflow's Light/Dark/System theme with Studio's appearance setting; widened the Notebook left pane (`290px`) so `Comments` never clips; moved parameter-cell badges into a crisp `PARAMETERS` pill above the cell; prevented long pipeline step headers from overflowing their cards (`240px` + ellipsis + tooltips).
+- **Hygiene**: Replaced an example test IP in `tests/unit/test_try_mode.py` with RFC 5737 `198.51.100.42`.
+
 ## 2026.12.2 (2026-12-25): zero-domain evaluation mode (`--try`) & AI/MCP onboarding
 
 - **Zero-domain evaluation mode (`./poldrix setup --try`, `TLS_MODE=local`)**:

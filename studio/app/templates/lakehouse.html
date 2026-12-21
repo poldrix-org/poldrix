@@ -8,28 +8,62 @@
 {% set P = ws['project-id'] %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
 <div class="explorer">
   <aside>
-    <div class="side-actions">
-      <a role="button" class="small" href="#" hx-get="{{ base }}/files" hx-target="#pane">Get data</a>
-      <a role="button" class="small secondary" href="#" hx-get="{{ base }}/sql" hx-target="#pane">SQL</a>
-      <a role="button" class="small secondary" href="/w/{{ P }}/new/notebook">Notebook</a>
-      <details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="More actions" title="More actions">⋯</summary>
-        <div class="menu-list">
-          {% if can_write %}<a class="im-link" href="#" hx-get="{{ base }}/new-table" hx-target="#pane">New table</a>
-          <a class="im-link" href="/w/{{ P }}/new/shortcut">New shortcut</a>{% endif %}
-          <a class="im-link" href="#" hx-get="{{ base }}/lakeviews" hx-target="#pane" id="lh-lakeviews">Lake views</a>
-          <a class="im-link" href="#" hx-get="{{ base }}/files-sql" hx-target="#pane" id="lh-files-sql" title="Query the files in Files, without loading them into a table">SQL on Files</a>
-          <a class="im-link" href="#" hx-get="{{ base }}/maintenance" hx-target="#pane">Maintenance</a>
-          <a class="im-link" href="#" hx-get="{{ base }}/access" hx-target="#pane" id="lh-access" title="What the workspace's readers may read here">Data access</a>
-          <a class="im-link" href="#" hx-get="{{ base }}/excel" hx-target="#pane" id="lh-excel" title="An OData feed of a schema's tables, for Excel and Power BI Desktop">Use in Excel</a>
-          {% if can_write %}<hr>
-          <form method="post" action="{{ base }}/delete" data-confirm="Delete {{ catalog }} with all its tables and files? It waits in the recycle bin for 7 days.">
-            <label>Delete this lakehouse: its tables, views and Files. Type <code>{{ catalog }}</code> to confirm
-              <input name="confirm_name" required autocomplete="off" pattern="{{ catalog }}"></label>
-            <button type="submit" class="small danger">Delete lakehouse…</button>
-          </form>
-          <p class="muted" style="margin:8px 0 0"><small>Lakehouses can't be renamed: the name is the SQL catalog every query uses.</small></p>{% endif %}
-        </div></details>
-</div>
+    <div class="side-actions lh-bar">
+      <details class="menu item-menu lh-menu">
+        <summary role="button" class="small">+ New ▾</summary>
+        <div class="menu-list lh-pop">
+          <div class="lh-pop-head">Upload &amp; ingest</div>
+          <a href="#" hx-get="{{ base }}/files" hx-target="#pane">{{ icon('file', 'sm flat') }}<span>Get data (Files)<small>Upload files or load to table</small></span></a>
+          <div class="lh-pop-sep"></div>
+          <div class="lh-pop-head">Objects &amp; code</div>
+          {% if can_write %}<a href="#" hx-get="{{ base }}/new-table" hx-target="#pane">{{ icon('table', 'sm flat') }}<span>New table<small>Create a table in this schema</small></span></a>
+          <a href="/w/{{ P }}/new/shortcut">{{ icon('shortcut', 'sm flat') }}<span>New shortcut<small>Link a table without copying</small></span></a>{% endif %}
+          <a href="/w/{{ P }}/new/notebook">{{ icon('notebook', 'sm flat') }}<span>New notebook<small>Python / Spark on this data</small></span></a>
+        </div>
+      </details>
+
+      <div class="split-btn">
+        <a role="button" class="small secondary split-main" href="#" hx-get="{{ base }}/sql" hx-target="#pane">SQL</a>
+        <details class="menu item-menu lh-menu split-drop">
+          <summary role="button" class="small secondary" aria-label="More SQL and query tools" title="Query and connect">▾</summary>
+          <div class="menu-list lh-pop">
+            <div class="lh-pop-head">Query</div>
+            <a href="#" hx-get="{{ base }}/sql" hx-target="#pane">{{ icon('query', 'sm flat') }}<span>SQL editor<small>Query tables in Trino</small></span></a>
+            <a href="#" hx-get="{{ base }}/files-sql" hx-target="#pane" id="lh-files-sql" title="Query the files in Files, without loading them into a table">{{ icon('file', 'sm flat') }}<span>SQL on Files<small>Query raw Parquet / CSV</small></span></a>
+            <a href="#" hx-get="{{ base }}/lakeviews" hx-target="#pane" id="lh-lakeviews">{{ icon('view', 'sm flat') }}<span>Lake views<small>Materialized lake views</small></span></a>
+            <div class="lh-pop-sep"></div>
+            <div class="lh-pop-head">Connect</div>
+            <a href="#" hx-get="{{ base }}/excel" hx-target="#pane" id="lh-excel" title="An OData feed of a schema's tables, for Excel and Power BI Desktop">{{ icon('report', 'sm flat') }}<span>Use in Excel<small>OData feed for Excel &amp; BI</small></span></a>
+          </div>
+        </details>
+      </div>
+
+      <details class="menu item-menu lh-menu lh-gear">
+        <summary role="button" class="small secondary" aria-label="Manage lakehouse" title="Manage lakehouse">{{ icon('settings', 'sm flat') }}</summary>
+        <div class="menu-list lh-pop lh-pop-compact">
+          <div class="lh-pop-head">Manage</div>
+          <a href="#" hx-get="{{ base }}/maintenance" hx-target="#pane">{{ icon('server', 'sm flat') }}<span>Maintenance</span></a>
+          <a href="#" hx-get="{{ base }}/access" hx-target="#pane" id="lh-access" title="What the workspace's readers may read here">{{ icon('governance', 'sm flat') }}<span>Data access</span></a>
+          {% if can_write %}<div class="lh-pop-sep"></div>
+          <button type="button" class="lh-del-trigger" id="lh-del-open">{{ icon('trash', 'sm flat') }}<span>Delete lakehouse…</span></button>{% endif %}
+        </div>
+      </details>
+    </div>
+    {% if can_write %}
+    <dialog id="lh-del-dialog" class="lh-del-dialog" aria-labelledby="lh-del-title">
+      <h2 id="lh-del-title">Delete lakehouse <code>{{ catalog }}</code>?</h2>
+      <p>Deletes all tables, views and Files in this lakehouse. It waits in the recycle bin for 7 days before permanent removal.</p>
+      <p class="muted"><small>Lakehouses can't be renamed: the name is the SQL catalog every query uses.</small></p>
+      <form method="post" action="{{ base }}/delete">
+        <label>Type <code>{{ catalog }}</code> to confirm
+          <input name="confirm_name" id="lh-del-input" required autocomplete="off" pattern="{{ catalog }}" placeholder="{{ catalog }}"></label>
+        <div class="lh-del-actions">
+          <button type="button" class="secondary" id="lh-del-cancel">Cancel</button>
+          <button type="submit" class="danger">Delete lakehouse</button>
+        </div>
+      </form>
+    </dialog>
+    {% endif %}
     <div class="lh-treebox"><button type="button" class="small secondary" id="lh-refresh" aria-label="Refresh the list of tables" title="Refresh the list of tables">↻</button>
     {% include "_lh_tree.html" %}</div>
   </aside>
@@ -86,5 +120,23 @@ document.body.addEventListener("htmx:afterSwap", (e) => {
       + (what === "excel" && q.get("schema") ? `&schema=${encodeURIComponent(q.get("schema"))}` : "");
   if (at && window.poldrixTabAt) window.poldrixTabAt(at);
 });
+// Close toolbar dropdowns after picking an item; wire centered Delete lakehouse modal
+(() => {
+  document.querySelectorAll(".lh-menu .lh-pop a").forEach((a) => a.addEventListener("click", () => {
+    const d = a.closest("details.lh-menu"); if (d) d.open = false;
+  }));
+  const btn = document.getElementById("lh-del-open"), dlg = document.getElementById("lh-del-dialog");
+  const cancel = document.getElementById("lh-del-cancel"), inp = document.getElementById("lh-del-input");
+  if (btn && dlg) {
+    btn.addEventListener("click", () => {
+      const d = btn.closest("details.lh-menu"); if (d) d.open = false;
+      if (inp) inp.value = "";
+      dlg.showModal();
+      inp?.focus();
+    });
+    cancel?.addEventListener("click", () => dlg.close());
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  }
+})();
 </script>
 {% endblock %}

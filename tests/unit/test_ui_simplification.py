@@ -105,3 +105,19 @@ def test_theme_save_redirects_back_to_brands_when_requested(monkeypatch):
         user=fresh_admin))
     assert r.status_code == 303 and r.headers["location"] == "/admin/brands#theme"
     assert len(saved) == 1
+
+
+def test_lakehouse_option2_toolbar_and_delete_modal():
+    html = tpl.get_template("lakehouse.html").render(
+        request=_req("/w/p1/lh/chain_analysis"), user=None, nav_workspaces=[],
+        ws={"project-id": "p1", "project-name": "Chain Analysis"},
+        catalog="chain_analysis", can_write=True, tree=[], bin=[],
+        open_schema="", open_table="", open_pane="", open_path="", open_lens="",
+        tables=[], sample_sql="", saved=[], history=[])
+    assert "+ New ▾" in html and 'class="split-btn"' in html and 'aria-label="Manage lakehouse"' in html
+    for eid in ("lh-lakeviews", "lh-files-sql", "lh-access", "lh-excel", "lh-del-dialog", "lh-del-open"):
+        assert f'id="{eid}"' in html
+    # Delete form lives inside the <dialog> modal, never inline inside the Manage dropdown
+    gear_html = html.split('class="menu item-menu lh-menu lh-gear"')[1].split("</details>")[0]
+    assert "<form" not in gear_html and 'name="confirm_name"' not in gear_html
+    assert 'id="lh-del-dialog"' in html and 'name="confirm_name"' in html.split('id="lh-del-dialog"')[1]

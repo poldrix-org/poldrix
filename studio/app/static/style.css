@@ -234,15 +234,15 @@ pre.runlog { max-height: 55vh; overflow: auto; font-size: 12px; white-space: pre
   background-color: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius);
   background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; }
 .pl-node { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 10px; align-items: flex-start; position: relative;
-  width: 210px; min-height: 74px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border-strong);
+  width: 240px; min-height: 74px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border-strong);
   border-left: 4px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
 .pl-node:hover, .pl-node:focus { border-color: var(--accent); background: var(--panel); color: var(--text); }
 .pl-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pl-node.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .pl-node.trigger { width: 150px; border-left-color: var(--faint); border-style: dashed; border-left-style: solid; }
 .pl-ico { flex: none; margin-top: 2px; }
-.pl-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
-.pl-kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.pl-text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; gap: 1px; }
+.pl-kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-title { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-detail { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-step { display: flex; align-items: center; }

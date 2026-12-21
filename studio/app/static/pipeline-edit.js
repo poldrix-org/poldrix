@@ -128,7 +128,7 @@
     canvas.classList.add("pl-graph");
     const node = (attrs, ic, kind, t, d) => el("button", {type: "button", ...attrs},
       el("span", {class: "pl-ico"}, icon(ic)),
-      el("span", {class: "pl-text"}, el("span", {class: "pl-kind"}, kind), el("span", {class: "pl-title", title: t}, t),
+      el("span", {class: "pl-text"}, el("span", {class: "pl-kind", title: kind}, kind), el("span", {class: "pl-title", title: t}, t),
         el("span", {class: "pl-detail", title: d}, d)));
     canvas.append(el("div", {class: "pl-col"}, node({"data-step": "0", "aria-pressed": String(sel === 0), "aria-controls": "pe-pane", class: "pl-node trigger" + (sel === 0 ? " selected" : ""),
       onclick: () => pick(0)}, "trigger", "Trigger", ...triggerText())));

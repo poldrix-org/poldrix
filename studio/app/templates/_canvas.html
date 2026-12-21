@@ -69,7 +69,8 @@
       <button type="button" class="pl-node {{ st.state if st else '' }}" data-step="{{ i }}" aria-pressed="false"
               data-name="{{ pl_step_name(s, i) }}" data-after='{{ pl_deps(s, i, p.steps) | tojson | forceescape }}'>
         <span class="pl-ico">{{ icon(kind_icon.get(s.kind, 'pipeline'), 'sm') }}</span>
-        <span class="pl-text"><span class="pl-kind">{{ i }} · {{ kind_labels.get(s.kind, s.kind) }}{% if s.get('name') %} · {{ s.name }}{% endif %}</span>
+        {% set klabel = i ~ ' · ' ~ kind_labels.get(s.kind, s.kind) ~ ((' · ' ~ s.name) if s.get('name') else '') %}
+        <span class="pl-text"><span class="pl-kind" title="{{ klabel }}">{{ klabel }}</span>
           <span class="pl-title" title="{{ title }}">{{ title }}</span>
           <span class="pl-detail" title="{{ detail }}">{{ detail }}</span></span>
         {% if st %}<span class="pl-state {{ st.state }}">{{ st.state | run_word }}</span>{% endif %}

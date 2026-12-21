@@ -34,7 +34,7 @@
     {% endfor %}
     <div class="agent-tables-list" id="agent-tables-list">
       {% for g in ns.groups %}
-      <details class="agent-tgroup" data-group="{{ g.grp | lower }}"{{ ' open' if g.sel > 0 or (ns.groups | length <= 3) or loop.first }}>
+      <details class="agent-tgroup" data-group="{{ g.grp | lower }}"{{ ' open' if g.sel > 0 or (not selected_set and ns.groups | length <= 2) }}>
         <summary>
           <span class="agent-tgroup-name"><code>{{ g.grp | replace('.', ' · ') }}</code> <small class="muted">({{ g.rows | length }})</small>{% if g.sel %} <span class="badge agent-tgroup-sel">{{ g.sel }} selected</span>{% else %}<span class="badge agent-tgroup-sel" hidden></span>{% endif %}</span>
           <span class="agent-tgroup-acts">

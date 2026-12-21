@@ -125,11 +125,12 @@ def test_lakehouse_option2_toolbar_and_delete_modal():
 
 def test_data_agent_settings_button_and_grouped_tables_picker():
     tables = [
+        "chain_analysis.bronze_alt.raw_feed",
         "chain_analysis.gold_bitcoin.utxo_adj_sales_daily",
         "chain_analysis.gold_bitcoin.utxo_by_age_latest",
         "chain_analysis.gold_market.btc_price_15m",
     ]
-    agent = {"id": 7, "name": "Chain Helper", "model_id": 0, "tables": [tables[0]], "instructions": "Be brief.", "examples": ["Latest price?"]}
+    agent = {"id": 7, "name": "Chain Helper", "model_id": 0, "tables": [tables[1]], "instructions": "Be brief.", "examples": ["Latest price?"]}
     html = tpl.get_template("agent.html").render(
         request=_req("/w/p1/agents/7"), user=None, nav_workspaces=[],
         ws={"project-id": "p1", "project-name": "Chain Analysis"},
@@ -143,3 +144,7 @@ def test_data_agent_settings_button_and_grouped_tables_picker():
     assert 'value="chain_analysis.gold_bitcoin.utxo_adj_sales_daily" checked' in html
     assert '<span class="agent-tname">utxo_adj_sales_daily</span>' in html
     assert 'id="agent-tbl-q"' in html and 'id="agent-tbl-selected"' in html
+    # Only schemas with selected tables start open (unselected first schema stays collapsed)
+    assert '<details class="agent-tgroup" data-group="chain_analysis.bronze_alt">' in html
+    assert '<details class="agent-tgroup" data-group="chain_analysis.gold_bitcoin" open>' in html
+    assert '<details class="agent-tgroup" data-group="chain_analysis.gold_market">' in html

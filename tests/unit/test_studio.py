@@ -2385,10 +2385,10 @@ def test_admin_starts_where_no_new_sign_in_is_needed():
     import re
     root = repo_path("studio/app")
     t = (root / "templates/base.html").read_text()
-    status = re.findall(r"\('(/admin/[a-z-]+)', '([^']+)'\)", t[t.index("set tabs_status"):t.index("set tabs_config")])
-    conf = re.findall(r"\('(/admin/[a-z-]+)', '([^']+)'\)", t[t.index("set tabs_config"):t.index("{% for url, label in (tabs_config")])
-    assert [x for _, x in status] == ["Status", "Runs", "Observatory", "Capacity", "Query insights", "Audit log"]     # (watching: Status)
-    assert [x for _, x in conf] == ["People", "Groups", "Workspaces", "Brands", "Gateway", "AI", "AI apps", "Governance", "Tenant settings"]                        # (changing: Configuration)
+    status = re.findall(r"\('(/admin/[a-z-]+)', '([^']+)', \(", t[t.index("set tabs_status"):t.index("set tabs_config")])
+    conf = re.findall(r"\('(/admin/[a-z-]+)', '([^']+)', \(", t[t.index("set tabs_config"):t.index("{% for url, label, prefixes in (tabs_config")])
+    assert [x for _, x in status] == ["Status", "Runs", "Capacity", "Query insights", "Audit log"]     # (watching: Status)
+    assert [x for _, x in conf] == ["People & Groups", "Workspaces", "Brands & Theme", "Gateway", "AI & Runtime", "Platform policy"]                        # (changing: Configuration)
     assert 'href="/admin/status">' in t and 'href="/admin/people">' in t
     srcs = [f.read_text().replace("@router.", "@app.") for f in [root / "main.py", *sorted((root / "web").glob("*.py"))]]   # (the routes, in main.py or a router)
     m = next(x for x in srcs if "@app.get(\"/admin/observatory\"" in x)

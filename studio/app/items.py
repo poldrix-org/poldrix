@@ -64,10 +64,9 @@ TYPES = {  # type -> (label, description) in "+ New item" order
 
 GROUPS = {  # how types are shown together ("+ New item", the list's filters)
     "Data": ("lakehouse", "sqldb", "shortcut", "connection", "mirror", "copyjob", "dataflow"),
-    "Models": ("semantic",),        # (between the data and what reads it: reports, agents, apps, scorecards)
     "Code": ("notebook", "pipeline", "sparkjob", "query", "function", "library", "environment"),
     "Real-time": ("eventstream", "eventhouse", "streamrule", "alert"),
-    "Reports": ("report", "app", "scorecard"),
+    "Reports & models": ("report", "semantic", "app", "scorecard"),
     "AI": ("agent", "experiment", "model"),
 }
 GROUP_OF = {t: g for g, ts in GROUPS.items() for t in ts}

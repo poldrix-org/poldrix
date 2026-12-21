@@ -16,9 +16,14 @@
       <summary role="button">+ New item</summary>
       <div class="menu-list">
         <input type="search" id="new-q" placeholder="Search: notebook, alert, copy a database…" aria-label="Search item types" autocomplete="off">
+        <section id="new-start" class="new-start"><h3>Start here</h3><div class="new-grid">
+        {% for t in ('lakehouse', 'notebook', 'pipeline', 'query', 'report', 'agent') if t in item_types %}{% set label, desc = item_types[t] %}<a href="/w/{{ ws['project-id'] }}/new/{{ t }}">{{ icon(t) }}<span>{{ label }}<small>{{ desc }}</small></span></a>
+        {% endfor %}</div></section>
+        <details class="new-all" id="new-all"><summary>All {{ item_types | length }} item types</summary>
         {% for g, types in item_groups.items() %}<section data-group><h3>{{ g }}</h3><div class="new-grid">
         {% for t in types %}{% set label, desc = item_types[t] %}<a href="/w/{{ ws['project-id'] }}/new/{{ t }}" data-words="{{ (label ~ ' ' ~ desc ~ ' ' ~ g) | lower }}">{{ icon(t) }}<span>{{ label }}<small>{{ desc }}</small></span></a>
         {% endfor %}</div></section>{% endfor %}
+        </details>
         <p class="muted" id="new-none" hidden><small>Nothing of that name.</small></p>
       </div>
     </details>
@@ -193,15 +198,19 @@
   }));
   show();
 })();
-(function () {                         // + New item: searched as you type, Enter takes the first
+(function () {                         // + New item: Start here by default; searching opens all 25 types, Enter takes the first
   const m = document.getElementById('new-menu'), q = document.getElementById('new-q');
+  const start = document.getElementById('new-start'), all = document.getElementById('new-all');
   if (!m) return;
   const shown = () => [...m.querySelectorAll('a[data-words]')].filter(a => !a.hidden);
   const filter = () => {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const searching = words.length > 0;
+    if (start) start.hidden = searching;
+    if (all) all.open = searching;
     m.querySelectorAll('a[data-words]').forEach(a => a.hidden = !words.every(w => a.dataset.words.includes(w)));
     m.querySelectorAll('[data-group]').forEach(g => g.hidden = !g.querySelector('a[data-words]:not([hidden])'));
-    document.getElementById('new-none').hidden = shown().length > 0;
+    document.getElementById('new-none').hidden = !searching || shown().length > 0;
   };
   q.addEventListener('input', filter);
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const a = shown()[0]; if (a && q.value.trim()) location.href = a.href; } });

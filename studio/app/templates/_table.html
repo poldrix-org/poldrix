@@ -6,9 +6,12 @@
       {% elif gov and can_write %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a></div>{% endif %}</div></div>
   <div class="actions">
     <a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/visualize?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Visualize</a>
-    <a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/anomalies?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Unusual values</a>
     <a role="button" class="secondary" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/excel?schema={{ schema | urlencode }}&table={{ table | urlencode }}" hx-target="#pane" title="Its schema as an OData feed, for Excel and Power BI Desktop">Use in Excel</a>
-    {% if can_write %}<a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/automl?schema={{ schema | urlencode }}&table={{ table | urlencode }}" title="Let it find a model that predicts one of its columns (AutoML)">Train a model</a>{% endif %}
+    <details class="menu"><summary role="button" class="secondary">Analyze ▾</summary>
+      <div class="menu-list" style="min-width:220px">
+        <a href="/w/{{ pid }}/lh/{{ catalog }}/anomalies?schema={{ schema | urlencode }}&table={{ table | urlencode }}"><span>Unusual values<small>Find outliers and sudden shifts</small></span></a>
+        {% if can_write %}<a href="/w/{{ pid }}/lh/{{ catalog }}/automl?schema={{ schema | urlencode }}&table={{ table | urlencode }}"><span>Train a model<small>Find an AutoML model for a column</small></span></a>{% endif %}
+      </div></details>
     {% if can_write %}<details class="menu item-menu right"><summary role="button" class="btn secondary" aria-label="More actions for {{ table }}" title="More actions">⋯</summary><div class="menu-list">
     {% if can_write %}
     {% set m = mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table) %}

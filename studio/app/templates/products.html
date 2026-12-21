@@ -4,46 +4,62 @@
 {% block content %}
 <div class="page-head">
   <div><h1>Data Products</h1>
-    <div class="sub">Data products: named sets of tables a domain publishes with a warranty (how fresh, which checks, who supports it) and acceptable-use terms. Published products are listed for everyone; a domain's owners and stewards review each version before it goes out.</div></div>
+    <div class="sub">Named sets of tables a domain publishes with a warranty and acceptable-use terms.
+      <details class="sub-more"><summary>How it works</summary><span>Published products are listed for everyone; a domain's owners and stewards review each version before it goes out.</span></details></div></div>
   {% if can_draft %}<div class="actions"><a role="button" href="/products/new">+ New data product</a></div>{% endif %}
 </div>
 
-{% if to_review %}
-<section class="panel products-todo" aria-labelledby="h-review">
-  <h2 id="h-review">Waiting for your review <span class="badge">{{ to_review | length }}</span></h2>
-  <ul class="plain">{% for p in to_review %}
-    <li><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a> <small class="muted">· {{ p.domain.name }} · sent by {{ p.sent_by }} {{ p.sent_at | rel }}</small></li>
-  {% endfor %}</ul>
-</section>
-{% endif %}
+{% set todo_total = (to_review | length) + (warranty_todo | length) + (to_decide | length) %}
+{% if todo_total %}
+<details class="panel products-todo-bar" id="products-todo">
+  <summary>
+    <span class="products-todo-title"><b>Needs you</b> <span class="badge">{{ todo_total }}</span></span>
+    <span class="products-todo-pills">
+      {% if to_review %}<span class="chip static">{{ to_review | length }} {{ 'review' if to_review | length == 1 else 'reviews' }}</span>{% endif %}
+      {% if to_decide %}<span class="chip static">{{ to_decide | length }} access {{ 'request' if to_decide | length == 1 else 'requests' }}</span>{% endif %}
+      {% if warranty_todo %}<span class="chip static">{{ warranty_todo | length }} product {{ 'issue' if warranty_todo | length == 1 else 'issues' }}</span>{% endif %}
+    </span>
+  </summary>
+  <div class="products-todo-body">
+  {% if to_review %}
+  <section class="products-todo" aria-labelledby="h-review">
+    <h2 id="h-review">Waiting for your review <span class="badge">{{ to_review | length }}</span></h2>
+    <ul class="plain">{% for p in to_review %}
+      <li><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a> <small class="muted">· {{ p.domain.name }} · sent by {{ p.sent_by }} {{ p.sent_at | rel }}</small></li>
+    {% endfor %}</ul>
+  </section>
+  {% endif %}
 
-{% if warranty_todo %}
-<section class="panel products-todo" aria-labelledby="h-wtodo">
-  <h2 id="h-wtodo">Your products need you <span class="badge">{{ warranty_todo | length }}</span></h2>
-  <ul class="plain">{% for x in warranty_todo %}
-    <li><a href="/products/{{ x.product.id }}#{{ {'owner': 'owner', 'certify': 'certification'}.get(x.kind, 'warranty') }}">{{ icon('product', 'sm') }} {{ x.product.name }}</a> <small class="muted">· {{ x.why }}</small></li>
-  {% endfor %}</ul>
-</section>
-{% endif %}
+  {% if warranty_todo %}
+  <section class="products-todo" aria-labelledby="h-wtodo">
+    <h2 id="h-wtodo">Your products need you <span class="badge">{{ warranty_todo | length }}</span></h2>
+    <ul class="plain">{% for x in warranty_todo %}
+      <li><a href="/products/{{ x.product.id }}#{{ {'owner': 'owner', 'certify': 'certification'}.get(x.kind, 'warranty') }}">{{ icon('product', 'sm') }} {{ x.product.name }}</a> <small class="muted">· {{ x.why }}</small></li>
+    {% endfor %}</ul>
+  </section>
+  {% endif %}
 
-{% if to_decide %}
-<section class="panel products-todo" aria-labelledby="h-decide">
-  <h2 id="h-decide">Access requests for your products <span class="badge">{{ to_decide | length }}</span></h2>
-  <ul class="plain">{% for x in to_decide %}
-    <li><a href="/products/{{ x.product.id }}#subscribers">{{ icon('product', 'sm') }} {{ x.product.name }} {{ x.version }}</a> <small class="muted">· for {{ names.get(x.to_pid, x.to_pid) }} · {{ x.accepted_by }} {{ x.accepted_at | rel }}</small></li>
-  {% endfor %}</ul>
-</section>
+  {% if to_decide %}
+  <section class="products-todo" aria-labelledby="h-decide">
+    <h2 id="h-decide">Access requests for your products <span class="badge">{{ to_decide | length }}</span></h2>
+    <ul class="plain">{% for x in to_decide %}
+      <li><a href="/products/{{ x.product.id }}#subscribers">{{ icon('product', 'sm') }} {{ x.product.name }} {{ x.version }}</a> <small class="muted">· for {{ names.get(x.to_pid, x.to_pid) }} · {{ x.accepted_by }} {{ x.accepted_at | rel }}</small></li>
+    {% endfor %}</ul>
+  </section>
+  {% endif %}
+  </div>
+</details>
 {% endif %}
 
 <nav class="tabs page-tabs" role="tablist" aria-label="Data products">
-  <a role="tab" href="#catalog" aria-controls="tab-catalog">Catalog</a>
+  <a role="tab" href="#catalog" aria-controls="tab-catalog">Published</a>
   {% if domain_cards %}<a role="tab" href="#scorecards" aria-controls="tab-scorecards">Scorecard by domain</a>{% endif %}
-  {% if subs %}<a role="tab" href="#subscriptions" aria-controls="tab-subscriptions">Your workspaces' subscriptions</a>{% endif %}
-  {% if mine %}<a role="tab" href="#drafts" aria-controls="tab-drafts">Yours and your workspaces' drafts</a>{% endif %}
+  {% if subs %}<a role="tab" href="#subscriptions" aria-controls="tab-subscriptions">Subscriptions</a>{% endif %}
+  {% if mine %}<a role="tab" href="#drafts" aria-controls="tab-drafts">Drafts <small class="muted">({{ mine | length }})</small></a>{% endif %}
 </nav>
 
 <section role="tabpanel" id="tab-catalog" aria-labelledby="h-catalog">
-  <h2 id="h-catalog">Catalog</h2>
+  <h2 id="h-catalog">Published products</h2>
   <form class="inline" method="get" action="/products">
     <input type="search" name="q" value="{{ q }}" placeholder="Find a product, a table, a column, a tag" aria-label="Find a data product">
     <select name="domain" aria-label="Domain" onchange="this.form.submit()"><option value="">All domains</option>

@@ -3,10 +3,8 @@
 {% block title %}Groups{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Groups</h1>
-  <div class="sub">Groups of people by what they do: Sales managers, Finance, Customer care. A table's row rules and masks can name a
-  group instead of people one by one; whoever is in the group then, and views the workspace, is covered, and the rules follow
-  when people join or leave (from the next query). A group gives nobody access to a workspace: who's in it is only who the rules are for.
-  Groups are kept in Keycloak (under <code>poldrix-groups</code>), so company sign-in can fill them later.</div></div></div>
+  <div class="sub">Groups by role or team (Sales managers, Finance) used in workspace roles, domains, row rules and masks.
+    <details class="sub-more"><summary>How it works</summary><span>A table's row rules and masks can name a group instead of people one by one; whoever is in the group then, and views the workspace, is covered, and rules follow when people join or leave. A group gives nobody access to a workspace on its own. Groups are kept in Keycloak (under <code>poldrix-groups</code>), so company sign-in can fill them later.</span></details></div></div></div>
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if dir_on %}
 <section class="card" id="directory-groups" style="padding:12px 14px;margin:14px 0">

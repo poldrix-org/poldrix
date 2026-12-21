@@ -91,8 +91,9 @@
     steps.forEach(function (f) { try { f(); } catch (e) { /* a JupyterLab upgrade moved it */ } });
     var css = document.createElement("style");
     css.textContent = THEME + ".poldrix-param-cell { box-shadow: inset 3px 0 0 #8b5cf6; }" +
-      ".poldrix-param-cell .jp-InputPrompt::after { content: 'parameters'; display: block; margin-top: 2px;" +
-      " font: 600 9.5px/1.2 var(--jp-ui-font-family); color: #8b5cf6; text-transform: uppercase; letter-spacing: .04em; }";
+      ".poldrix-param-cell::before { content: 'Parameters'; display: inline-block; margin: 0 0 4px calc(var(--jp-cell-prompt-width, 64px) + 6px);" +
+      " padding: 1px 8px; border-radius: 999px; background: rgba(139, 92, 246, .12); color: #7c3aed;" +
+      " font: 600 10px/1.5 var(--jp-ui-font-family); text-transform: uppercase; letter-spacing: .05em; }";
     document.head.appendChild(css);
     window.dispatchEvent(new Event("resize"));
   }

@@ -614,7 +614,7 @@ table.st-vols td { padding: 2px 0; border: 0; } table.st-vols td:last-child { te
 .nb-chip[data-state="initializing"] .dot, .nb-chip[data-state="autorestarting"] .dot { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
 .nb-chip[data-state="dead"] .dot, .nb-chip[data-state="disconnected"] .dot { background: var(--danger); }
 .nb-dirty { font-size: 12px; color: var(--warn); margin-left: 6px; }
-.content.full > .nb-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 270px minmax(0, 1fr); }
+.content.full > .nb-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr); }
 .nb-body.side-hidden { grid-template-columns: 0 minmax(0, 1fr); }
 .nb-body.side-hidden .nb-side { display: none; }
 .nb-side { border-right: 1px solid var(--border); overflow: auto; background: var(--panel); min-width: 0; }
@@ -662,8 +662,8 @@ pre.nb-diff .add { color: var(--ok); } pre.nb-diff .del { color: var(--danger); 
 .nbx-item > a[data-nb="insert"], .nb-snip-group > a { cursor: grab; }
 /* notebook side pane: tabs, several lakehouses, snippets panel */
 @media (min-width: 861px) { .nb-side { display: flex; flex-direction: column; } }
-.nb-side-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); z-index: 1; }
-.nb-tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 6px 10px; font-size: 13px; cursor: pointer; }
+.nb-side-tabs { display: flex; gap: 2px; padding: 6px 6px 0; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.nb-tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 6px 8px; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .nb-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 .nb-side-panel { min-height: 0; }
 .nbx-title { flex: 1 1 auto; font-size: 13px; }

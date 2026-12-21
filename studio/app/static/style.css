@@ -180,7 +180,8 @@ td form { margin: 0; display: inline; }
 
 /* ── explorer (lakehouse, eventhouse) ── */
 .explorer { display: grid; grid-template-columns: 290px 1fr; gap: 0; min-height: calc(100vh - 56px); }
-.explorer > aside { background: var(--panel); border-right: 1px solid var(--border); padding: 14px 10px; overflow-y: auto; max-height: calc(100vh - 56px); position: sticky; top: 56px; }
+.explorer > aside { background: var(--panel); border-right: 1px solid var(--border); padding: 14px 10px; overflow-y: auto; max-height: calc(100vh - 56px); position: sticky; top: 56px; z-index: 4; }
+.explorer > aside:has(details.item-menu[open]) { z-index: 100; }
 .explorer > section { padding: 18px 24px; min-width: 0; }
 .tree { list-style: none; margin: 0; padding: 0; }
 .tree li { margin: 0; }
@@ -1749,7 +1750,7 @@ a[role=button].obs-launch:hover { background: var(--accent-soft); color: var(--a
 .split-btn { display: inline-flex; align-items: stretch; }
 .split-btn .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0; min-height: 32px; padding: 4px 10px; box-sizing: border-box; }
 .split-btn .split-drop > summary { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 4px 7px; min-height: 32px; }
-.lh-gear { margin-left: auto; }
+details.menu.lh-gear { margin-left: auto; }
 .lh-gear > summary { padding: 4px 7px !important; min-width: 32px; justify-content: center; }
 .side-actions details.lh-menu .menu-list.lh-pop { width: min(244px, calc(100vw - 16px)); padding: 6px; }
 .side-actions details.lh-menu .menu-list.lh-pop-compact { width: min(210px, calc(100vw - 16px)); }

@@ -17,20 +17,20 @@ passkeys, your company's identity provider), and backs itself up, encrypted, to 
 
 ## Install
 
-You need a Linux server with 4 CPU cores and 16 GB of memory or more and 60 GB of free disk (100 GB recommended), a
-domain, and DNS for `<domain>` and `*.<domain>` pointing at the server. On Ubuntu, `scripts/setup-host.sh` installs
-Docker (`--auto-updates` also sets up nightly security updates); elsewhere, install Docker Engine with Compose 2.23.1 or newer yourself.
+You need a Linux server with 4 CPU cores and 16 GB of memory or more and 60 GB of free disk (100 GB recommended). On Ubuntu, `scripts/setup-host.sh` installs Docker (`--auto-updates` also sets up nightly security updates); elsewhere, install Docker Engine with Compose 2.23.1 or newer yourself.
 
 ```bash
 git clone https://github.com/poldrix-org/poldrix.git poldrix && cd poldrix
 scripts/setup-host.sh   # Ubuntu: Docker from Docker's repository and the few tools the scripts use
-./poldrix setup         # asks the address, the first admin, certificates and mail; checks; starts; waits until ready
-./poldrix backups setup # where backups go and how often; then the first backup
+./poldrix setup --try   # try it in ~10 minutes: no domain, no DNS API, no Ollama required
 ```
 
-[docs/install.md](docs/install.md) explains the questions (certificates through your DNS provider, Let's Encrypt over
-HTTP or your own; any SMTP server) and what to do when a check fails. [docs/operate.md](docs/operate.md) is the
-everyday care: health, upgrades, backups and restores, admins.
+Ready for a permanent platform with your own domain, Let's Encrypt SSL, mail, AI, and backups? Run `./poldrix setup` directly (or follow [docs/going-to-production.md](docs/going-to-production.md) to move from `--try` to production).
+
+- [docs/install.md](docs/install.md) — quick evaluation (`--try`), full production setup, certificates, mail, and troubleshooting.
+- [docs/going-to-production.md](docs/going-to-production.md) — step-by-step path from `--try` to a permanent platform (domain, SSL, mail, Claude/OpenAI/MCP/Ollama, backups, directory).
+- [docs/install-your-way.md](docs/install-your-way.md) — custom DNS, SMTP relays, reverse proxies, corporate directories (SCIM 2.0), and AI endpoints.
+- [docs/operate.md](docs/operate.md) — health, upgrades with rollback, backups/restores, egress firewall, and admins.
 
 Studio is then at `https://<domain>`; every other service is at `https://<service>.<domain>`.
 

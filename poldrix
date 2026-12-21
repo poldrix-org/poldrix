@@ -535,8 +535,8 @@ done_text() {
   # what's left: only what isn't done yet (a rerun of setup on a running installation)
   [ -n "$(env_get BACKUP_TARGET)" ] || todo+=("backups (./poldrix backups setup)")
   systemctl is-enabled --quiet poldrix-egress.service 2>/dev/null || todo+=("the user-code firewall (./poldrix harden)")
-  [ -n "$(env_get POLDRIX_AI_URL)" ] || todo+=("connect Claude/OpenAI/OpenRouter (Studio: Admin → AI) or point Claude Code / Desktop at Poldrix MCP (no Ollama needed)")
-  todo+=("more people (Admin → People)")
+  [ -n "$(env_get POLDRIX_AI_URL)" ] || todo+=("connect Claude/OpenAI/OpenRouter (Studio: Configuration → AI) or point Claude Code / Desktop at Poldrix MCP (no Ollama needed)")
+  todo+=("more people (Configuration → People)")
   t=$(printf '%s, ' "${todo[@]}"); t=${t%, }
   cat <<EOF
 
@@ -554,6 +554,12 @@ EOF
   if [ "$(env_get TLS_MODE)" = local ]; then
     local ca_dir; ca_dir=$(env_get TLS_CERT_DIR); ca_dir=${ca_dir:-$PWD/.poldrix-local-ca}
     local ip; ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || hostname -I 2>/dev/null | awk '{print $1}' || echo 127.0.0.1)
+    local prod_line
+    if [[ "$d" == *.sslip.io || "$d" == "poldrix.local" ]]; then
+      prod_line="Export any test workspaces, reset (docker compose -p poldrix down -v && rm -rf .env .poldrix-local-ca), and run ./poldrix setup with your domain (docs/going-to-production.md)."
+    else
+      prod_line="Upgrade in place keeping all data: ./poldrix setup --tls dns:<provider> --mail smtp|resend (docs/going-to-production.md)."
+    fi
     cat <<EVAL
 
 ${Y}${B}  Evaluation Mode (--try) — Local Self-Signed CA (30-day, name-constrained to $d)${N}
@@ -563,7 +569,7 @@ ${Y}${B}  Evaluation Mode (--try) — Local Self-Signed CA (30-day, name-constra
                         (browser Passkeys require a trusted CA).
   • Hosts fallback:     If $d doesn't resolve from your workstation, add to /etc/hosts:
                         $ip $d auth.$d oauth.$d notebooks.$d reports.$d catalog.$d s3.$d
-  • For production:     Re-run ./poldrix setup --domain your.domain.com --tls dns:cloudflare (Let's Encrypt).
+  • Going permanent:    $prod_line
 EVAL
   fi
 }

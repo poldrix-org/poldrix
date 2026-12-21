@@ -19,9 +19,9 @@ bash scripts/setup-host.sh
 
 `--try` detects your VM's IP, uses wildcard DNS (`<ip>.sslip.io` — a neutral public IP-DNS service — or falls back automatically to `poldrix.local` if your router blocks DNS rebinding), generates a **per-install, 30-day, name-constrained local evaluation CA** (private keys stay `0600` on the host, never inside images, and internal TLS verification stays fully enabled), and skips mail and Ollama.
 
-- **No Ollama / GPU required:** Connect Anthropic (Claude), OpenAI, or any OpenAI-compatible API key later in Studio (**Admin → AI**), or connect Claude Code / Claude Desktop / Cursor directly to Poldrix's 300+ MCP tools using your existing subscription.
+- **No Ollama / GPU required:** Connect Anthropic (Claude), OpenAI, or any OpenAI-compatible API key later in Studio (**Configuration › AI**, [ai-models.md](ai-models.md)), or connect Claude Code / Claude Desktop / Cursor directly to Poldrix's 300+ MCP tools ([mcp.md](mcp.md)).
 - **Browser sign-in:** Import `.poldrix-local-ca/local-ca.crt` into your browser/OS trust store for green HTTPS and Passkeys, or click through the evaluation certificate warning and choose **Authenticator App (TOTP)** as your 2FA.
-- **Moving to production:** Re-run `./poldrix setup` with your own domain and Let's Encrypt (`--tls dns:<provider>` or `--tls http`).
+- **Going to a permanent platform:** See [going-to-production.md](going-to-production.md) for the exact steps to add your own domain, Let's Encrypt SSL, mail, AI, backups, and team directory (including how to graduate **in place** by passing `--try --domain data.example.com`, or cleanly move off `<ip>.sslip.io`).
 
 ## What you need (production)
 

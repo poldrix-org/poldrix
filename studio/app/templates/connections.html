@@ -22,15 +22,13 @@
     {% elif c.kind == 'sftp' %}<td><small class="muted">host key</small> {% if c.database %}<code title="{{ c.database }}">{{ c.database[:20] }}…</code>{% else %}not pinned{% endif %}</td><td>{{ c.username }}</td>
     {% else %}<td>{% if c.database %}<code>{{ c.database | breakable }}</code>{% else %}<span class="muted">—</span>{% endif %}</td><td>{% if c.username %}{{ c.username | breakable }}{% else %}<span class="muted">—</span>{% endif %}</td>{% endif %}
     <td style="white-space:nowrap"><small>{{ c.created_at | ts }}<br><span class="muted">{{ c.created_by }}</span></small></td>
-    <td>{% set users = (used_by or {}).get(c.name, []) %}{% set taken = users | map(attribute='to_pid') | list %}{% if c.kind in (shareable or []) %}
-      {% for g in users %}<div class="row-actions" style="flex-wrap:nowrap"><span title="since {{ g.shared_at | ts }}, by {{ g.shared_by }}">{{ g.label }}</span>
-        {% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/unshare" class="inline" data-confirm="Stop {{ g.label }} using {{ c.name }}? Its runs that need it fail from now on." data-confirm-yes="Stop" data-confirm-no="Not now">
-          <input type="hidden" name="to" value="{{ g.to_pid }}"><button class="small secondary">Stop</button></form>{% endif %}</div>
-      {% else %}<span class="muted">this workspace</span>{% endfor %}
-      {% if can_manage and others and not c.name.startswith('sqldb-') %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/share" class="row-actions" style="flex-wrap:nowrap;margin-top:4px">
+    <td class="conn-used-col">{% set users = (used_by or {}).get(c.name, []) %}{% set taken = users | map(attribute='to_pid') | list %}{% if c.kind in (shareable or []) %}
+      {% if users %}<div class="conn-used">{% for g in users %}<span class="conn-share-chip" title="since {{ g.shared_at | ts }}, by {{ g.shared_by }}"><span class="conn-share-name">{{ g.label }}</span>{% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/unshare" class="inline" data-confirm="Stop {{ g.label }} using {{ c.name }}? Its runs that need it fail from now on." data-confirm-yes="Stop" data-confirm-no="Not now"><input type="hidden" name="to" value="{{ g.to_pid }}"><button class="conn-share-stop" title="Stop {{ g.label }} using {{ c.name }}" aria-label="Stop {{ g.label }}">&times;</button></form>{% endif %}</span>{% endfor %}</div>
+      {% else %}<span class="muted conn-this-ws">this workspace</span>{% endif %}
+      {% if can_manage and others and not c.name.startswith('sqldb-') %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/share" class="conn-share-form">
         <select name="to" aria-label="Workspace to share {{ c.name }} with" required><option value="">Another workspace…</option>{% for w in others if w['project-id'] not in taken %}<option value="{{ w['project-id'] }}">{{ w['project-name'] }}</option>{% endfor %}</select>
         <button class="small secondary" title="It can use {{ c.name }} in Copy steps, copy jobs and mirrors; it never sees the secret">Share</button></form>{% endif %}
-    {% else %}<span class="muted">this workspace</span>{% endif %}</td>
+    {% else %}<span class="muted conn-this-ws">this workspace</span>{% endif %}</td>
     <td><div class="row-actions conn-actions">{% if c.kind in query_kinds %}{% set fx = c.name in for_functions %}
       {% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/functions" class="inline"{% if not fx %} data-confirm="Let this workspace's functions use {{ c.name }}? They run statements on it with its login, for whoever calls them (an app's viewers too): what that login may do, they may do." data-confirm-yes="Let them" data-confirm-no="Not now"{% endif %}>
         <input type="hidden" name="on" value="{{ '' if fx else '1' }}"><button class="small secondary" title="@udf.connection(argName, alias=&quot;{{ c.name }}&quot;) in user data functions">{{ 'Functions use it · stop' if fx else 'Let functions use it' }}</button></form>

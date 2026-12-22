@@ -166,3 +166,46 @@ def test_product_subscriber_actions_wrap_without_clipping():
     assert '<td class="item-actions"><div class="sub-actions">' in tpl_src
     assert "#subscribers td.item-actions { width: auto; white-space: normal; }" in css_src
     assert "#subscribers td.item-actions .sub-actions { display: flex; flex-wrap: wrap;" in css_src
+
+
+def test_connections_used_by_renders_wrapping_chips():
+    from pathlib import Path
+    tpl_dir = Path(tpl.env.loader.searchpath[0])
+    css_src = (tpl_dir.parent / "static" / "style.css").read_text()
+    assert ".conn-table .conn-used { display: flex; flex-wrap: wrap;" in css_src
+    assert ".conn-table .conn-share-chip {" in css_src
+    assert ".conn-table .conn-share-form {" in css_src
+
+    html = tpl.get_template("connections.html").render(
+        request=_req("/w/p1/connections"),
+        user={"sub": "u1", "name": "Priya"},
+        nav_workspaces=[],
+        ws={"project-id": "p1", "project-name": "WWI Data & IT"},
+        connections=[{
+            "name": "wwi_erp", "kind": "mssql", "host": "192.168.2.103", "port": 1433,
+            "database": "WideWorldImporters", "username": "cloth_reader",
+            "created_at": 1764371400, "created_by": "admin", "options": None,
+        }],
+        kinds={"mssql": ("SQL Server / Azure SQL", 1433)},
+        shareable=["mssql"],
+        used_by={"wwi_erp": [
+            {"to_pid": "p2", "label": "WWI Purchasing", "shared_at": 1764371400, "shared_by": "admin"},
+            {"to_pid": "p3", "label": "WWI Sales [dev]", "shared_at": 1764371400, "shared_by": "admin"},
+        ]},
+        others=[{"project-id": "p4", "project-name": "WWI Finance"}],
+        can_manage=True,
+        can_write=True,
+        query_kinds=[],
+        for_functions=set(),
+        shared_in=[],
+        unverified_warning="",
+    )
+    assert 'class="conn-used-col"' in html
+    assert '<div class="conn-used">' in html
+    assert '<span class="conn-share-name">WWI Purchasing</span>' in html
+    assert '<span class="conn-share-name">WWI Sales [dev]</span>' in html
+    assert 'class="conn-share-stop"' in html
+    assert 'class="conn-share-form"' in html
+    # Must not use right-aligned .row-actions inside Used by
+    used_td = html.split('class="conn-used-col"', 1)[1].split("</td>", 1)[0]
+    assert 'class="row-actions"' not in used_td

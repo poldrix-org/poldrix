@@ -1688,8 +1688,19 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .bp-guide h2 { margin-top: 1.6em; border-top: 1px solid var(--line); padding-top: .8em; } .bp-guide h2:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
 .bp-guide li { margin: .35em 0; } .bp-guide i { color: var(--muted); }
 
-/* Connections: long names wrap at their underscores and the row's buttons stack, so Delete stays in view */
+/* Connections: long names wrap at their underscores, Used by renders clean chips, and Delete stays in view */
 .conn-table .conn-actions { min-width: 80px; } .conn-table select { min-width: 9em; }
+.conn-table td.conn-used-col { min-width: 240px; max-width: 360px; }
+.conn-table .conn-this-ws { white-space: nowrap; }
+.conn-table .conn-used { display: flex; flex-wrap: wrap; gap: 5px 6px; align-items: center; }
+.conn-table .conn-share-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); font-size: 12.5px; line-height: 1.35; color: var(--text); white-space: nowrap; }
+.conn-table .conn-share-name { overflow: hidden; text-overflow: ellipsis; max-width: 210px; }
+.conn-table .conn-share-chip form.inline { display: inline-flex; align-items: center; margin: 0; flex: 0 0 auto; }
+.conn-table .conn-share-stop { appearance: none; background: transparent; border: 0; border-radius: 999px; color: var(--muted); cursor: pointer; font-size: 14px; font-weight: 600; line-height: 1; min-height: 0; padding: 1px 4px; margin-right: -4px; }
+.conn-table .conn-share-stop:hover { color: var(--danger); background: var(--danger-soft); }
+.conn-table .conn-share-form { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin-top: 7px; }
+.conn-table .conn-share-form select { flex: 1 1 140px; min-width: 130px; max-width: 220px; width: auto; min-height: 30px; padding: 4px 8px; font-size: 12.5px; }
+.conn-table .conn-share-form button.small { min-height: 30px; flex: 0 0 auto; }
 
 /* Catalog: numbers, sizes, times and owners stay on one line; the workspace gets room for its name */
 .cat-table td:nth-child(2), .cat-table td:nth-child(3), .cat-table td:nth-child(n+5) { white-space: nowrap; }

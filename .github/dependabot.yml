@@ -56,3 +56,8 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+    ignore:
+      # Spark 4.1 is the newest line Apache Iceberg ships an iceberg-spark-runtime jar for;
+      # upgrading pyspark-notebook across Spark minor lines must be paired with Iceberg & Kafka jars.
+      - dependency-name: "quay.io/jupyter/pyspark-notebook"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]

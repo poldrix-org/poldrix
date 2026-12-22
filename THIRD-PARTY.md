@@ -16,7 +16,7 @@ This list is kept by hand.
 | Keycloak | 26.8 | Apache-2.0 | sign-in |
 | OAuth2 Proxy | 7.15 | MIT | sign-in gate for the tools |
 | PostgreSQL | 17 | PostgreSQL License | Poldrix's databases |
-| SeaweedFS | 4.54 | Apache-2.0 | object storage (S3) |
+| SeaweedFS | 4.58 | Apache-2.0 | object storage (S3) |
 | Lakekeeper | 0.15 | Apache-2.0 | Iceberg catalog |
 | OpenFGA | 1.22 | Apache-2.0 | the catalog's permissions |
 | Open Policy Agent | 1.22 | Apache-2.0 | SQL permissions |
@@ -41,7 +41,7 @@ version it was tested with. RisingWave's documentation on its premium features h
 |---|---|---|
 | studio | Python 3.13 (PSF) | FastAPI (MIT), Jinja2 (BSD-3), httpx (BSD-3), Trino client (Apache-2.0), nbconvert (BSD-3), confluent-kafka with librdkafka (Apache-2.0, BSD-2), PyMySQL (MIT), pymssql (LGPL-2.1), MCP SDK (MIT), sqlglot (MIT), Anthropic SDK (MIT), openpyxl (MIT), PyYAML (MIT); the SeaweedFS binary (Apache-2.0) |
 | notebook, notebook-collab, models | Jupyter Docker Stacks pyspark-notebook (BSD-3) | Apache Spark 4.1, Apache Iceberg, Hadoop AWS, AWS SDK, Kafka clients, OpenLineage (all Apache-2.0); PyIceberg (Apache-2.0), DuckDB (MIT), Polars (MIT), MLflow (Apache-2.0), LightGBM (MIT), XGBoost (Apache-2.0), FLAML (MIT), skops (MIT), psycopg (LGPL-3.0), jupyter-server-proxy (BSD-3), jupyter-collaboration (BSD-3), code-server (MIT); code-server's VS Code extensions ms-python.python, ms-python.debugpy and ms-toolsai.jupyter from Open VSX (MIT) |
-| jupyterhub | JupyterHub 6.2 (BSD-3) | OAuthenticator, DockerSpawner, idle culler (BSD-3) |
+| jupyterhub | JupyterHub 6.3 (BSD-3) | OAuthenticator, DockerSpawner, idle culler (BSD-3) |
 | pipelines | the notebook image | papermill (BSD-3), psycopg (LGPL-3.0), PyMySQL (MIT), pymssql (LGPL-2.1), python-mysql-replication (Apache-2.0), confluent-kafka (Apache-2.0), paho-mqtt (EPL-2.0 or EDL-1.0), pika (BSD-3), boto3 (Apache-2.0), paramiko (LGPL-2.1), Playwright (Apache-2.0) with Chromium (BSD-3 and others) |
 | superset | Apache Superset 6.1 (Apache-2.0) | Trino client (Apache-2.0), psycopg2 (LGPL-3.0), Authlib (BSD-3) |
 | mlflow | Python | MLflow (Apache-2.0), psycopg2 (LGPL-3.0), boto3 (Apache-2.0) |

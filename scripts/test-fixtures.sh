@@ -26,7 +26,7 @@ APW=$(sed -n 's/^POLDRIX_TEST_PG_ADMIN_PASSWORD=//p' .env | tail -1)
 [ -n "$APW" ] || { echo "POLDRIX_TEST_PG_ADMIN_PASSWORD missing in .env (a test site's: ./poldrix setup --test-site)"; exit 1; }
 PG=postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
 PY=python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
-SW=chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+SW=chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
 KF=$(sed -n 's/^ *image: \(apache\/kafka:[^ ]*\)$/\1/p' compose.yaml | head -1)     # (the stack's own Kafka image)
 MQ=eclipse-mosquitto:2.0.20
 SF=atmoz/sftp:alpine

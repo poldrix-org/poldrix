@@ -4,7 +4,7 @@
 FROM quay.io/jupyter/pyspark-notebook:spark-4.1.2@sha256:edec05f88e1ef33b2b13fb7a28b31a9aa6c0029ac07097f62fd95a726fd04c59
 
 ARG ICEBERG_VERSION=1.12.0
-ARG JUPYTERHUB_VERSION=6.2.0
+ARG JUPYTERHUB_VERSION=6.3.0
 # must match the Hadoop client jars shipped with Spark (hadoop-client-api-*.jar)
 ARG HADOOP_VERSION=3.4.2
 # hadoop-aws uses the AWS SDK v2 classes inside iceberg-aws-bundle, plus the transfer manager (same version)

@@ -51,7 +51,7 @@ python-dotenv==1.2.4
 python-multipart==0.0.34
 rich==15.0.0
 s3fs==2026.9.0
-setuptools==83.0.0
+setuptools==84.2.1
 simpervisor==1.0.0
 skops==0.16.0
 sqlparse==0.6.1

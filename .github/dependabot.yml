@@ -1,8 +1,58 @@
-# Keeps the actions the workflows use (pinned by commit SHA, the version in a comment) up to date: one pull request a
-# week at most.
+# Keeps what Poldrix is built from up to date, one grouped pull request a week per kind at most:
+# - the actions the workflows use (pinned by commit SHA, the version in a comment);
+# - the images' Python packages (constraints.txt; a direct one is also in its Dockerfile: change both, docs/development.md);
+# - the images' base images (pinned by digest).
+# Known vulnerabilities in the pinned packages: .github/workflows/vulnerabilities.yml, every week.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: pip
+    directories:
+      - /studio
+      - /images/apps
+      - /images/directory-sim
+      - /images/docker-guard
+      - /images/filesql
+      - /images/functions
+      - /images/jupyterhub
+      - /images/metadata
+      - /images/mlflow
+      - /images/notebook
+      - /images/notebook-collab
+      - /images/pipelines
+      - /images/superset
+      - /images/sysmon
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directories:
+      - /images/apps
+      - /images/directory-sim
+      - /images/docker-guard
+      - /images/filesql
+      - /images/functions
+      - /images/jupyterhub
+      - /images/metadata
+      - /images/mlflow
+      - /images/models
+      - /images/notebook
+      - /images/notebook-collab
+      - /images/pipelines
+      - /images/superset
+      - /images/sysmon
+      - /images/tools
+      - /studio
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      base-images:
+        patterns: ["*"]

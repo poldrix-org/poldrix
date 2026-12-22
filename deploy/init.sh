@@ -436,7 +436,7 @@ if [ -n "$ap" ]; then
     resourceType: "Groups", resources: [$g1, $g2], policies: [$p], decisionStrategy: "UNANIMOUS",
     scopes: ["view", "manage-members", "view-members", "manage-membership", "manage-membership-of-members"]}')
   upsert_perm "studio-kc: guests and creators" "$perm" && say "  studio-kc${ecid:+ and studio-directory}: manage guests and creators"
-  # Groups for row and column security (Studio: Admin > Groups, studio/app/groups.py): studio-kc makes, renames and deletes the
+  # Groups for row and column security (Studio: Configuration > People & Groups, studio/app/groups.py): studio-kc makes, renames and deletes the
   # groups under poldrix-groups and puts guests and creators in them (studio-directory: the directory's). A permission on a
   # group doesn't reach the groups made under it later, so the grant is on all groups, and every other group (poldrix-admins,
   # poldrix-test, ..., and any group beneath them) is closed again by a permission of its own: Studio may read them (who's in
@@ -516,7 +516,7 @@ if [ -n "$ap" ]; then
       resourceType: "Groups", resources: [], policies: [$p], decisionStrategy: "UNANIMOUS", scopes: ["view", "manage", "view-members", "manage-membership"]}')" &&
       say "  studio-kc: manages the groups for row and column security (poldrix-groups), no other group${ecid:+; studio-directory the same, and it alone disables and signs out the accounts from the directory}"
   else
-    say "WARNING: Studio may not manage groups (the other groups couldn't be closed to it first): Admin > Groups won't work"
+    say "WARNING: Studio may not manage groups (the other groups couldn't be closed to it first): Configuration > People & Groups won't work"
   fi
 fi
 # 2FA (docs/onboarding.md): everybody has a second factor, of their choice. Studio asks people without one to pick a

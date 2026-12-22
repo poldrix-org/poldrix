@@ -1,4 +1,4 @@
-"""Platform admin: AI (aiconfig.py), AI apps, brands, app packages and the tenant settings."""
+"""Platform admin: AI & Runtime (aiconfig.py), Apps & packages, brands, app packages and the tenant settings."""
 import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
@@ -46,7 +46,7 @@ async def admin_ai(request: Request, edit: int = 0, new: str = "", user: User = 
 
 @router.get("/admin/ai-apps", response_class=HTMLResponse)
 async def admin_ai_apps(request: Request, brand: str = "", user: User = Depends(current_user)):
-    """Configuration > AI apps: the company's app guidelines and app safety rules (in every app-builder prompt), the theme,
+    """Configuration > AI & Runtime > Apps & packages: the company's app guidelines and app safety rules (in every app-builder prompt), the theme,
     the approved packages. (Brands moved to their own tab: an old ?brand= link goes there.)"""
     from .. import appguides
     _admin(user)

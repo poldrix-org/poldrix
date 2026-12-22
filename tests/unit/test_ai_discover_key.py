@@ -1,4 +1,4 @@
-"""Admin → AI, "List the models": with the key field empty it uses the stored connection's key, but only for the server
+"""Configuration → AI & Runtime, "List the models": with the key field empty it uses the stored connection's key, but only for the server
 that key was given for. Another address typed in the form gets no key (as saving one does: aiconfig.save)."""
 import asyncio
 from types import SimpleNamespace

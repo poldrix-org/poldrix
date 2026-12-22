@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ theme }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Observatory · Poldrix</title>
   <link rel="icon" href="/static/poldrix.svg?v={{ static_v }}" type="image/svg+xml">
+  <script>/* light or dark before the first picture: this browser's choice here (never a showcase's), the Account setting, the system's */
+  (() => { const r = document.documentElement; let t = r.dataset.theme;
+    {% if not showcase %}try { t = localStorage.getItem("obs.theme") || t; } catch (_) { /* (private window) */ }{% endif %}
+    r.dataset.mode = t || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); })();</script>
   <link rel="stylesheet" href="/static/observatory.css?v={{ static_v }}">
   <script type="importmap">{"imports": {"three": "/static/vendor/three/build/three.module.min.js", "three/addons/": "/static/vendor/three/examples/jsm/"}}</script>
 </head>
@@ -21,6 +25,7 @@
     <button type="button" id="obs-pause" aria-pressed="false" title="Pause the picture (events keep coming in)">Pause</button>
     <button type="button" id="obs-sound" aria-pressed="false" title="Sound: a hum that follows the load, tones for events">Sound</button>
     <button type="button" id="obs-quality" title="Picture quality">Quality: auto</button>
+    <button type="button" id="obs-theme" title="Light or dark">Theme</button>
     <button type="button" id="obs-demo" aria-pressed="false" title="A real AI agent works in a Showcase workspace (sample data), every few minutes while a showcase screen is open">Demo</button>
     <a href="/admin/observatory?showcase=1" id="obs-showcase" title="Fullscreen, without names: for a screen in front of people">Showcase</a>
     <a href="/admin/status">← Admin</a>
@@ -70,7 +75,7 @@
 </footer>
 
 <noscript><p class="obs-nojs">The Observatory needs JavaScript.</p></noscript>
-<script>window.OBS = {{ {"showcase": showcase, "tools": tools, "me": "" if showcase else me} | tojson }};</script>
+<script>window.OBS = {{ {"showcase": showcase, "tools": tools, "theme": theme, "me": "" if showcase else me} | tojson }};</script>
 <script type="module" src="/static/observatory.js?v={{ static_v }}"></script>
 </body>
 </html>

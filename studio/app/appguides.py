@@ -1,4 +1,4 @@
-"""Company-wide rules for apps (Configuration > AI apps): what every app is built to, whoever builds it.
+"""Company-wide rules for apps (Configuration > AI & Runtime > Apps & packages): what every app is built to, whoever builds it.
 
 - App guidelines (Markdown, admins edit): the look and feel all apps share.
 - App safety (Markdown, admins edit): the AI-safety rules apps are held to.
@@ -242,7 +242,7 @@ def problems(code: str) -> list[str]:
         if have is not None and isinstance(n, (ast.Import, ast.ImportFrom)) and not (isinstance(n, ast.ImportFrom) and n.level):
             for top in ([a.name.split(".")[0] for a in n.names] if isinstance(n, ast.Import) else [(n.module or "").split(".")[0]]):
                 if top and top not in have and top not in BANNED_MODULES:
-                    out.append(f"{where(n)}: imports {top}, which isn't installed for apps (a platform admin approves packages in Configuration > AI apps)")
+                    out.append(f"{where(n)}: imports {top}, which isn't installed for apps (a platform admin approves packages in Configuration > AI & Runtime > Apps & packages)")
         if isinstance(n, ast.Import):
             for a in n.names:
                 if a.name.startswith("streamlit.components"):

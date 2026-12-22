@@ -127,4 +127,8 @@ follow it. `.github/workflows/cla.yml` verifies every pull request author has si
 
 - Third-party images carry digests: `scripts/pin-images.py --refresh` re-resolves them for a deliberate update.
 - The OPA policies are pinned to a Lakekeeper commit and sha256: `scripts/pin-opa-policies.sh <tag>`.
-- Python dependencies of the images are frozen: `scripts/freeze-constraints.sh`.
+- Python dependencies of the images are frozen: `scripts/freeze-constraints.sh`. A direct one is pinned in its
+  `Dockerfile` too: change both.
+- Dependabot proposes updates of the actions, the Python packages and the base images every week.
+- `scripts/check-vulnerabilities.py` lists the pinned packages with known vulnerabilities (weekly in CI). One that can't
+  be fixed yet goes in `scripts/vulnerabilities-accepted.txt`, with the reason; the script says when it can go again.

@@ -770,7 +770,6 @@ SCOPES = ("lakehouse", "workspace", "domain")
 
 async def demand_map(user, scope: str) -> dict:
     """The demand map of "lakehouse:<name>", "workspace:<id>" or "domain:<id>", as this person may see it (may_see)."""
-    from . import datagov
     kind, _, ref = str(scope or "").partition(":")
     if kind not in SCOPES or not ref:
         raise ApiError('A scope: "lakehouse:<name>", "workspace:<id>" or "domain:<id>".')

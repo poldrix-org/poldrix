@@ -59,7 +59,6 @@ async def del_lakehouse_by_name(pid: str, catalog: str, confirm_name: str = Form
                                 user: User = Depends(current_user)):
     """⋯ → Delete (the lakehouse page, or its row in the workspace list): its tables, views and Files
     go (typed name required); back to the folder the list was showing."""
-    from urllib.parse import quote
     await _writer(user, pid)
     if confirm_name.strip() != catalog:
         raise ApiError(f"Type the lakehouse's name ({catalog}) to delete it.")

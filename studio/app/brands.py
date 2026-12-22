@@ -1,4 +1,4 @@
-"""Brands (Configuration > AI apps > Brands): one look for every app and report of a company or brand on the platform.
+"""Brands (Configuration > Brands & Theme): one look for every app and report of a company or brand on the platform.
 
 Several unrelated teams share one platform, so the company theme (appguides.theme) can't be one team's look. A brand is:
 colours (primary; background, secondary background and text when set; light or dark), a font, a categorical palette for

@@ -176,7 +176,7 @@ def record(who: str, sub: str, via: str, action: str, pid: str = "", target: str
             else:
                 rec = c.execute("insert into audit (at, sub, who, via, action, project_id, target, ok, detail) values (?,?,?,?,?,?,?,?,?)",
                                 (now, sub, who, via, action, pid, target[:300], int(ok), d)).lastrowid
-        from . import observatory                         # (Admin → Observatory: the platform's events, live)
+        from . import observatory                         # (Status → Observatory: the platform's events, live)
         if not _TOOL_CALL.get():
             observatory.audited(who, sub, via, action, pid, target[:300], ok, detail, rec)
         if pid:                                           # (the workspace's eventstream, when it sends its events: wsevents.py; repeats too)

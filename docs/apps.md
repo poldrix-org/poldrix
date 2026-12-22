@@ -45,7 +45,7 @@ Viewers open the app's page and get the app itself, full page. Over MCP: `test_a
 
 ## The company's rules for apps
 
-Platform admins keep them under **Configuration › AI apps**:
+Platform admins keep them under **Configuration › AI & Runtime › Apps & packages**:
 
 - **App guidelines** (Markdown): the look and feel every app shares (layout, numbers, charts, words). Proposed text to start.
 - **App safety** (Markdown): the rules every app follows (data only as the viewer, only what the purpose needs; read only;
@@ -89,7 +89,7 @@ for reports made before. Report definitions (Git, deployments) leave the brand o
 
 ## Packages, the gallery and use
 
-- **Approved packages** (Configuration › AI apps › Packages, or MCP `approve_app_package`): a platform admin names a PyPI
+- **Approved packages** (Configuration › AI & Runtime › Apps & packages › Packages, or MCP `approve_app_package`): a platform admin names a PyPI
   package (and version). Studio installs it with pip, wheels only (no build or setup code runs), pinned to the versions
   the apps image has, into a folder of its own on the `app-packages` volume; the apps service mounts it read-only and adds
   it to every app's `sys.path` after its own packages, so it can't replace pandas or numpy. Then a small app that imports

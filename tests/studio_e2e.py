@@ -778,7 +778,7 @@ def incremental(c: Ctx):
     check("connection saved", r.status_code == 200 and "crm" in r.text, text(r)[-400:])
     r = c.s.post(f"{W}/connections", headers=O, data={"name": "lan", "kind": "postgres", "host": "192.168.250.250", "port": "5432", "database": "x",
                                                       "username": "x", "password": "x"})
-    check("a server on the LAN needs a gateway entry", "Admin → Gateway" in html.unescape(r.text), text(r)[-300:])
+    check("a server on the LAN needs a gateway entry", "Configuration → Gateway" in html.unescape(r.text), text(r)[-300:])
     check("...which platform admins make", c.s.get(f"{STUDIO}/admin/gateway").status_code >= 400 and
           c.s.post(f"{STUDIO}/admin/gateway", headers=O, data={"host": "192.168.250.250", "port": "5432"}, allow_redirects=False).status_code >= 400)
     sql = ("SELECT id, v, at FROM (VALUES (1, 'a%', timestamptz '2026-01-01 10:00:00.123456+00', 1), (2, 'b', timestamptz '2026-01-02 10:00+00', 1), "
@@ -4577,7 +4577,7 @@ def apps_gallery(c: Ctx):
             time.sleep(5)
         check("...installed and tried in the sandbox: ready", p.get("state") == "ready" and p.get("import") == ["tabulate"], str(p)[:300])
         page = s.get(f"{STUDIO}/admin/ai-apps").text
-        check("...listed on Configuration > AI apps", 'id="packages"' in page and "tabulate" in page, "")
+        check("...listed on AI & Runtime > Apps & packages", 'id="packages"' in page and "tabulate" in page, "")
         code = ("import streamlit as st, poldrix_app\nfrom tabulate import tabulate\n"
                 f"df = poldrix_app.sql(\"SELECT 1 AS n\")\nst.title('Gallery probe')\nst.code(tabulate(df.values.tolist(), headers=list(df.columns)))\n")
         r = rest("test_app", workspace=c.pid, code=code)

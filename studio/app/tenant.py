@@ -61,7 +61,7 @@ def set_(key: str, value: bool, who: str):
         raise ApiError("No such tenant setting.")
     if value and _by_directory(key):
         from . import directory
-        raise ApiError(f"Groups come from {directory.NAME} on this platform: bring a directory group in (Admin › Groups, or a domain's page).")
+        raise ApiError(f"Groups come from {directory.NAME} on this platform: bring a directory group in (Configuration › People & Groups, or a domain's page).")
     db.x("insert or replace into tenant_settings values (?,?,?,?)", key, int(bool(value)), who, time.time())
 
 

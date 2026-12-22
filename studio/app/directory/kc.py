@@ -9,7 +9,7 @@ import httpx
 
 from .. import config, db
 from ..services import ApiError
-from . import ATTR, GROUP, IDP, SOURCE
+from . import ATTR, GROUP, IDP
 
 CLIENT = "studio-directory"
 log = logging.getLogger("studio.directory")

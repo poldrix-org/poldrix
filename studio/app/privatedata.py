@@ -6,14 +6,13 @@ person). Only what kind it looks like is kept, never a value. It's a hint, not a
 form, and somebody can say a column isn't."""
 import asyncio
 import datetime as dt
-import json
 import logging
 import re
 import time
 from zoneinfo import ZoneInfo
 
 from . import db, maintenance, nbstore, quality, schedules, services as svc
-from .services import ApiError, Forbidden, _q
+from .services import Forbidden, _q
 
 log = logging.getLogger("studio.privatedata")
 KINDS = {"email": "email addresses", "phone": "phone numbers", "iban": "bank accounts (IBAN)", "card": "card numbers", "bsn": "citizen numbers (BSN)", "ip": "IP addresses",

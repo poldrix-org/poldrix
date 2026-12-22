@@ -6,7 +6,7 @@ cancel or the reaper, so crashed runs too); the run is looked up in Studio's run
 once per run, and formatted for the receiver its host name says it is (flavour()): ntfy
 (plain text, title, priority, a click-through link), Slack, Discord, Microsoft Teams, or a JSON
 body for anything else. Only public addresses are called, and private ones a platform admin
-allowed (Admin → Gateway), or any private one with POLDRIX_NOTIFY_ALLOW_PRIVATE set; never the platform's own
+allowed (Configuration → Gateway), or any private one with POLDRIX_NOTIFY_ALLOW_PRIVATE set; never the platform's own
 services (its Docker networks, loopback: docker-guard is one of them), whatever is set.
 """
 import asyncio

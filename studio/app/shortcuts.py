@@ -350,7 +350,7 @@ def _check_remote_reachable(host: str, port: int) -> str | None:
     if not all(a.is_global for a in addrs) and not gateway.private_s3():
         raise ApiError(f"{host} is on a private network. Shortcuts to S3 on a private address also need the storage servers "
                        "to fetch from private addresses: SEAWEED_REMOTE_ALLOW_PRIVATE=true in the platform's .env, then "
-                       "redeploy storage (a platform admin; see Admin → Gateway).")
+                       "redeploy storage (a platform admin; see Configuration → Gateway).")
     return str(addrs[0])          # the address that was checked (a plain-http bucket is mounted at it: create_files_external)
 
 

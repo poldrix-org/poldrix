@@ -7,7 +7,7 @@ in lineage order by a scheduled pipeline, queried with SQL and shown in a report
 """
 from urllib.parse import quote
 
-from . import (LH_SQL, LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, last_run_ok, metric, nb_cells, notebook_exists,
+from . import (LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, last_run_ok, metric, nb_cells, notebook_exists,
                pipeline_by_name, report_has_charts, run_calls, run_notebook_bg, run_state, table_rows, workspace_calls,
                write_notebook)
 

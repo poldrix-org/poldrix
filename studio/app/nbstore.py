@@ -13,7 +13,7 @@ import weakref
 
 from . import objstore
 from .auth import User
-from .services import ApiError, lk, workspaces
+from .services import ApiError, workspaces
 
 ROOT = "_studio/workspaces"
 NAME_RE = re.compile(r"^[^/\\\x00%?#]{1,200}$")

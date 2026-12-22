@@ -33,7 +33,7 @@ import time
 import urllib.parse
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from . import audit, config, db, nbstore

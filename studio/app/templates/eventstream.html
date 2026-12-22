@@ -66,7 +66,7 @@ p.produce("{{ topic }}", b'{"id": 1, "item": "apple"}'); p.flush()</pre></div>{%
     {% endif %}
     <p class="muted"><small>Events from your Kafka, MQTT broker, RabbitMQ queue, Kinesis stream or Pub/Sub subscription: a pipeline
       takes what arrived every minute and acknowledges it once it's here (at least once). Make the connection first under
-      <a href="/w/{{ P }}/connections">Connections</a>; servers on your own network need an entry under Admin → Gateway.</small></p>
+      <a href="/w/{{ P }}/connections">Connections</a>; servers on your own network need an entry under Configuration → Gateway.</small></p>
     <h4>Sample data</h4>
     {% if sample %}
     <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/sample" class="inline">

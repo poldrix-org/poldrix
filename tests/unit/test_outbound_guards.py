@@ -207,7 +207,7 @@ def test_the_sql_databases_server_and_test_names_dont_skip_the_checks(net, monke
     monkeypatch.setattr(cn.config, "TEST_SITE", True)
     assert cn.check_host("poldrix-test-pg", 5432) is None           # (a test site: a test helper on Studio's own network)
     names["poldrix-test-pg"] = "192.168.1.9"                        # (the name answered by the LAN's DNS instead)
-    with pytest.raises(ApiError, match="Admin → Gateway"):
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
         cn.check_host("poldrix-test-pg", 5432)
     assert cn.allow_hosts() == list(cn.TEST_HOSTS) and "sqldb" not in cn.allow_hosts()
     monkeypatch.setenv("POLDRIX_CONNECTION_ALLOW_HOSTS", "db.lab")

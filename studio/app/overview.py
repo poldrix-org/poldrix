@@ -1,11 +1,9 @@
 """What's going on across somebody's workspaces: every alert (on SQL, streams, data quality), and every eventstream."""
 import asyncio
-import json
 import logging
 import time
 
-from . import alerts, db, nbstore, pipelines as pl, quality, realtime as rt, streamrules, triggers
-from .services import ApiError
+from . import alerts, db, nbstore, pipelines as pl, quality, realtime as rt, streamrules
 
 log = logging.getLogger("studio.overview")
 KINDS = {"alert": "SQL alert", "stream": "Streaming alert", "quality": "Data quality"}

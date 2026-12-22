@@ -71,7 +71,7 @@
 <code>{{ request.base_url }}</code> with their email and the temporary password <code>{{ invite.temporary_password }}</code> (shown only now). They choose their own password and set up 2FA at the first sign-in.{% endif %}</div>
 {% endif %}
 <h3 style="margin-top:16px" id="group-roles">Groups</h3>
-<p class="muted" style="margin:0 0 6px"><small>A role for everybody in a group{% if dir_on %} (brought in from {{ dir_name }}, or made in Admin › Groups){% else %} (made in Admin › Groups){% endif %}:
+<p class="muted" style="margin:0 0 6px"><small>A role for everybody in a group{% if dir_on %} (brought in from {{ dir_name }}, or made in Configuration › People &amp; Groups){% else %} (made in Configuration › People &amp; Groups){% endif %}:
   who joins the group gets it, who leaves loses it, within a minute. A role someone also has here by hand stays as it is.</small></p>
 {% set group_roles = group_roles | default([]) %}{% if group_roles %}<table class="items panel">
   <thead><tr><th>Group</th><th>Role</th><th></th></tr></thead>

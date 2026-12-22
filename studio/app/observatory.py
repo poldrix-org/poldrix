@@ -1,4 +1,4 @@
-"""The Observatory (Admin → Observatory, docs/observatory.md): the platform as an AI perceives it.
+"""The Observatory (Status → Observatory, docs/observatory.md): the platform as an AI perceives it.
 
 Two things the screen asks for:
 
@@ -1012,7 +1012,7 @@ async def ask(user, question: str, showcase: bool):
     from . import aiconfig, aiproviders, audit, mcp_server as M
     conn = aiconfig.model_for("observatory_ask", with_key=True)
     if not conn:
-        yield {"t": "error", "v": "No AI model is set up (Admin → AI)."}
+        yield {"t": "error", "v": "No AI model is set up (Configuration → AI & Runtime)."}
         return
     q = (question or "").strip()[:500]
     if not q:

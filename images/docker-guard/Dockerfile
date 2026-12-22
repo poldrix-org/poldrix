@@ -5,7 +5,7 @@ FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf107
 # running image's own pip is free
 COPY constraints.txt /tmp/constraints.txt
 ARG PIP_CONSTRAINT=/tmp/constraints.txt
-RUN pip install --no-cache-dir "aiohttp==3.12.15"
+RUN pip install --no-cache-dir "aiohttp==3.14.5"
 COPY guard.py /opt/guard/guard.py
 HEALTHCHECK --interval=10s --retries=10 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:2375/_ping')"
 CMD ["python", "/opt/guard/guard.py"]

@@ -145,7 +145,7 @@ def problems(source: str) -> list[str]:
         for top in tops:
             if top and top not in have:
                 out.append(f"line {n.lineno}: imports {top}, which isn't installed for functions (a platform admin approves packages in "
-                           "Configuration > AI apps > Packages for functions)")
+                           "Configuration > AI & Runtime > Apps & packages)")
     return out[:20]
 
 

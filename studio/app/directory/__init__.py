@@ -1,7 +1,7 @@
 """The directory (docs/directory.md): one interface between Studio and wherever people and groups come from.
 
 One source at a time, set at install (config.DIRECTORY_SOURCE):
-- builtin: Poldrix's own accounts, invitations and Admin › Groups, as before; no copy.
+- builtin: Poldrix's own accounts, invitations and Configuration › People & Groups, as before; no copy.
 - scim: a customer's directory (Okta, JumpCloud, OneLogin, ...) pushes to /scim/v2 (scim.py).
 - sim: the internal test directory (images/directory-sim), SCIM too, plus its sign-in; test sites only.
 

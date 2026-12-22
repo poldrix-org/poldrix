@@ -57,7 +57,7 @@ def test_allowed_by_name_or_by_address(gw):
     assert not g.allowed("nas.home", 9001) and not g.allowed("db.home", 9000)
     g.check("nas.home", 9000, [IP("192.168.1.20")])
     g.check("example.org", 443, [IP("93.184.216.34")])          # the internet needs no entry
-    with pytest.raises(ApiError, match="Admin → Gateway"):
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
         g.check("db.home", 5432, [IP("10.0.0.7")])
     with pytest.raises(ApiError, match="platform's own"):
         g.check("nas.home", 9000, [IP("172.20.0.9")])            # a name that now points inside the platform
@@ -78,7 +78,7 @@ def test_names_are_resolved_again(gw, monkeypatch):
 def test_bucket_shortcuts_on_the_lan(gw, monkeypatch):
     from app import shortcuts
     monkeypatch.setattr("socket.getaddrinfo", lambda h, *a, **k: [(0, 0, 0, "", ("192.168.1.20", 0))])
-    with pytest.raises(ApiError, match="Admin → Gateway"):
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
         shortcuts._check_remote_reachable("nas.home", 9000)
     run(g.add("nas.home", 9000, "", "ann"))
     monkeypatch.setenv("SEAWEED_REMOTE_ALLOW_PRIVATE", "false")
@@ -91,7 +91,7 @@ def test_bucket_shortcuts_on_the_lan(gw, monkeypatch):
 def test_git_and_webhooks_on_the_lan(gw, monkeypatch):
     from app import gitcmd, mcp_server
     monkeypatch.setattr("socket.getaddrinfo", lambda h, p, **k: [(0, 0, 0, "", ("192.168.1.20", p))])
-    with pytest.raises(ApiError, match="Admin → Gateway"):
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
         run(gitcmd.reach("https://nas.home/team/repo.git", "u", "t"))
     with pytest.raises(Exception, match="only public"):
         run(mcp_server._resolve_public("https://nas.home/hook"))

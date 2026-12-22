@@ -443,7 +443,6 @@ async def gov_domain(request: Request, did: int, issue: str = "", dirq: str = ""
     mine = await _member_of(user)
     full = datagov.may_view_domain(user, d)
     hs = await datagov.domain_health(did, names, only=None if full else set(mine))     # (others: only their own workspaces)
-    pids = list(hs)
     total = datagov.total(hs.values())
     powers = _domain_powers(user, d)
     admin_of = set(mine) if user.kind == "admin" else (                 # (workspaces this person may add: those they administer)

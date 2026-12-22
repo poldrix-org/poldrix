@@ -1047,286 +1047,403 @@ def child_for_run(pid: str, steps: list[dict], pipeline_id: int, values: dict) -
     return {"name": child["name"], "params": params, "steps": launch_steps(child["steps"])}
 
 
+# ── each step kind's own rules (_validate_rendered) ──
+def _check_lookup(pid, s, steps):
+    if not (s.get("lakehouse") and s.get("sql", "").strip()):
+        raise ApiError("Lookup steps need a lakehouse and a query.")
+    if s.get("mode", "first") not in ("first", "all"):
+        raise ApiError("Lookup: first row or all rows.")
+
+
+def _check_set(pid, s, steps):
+    if not NAME_RE.match(s.get("variable", "")):
+        raise ApiError("Set variable: a variable name (letters, digits, _).")
+
+
+def _check_until(pid, s, steps):
+    if not s.get("condition", "").strip():
+        raise ApiError("Until steps need a condition, e.g. steps.check.json.status == 'done'.")
+    for k, what, lo, hi, d in (("tries", "tries", 1, 100, "10"), ("value", "seconds between tries", 0, 3600, "30")):
+        if not re.fullmatch(r"\d{1,4}", s.get(k) or d) or not lo <= int(s.get(k) or d) <= hi:
+            raise ApiError(f"Until: {what} {lo} to {hi}.")
+    _validate_rendered(pid, inner_steps(s), None)
+
+
+def _check_switch(pid, s, steps):
+    if not s.get("condition", "").strip():
+        raise ApiError("Switch steps need a value to look at, e.g. steps.kind.value or region.")
+    cs = cases_of(s)
+    if not 1 <= len(cs) <= 20 or len(set(cs)) != len(cs) or any(c == "default" or len(c) > 60 or ":" in c for c in cs):
+        raise ApiError("Switch: 1 to 20 different cases (60 characters at most, without ':', and not 'default').")
+
+
+def _check_pipeline(pid, s, steps):
+    if not re.fullmatch(r"\d{1,12}", str(s.get("target", ""))) and not _other_ref(s.get("target")):
+        raise ApiError("Run pipeline: pick a pipeline of this workspace.")
+
+
+def _check_dataflow(pid, s, steps):
+    dataflow_pipeline(pid, s.get("target"))
+
+
+def _check_semantic(pid, s, steps):
+    from . import semantic
+    if not re.fullmatch(r"\d{1,12}", str(s.get("target", ""))):
+        raise ApiError("Refresh semantic model: pick a semantic model of this workspace.")
+    m = semantic.get(pid, int(s["target"]))
+    if not (m.get("lakehouse") and m.get("schema_name")):
+        raise ApiError(f"Refresh semantic model: {m['name']} isn't published yet; publish it once (its page, or publish_semantic_model), "
+                       "then this step publishes it there again.")
+
+
+def _check_foreach(pid, s, steps):
+    if not s.get("items", "").strip():
+        raise ApiError("For each steps need a list, e.g. steps.regions.rows or ['EU', 'US'].")
+    if s.get("on_error", "stop") not in ("stop", "continue"):
+        raise ApiError("For each, when an item fails: stop or continue.")
+    if not re.fullmatch(r"[1-4]?", str(s.get("at_once") or "")):
+        raise ApiError("For each: 1 to 4 items at the same time.")
+    if str(s.get("at_once") or "1") != "1":
+        bad = {x["kind"] for x in inner_steps(s)} & {"set", "notebook", "script", "pipeline"}
+        if bad:
+            raise ApiError(f"For each, several items at the same time: not with {', '.join(KIND_LABELS[k] for k in sorted(bad))} steps "
+                           "(notebooks, scripts and other pipelines run one at a time; items would overwrite each other's variables).")
+    _validate_rendered(pid, inner_steps(s), None)
+
+
+def _check_if_step(pid, s, steps):
+    if not s.get("condition", "").strip():
+        raise ApiError("If steps need a condition, e.g. steps.check.value > 0.")
+
+
+def _check_fail(pid, s, steps):
+    if not s.get("value", "").strip():
+        raise ApiError("Fail steps need a message.")
+
+
+def _check_wait(pid, s, steps):
+    try:
+        secs = int(float(s.get("value") or 0))
+    except ValueError:
+        raise ApiError("Wait: a number of seconds.")
+    if not 1 <= secs <= 6 * 3600:
+        raise ApiError("Wait: 1 second to 6 hours.")
+
+
+def _check_web(pid, s, steps):
+    if not re.match(r"^https?://[^\s]+$", s.get("source_url", "")):
+        raise ApiError("Web steps need an http(s) URL.")
+    if s.get("headers"):
+        try:
+            h = json.loads(s["headers"])
+        except ValueError:
+            raise ApiError('Web step headers as a JSON object, e.g. {"Authorization": "Bearer …"}.')
+        if not isinstance(h, dict) or not all(isinstance(v, str) for v in h.values()):
+            raise ApiError('Web step headers as a JSON object of texts.')
+
+
+def _check_notebook(pid, s, steps):
+    if not s.get("notebook"):
+        raise ApiError("Pick a notebook for each notebook step.")
+
+
+def _check_sql(pid, s, steps):
+    if s.get("connection"):
+        sql_on_connection(pid, s)
+    else:
+        if not (s.get("lakehouse") and s.get("sql", "").strip()):
+            raise ApiError("SQL steps need a lakehouse (or a database connection) and a statement.")
+        if s.get("mode") or s.get("target") or s.get("parameters"):
+            raise ApiError("SQL on a lakehouse: a statement or a script; a stored procedure with parameters, or mode batch, is for SQL on a database connection.")
+
+
+def _check_script_name(pid, s, steps):
+    if not s.get("script", "").endswith(".py"):
+        raise ApiError("Script steps run a .py file from the workspace.")
+
+
+def _check_script_lakehouse(pid, s, steps):
+    if s.get("lakehouse"):
+        from . import lakefiles
+        if lakefiles.project_of(s["lakehouse"]) != pid:
+            raise ApiError(f"Spark job: {s['lakehouse']!r} isn't one of this workspace's lakehouses.")
+
+
+def _check_alert(pid, s, steps):
+    if not (s.get("lakehouse") and s.get("sql", "").strip()):
+        raise ApiError("Alerts need a lakehouse and a SQL condition (fires when it returns rows).")
+    from . import alerts
+    acts = alerts.clean(s.get("actions"))
+    if s.get("source_url") and not re.match(r"^https?://[^\s]+$", s["source_url"]):
+        raise ApiError("The alert's webhook is an http(s) URL.")
+    if not s.get("source_url") and not acts:
+        raise ApiError("An alert needs something to do: a webhook, an email, a pipeline or a notebook.")
+    if s.get("mode") not in (None, "", "change"):
+        raise ApiError("An alert acts at every check, or on change.")
+
+
+def _check_mirror(pid, s, steps):
+    if s.get("mode") == "stream":        # a database's changes into an eventstream (cdc.Stream)
+        from . import connections, realtime as rt
+        if not s.get("connection"):
+            raise ApiError("A change stream needs a connection.")
+        ck = connections.get_usable(pid, s["connection"])["kind"]
+        if ck not in ("postgres", "mysql", "mssql", *connections.STREAM_KINDS):
+            raise ApiError("Into an eventstream: a database's changes (Postgres, MySQL/MariaDB, SQL Server) or an outside stream (Kafka, MQTT, RabbitMQ, Kinesis, Pub/Sub).")
+        if ck in connections.STREAM_KINDS:
+            src = s.get("source_url") or ""
+            levels = src.split("/")
+            if not SOURCE_RE[ck].match(src) or (ck == "mqtt" and any(("#" in x and (x != "#" or i != len(levels) - 1)) or ("+" in x and x != "+")
+                                                                     for i, x in enumerate(levels))):
+                raise ApiError(SOURCE_HELP[ck])
+        elif not re.match(r"^[A-Za-z_][\w$]{0,62}$", s.get("source_url", "") or "public"):
+            raise ApiError("Mirror: the source schema name looks wrong.")
+        if s.get("tables") and ck in connections.STREAM_KINDS:
+            raise ApiError("A table list is for a database's changes, not an outside stream.")
+        mirror_tables(s.get("tables"))
+        if not re.match(r"^[a-z0-9][a-z0-9._-]{0,100}$", s.get("target", "")):
+            raise ApiError("The eventstream: lowercase letters, digits, '.', '_' and '-'.")
+        from . import wsevents
+        if s["target"] == wsevents.TOPIC:
+            raise ApiError(f"{wsevents.TOPIC} is the workspace's own events: send the changes to another eventstream.")
+        if rt.info(pid) is None:
+            raise ApiError("Turn on real-time for this workspace first (New item → Eventstream).")
+    elif s.get("mode") == "open":   # open mirroring: change files in a landing zone in Files
+        if not s.get("lakehouse"):
+            raise ApiError("Open mirroring needs a lakehouse (its landing zone is in that lakehouse's Files).")
+        if not re.match(r"^Files/[A-Za-z0-9_][A-Za-z0-9_ .-]{0,100}/?$", s.get("source_url", "")) or ".." in s.get("source_url", ""):
+            raise ApiError("Open mirroring: the landing zone is a folder of the lakehouse's Files, e.g. Files/LandingZone.")
+        if not re.match(r"^[a-z][a-z0-9_]{0,62}$", s.get("target", "")):
+            raise ApiError("Open mirroring: target schema (lowercase, digits, _).")
+        if s.get("tables"):
+            raise ApiError("Open mirroring takes the tables that arrive in its landing zone: no table list.")
+    else:
+        if not (s.get("connection") and s.get("lakehouse")):
+            raise ApiError("Mirror steps need a connection and a lakehouse.")
+        if not re.match(r"^[A-Za-z_][\w$]{0,62}$", s.get("source_url", "") or "public"):
+            raise ApiError("Mirror: the source schema name looks wrong.")
+        if not re.match(r"^[a-z][a-z0-9_]{0,62}$", s.get("target", "")):
+            raise ApiError("Mirror: target schema (lowercase, digits, _).")
+        mirror_tables(s.get("tables"))
+        if s.get("mode") not in (None, "", "overwrite", "cdc"):
+            raise ApiError("Mirror: mode is overwrite (copy everything), cdc (only what changed) or stream (into an eventstream).")
+        if s.get("mode") == "cdc":
+            from . import connections
+            if connections.get_usable(pid, s["connection"])["kind"] not in ("postgres", "mysql", "mssql"):
+                raise ApiError("Only what changed (CDC) works with Postgres, MySQL/MariaDB and SQL Server; other sources are copied whole.")
+
+
+def _check_copy_from_connection(pid, s, steps):
+    if s.get("connection"):
+        from . import connections
+        ck = connections.get_usable(pid, s["connection"])["kind"]
+        tgt = s.get("target", "")
+        if ck in ("rest", "sftp") and (s.get("watermark") or s.get("deleted")):
+            raise ApiError("Copy from an API or SFTP: no 'only what's new' column or deleted rows (SFTP copies only new files by itself).")
+        if ck == "rest":                              # an API's records into a table (pipelines' copysources.py)
+            if not re.match(r"^/[^\s#]{0,2000}$", s.get("source_url", "")):
+                raise ApiError("Copy from an API: the request's path, e.g. /orders?status=open (after the connection's base path).")
+            rest_options(s.get("parameters", ""))
+            if s.get("method") not in (None, "", "GET", "POST"):
+                raise ApiError("Copy from an API: GET or POST.")
+            if s.get("method") == "POST" and (s.get("body") or "").strip():
+                try:                                  # ({{ }} filled in at the run: checked with a stand-in)
+                    json.loads(re.sub(r"\{\{.*?\}\}", "0", s["body"]))
+                except ValueError as e:
+                    raise ApiError(f"Copy from an API: the body isn't JSON ({e}).") from None
+        elif ck == "sftp":                            # files of an SFTP server into Files or a table
+            if not re.match(r"^/[^\s]{0,1000}$", s.get("source_url", "")) or ".." in s.get("source_url", "").split("/"):
+                raise ApiError("Copy from SFTP: a path on the server, e.g. /outgoing/*.csv or /outgoing/orders.parquet.")
+            if tgt.startswith("Files/"):
+                if ".." in tgt.split("/") or not re.match(r"^Files/[\w.\- /]{1,300}$", tgt):
+                    raise ApiError("Copy into Files/<folder> (letters, digits, _ . - /).")
+                if s.get("mode") == "upsert":
+                    raise ApiError("Files are copied as they are: replace or add.")
+        elif ck in ("postgres", "mysql", "mssql"):
+            if not s.get("sql", "").strip():
+                raise ApiError("Copy from a connection needs a source query.")
+        else:
+            raise ApiError("Copy steps read from databases, REST APIs and SFTP servers: that connection is none of them.")
+        if not (ck == "sftp" and tgt.startswith("Files/")):
+            t = tgt.split(".")
+            if len(t) != 2 or not all(re.match(r"^[a-z][a-z0-9_]{0,62}$", x) for x in t):
+                raise ApiError("Copy target as <schema>.<table>.")
+
+
+def _check_copy_options(pid, s, steps):
+    if s.get("parameters") and not (s.get("connection") and _conn_kind(pid, s["connection"], shared=True) == "rest"):
+        raise ApiError("Copy: options (parameters) are for copies from an API only.")
+
+
+def _check_copy_from_files(pid, s, steps):
+    if not s.get("connection"):
+        src, tgt = s.get("source_url", ""), s.get("target", "")
+        if not src.startswith(("https://", "http://", "Files/")):
+            raise ApiError("Copy steps need a source: a URL (http/https) or Files/<path> in the lakehouse.")
+        if src.startswith("Files/"):
+            if ".." in src.split("/") or (src.endswith("/") and not s.get("watermark")) or len(src) > 1000:
+                raise ApiError("Copy from Files: one file, Files/<path> (a folder, Files/<folder>/, with only what's new).")
+            if tgt.startswith("Files/"):
+                raise ApiError("Copy from Files loads into a table.")
+        if tgt.startswith("Files/"):
+            if ".." in tgt.split("/") or not re.match(r"^Files/[\w.\- /]{1,300}$", tgt):
+                raise ApiError("Copy into Files/<folder> (letters, digits, _ . - /).")
+        else:
+            t = tgt.split(".")
+            if len(t) != 2 or not all(re.match(r"^[a-z][a-z0-9_]{0,62}$", x) for x in t):
+                raise ApiError("Copy target as <schema>.<table> or Files/<folder>.")
+
+
+def _check_refresh(pid, s, steps):
+    if not s.get("lakehouse"):
+        raise ApiError("Refresh steps need a lakehouse.")
+    if s.get("target") and not re.match(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$", s["target"]):
+        raise ApiError("Refresh: one lake view as <schema>.<name>, or leave it empty for all.")
+
+
+def _check_quality(pid, s, steps):
+    if not s.get("lakehouse"):
+        raise ApiError("Quality steps need a lakehouse.")
+    if s.get("target") and not re.match(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$", s["target"]):
+        raise ApiError("Quality checks: one table as <schema>.<table>, or leave it empty for all that have checks.")
+    if s.get("mode") not in (None, "", "warn", "quarantine"):
+        raise ApiError("Quality checks: mode is empty (a failing check fails the step), warn, or quarantine.")
+    if s.get("mode") == "quarantine" and not s.get("target"):
+        raise ApiError("Quality checks in quarantine mode: name the table (<schema>.<table>) whose failing rows move aside.")
+
+
+def _check_delete(pid, s, steps):
+    from . import lakefiles
+    if not s.get("lakehouse"):
+        raise ApiError("Delete steps need a lakehouse.")
+    lakefiles.delete_target(s.get("source_url", ""))
+    if not re.fullmatch(r"\d{0,4}", (s.get("value") or "").strip()):
+        raise ApiError("Delete: a number of days (0 to 9999), or empty for all.")
+    if (s.get("value") or "").strip() and not s["source_url"].startswith("Files/"):
+        raise ApiError("Delete, older than some days: for Files only (a table: a SQL step with DELETE … WHERE).")
+
+
+def _check_ai(pid, s, steps):
+    if not s.get("lakehouse"):
+        raise ApiError("AI transform steps need a lakehouse.")
+    src = s.get("source_url", "")
+    if not src.startswith("Files/") or ".." in src.split("/") or len(src) > 1000 or "{{" in src:
+        raise ApiError("AI transform: the source is Files/<folder>/ (its new files) or Files/<file>.")
+    if not re.match(r"^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$", s.get("target", "")):
+        raise ApiError("AI transform: the table as <schema>.<table>.")
+
+
+def _check_eventhouse(pid, s, steps):
+    if not s.get("sql", "").strip():
+        raise ApiError("Eventhouse steps need a statement.")
+
+
+def _check_report(pid, s, steps):
+    if (len(steps) != 1 or not re.fullmatch(r"(app:)?\d{1,9}", s.get("target", ""))):
+        raise ApiError("Report subscriptions are made on the report's page (an app's on the app's page); a pipeline can't have other steps beside one.")
+
+
+def _check_function(pid, s, steps):
+    from . import udf
+    m = udf.TARGET.match(s.get("target", ""))
+    if not m:
+        raise ApiError("Function steps need a function: <item>.<function>.")
+    if m[2] not in {f["name"] for f in udf.find(pid, m[1])["functions"]}:
+        raise ApiError(f"There's no function {m[2]} in {m[1]}.")
+
+
+def _check_approval(pid, s, steps):
+    from . import approvals
+    approvals.hours(s.get("value"))
+
+
+def _check_email(pid, s, steps):
+    from . import mailer
+    if not mailer.addresses(s.get("to")):
+        raise ApiError("Email steps need at least one address (a member of this workspace).")
+    if not s.get("subject", "").strip():
+        raise ApiError("Email steps need a subject.")
+
+
+def _check_copy_mode(pid, s, steps):
+    mode = s.get("mode") or "overwrite"
+    if mode not in ("append", "overwrite", "upsert"):
+        raise ApiError("Copy mode is overwrite, append or upsert.")
+    if s.get("watermark"):
+        if not s.get("connection"):
+            if s["watermark"] != "new":
+                raise ApiError("Only what's new, from files: \"new\" (a column is for copies from a database).")
+            if s.get("source_url", "").endswith("/") and mode == "overwrite" and not s.get("target", "").startswith("Files/"):
+                raise ApiError("Only what's new of a folder: the rows are added to the table, or update it (not replace it).")
+        elif mode == "overwrite":
+            raise ApiError("Only what's new: the rows are added to the table, or update it (not replace it).")
+        elif not re.match(r"^[A-Za-z_][\w$ ]{0,62}$", s["watermark"].strip()):
+            raise ApiError("Only what's new: one column, e.g. updated_at.")
+    if s.get("leading_zeros", "") not in ("", "text", "number"):
+        raise ApiError("Values with leading zeros: text (kept as written, for codes) or number.")
+    if s.get("deleted"):
+        if s["deleted"] not in ("delete", "mark"):
+            raise ApiError("Deleted rows: delete, mark, or empty (they stay).")
+        if not s.get("connection") or mode != "upsert":
+            raise ApiError("Deleted rows can be followed by a copy from a database that updates rows (upsert).")
+    if mode == "upsert":
+        if s.get("target", "").startswith("Files/"):
+            raise ApiError("Upsert copies into a table, not into Files.")
+        keys = [k.strip() for k in s.get("keys", "").split(",") if k.strip()]
+        if not keys:
+            raise ApiError("Upsert needs key columns: the columns that identify a row, e.g. order_id.")
+        if len(keys) > 20 or not all(len(k) <= 128 for k in keys):
+            raise ApiError("Upsert: at most 20 key columns.")
+
+
+# kind -> its checks before and after the step's connection is looked up (the order decides which message comes first)
+_STEP_CHECKS = {
+    "lookup": ((_check_lookup,), ()),
+    "set": ((_check_set,), ()),
+    "until": ((_check_until,), ()),
+    "switch": ((_check_switch,), ()),
+    "pipeline": ((_check_pipeline,), ()),
+    "dataflow": ((_check_dataflow,), ()),
+    "semantic": ((_check_semantic,), ()),
+    "foreach": ((_check_foreach,), ()),
+    "if": ((_check_if_step,), ()),
+    "fail": ((_check_fail,), ()),
+    "wait": ((_check_wait,), ()),
+    "web": ((_check_web,), ()),
+    "notebook": ((_check_notebook,), ()),
+    "sql": ((_check_sql,), ()),
+    "script": ((_check_script_name, _check_script_lakehouse), ()),
+    "alert": ((_check_alert,), ()),
+    "mirror": ((), (_check_mirror,)),
+    "copy": ((), (_check_copy_from_connection, _check_copy_options, _check_copy_from_files, _check_copy_mode)),
+    "refresh": ((), (_check_refresh,)),
+    "quality": ((), (_check_quality,)),
+    "delete": ((), (_check_delete,)),
+    "ai": ((), (_check_ai,)),
+    "eventhouse": ((), (_check_eventhouse,)),
+    "report": ((), (_check_report,)),
+    "function": ((), (_check_function,)),
+    "approval": ((), (_check_approval,)),
+    "email": ((), (_check_email,)),
+}
+
+
+def _check_connection(pid, s):
+    if s.get("connection"):
+        from . import connections
+        (connections.get_usable if s["kind"] in connections.SHARED_STEPS else connections.get)(pid, s["connection"])   # must exist in this workspace (or be shared with it)
+
+
 def _validate_rendered(pid, steps, schedule):
     for s in steps:
         if s["kind"] not in KINDS:
             raise ApiError(f"unknown step type {s['kind']!r}")
-        if s["kind"] == "lookup":
-            if not (s.get("lakehouse") and s.get("sql", "").strip()):
-                raise ApiError("Lookup steps need a lakehouse and a query.")
-            if s.get("mode", "first") not in ("first", "all"):
-                raise ApiError("Lookup: first row or all rows.")
-        if s["kind"] == "set":
-            if not NAME_RE.match(s.get("variable", "")):
-                raise ApiError("Set variable: a variable name (letters, digits, _).")
-        if s["kind"] == "until":
-            if not s.get("condition", "").strip():
-                raise ApiError("Until steps need a condition, e.g. steps.check.json.status == 'done'.")
-            for k, what, lo, hi, d in (("tries", "tries", 1, 100, "10"), ("value", "seconds between tries", 0, 3600, "30")):
-                if not re.fullmatch(r"\d{1,4}", s.get(k) or d) or not lo <= int(s.get(k) or d) <= hi:
-                    raise ApiError(f"Until: {what} {lo} to {hi}.")
-            _validate_rendered(pid, inner_steps(s), None)
-        if s["kind"] == "switch":
-            if not s.get("condition", "").strip():
-                raise ApiError("Switch steps need a value to look at, e.g. steps.kind.value or region.")
-            cs = cases_of(s)
-            if not 1 <= len(cs) <= 20 or len(set(cs)) != len(cs) or any(c == "default" or len(c) > 60 or ":" in c for c in cs):
-                raise ApiError("Switch: 1 to 20 different cases (60 characters at most, without ':', and not 'default').")
-        if s["kind"] == "pipeline" and not re.fullmatch(r"\d{1,12}", str(s.get("target", ""))) and not _other_ref(s.get("target")):
-            raise ApiError("Run pipeline: pick a pipeline of this workspace.")
-        if s["kind"] == "dataflow":
-            dataflow_pipeline(pid, s.get("target"))
-        if s["kind"] == "semantic":
-            from . import semantic
-            if not re.fullmatch(r"\d{1,12}", str(s.get("target", ""))):
-                raise ApiError("Refresh semantic model: pick a semantic model of this workspace.")
-            m = semantic.get(pid, int(s["target"]))
-            if not (m.get("lakehouse") and m.get("schema_name")):
-                raise ApiError(f"Refresh semantic model: {m['name']} isn't published yet; publish it once (its page, or publish_semantic_model), "
-                               "then this step publishes it there again.")
-        if s["kind"] == "foreach":
-            if not s.get("items", "").strip():
-                raise ApiError("For each steps need a list, e.g. steps.regions.rows or ['EU', 'US'].")
-            if s.get("on_error", "stop") not in ("stop", "continue"):
-                raise ApiError("For each, when an item fails: stop or continue.")
-            if not re.fullmatch(r"[1-4]?", str(s.get("at_once") or "")):
-                raise ApiError("For each: 1 to 4 items at the same time.")
-            if str(s.get("at_once") or "1") != "1":
-                bad = {x["kind"] for x in inner_steps(s)} & {"set", "notebook", "script", "pipeline"}
-                if bad:
-                    raise ApiError(f"For each, several items at the same time: not with {', '.join(KIND_LABELS[k] for k in sorted(bad))} steps "
-                                   "(notebooks, scripts and other pipelines run one at a time; items would overwrite each other's variables).")
-            _validate_rendered(pid, inner_steps(s), None)
-        if s["kind"] == "if" and not s.get("condition", "").strip():
-            raise ApiError("If steps need a condition, e.g. steps.check.value > 0.")
-        if s["kind"] == "fail" and not s.get("value", "").strip():
-            raise ApiError("Fail steps need a message.")
-        if s["kind"] == "wait":
-            try:
-                secs = int(float(s.get("value") or 0))
-            except ValueError:
-                raise ApiError("Wait: a number of seconds.")
-            if not 1 <= secs <= 6 * 3600:
-                raise ApiError("Wait: 1 second to 6 hours.")
-        if s["kind"] == "web":
-            if not re.match(r"^https?://[^\s]+$", s.get("source_url", "")):
-                raise ApiError("Web steps need an http(s) URL.")
-            if s.get("headers"):
-                try:
-                    h = json.loads(s["headers"])
-                except ValueError:
-                    raise ApiError('Web step headers as a JSON object, e.g. {"Authorization": "Bearer …"}.')
-                if not isinstance(h, dict) or not all(isinstance(v, str) for v in h.values()):
-                    raise ApiError('Web step headers as a JSON object of texts.')
-        if s["kind"] == "notebook" and not s.get("notebook"):
-            raise ApiError("Pick a notebook for each notebook step.")
-        if s["kind"] == "sql" and s.get("connection"):
-            sql_on_connection(pid, s)
-        elif s["kind"] == "sql":
-            if not (s.get("lakehouse") and s.get("sql", "").strip()):
-                raise ApiError("SQL steps need a lakehouse (or a database connection) and a statement.")
-            if s.get("mode") or s.get("target") or s.get("parameters"):
-                raise ApiError("SQL on a lakehouse: a statement or a script; a stored procedure with parameters, or mode batch, is for SQL on a database connection.")
-        if s["kind"] == "script" and not s.get("script", "").endswith(".py"):
-            raise ApiError("Script steps run a .py file from the workspace.")
-        if s["kind"] == "script" and s.get("lakehouse"):
-            from . import lakefiles
-            if lakefiles.project_of(s["lakehouse"]) != pid:
-                raise ApiError(f"Spark job: {s['lakehouse']!r} isn't one of this workspace's lakehouses.")
-        if s["kind"] == "alert":
-            if not (s.get("lakehouse") and s.get("sql", "").strip()):
-                raise ApiError("Alerts need a lakehouse and a SQL condition (fires when it returns rows).")
-            from . import alerts
-            acts = alerts.clean(s.get("actions"))
-            if s.get("source_url") and not re.match(r"^https?://[^\s]+$", s["source_url"]):
-                raise ApiError("The alert's webhook is an http(s) URL.")
-            if not s.get("source_url") and not acts:
-                raise ApiError("An alert needs something to do: a webhook, an email, a pipeline or a notebook.")
-            if s.get("mode") not in (None, "", "change"):
-                raise ApiError("An alert acts at every check, or on change.")
-        if s.get("connection"):
-            from . import connections
-            (connections.get_usable if s["kind"] in connections.SHARED_STEPS else connections.get)(pid, s["connection"])   # must exist in this workspace (or be shared with it)
-        if s["kind"] == "mirror" and s.get("mode") == "stream":        # a database's changes into an eventstream (cdc.Stream)
-            from . import connections, realtime as rt
-            if not s.get("connection"):
-                raise ApiError("A change stream needs a connection.")
-            ck = connections.get_usable(pid, s["connection"])["kind"]
-            if ck not in ("postgres", "mysql", "mssql", *connections.STREAM_KINDS):
-                raise ApiError("Into an eventstream: a database's changes (Postgres, MySQL/MariaDB, SQL Server) or an outside stream (Kafka, MQTT, RabbitMQ, Kinesis, Pub/Sub).")
-            if ck in connections.STREAM_KINDS:
-                src = s.get("source_url") or ""
-                levels = src.split("/")
-                if not SOURCE_RE[ck].match(src) or (ck == "mqtt" and any(("#" in x and (x != "#" or i != len(levels) - 1)) or ("+" in x and x != "+")
-                                                                         for i, x in enumerate(levels))):
-                    raise ApiError(SOURCE_HELP[ck])
-            elif not re.match(r"^[A-Za-z_][\w$]{0,62}$", s.get("source_url", "") or "public"):
-                raise ApiError("Mirror: the source schema name looks wrong.")
-            if s.get("tables") and ck in connections.STREAM_KINDS:
-                raise ApiError("A table list is for a database's changes, not an outside stream.")
-            mirror_tables(s.get("tables"))
-            if not re.match(r"^[a-z0-9][a-z0-9._-]{0,100}$", s.get("target", "")):
-                raise ApiError("The eventstream: lowercase letters, digits, '.', '_' and '-'.")
-            from . import wsevents
-            if s["target"] == wsevents.TOPIC:
-                raise ApiError(f"{wsevents.TOPIC} is the workspace's own events: send the changes to another eventstream.")
-            if rt.info(pid) is None:
-                raise ApiError("Turn on real-time for this workspace first (New item → Eventstream).")
-        elif s["kind"] == "mirror" and s.get("mode") == "open":   # open mirroring: change files in a landing zone in Files
-            if not s.get("lakehouse"):
-                raise ApiError("Open mirroring needs a lakehouse (its landing zone is in that lakehouse's Files).")
-            if not re.match(r"^Files/[A-Za-z0-9_][A-Za-z0-9_ .-]{0,100}/?$", s.get("source_url", "")) or ".." in s.get("source_url", ""):
-                raise ApiError("Open mirroring: the landing zone is a folder of the lakehouse's Files, e.g. Files/LandingZone.")
-            if not re.match(r"^[a-z][a-z0-9_]{0,62}$", s.get("target", "")):
-                raise ApiError("Open mirroring: target schema (lowercase, digits, _).")
-            if s.get("tables"):
-                raise ApiError("Open mirroring takes the tables that arrive in its landing zone: no table list.")
-        elif s["kind"] == "mirror":
-            if not (s.get("connection") and s.get("lakehouse")):
-                raise ApiError("Mirror steps need a connection and a lakehouse.")
-            if not re.match(r"^[A-Za-z_][\w$]{0,62}$", s.get("source_url", "") or "public"):
-                raise ApiError("Mirror: the source schema name looks wrong.")
-            if not re.match(r"^[a-z][a-z0-9_]{0,62}$", s.get("target", "")):
-                raise ApiError("Mirror: target schema (lowercase, digits, _).")
-            mirror_tables(s.get("tables"))
-            if s.get("mode") not in (None, "", "overwrite", "cdc"):
-                raise ApiError("Mirror: mode is overwrite (copy everything), cdc (only what changed) or stream (into an eventstream).")
-            if s.get("mode") == "cdc":
-                from . import connections
-                if connections.get_usable(pid, s["connection"])["kind"] not in ("postgres", "mysql", "mssql"):
-                    raise ApiError("Only what changed (CDC) works with Postgres, MySQL/MariaDB and SQL Server; other sources are copied whole.")
-        if s["kind"] == "copy" and s.get("connection"):
-            from . import connections
-            ck = connections.get_usable(pid, s["connection"])["kind"]
-            tgt = s.get("target", "")
-            if ck in ("rest", "sftp") and (s.get("watermark") or s.get("deleted")):
-                raise ApiError("Copy from an API or SFTP: no 'only what's new' column or deleted rows (SFTP copies only new files by itself).")
-            if ck == "rest":                              # an API's records into a table (pipelines' copysources.py)
-                if not re.match(r"^/[^\s#]{0,2000}$", s.get("source_url", "")):
-                    raise ApiError("Copy from an API: the request's path, e.g. /orders?status=open (after the connection's base path).")
-                rest_options(s.get("parameters", ""))
-                if s.get("method") not in (None, "", "GET", "POST"):
-                    raise ApiError("Copy from an API: GET or POST.")
-                if s.get("method") == "POST" and (s.get("body") or "").strip():
-                    try:                                  # ({{ }} filled in at the run: checked with a stand-in)
-                        json.loads(re.sub(r"\{\{.*?\}\}", "0", s["body"]))
-                    except ValueError as e:
-                        raise ApiError(f"Copy from an API: the body isn't JSON ({e}).") from None
-            elif ck == "sftp":                            # files of an SFTP server into Files or a table
-                if not re.match(r"^/[^\s]{0,1000}$", s.get("source_url", "")) or ".." in s.get("source_url", "").split("/"):
-                    raise ApiError("Copy from SFTP: a path on the server, e.g. /outgoing/*.csv or /outgoing/orders.parquet.")
-                if tgt.startswith("Files/"):
-                    if ".." in tgt.split("/") or not re.match(r"^Files/[\w.\- /]{1,300}$", tgt):
-                        raise ApiError("Copy into Files/<folder> (letters, digits, _ . - /).")
-                    if s.get("mode") == "upsert":
-                        raise ApiError("Files are copied as they are: replace or add.")
-            elif ck in ("postgres", "mysql", "mssql"):
-                if not s.get("sql", "").strip():
-                    raise ApiError("Copy from a connection needs a source query.")
-            else:
-                raise ApiError("Copy steps read from databases, REST APIs and SFTP servers: that connection is none of them.")
-            if not (ck == "sftp" and tgt.startswith("Files/")):
-                t = tgt.split(".")
-                if len(t) != 2 or not all(re.match(r"^[a-z][a-z0-9_]{0,62}$", x) for x in t):
-                    raise ApiError("Copy target as <schema>.<table>.")
-        if s["kind"] == "copy" and s.get("parameters") and not (s.get("connection") and _conn_kind(pid, s["connection"], shared=True) == "rest"):
-            raise ApiError("Copy: options (parameters) are for copies from an API only.")
-        if s["kind"] == "copy" and not s.get("connection"):
-            src, tgt = s.get("source_url", ""), s.get("target", "")
-            if not src.startswith(("https://", "http://", "Files/")):
-                raise ApiError("Copy steps need a source: a URL (http/https) or Files/<path> in the lakehouse.")
-            if src.startswith("Files/"):
-                if ".." in src.split("/") or (src.endswith("/") and not s.get("watermark")) or len(src) > 1000:
-                    raise ApiError("Copy from Files: one file, Files/<path> (a folder, Files/<folder>/, with only what's new).")
-                if tgt.startswith("Files/"):
-                    raise ApiError("Copy from Files loads into a table.")
-            if tgt.startswith("Files/"):
-                if ".." in tgt.split("/") or not re.match(r"^Files/[\w.\- /]{1,300}$", tgt):
-                    raise ApiError("Copy into Files/<folder> (letters, digits, _ . - /).")
-            else:
-                t = tgt.split(".")
-                if len(t) != 2 or not all(re.match(r"^[a-z][a-z0-9_]{0,62}$", x) for x in t):
-                    raise ApiError("Copy target as <schema>.<table> or Files/<folder>.")
-        if s["kind"] == "refresh":
-            if not s.get("lakehouse"):
-                raise ApiError("Refresh steps need a lakehouse.")
-            if s.get("target") and not re.match(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$", s["target"]):
-                raise ApiError("Refresh: one lake view as <schema>.<name>, or leave it empty for all.")
-        if s["kind"] == "quality":
-            if not s.get("lakehouse"):
-                raise ApiError("Quality steps need a lakehouse.")
-            if s.get("target") and not re.match(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$", s["target"]):
-                raise ApiError("Quality checks: one table as <schema>.<table>, or leave it empty for all that have checks.")
-            if s.get("mode") not in (None, "", "warn", "quarantine"):
-                raise ApiError("Quality checks: mode is empty (a failing check fails the step), warn, or quarantine.")
-            if s.get("mode") == "quarantine" and not s.get("target"):
-                raise ApiError("Quality checks in quarantine mode: name the table (<schema>.<table>) whose failing rows move aside.")
-        if s["kind"] == "delete":
-            from . import lakefiles
-            if not s.get("lakehouse"):
-                raise ApiError("Delete steps need a lakehouse.")
-            lakefiles.delete_target(s.get("source_url", ""))
-            if not re.fullmatch(r"\d{0,4}", (s.get("value") or "").strip()):
-                raise ApiError("Delete: a number of days (0 to 9999), or empty for all.")
-            if (s.get("value") or "").strip() and not s["source_url"].startswith("Files/"):
-                raise ApiError("Delete, older than some days: for Files only (a table: a SQL step with DELETE … WHERE).")
-        if s["kind"] == "ai":
-            if not s.get("lakehouse"):
-                raise ApiError("AI transform steps need a lakehouse.")
-            src = s.get("source_url", "")
-            if not src.startswith("Files/") or ".." in src.split("/") or len(src) > 1000 or "{{" in src:
-                raise ApiError("AI transform: the source is Files/<folder>/ (its new files) or Files/<file>.")
-            if not re.match(r"^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$", s.get("target", "")):
-                raise ApiError("AI transform: the table as <schema>.<table>.")
-        if s["kind"] == "eventhouse" and not s.get("sql", "").strip():
-            raise ApiError("Eventhouse steps need a statement.")
-        if s["kind"] == "report" and (len(steps) != 1 or not re.fullmatch(r"(app:)?\d{1,9}", s.get("target", ""))):
-            raise ApiError("Report subscriptions are made on the report's page (an app's on the app's page); a pipeline can't have other steps beside one.")
-        if s["kind"] == "function":
-            from . import udf
-            m = udf.TARGET.match(s.get("target", ""))
-            if not m:
-                raise ApiError("Function steps need a function: <item>.<function>.")
-            if m[2] not in {f["name"] for f in udf.find(pid, m[1])["functions"]}:
-                raise ApiError(f"There's no function {m[2]} in {m[1]}.")
-        if s["kind"] == "approval":
-            from . import approvals
-            approvals.hours(s.get("value"))
-        if s["kind"] == "email":
-            from . import mailer
-            if not mailer.addresses(s.get("to")):
-                raise ApiError("Email steps need at least one address (a member of this workspace).")
-            if not s.get("subject", "").strip():
-                raise ApiError("Email steps need a subject.")
-        if s["kind"] == "copy":
-            mode = s.get("mode") or "overwrite"
-            if mode not in ("append", "overwrite", "upsert"):
-                raise ApiError("Copy mode is overwrite, append or upsert.")
-            if s.get("watermark"):
-                if not s.get("connection"):
-                    if s["watermark"] != "new":
-                        raise ApiError("Only what's new, from files: \"new\" (a column is for copies from a database).")
-                    if s.get("source_url", "").endswith("/") and mode == "overwrite" and not s.get("target", "").startswith("Files/"):
-                        raise ApiError("Only what's new of a folder: the rows are added to the table, or update it (not replace it).")
-                elif mode == "overwrite":
-                    raise ApiError("Only what's new: the rows are added to the table, or update it (not replace it).")
-                elif not re.match(r"^[A-Za-z_][\w$ ]{0,62}$", s["watermark"].strip()):
-                    raise ApiError("Only what's new: one column, e.g. updated_at.")
-            if s.get("leading_zeros", "") not in ("", "text", "number"):
-                raise ApiError("Values with leading zeros: text (kept as written, for codes) or number.")
-            if s.get("deleted"):
-                if s["deleted"] not in ("delete", "mark"):
-                    raise ApiError("Deleted rows: delete, mark, or empty (they stay).")
-                if not s.get("connection") or mode != "upsert":
-                    raise ApiError("Deleted rows can be followed by a copy from a database that updates rows (upsert).")
-            if mode == "upsert":
-                if s.get("target", "").startswith("Files/"):
-                    raise ApiError("Upsert copies into a table, not into Files.")
-                keys = [k.strip() for k in s.get("keys", "").split(",") if k.strip()]
-                if not keys:
-                    raise ApiError("Upsert needs key columns: the columns that identify a row, e.g. order_id.")
-                if len(keys) > 20 or not all(len(k) <= 128 for k in keys):
-                    raise ApiError("Upsert: at most 20 key columns.")
+        before, after = _STEP_CHECKS.get(s["kind"], ((), ()))
+        for check in before:
+            check(pid, s, steps)
+        _check_connection(pid, s)
+        for check in after:
+            check(pid, s, steps)
     if not steps:
         raise ApiError("A pipeline needs at least one step.")
     from . import schedules

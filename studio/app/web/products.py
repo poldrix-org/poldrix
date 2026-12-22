@@ -242,7 +242,7 @@ async def product_owner(ref: str, person: str = Form(...), user: User = Depends(
 @router.post("/products/{ref}/measure")
 async def product_measure(ref: str, user: User = Depends(current_user)):
     """Measure the warranty now (it's measured every 10 minutes anyway)."""
-    from .. import productsubs, productwarranty
+    from .. import productwarranty
     p, pw = await _product(user, ref)
     s = await productwarranty.measure(p)
     return flash_redirect(f"/products/{p['id']}#warranty", productwarranty.STATES.get(s["state"], s["state"] or "Measured") + ".")

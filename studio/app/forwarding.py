@@ -454,7 +454,7 @@ def _source_reads(n: dict, since: float, files: dict[str, str], ws: dict[str, st
 
 async def retire(user, catalog: str, plan_id: str, only: list[str] | None = None, days: int = DAYS, since: float | None = None) -> dict:
     """Retire the names the plan found unused (only: some of them); refused when anything changed since the plan."""
-    from . import audit, handover, items as itm, sharing
+    from . import audit, items as itm, sharing
     p = await plan(user, catalog, days, since)
     if plan_id != p["plan_id"]:
         raise ApiError("Things changed since that plan: look at it again.")

@@ -3,7 +3,23 @@
 Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
 ([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
 
-## 2026.12.3 (2026-12-25): Studio UI simplification, consolidation & polish
+## 2026.12.4 (2026-12-22): Setup safety, Observatory light mode & CVE hardening
+
+- **Observatory in light**: it follows the appearance setting of the Account page, with a Theme button for this browser;
+  showcase screens stay dark unless their address says `&theme=light` ([docs/observatory.md](docs/observatory.md)).
+- **`./poldrix setup --try` (and `--tls local`) refuses an installation with a domain and certificates of its own**. Before,
+  it replaced the certificate mode with self-signed ones and emptied the mail settings and the admin's address. Running it
+  again on an evaluation keeps the admin, email and mail settings that are there.
+- **Evaluation certificate**: `./poldrix check` warns two weeks before it runs out; setup then makes a new one, also when
+  the server's address changed, and restarts the services so they use it.
+- **Python packages with known vulnerabilities** raised in the Superset, apps, file-SQL, pipelines, notebook, docker-guard
+  and sysmon images. A weekly check watches them (`scripts/check-vulnerabilities.py`), Dependabot proposes updates.
+- **Bug report diagnostic**: also hides secrets in JSON, passwords in addresses and bare tokens, and shows the logs of
+  stopped *and* unhealthy containers (before, only of containers that were both).
+- Keyboard: the arrow keys reach tabs behind "…", and the chips of AI & Runtime. The notebook's Parameters label is
+  readable in dark mode. Texts and docs name the Configuration tabs as they are now.
+
+## 2026.12.3 (2026-12-21): Studio UI simplification, consolidation & polish
 
 - **Streamlined Admin & Navigation**:
   - Consolidated `Configuration` from 9 tabs to 6 cohesive tabs (`People & Groups`, `Workspaces`, `Brands & Theme`, `Gateway`, `AI & Runtime`, `Platform policy`) with server-routed sub-chips so every existing URL, audit entry, and step-up auth guard stays intact.
@@ -19,7 +35,7 @@ Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time wi
   - **Notebooks, Pipelines & MLflow**: Synced MLflow's Light/Dark/System theme with Studio's appearance setting; widened the Notebook left pane (`290px`) so `Comments` never clips; moved parameter-cell badges into a crisp `PARAMETERS` pill above the cell; prevented long pipeline step headers from overflowing their cards (`240px` + ellipsis + tooltips).
 - **Hygiene**: Replaced an example test IP in `tests/unit/test_try_mode.py` with RFC 5737 `198.51.100.42`.
 
-## 2026.12.2 (2026-12-25): zero-domain evaluation mode (`--try`) & AI/MCP onboarding
+## 2026.12.2 (2026-12-21): zero-domain evaluation mode (`--try`) & AI/MCP onboarding
 
 - **Zero-domain evaluation mode (`./poldrix setup --try`, `TLS_MODE=local`)**:
   - Lets evaluators spin up Poldrix on a local 16 GB Ubuntu VM with zero domain registration, zero DNS API credentials, and no public port 80 required.
@@ -29,7 +45,7 @@ Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time wi
 - **AI & MCP onboarding clarity**:
   - Updated `./poldrix setup` and `docs/install.md` to clarify that no Ollama/GPU server is needed — evaluators can press Enter and connect Anthropic (Claude), OpenAI, or OpenAI-compatible API keys in Studio, or connect Claude Code / Desktop / Cursor directly to Poldrix's 300+ MCP tools.
 
-## 2026.12.1 (2026-12-25): CI supply-chain pin refresh
+## 2026.12.1 (2026-12-20): CI supply-chain pin refresh
 
 Maintenance release on top of `2026.12.0` with updated SHA-pinned GitHub Actions workflows and freshly built
 `ghcr.io/poldrix-org/poldrix-*:2026.12.1` images with SPDX-2.3 SBOM attestations. No runtime or schema changes from
@@ -39,7 +55,7 @@ Maintenance release on top of `2026.12.0` with updated SHA-pinned GitHub Actions
   - Bumped `actions/github-script` from `7.0.1` to `9.0.0` (Node 24 / `@actions/github` v9) in `.github/workflows/cla.yml` (#1).
   - Bumped `docker/login-action` from `4.6.0` to `4.8.0` in `.github/workflows/images.yml` (#2).
 
-## 2026.12.0 (2026-12-25): the first public release
+## 2026.12.0 (2026-12-20): the first public release
 
 Poldrix is a data platform you run on your own server: a lakehouse, notebooks, pipelines, SQL, reports, real-time
 streams, governance and AI help, as one Docker Compose stack, under the GNU AGPL-3.0-only.
@@ -89,6 +105,8 @@ upgrading:
 - **Keycloak's administration**: an empty `ADMIN_SOURCES` now means the server itself only (an SSH tunnel). An
   installation that had it empty keeps every private range as `ADMIN_SOURCES=private`, with a warning; set your
   administrators' addresses (`./poldrix setup --admin-sources 10.8.0.0/24`) or `none`.
+- **Sign-in with Microsoft Entra ID** (`--sign-in entra` in pre-release builds) is gone: people sign in with Poldrix's own
+  accounts, or come from a directory that pushes them by SCIM.
 - **PKCE**: Keycloak requires PKCE for Studio's sign-in. Studio's own images have sent it for a while; run this
   release's images with it.
 - **Test sites**: the automated tests' accounts, secrets and host-name exceptions exist only on an installation marked a

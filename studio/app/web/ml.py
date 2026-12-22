@@ -14,7 +14,7 @@ router = APIRouter()
 
 @router.post("/w/{pid}/ml/experiments")
 async def new_experiment(request: Request, pid: str, name: str = Form(...), user: User = Depends(current_user)):
-    ws = await _writer(user, pid)
+    await _writer(user, pid)
     eid = await ml.create_experiment(pid, name.strip())
     _file_new(request, pid, f"experiment:{eid}")
     return RedirectResponse(f"/w/{pid}/ml/experiments/{eid}", status_code=303)

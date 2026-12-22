@@ -20,9 +20,8 @@ listed too, and nothing is switched while there are any: they read it through th
 import hashlib
 import json
 import re
-import time
 
-from . import db, lakefiles, products as pr, productsubs, services as svc
+from . import db, products as pr, productsubs, services as svc
 from .services import ApiError, Forbidden
 
 
@@ -146,7 +145,7 @@ def shown(x: dict) -> dict:
 
 
 async def apply(user, product: str, pid: str, plan_id: str = "", lose_columns: bool = False, spark_breaks: bool = False) -> dict:
-    from . import audit, definitions as df, handover, sharing
+    from . import audit, definitions as df, handover
     x = await plan(user, product, pid)
     if not plan_id:
         raise ApiError("Look at the plan first (plan_switch_to_product), then pass its plan_id.")

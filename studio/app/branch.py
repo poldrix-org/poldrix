@@ -8,7 +8,7 @@ import json
 import re
 import time
 
-from . import bundle, config, db, definitions as df, gitcmd as gc, items, localgit, nbstore, pipelines as pl, realtime as rt, recycle, services as svc, shortcuts
+from . import config, db, definitions as df, gitcmd as gc, items, localgit, nbstore, pipelines as pl, realtime as rt, recycle, services as svc, shortcuts
 from .services import ApiError, Forbidden
 
 MAX_TABLES = 200

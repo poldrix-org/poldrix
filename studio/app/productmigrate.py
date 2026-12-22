@@ -620,7 +620,7 @@ async def _shortcuts_and_views(catalog: str, moves: Moves, user, add):
     """Table shortcuts that read a moving view (a workspace switched to the product reads it through its shortcuts:
     productswitch.py), and the lakehouse's own views reading one (a product built on this one: Customer 360 over Sales'
     views). Both would break when the old views go."""
-    from . import db, productviews, services as svc
+    from . import db, productviews
     for r in db.q("select path, source from shortcuts where kind='table' and catalog=? order by path", catalog):
         src = json.loads(r["source"] or "{}").get("table") or ""
         mv = moves.views.get(tuple(x.lower() for x in src.split(".")))

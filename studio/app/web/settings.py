@@ -135,7 +135,6 @@ async def mark_item(pid: str, ref: str = Form(...), state: str = Form(""), tags:
 
 @router.post("/w/{pid}/items/rename")
 async def rename_item(pid: str, ref: str = Form(...), name: str = Form(...), user: User = Depends(current_user)):
-    from urllib.parse import quote
     await _writer(user, pid)
     try:
         r = await itm.rename(user, pid, ref, name)

@@ -176,7 +176,7 @@ def check_url(url: str) -> urllib.parse.SplitResult:
     if u.scheme not in ("https", "http") or not u.hostname or u.username or u.password or u.query or u.fragment or not u.path.strip("/") or re.search(r"[\s\x00-\x1f\\]", url) or ".." in u.path.split("/"):
         raise ApiError("The repository's address, like https://gitlab.com/group/project.git (without a name or password in it).")
     if u.scheme == "http" and u.hostname not in ALLOW() and not _gateway(u.hostname, u.port or 80):
-        raise ApiError("An https:// address (a server without HTTPS must be allowed by a platform admin: Admin → Gateway).")
+        raise ApiError("An https:// address (a server without HTTPS must be allowed by a platform admin: Configuration → Gateway).")
     return u
 
 

@@ -9,7 +9,7 @@
 
 Features (the notebook assistant, the SQL editors, why a run failed) use the default connection. `./poldrix setup` can
 name an Ollama server and model (POLDRIX_AI_URL / POLDRIX_AI_MODEL in .env): while Studio has no AI connection yet, its
-start makes that the first one, the default, with AI on for everyone. After that, Admin › AI is where AI is set up.
+start makes that the first one, the default, with AI on for everyone. After that, Configuration › AI & Runtime is where AI is set up.
 """
 import json
 import time

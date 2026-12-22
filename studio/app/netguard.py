@@ -6,7 +6,7 @@ the connection (rebinding): nothing is sent to an address that wasn't checked.
 
 What may be reached (`allow`):
 - "public": public internet addresses only;
-- "gateway": those, and a private host:port that a platform admin allowed (Admin → Gateway);
+- "gateway": those, and a private host:port that a platform admin allowed (Configuration → Gateway);
 - "not_ours": any address but the platform's own (an operator's choice for webhooks: POLDRIX_NOTIFY_ALLOW_PRIVATE).
 In every case the platform's own services (its Docker networks, loopback, link-local, the host's own addresses) are
 refused.

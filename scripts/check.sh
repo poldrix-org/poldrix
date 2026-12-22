@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Local checks before deploying, and on every pull request (.github/workflows/check.yml):
 # stack renders + validates, shell scripts pass shellcheck, JSON/YAML configs parse,
-# Python compiles, Studio unit tests pass. Needs Docker; nothing of yours leaves this machine.
+# Python compiles and has nothing unused (ruff), Studio unit tests pass. Needs Docker; nothing of yours leaves this machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 ok() { printf '✓ %s\n' "$*"; }
 SHELLCHECK=koalaman/shellcheck:stable@sha256:bb596a0d169b85ddd81d8b6d3a2ff6d5baf5fca10b97f575ebc647c3dff62b3d   # ShellCheck 0.11.0
+RUFF=ghcr.io/astral-sh/ruff:0.17.8@sha256:49a800f3cfca89f992186078528dc5b8d331c25256b215b598dabcaa982f98fb
 
 # A clone without .env (CI, a first run before ./poldrix setup): the checks render with a throwaway one, made from
 # .env.example like setup makes .env, with certificates over HTTP (the example's DNS provider has no credentials).
@@ -63,6 +64,10 @@ ok "JSON/YAML configs parse"
 python3 -m compileall -q studio/app images tests scripts >/dev/null
 ok "Python compiles"
 
+# unused imports and variables, names that don't exist (ruff; the ./poldrix script is bash, tests keep imports for their effects)
+docker run --rm -v "$PWD:/src:ro" -w /src "$RUFF" check --no-cache --quiet --select F401,F811,F821,F841 studio/app images scripts
+ok "ruff: nothing unused, no unknown names"
+
 scripts/pin-images.py --check
 ok "third-party images pinned to digests"
 # A restore must work from the repo, the registries and a backup alone: every image of ours that the stack runs is built
@@ -100,7 +105,7 @@ else
 fi
 
 docker build -q -t poldrix-studio-test studio >/dev/null
-docker run --rm -v "$PWD/tests/unit:/srv/studio/tests:ro" -v "$PWD/tests/fixtures:/srv/test-fixtures:ro" -v "$PWD/scripts:/srv/scripts:ro" -v "$PWD/images:/srv/images:ro" -v "$PWD/docs:/srv/docs:ro" -v "$PWD/skills:/srv/skills:ro" -v "$PWD/deploy:/srv/deploy:ro" -v "$PWD/compose.yaml:/srv/compose.yaml:ro" -e PYTHONDONTWRITEBYTECODE=1 \
+docker run --rm -v "$PWD/tests/unit:/srv/studio/tests:ro" -v "$PWD/tests/fixtures:/srv/test-fixtures:ro" -v "$PWD/scripts:/srv/scripts:ro" -v "$PWD/images:/srv/images:ro" -v "$PWD/docs:/srv/docs:ro" -v "$PWD/skills:/srv/skills:ro" -v "$PWD/deploy:/srv/deploy:ro" -v "$PWD/compose.yaml:/srv/compose.yaml:ro" -v "$PWD/poldrix:/srv/poldrix:ro" -v "$PWD/.env.example:/srv/.env.example:ro" -v "$PWD/.github:/srv/.github:ro" -e PYTHONDONTWRITEBYTECODE=1 \
   poldrix-studio-test sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq jq nodejs >/dev/null 2>&1 && pip install -q pytest==9.2.0 aiohttp==3.14.5 pandas==2.3.3 SQLAlchemy==2.0.58 duckdb==2.0.1 >/dev/null 2>&1 && python -m pytest -q -p no:cacheprovider -rs tests"
 # (jq for init.sh's parts, Node.js for the Observatory's and the Excel add-in's scripts, pandas and SQLAlchemy for the
 # notebook and Query Studio tests, DuckDB for the file-SQL ones, compose.yaml for the services' settings: without them

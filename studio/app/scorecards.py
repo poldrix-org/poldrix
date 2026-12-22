@@ -15,7 +15,7 @@ import time
 import uuid
 from zoneinfo import ZoneInfo
 
-from . import db, nbstore, schedules, semantic, services as svc
+from . import db, nbstore, schedules, semantic
 from .services import ApiError, Forbidden
 
 log = logging.getLogger("studio.scorecards")

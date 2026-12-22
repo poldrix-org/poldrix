@@ -3,7 +3,7 @@ one by one, and who's in the group can change without touching any rule.
 
 A group is a Keycloak group under PARENT (/poldrix-groups/<name>): the identity provider's own, so company sign-in brokered
 through Keycloak later (Okta, JumpCloud, OneLogin) can fill the same groups, and nothing else gives them a meaning. Platform admins make
-them and choose their members (Admin > Groups, or the MCP tools); Studio's Keycloak account (studio-kc) may manage groups
+them and choose their members (Configuration > People & Groups, or the MCP tools); Studio's Keycloak account (studio-kc) may manage groups
 other than the system ones (poldrix-admins, poldrix-test, …: deploy/init.sh) and add only guests and creators to them.
 
 A group belongs to a domain (group_domains; docs/best-practices.md, "Security and rules"), or to none (platform-wide:
@@ -264,7 +264,7 @@ async def create(user, name: str, domain_id=None, brought_in: bool = False) -> d
     _may_shape(user, None, domain_id)
     from . import directory
     if directory.CONNECTED and not brought_in:
-        raise ApiError(f"Groups come from {directory.NAME} here: bring a directory group in instead (Admin › Groups, or the domain's page).")
+        raise ApiError(f"Groups come from {directory.NAME} here: bring a directory group in instead (Configuration › People & Groups, or the domain's page).")
     name = _name(name)
     r = await _kc("POST", f"/groups/{await _parent_id()}/children", json={"name": name})
     if r.status_code == 409:

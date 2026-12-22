@@ -1,4 +1,4 @@
-"""A page names the model its feature uses (Admin → AI picks one per feature), not the default: the data agent page
+"""A page names the model its feature uses (Configuration → AI & Runtime picks one per feature), not the default: the data agent page
 said the old model after the admin switched the agents' model, although the agent used the new one."""
 import re
 from support import repo_path

@@ -4,7 +4,7 @@ https://learn.microsoft.com/fabric/data-engineering/tutorial-lakehouse-introduct
 Upload a CSV and load it to a table, copy the raw parquet folder from Azure Blob with a pipeline,
 build tables with two Spark notebooks (Fabric's code), then SQL and a report on the aggregates.
 """
-from . import (LH_SQL, LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, items, last_run_ok, metric,
+from . import (LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, items, last_run_ok, metric,
                nb_cells, notebook_exists, pipeline_by_name, report_has_charts, run_calls, table_rows, workspace_calls,
                write_notebook)
 

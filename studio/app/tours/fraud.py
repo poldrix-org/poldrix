@@ -7,7 +7,7 @@ re-scoring pipeline, an alert on suspicious transactions and a report.
 """
 from urllib.parse import quote
 
-from . import (Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, items, last_run_ok, metric, nb_cells,
+from . import (Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, items, metric, nb_cells,
                notebook_exists, report_has_charts, run_notebook_bg, run_state, table_rows, workspace_calls, write_notebook)
 from . import fraud_content as fc
 

@@ -1,4 +1,4 @@
-"""What people do with the directory (Configuration › People, Admin › Groups, a workspace's Members, a domain's page, MCP):
+"""What people do with the directory (Configuration › People & Groups, a workspace's Members, a domain's page, MCP):
 its status, bringing a directory group in, a workspace role or a domain role for a group, the to-dos."""
 import time
 
@@ -26,7 +26,7 @@ def status() -> dict:
 
 def need_connected():
     if not CONNECTED:
-        raise ApiError("No directory is connected to this platform: people and groups are Poldrix's own (Admin › Groups). "
+        raise ApiError("No directory is connected to this platform: people and groups are Poldrix's own (Configuration › People & Groups). "
                        "docs/install-your-way.md, Sign-in.")
 
 

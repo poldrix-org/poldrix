@@ -198,7 +198,6 @@ async def powers(user, p: dict) -> dict:
     wp = await datagov.powers(user, p["project_id"])
     roles = _domain_roles(user, p)
     admin = getattr(user, "kind", "") == "admin"
-    sent_by_me = p.get("sent_by_sub") == user.sub
     mine = _own_work(user, p)
     return {"see": bool(latest(p["id"])) or wp["member"] or bool(roles) or admin,
             "see_draft": wp["member"] or bool(roles) or admin,

@@ -3,7 +3,7 @@
 A source is a pipeline of one step, a mirror "into an eventstream" on a Kafka / MQTT / AMQP / Kinesis / Pub/Sub connection,
 run every minute: each run takes what arrived for up to 45 seconds, Studio writes it to the eventstream, and only then is it
 acknowledged at the source (pipelines' poldrix_pipelines/sources.py). It reaches the internet, and servers on the LAN that a
-platform admin allowed under Admin → Gateway, like every pipeline run. The pipeline shows its runs, failures and alerts.
+platform admin allowed under Configuration → Gateway, like every pipeline run. The pipeline shows its runs, failures and alerts.
 """
 import re
 

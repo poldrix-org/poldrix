@@ -163,8 +163,8 @@ Keycloak user ids are fixed, so permissions can be granted when the stack is fir
 Studio (`studio/app/`) is the portal and the API. It acts as the signed-in person, so Lakekeeper and OpenFGA decide
 what each person can see and do; Studio grants nothing of its own. The item types are `TYPES` in
 `studio/app/items.py`; each workspace also has Quality, History, Usage and Settings tabs. Platform admins have
-**Status** (Status, Runs, Observatory, Capacity, Query insights, Audit log) and **Configuration** (People, Groups,
-Workspaces, Brands, Gateway, AI, AI apps, Governance, Tenant settings) in the menu.
+**Status** (Status, Runs, Capacity, Query insights, Audit log, and the Observatory) and **Configuration** (People &
+Groups, Workspaces, Brands & Theme, Gateway, AI & Runtime, Platform policy) in the menu.
 
 | In Studio | Behind it |
 |---|---|

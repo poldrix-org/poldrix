@@ -170,7 +170,7 @@ def check(host: str, port: int, addrs: list, what: str = "") -> None:
         raise ApiError(f"{host!r} is one of the platform's own services; {what or 'this'} must be outside it.")
     if all(a.is_global for a in addrs) or allowed(host, port, addrs):
         return
-    raise ApiError(f"{host}:{port} is on a private network. A platform admin can allow it under Admin → Gateway.")
+    raise ApiError(f"{host}:{port} is on a private network. A platform admin can allow it under Configuration → Gateway.")
 
 
 # ── the file the host firewall reads ──────────────────────────────────────

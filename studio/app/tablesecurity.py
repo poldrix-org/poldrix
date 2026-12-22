@@ -113,7 +113,7 @@ def _people(v, members: set[str], star=False, groups: dict[str, str] | None = No
         if x.startswith(GROUP):
             x = x if x in members else by_name.get(x[len(GROUP):].strip().lower(), x)
             if x not in members:
-                raise ApiError(f"There's no group {x[len(GROUP):][:80]} (Admin > Groups).")
+                raise ApiError(f"There's no group {x[len(GROUP):][:80]} (Configuration > People & Groups).")
         else:
             x = x if x.startswith("oidc~") else f"oidc~{x}"
         if x not in members:

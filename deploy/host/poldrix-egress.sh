@@ -8,7 +8,7 @@
 #   * reach the internet,
 #   * use the LAN's DNS resolver (Docker's embedded DNS forwards from the container).
 # They may not reach private / link-local / CGNAT (Tailscale) addresses, or the host itself,
-# except the address:port pairs a platform admin allowed (Studio: Admin → Gateway), which Studio
+# except the address:port pairs a platform admin allowed (Studio: Configuration → Gateway), which Studio
 # writes to the gateway volume's allow.txt; poldrix-egress.path re-runs this script when it changes.
 # What was applied (or refused, and why) goes back into applied.txt for Studio to show.
 #

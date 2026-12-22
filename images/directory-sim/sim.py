@@ -61,7 +61,7 @@ import jwt  # noqa: E402
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 DOMAIN = os.environ.get("DOMAIN", "data.example.com")
@@ -1180,7 +1180,7 @@ def admin_person(pid: str, request: Request, n: str = "", confirm: str = ""):
         p = c.execute("select * from people where id=?", (pid,)).fetchone()
         if not p:
             raise HTTPException(404, "No such person here (deleted?): back to /admin.")
-        o, me = _person_out(c, p), f"/admin/people/{pid}"
+        me = f"/admin/people/{pid}"
         own = {r["role"] for r in c.execute("select role from roles where principal_id=?", (pid,))}
         groups = c.execute("select * from groups order by lower(name)").fetchall()
         ways = {g["id"]: _via(c, g["id"]).get(pid) for g in groups}

@@ -28,7 +28,7 @@
     {% if a.runs.failed %}<ul class="st-list">{% for f in a.runs.failed[:5] %}
       <li>{% if f.known %}<a href="/w/{{ f.pid }}/pipelines/{{ f.pipeline_id }}/runs/{{ f.run_id }}">{{ f.name }}</a>{% else %}{{ f.name }}{% if f.gone %} <small class="muted">(pipeline deleted)</small>{% endif %}{% endif %}
         <small class="muted">{% if f.ws_known %}in <a href="/w/{{ f.pid }}">{{ f.workspace }}</a>{% elif f.gone %}in a deleted workspace{% endif %}{% if f.at %} · {{ f.at | rel }}{% endif %}</small></li>{% endfor %}</ul>{% endif %}
-    <div><small><a href="/admin/runs">The run queue: Admin › Runs</a></small></div>{% endif %}</dd>
+    <div><small><a href="/admin/runs">The run queue: Status › Runs</a></small></div>{% endif %}</dd>
 
   <dt>Background jobs</dt>
   <dd><b>{{ a.jobs.running | length }}</b> running{% if a.jobs.failed %} · <span class="error">{{ a.jobs.failed }} failed</span> <small class="muted">in 24 h</small>{% endif %}

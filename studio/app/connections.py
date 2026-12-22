@@ -289,7 +289,7 @@ def is_test_host(host: str) -> bool:
 def check_host(host: str, port: int = 0, internal: bool = False) -> str | None:
     """Connections are for databases outside the platform: the platform's own services (its Docker
     networks, loopback) are off limits, or a connection test would be a scanner for them. Servers on a
-    private network (the LAN) need a gateway entry for host:port (Admin → Gateway, gateway.py), which
+    private network (the LAN) need a gateway entry for host:port (Configuration → Gateway, gateway.py), which
     also opens them to pipeline runs and notebooks. Test databases: is_test_host. internal: Studio's own connection to a SQL
     database's server (sqldb.py), never a person's."""
     import ipaddress
@@ -1125,7 +1125,7 @@ def request_sync(c: dict, method: str, path: str = "/", params=None, headers=Non
     if payload is not None and len(payload) > MAX_HTTP_BODY:
         raise ApiError(f"A request body up to {MAX_HTTP_BODY // 2**20} MB.")
     plain = is_plain(c)
-    scheme, port = ("http" if plain else "https"), int(c["port"] or (80 if plain else 443))
+    port = int(c["port"] or (80 if plain else 443))
     addr = check_host(c["host"], port)
     host_header = c["host"] + ("" if port == (80 if plain else 443) else f":{port}")
     head = {"Accept": "application/json, */*;q=0.5", "User-Agent": "Poldrix", **head, **auth_headers, "Host": host_header}

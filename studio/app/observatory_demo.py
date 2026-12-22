@@ -1,6 +1,6 @@
 """The Observatory's demo mode (docs/observatory.md): a real AI agent at work in a "Showcase" workspace.
 
-Switched on by a platform admin (Admin → Observatory → Demo). The admin creates the workspace (it's theirs, like any other); the agent
+Switched on by a platform admin (Status → Observatory → Demo). The admin creates the workspace (it's theirs, like any other); the agent
 then works as the workspace's own identity (its pipelines identity), never as a person, through the same MCP tools any agent uses:
 
 - every 2-4 minutes while a showcase screen of the Observatory is open, the configured AI model picks the next task from a fixed menu, given

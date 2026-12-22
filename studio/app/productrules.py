@@ -11,7 +11,7 @@ the model's relationships (many rows to one): a rule on customers' sales_territo
 sales, through both. A table the rule's table can't be reached from (no relationship path) isn't limited by it: compile()
 says so. A mask holds on its own table's column.
 
-The people are groups (the platform's, Admin > Groups), workspaces ("workspace:WWI Finance": that workspace's own
+The people are groups (the platform's, Configuration > People & Groups), workspaces ("workspace:WWI Finance": that workspace's own
 identity, which its pipelines and the lake views it refreshes on change run as; groups hold people only), or everyone
 ("*"): a product's readers are other workspaces' people, whom no workspace's member list holds. Rules of one product are ORed per person like a table's own row rules, and
 the table's own rules (its workspace admins') hold as well: both must let a row through.
@@ -71,7 +71,7 @@ def _people(v, groups: dict[str, str], workspaces: dict[str, str] | None = None)
             continue
         ref = x if x in groups else by_name.get(x.removeprefix(GROUP).strip().lower())
         if not ref:
-            raise ApiError(f"A product's rules name groups (Admin > Groups), workspaces (workspace:<name>: its pipelines and lake views) "
+            raise ApiError(f"A product's rules name groups (Configuration > People & Groups), workspaces (workspace:<name>: its pipelines and lake views) "
                            f"or everyone (*): not {x[:80]!r}.")
         if ref not in out:
             out.append(ref)

@@ -16,11 +16,9 @@ import re
 import secrets
 import time
 
-import httpx
 import psycopg
 
 from . import config, crypto, db
-from .auth import User
 from .services import ApiError
 
 KAFKA_INTERNAL = "kafka:9092"

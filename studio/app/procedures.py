@@ -7,7 +7,7 @@ their type, never as SQL text: a value can't change what the procedure does."""
 import datetime as dt
 import json
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from . import db
 from .services import ApiError, split_sql

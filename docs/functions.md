@@ -61,7 +61,7 @@ queries over a socket, and Studio checks and runs them as the caller (`studio/ap
 Functions have pandas, numpy, python-dateutil and pydantic (the functions image's packages, pinned), and the packages a
 platform admin approved **for functions**:
 
-- **Approve** in Configuration › AI apps › *Packages functions may import*, or MCP `approve_function_package(name,
+- **Approve** in Configuration › AI & Runtime › Apps & packages › *Packages functions may import*, or MCP `approve_function_package(name,
   version)` (platform admins; audited like every admin change). `function_packages` lists the image's packages and the
   approved ones (ready, installing, or failed with why); `remove_function_package(name)` takes one away.
 - Studio installs it with pip, **wheels only** (nothing is built, no setup code runs), pinned to the versions the functions

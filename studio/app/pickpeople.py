@@ -11,11 +11,10 @@ domains (.invalid, .test, .example, .localhost: nobody real has one, and no mail
 "invited": true for who hasn't signed in yet.
 
 suggest(user, pid): a workspace's members only, for the fields the server holds to them (e-mail recipients: mailer.check)."""
-import asyncio
 import time
 
 from . import db, services as svc
-from .services import ApiError, Forbidden
+from .services import Forbidden
 
 TTL = 300
 EVERYONE_TTL = 60

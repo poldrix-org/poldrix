@@ -14,7 +14,6 @@ their tags: they're built from this repository.
 To move to a new version, edit the tag and run with --refresh (the old digest is replaced).
 Digests are looked up on the stack's host (scripts/lib/site.sh), which has registry access and the images.
 """
-import os
 import re
 import subprocess
 import sys

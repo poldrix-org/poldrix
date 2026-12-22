@@ -734,7 +734,7 @@ def test_connection_hosts_outside_the_platform(monkeypatch):
     from app import gateway
     gateway.init()
     db.x("delete from gateway")
-    with pytest.raises(ApiError, match="Admin → Gateway"):
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
         cn.check_host("192.168.1.50", 5432)  # the LAN: only what a platform admin allowed
     db.x("insert into gateway (host, port, addrs, added_at) values ('192.168.1.50', 5432, '[\"192.168.1.50\"]', 0)")
     cn.check_host("192.168.1.50", 5432)
@@ -747,7 +747,7 @@ def test_connection_hosts_outside_the_platform(monkeypatch):
     monkeypatch.setattr(cn.config, "TEST_SITE", True)
     cn.check_host("poldrix-test-pg")         # a test database on Studio's own network (a test site)
     monkeypatch.setattr("socket.getaddrinfo", lambda h, *a, **k: [(2, 1, 6, "", ("192.168.1.9", 0))])
-    with pytest.raises(ApiError, match="Admin → Gateway"):
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
         cn.check_host("poldrix-test-pg", 5432)   # the same name answered from the LAN: checked as any other
 
 
@@ -2392,7 +2392,7 @@ def test_admin_starts_where_no_new_sign_in_is_needed():
     assert 'href="/admin/status">' in t and 'href="/admin/people">' in t
     srcs = [f.read_text().replace("@router.", "@app.") for f in [root / "main.py", *sorted((root / "web").glob("*.py"))]]   # (the routes, in main.py or a router)
     m = next(x for x in srcs if "@app.get(\"/admin/observatory\"" in x)
-    o = m[m.index("@app.get(\"/admin/observatory\"") :][:2400]          # (a view, no step-up: it stays open on a screen)
+    o = m[m.index("@app.get(\"/admin/observatory\"") :][:2900]          # (a view, no step-up: it stays open on a screen)
     m = "\n".join(srcs)
     assert o.count("platform_status.require_admin(user)") == 4      # (the page, the machine, the graph, the stream)
     assert "require_admin(user)" in m[m.index('@app.get("/admin")'):][:400] and '@app.get("/admin/people"' in m

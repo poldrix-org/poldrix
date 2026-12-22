@@ -4,7 +4,6 @@ A sample runs inside Studio for a limited time (default 30 minutes), producing J
 workspace topic as the workspace's Kafka user. It stops when the time is up or when stopped from
 the eventstream page; running samples are remembered and resume after a Studio restart.
 """
-import asyncio
 import json
 import math
 import random

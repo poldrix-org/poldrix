@@ -105,7 +105,7 @@ def check_safe(code: str) -> str:
     from . import appguides
     bad = appguides.problems(code)
     if bad:
-        raise ApiError("This app breaks the company's app safety rules (Configuration > AI apps): " + "; ".join(bad[:5]) + ".")
+        raise ApiError("This app breaks the company's app safety rules (Configuration > AI & Runtime > Apps & packages): " + "; ".join(bad[:5]) + ".")
     return code
 
 

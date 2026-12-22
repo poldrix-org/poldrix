@@ -153,7 +153,7 @@ def tool(read_only=False, destructive=False, idempotent=False, open_world=False,
                 raise
             finally:
                 audit.tool(me(), fn.__name__, read_only, kw, error)
-                from . import observatory                   # (every call, reads too: Admin → Observatory)
+                from . import observatory                   # (every call, reads too: Status → Observatory)
                 observatory.tool_called(me(), fn.__name__, kw, not error, time.time() - t0)
         mcp.tool(annotations=ToolAnnotations(readOnlyHint=read_only, destructiveHint=destructive,
                                              idempotentHint=idempotent, openWorldHint=open_world))(wrapped)
@@ -6480,7 +6480,7 @@ async def create_connection(workspace: str, name: str, kind: str, host: str, dat
     username = auth: none, bearer, basic:<user>, header:<Header-Name> or query:<param>; password = the token/password/key) and
     "sftp" (username, password = a password or a private key, database = the host key SHA256:… to pin, optional).
     Tested before saving (streams, REST, SFTP: that the host answers). A host on your own network (a private
-    address) works only once a platform admin allowed its host:port (Admin → Gateway, save_gateway_entry); internet hosts need nothing;
+    address) works only once a platform admin allowed its host:port (Configuration → Gateway, save_gateway_entry); internet hosts need nothing;
     encrypted at rest. Databases: only released to this workspace's pipeline runs (copy-from-query
     and mirror steps), and to its user data functions once a workspace admin allows it (let_functions_use_connection).
     S3: used by Files shortcuts (create_files_shortcut), the keys stay on the server. Other workspaces can be let use it in their

@@ -16,7 +16,7 @@ import json
 import re
 import time
 
-from . import config, crypto, db, definitions as df, gitcmd as gc, localgit
+from . import crypto, db, definitions as df, gitcmd as gc, localgit
 from .gitcmd import GitError
 from .services import ApiError
 

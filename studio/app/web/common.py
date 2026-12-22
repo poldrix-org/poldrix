@@ -3,6 +3,7 @@ import json
 import re
 import time
 import urllib.parse
+from markupsafe import Markup, escape
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -19,9 +20,8 @@ tpl.env.filters["schedule"] = schedules.describe
 tpl.env.filters["run_word"] = lambda x: pl.word(x)
 
 
-def _breakable(name) -> "Markup":
+def _breakable(name) -> Markup:
     """A long dotted name (lakehouse.schema.table, pipeline_names) that may wrap at its dots and underscores."""
-    from markupsafe import Markup, escape
     text = str(escape("" if name is None else name))
     # (after each dot and underscore; a product view's version, __v1_3, stays in one piece)
     return Markup(re.sub(r"__v\d+_\d+\b|[._]", lambda m: m[0] + "<wbr>" if len(m[0]) == 1 else "<wbr>" + m[0], text))

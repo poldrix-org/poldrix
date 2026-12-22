@@ -1,5 +1,5 @@
 [Unit]
-Description=poldrix: re-apply the user-code firewall when the gateway's allow list changes (Studio: Admin → Gateway)
+Description=poldrix: re-apply the user-code firewall when the gateway's allow list changes (Studio: Configuration → Gateway)
 
 [Path]
 PathChanged=/var/lib/docker/volumes/poldrix_gateway/_data/allow.txt

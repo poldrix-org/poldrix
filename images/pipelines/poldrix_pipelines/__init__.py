@@ -1603,7 +1603,7 @@ def with_cell_error(notebook: bytes | None, text: str) -> bytes | None:
 
 def kernel_died(notebook: bytes | None, mem: dict) -> str:
     """Why a notebook's kernel died, in words: out of memory (the run's container killed it) and in which cell, if that's it."""
-    cell, where = None, ""
+    where = ""
     try:
         cells = json.loads(notebook or b"{}").get("cells") or []
     except ValueError:
@@ -1611,7 +1611,6 @@ def kernel_died(notebook: bytes | None, mem: dict) -> str:
     code = [c for c in cells if c.get("cell_type") == "code"]
     for i, c in enumerate(code, 1):
         if c is _running_cell(code):
-            cell = i
             src = "".join(c.get("source") or []) if isinstance(c.get("source"), list) else str(c.get("source") or "")
             first = next((l.strip() for l in src.splitlines() if l.strip() and not l.strip().startswith("#")), "")
             where = f"code cell {i}" + (f" ({first[:80]})" if first else "")

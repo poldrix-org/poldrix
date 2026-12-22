@@ -516,12 +516,12 @@ setup() {
   local t0; t0=$(date +%s)
   local before=''
   [ -z "$CA_RENEWED" ] || before=$(docker ps -q --filter label=com.docker.compose.project=poldrix)
-  POLDRIX_SITE='' scripts/deploy.py || die "the stack didn't start: docker compose -p poldrix ps -a, scripts/logs.sh <service>"
-  if [ -n "$before" ]; then      # (a new certificate in the same files: what ran already read the old one at its start)
+  if [ -n "$before" ]; then      # (a new certificate in the same files: restart running services first so Traefik serves it before tls-gate verifies it)
     say "restarting the services: the evaluation certificate is new"
     docker ps -q --filter label=com.docker.compose.project=poldrix | xargs -r docker restart >/dev/null \
       || die "some services didn't restart: docker compose -p poldrix ps -a"
   fi
+  POLDRIX_SITE='' scripts/deploy.py || die "the stack didn't start: docker compose -p poldrix ps -a, scripts/logs.sh <service>"
   say "waiting until it's ready (up to 15 minutes)"
   POLDRIX_SITE='' scripts/wait-ready.sh "$t0" || die "not ready in 15 minutes: docker compose -p poldrix ps -a; scripts/logs.sh poldrix-init"
   done_text "$DOMAIN_IN" "$ADMIN"

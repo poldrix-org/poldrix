@@ -46,6 +46,8 @@
       e.preventDefault();
       const n = tabs[(to + tabs.length) % tabs.length];
       show(n, true);
+      const box = n.closest("details.tab-more");      // (a tab inside the closed "…" can't take the focus: open it)
+      bar.querySelectorAll("details.tab-more").forEach((d) => { d.open = d === box; });
       n.focus();
     });
   });

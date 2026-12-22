@@ -6,7 +6,7 @@ FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf107
 # running image's own pip is free
 COPY constraints.txt /tmp/constraints.txt
 ARG PIP_CONSTRAINT=/tmp/constraints.txt
-RUN pip install --no-cache-dir "duckdb==2.0.1" "pyarrow==22.0.0"
+RUN pip install --no-cache-dir "duckdb==2.0.1" "pyarrow==23.0.1"
 # the extensions are part of the image: at run time nothing can be installed
 RUN python -c "import duckdb; c = duckdb.connect(config={'extension_directory': '/opt/sql/ext'}); [c.execute('install ' + e) for e in ('httpfs', 'icu', 'excel')]"
 COPY runner.py child.py relay.py /opt/sql/

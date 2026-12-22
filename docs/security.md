@@ -459,6 +459,10 @@ Desktop read ([excel.md](excel.md): as the token's person, every read audited).
   (`scripts/pin-images.py`); `scripts/check.sh` refuses an unpinned one.
 - **Every Python package is pinned**, dependencies too: each image installs with its `constraints.txt`. The notebook
   image's Maven jars are pinned by SHA-256.
+- **Known vulnerabilities**: every week `scripts/check-vulnerabilities.py` compares those packages with the OSV
+  database (`.github/workflows/vulnerabilities.yml`) and fails on an advisory that isn't in
+  `scripts/vulnerabilities-accepted.txt`, which says for each why it stays. Most of those are Superset's: its image
+  runs Python 3.10 and allows Pillow below 13, cryptography below 47, pyarrow below 19 and msgpack below 1.1.
 - **OPA's policies**: Lakekeeper's are vendored in `deploy/opa-policies-lakekeeper.sh` from one Lakekeeper commit
   (`LAKEKEEPER_POLICY_COMMIT`) and checked against `LAKEKEEPER_POLICY_SHA256` before OPA starts; on a mismatch OPA
   doesn't start. `scripts/pin-opa-policies.sh <tag>` takes them from another release.

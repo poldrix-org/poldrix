@@ -14,7 +14,7 @@ ARG PIP_CONSTRAINT=/tmp/constraints.txt
 RUN pip install --no-cache-dir \
       "papermill==2.7.0" \
       "psycopg[binary]==3.3.9" "pymysql==1.2.4" "pymssql==2.4.6" "mysql-replication==1.0.17" \
-      "confluent-kafka==2.6.1" "paho-mqtt==2.1.0" "pika==1.3.2" "boto3==1.43.117" "paramiko==3.5.0"
+      "confluent-kafka==2.6.1" "paho-mqtt==2.1.0" "pika==1.3.2" "boto3==1.43.117" "paramiko==5.1.0"
 # the headless browser of report subscriptions (only started by a `report` step, as `runner`)
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN pip install --no-cache-dir "playwright==1.65.0" \

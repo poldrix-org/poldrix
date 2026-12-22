@@ -7,7 +7,11 @@ FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf107
 # running image's own pip is free
 COPY constraints.txt /tmp/constraints.txt
 ARG PIP_CONSTRAINT=/tmp/constraints.txt
-RUN pip install --no-cache-dir "streamlit==1.56.0" "plotly==5.24.1" "pyarrow==18.1.0" \
+# Streamlit stays at 1.56: later versions can't listen on a Unix socket, which is how an app is kept to itself (runner.py).
+# It asks for Pillow <13, whose image decoders have critical vulnerabilities: 13 goes in after it, without that check.
+RUN grep -v '^pillow==' /tmp/constraints.txt > /tmp/constraints-first.txt \
+ && PIP_CONSTRAINT=/tmp/constraints-first.txt pip install --no-cache-dir "streamlit==1.56.0" "plotly==5.24.1" "pyarrow==23.0.1" \
+ && pip install --no-cache-dir --no-deps "pillow==13.0.0" \
  && python -c "import streamlit, plotly, pandas, altair"
 COPY runner.py sandbox.py compat.py /opt/apps/
 COPY geo /opt/apps/geo

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: vulnerabilities
+
+# Every week, and by hand: known vulnerabilities in the Python packages the images pin (scripts/check-vulnerabilities.py,
+# the OSV database). It fails when there is one that isn't in scripts/vulnerabilities-accepted.txt.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  osv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check-vulnerabilities.py

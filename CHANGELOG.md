@@ -3,7 +3,7 @@
 Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
 ([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
 
-## Unreleased
+## 2026.12.4 (2026-12-22): Setup safety, Observatory light mode & CVE hardening
 
 - **Observatory in light**: it follows the appearance setting of the Account page, with a Theme button for this browser;
   showcase screens stay dark unless their address says `&theme=light` ([docs/observatory.md](docs/observatory.md)).

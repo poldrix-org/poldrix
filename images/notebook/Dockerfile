@@ -55,7 +55,8 @@ RUN pip install --no-cache-dir \
       "lightgbm==4.6.0" \
       "xgboost-cpu==3.4.0" \
       "psycopg[binary]==3.3.9" \
-      "jupyter-server-proxy==4.6.1"
+      "jupyter-server-proxy==4.6.1" \
+      "setuptools==84.2.1"
 # psycopg: the workspace's SQL databases (sqldb.py) and other Postgres from notebooks.
 # skops: MLflow 3's default format for scikit-learn-API models (LightGBM's LGBMClassifier too);
 # without it autologged models are logged empty. flaml + lightgbm: AutoML (a table's Train a model, automl.py);

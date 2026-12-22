@@ -57,3 +57,20 @@ def test_jupyterhub_config_local_ca_no_lazy_unpack():
     assert 'c.DockerSpawner.volumes["poldrix-nb-local-ca"]' in src
     assert "getattr(c.DockerSpawner" not in src
 
+
+def _ca(d: Path, **k):
+    return local_ca.generate_local_ca("192-0-2-7.sslip.io", d, build_jvm=False, sync_volume=False, **k)
+
+
+def test_a_valid_certificate_is_kept_and_a_stale_one_made_anew(tmp_path: Path) -> None:
+    assert "reused" not in _ca(tmp_path, host_ip="192.0.2.7")
+    first = (tmp_path / "fullchain.pem").read_bytes()
+    assert _ca(tmp_path, host_ip="192.0.2.7")["reused"] == "True" and (tmp_path / "fullchain.pem").read_bytes() == first
+    # the server's address changed: the old certificate doesn't cover it
+    assert "reused" not in _ca(tmp_path, host_ip="192.0.2.8") and (tmp_path / "fullchain.pem").read_bytes() != first
+    assert local_ca.verify_local_ca(tmp_path, "192-0-2-7.sslip.io", "192.0.2.8") == []
+    assert local_ca.verify_local_ca(tmp_path, "192-0-2-7.sslip.io", "192.0.2.7") != []
+    # it runs out within two weeks
+    _ca(tmp_path, host_ip="192.0.2.8", days=10, force=True)
+    assert local_ca.expires_soon(tmp_path / "fullchain.pem") and "reused" not in _ca(tmp_path, host_ip="192.0.2.8")
+    assert not local_ca.expires_soon(tmp_path / "fullchain.pem")

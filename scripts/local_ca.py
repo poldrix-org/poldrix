@@ -28,6 +28,7 @@ BASE_SYSTEM_CA_CANDIDATES = (
 )
 DEFAULT_JVM_IMAGE = "docker.getcollate.io/openmetadata/server:2.0.9@sha256:8575ad1b61866f76075f096c40ec4e9ee19339dcab50169adec9b69bec380f98"
 LOCAL_CA_VOLUME = "poldrix-nb-local-ca"
+RENEW_DAYS = 14      # a certificate that runs out sooner is made anew by the next setup
 
 
 def _run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess:
@@ -140,7 +141,8 @@ def generate_local_ca(
 ) -> dict[str, str]:
     """Generate ephemeral per-install Root CA + wildcard server cert + public trust bundle.
 
-    Idempotent by default: if a valid local CA for `domain` already exists in `out_dir`, keeps it
+    Idempotent by default: if a valid local CA for `domain` (and `host_ip`) already exists in `out_dir` and doesn't run
+    out within two weeks, keeps it
     so re-running `./poldrix setup --try` does not rotate the CA out from under Traefik or browsers.
     """
     out_dir = out_dir.resolve()
@@ -158,7 +160,7 @@ def generate_local_ca(
     trust_ca_crt = trust_dir / "local-ca.crt"
     cacerts_path = trust_dir / "cacerts"
 
-    if not force and verify_local_ca(out_dir, domain) == []:
+    if not force and verify_local_ca(out_dir, domain, host_ip) == [] and (days <= RENEW_DAYS or not expires_soon(fullchain)):
         jvm_mode = "kept" if cacerts_path.is_file() else (_build_jvm_cacerts(ca_crt, cacerts_path, allow_docker=build_jvm) if build_jvm else "skipped")
         vol_synced = sync_docker_trust_volume(trust_dir) if sync_volume else False
         return {
@@ -264,8 +266,13 @@ def generate_local_ca(
     }
 
 
-def verify_local_ca(out_dir: Path, domain: str) -> list[str]:
-    """Return list of error strings (empty list means all checks passed)."""
+def expires_soon(crt: Path, days: int = RENEW_DAYS) -> bool:
+    """Whether the certificate runs out within `days` (as ./poldrix check warns)."""
+    return _run(["openssl", "x509", "-in", str(crt), "-noout", "-checkend", str(days * 86400)], check=False).returncode != 0
+
+
+def verify_local_ca(out_dir: Path, domain: str, host_ip: str | None = None) -> list[str]:
+    """Return list of error strings (empty list means all checks passed). host_ip: the certificate must cover it too."""
     errs: list[str] = []
     ca_key = out_dir / "local-ca.key"
     ca_crt = out_dir / "local-ca.crt"
@@ -306,6 +313,11 @@ def verify_local_ca(out_dir: Path, domain: str) -> list[str]:
         ch = _run(["openssl", "x509", "-in", str(fullchain), "-noout", "-checkhost", host], check=False)
         if "does match" not in ch.stdout:
             errs.append(f"fullchain.pem does not match {host}")
+
+    if host_ip:
+        ch = _run(["openssl", "x509", "-in", str(fullchain), "-noout", "-checkip", host_ip], check=False)
+        if "does match" not in ch.stdout:
+            errs.append(f"fullchain.pem does not match {host_ip}")
 
     return errs
 

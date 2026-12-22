@@ -48,7 +48,7 @@ FLAGS='Flags for setup (each is asked when missing, unless --yes):
                           network and off the server itself some other way (docs/security.md)
   --skip-dns-check        do not stop when DNS does not point here yet (e.g. behind NAT with split DNS)
   --ai-url URL            an Ollama server for the AI features (e.g. http://10.0.0.12:11434); --ai-model NAME (else
-                          the first one it has). Without: none, until a platform admin adds one (Studio: Admin → AI)
+                          the first one it has). Without: none, until a platform admin adds one (Studio: Configuration › AI & Runtime)
   --sign-in poldrix|scim  people sign in with Poldrix accounts (default), or with your own directory (Okta, JumpCloud,
                           OneLogin, ...: it pushes people and groups by SCIM, they sign in at it by OpenID Connect).
                           scim: --oidc-issuer URL, --oidc-client-id ID, --oidc-client-secret SECRET
@@ -226,6 +226,8 @@ tls_checks() {
       dir=$(env_get TLS_CERT_DIR); dir=${dir:-$PWD/.poldrix-local-ca}
       if python3 scripts/local_ca.py verify --domain "$d" --out-dir "$dir" >/dev/null 2>&1; then
         good "ephemeral 30-day local evaluation CA verified ($dir/local-ca.crt, name-constrained, keys 0600)"
+        openssl x509 -in "$dir/fullchain.pem" -noout -checkend 1209600 >/dev/null 2>&1 \
+          || warn "the evaluation certificate runs out within two weeks: $(openssl x509 -in "$dir/fullchain.pem" -noout -enddate | cut -d= -f2) (./poldrix setup --try makes a new one; browsers must trust it again)"
       else
         bad "local evaluation CA check failed in $dir (re-run ./poldrix setup --try)"
       fi ;;
@@ -241,7 +243,23 @@ mail_summary() {
 }
 
 # ── setup ──
+host_ip() {   # this server's address on its network (127.0.0.1: none found)
+  local ip; ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
+  [ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+  echo "${ip:-127.0.0.1}"
+}
+
+# Evaluation mode is for a new installation, or one that is an evaluation already: on one with a domain of its own it would
+# replace the certificates with self-signed ones.
+try_allowed() {
+  local d; d=$(env_get DOMAIN)
+  case "$d" in ''|data.example.com|poldrix.local|*.sslip.io) return 0 ;; esac
+  [ "$(env_get TLS_MODE)" = local ] && return 0
+  die "this installation runs at $d with certificates of its own: evaluation mode (--try, --tls local) is for a new one, in a folder and on a server of its own. Nothing was changed"
+}
+
 setup() {
+  local CA_RENEWED=''
   local DOMAIN_IN='' ADMIN='' ADMIN_EMAIL='' TLS='' TLS_VARS_IN='' TLS_CERT_DIR_IN='' MAIL='' RESEND='' SMTP_H='' SMTP_P=''
   local SMTP_S='' SMTP_U='' SMTP_PW='' MAIL_FROM_IN='' AI_URL_IN='' AI_MODEL_IN='' kv=()
   local SIGN_IN='' O_ISSUER='' O_CLIENT='' O_SECRET='' TEST_SITE='' ADMIN_SRC='' TRY_MODE='' HOST_IP=''
@@ -283,14 +301,13 @@ setup() {
   [ -z "$site" ] || die ".env names the site $site (POLDRIX_SITE): setup installs on this machine; use a clone without it"
 
   say "settings"
+  if [ -n "$TRY_MODE" ] || [ "${TLS,,}" = local ]; then try_allowed; fi      # (before anything is written)
   local first=1; [ -f .env ] && first=''
   scripts/gen-env.sh >/dev/null                                   # (.env with fresh secrets, or the keys it lacks)
   local old_domain; old_domain=$(env_get DOMAIN); [ "$old_domain" = data.example.com ] && old_domain=''
 
   if [ -n "$TRY_MODE" ] || [ "${TLS,,}" = local ]; then
-    HOST_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
-    [ -n "$HOST_IP" ] || HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
-    [ -n "$HOST_IP" ] || HOST_IP=127.0.0.1
+    HOST_IP=$(host_ip)
     if [ -z "$DOMAIN_IN" ] && [ -z "$old_domain" ]; then
       local cand="${HOST_IP//./-}.sslip.io"
       local resolved; resolved=$(getent ahostsv4 "check-$(openssl rand -hex 2).$cand" 2>/dev/null | awk '{print $1}' | head -n 1 || true)
@@ -305,9 +322,10 @@ setup() {
     elif [ -z "$DOMAIN_IN" ]; then
       DOMAIN_IN="$old_domain"
     fi
-    [ -n "$ADMIN" ] || ADMIN="admin"
-    [ -n "$ADMIN_EMAIL" ] || ADMIN_EMAIL="admin@poldrix.local"
-    [ -n "$MAIL" ] || MAIL=none
+    # what .env has already stays (a second run); only what's missing is filled in
+    [ -n "$ADMIN" ] || ADMIN=$(env_get POLDRIX_ADMIN_USER); ADMIN=${ADMIN:-admin}
+    [ -n "$ADMIN_EMAIL" ] || ADMIN_EMAIL=$(env_get POLDRIX_ADMIN_EMAIL); ADMIN_EMAIL=${ADMIN_EMAIL:-admin@poldrix.local}
+    [ -n "$MAIL" ] || [ -n "$(env_get SMTP_HOST)$(env_get RESEND_API_KEY)" ] || MAIL=none
     [ -n "$TLS_CERT_DIR_IN" ] || TLS_CERT_DIR_IN="$(env_get TLS_CERT_DIR)"
     [ -n "$TLS_CERT_DIR_IN" ] || TLS_CERT_DIR_IN="$PWD/.poldrix-local-ca"
     [ "$DOMAIN_IN" = "poldrix.local" ] && SKIP_DNS=1
@@ -323,7 +341,7 @@ setup() {
   ask ADMIN "First platform admin's username" "${cur_admin:-admin}"
   [[ $ADMIN =~ ^[a-z0-9][a-z0-9._-]{1,40}$ ]] || die "$ADMIN: lowercase letters, digits, . _ - (2 to 41)"
   if [ -n "$cur_admin" ] && [ "$cur_admin" != "$ADMIN" ] && docker volume inspect poldrix_poldrix-db >/dev/null 2>&1; then
-    die "the first admin is $cur_admin already (add more admins in Studio: Admin → People)"
+    die "the first admin is $cur_admin already (add more admins in Studio: Configuration › People & Groups)"
   fi
   ask ADMIN_EMAIL "Their email address" "$(env_get POLDRIX_ADMIN_EMAIL)"
   valid_email "$ADMIN_EMAIL" || die "$ADMIN_EMAIL isn't an email address"
@@ -368,9 +386,10 @@ setup() {
     local)
       local cur_dir; cur_dir=$(env_get TLS_CERT_DIR)
       TLS_CERT_DIR_IN=${TLS_CERT_DIR_IN:-${cur_dir:-$PWD/.poldrix-local-ca}}
-      [ -n "$HOST_IP" ] || HOST_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || hostname -I 2>/dev/null | awk '{print $1}' || echo 127.0.0.1)
-      python3 scripts/local_ca.py generate --domain "$DOMAIN_IN" --ip "$HOST_IP" --out-dir "$TLS_CERT_DIR_IN" --sync-volume >/dev/null \
+      [ -n "$HOST_IP" ] || HOST_IP=$(host_ip)
+      local ca_out; ca_out=$(python3 scripts/local_ca.py generate --domain "$DOMAIN_IN" --ip "$HOST_IP" --out-dir "$TLS_CERT_DIR_IN" --sync-volume) \
         || die "failed to generate ephemeral local evaluation CA in $TLS_CERT_DIR_IN"
+      [[ $ca_out == *reused=True* ]] || CA_RENEWED=1
       env_set TLS_CERT_DIR "$TLS_CERT_DIR_IN" ;;
     *) die "certificates: dns:<provider>, http, manual or local" ;;
   esac
@@ -495,7 +514,14 @@ setup() {
 
   say "starting (the first time downloads the images: several GB)"
   local t0; t0=$(date +%s)
+  local before=''
+  [ -z "$CA_RENEWED" ] || before=$(docker ps -q --filter label=com.docker.compose.project=poldrix)
   POLDRIX_SITE='' scripts/deploy.py || die "the stack didn't start: docker compose -p poldrix ps -a, scripts/logs.sh <service>"
+  if [ -n "$before" ]; then      # (a new certificate in the same files: what ran already read the old one at its start)
+    say "restarting the services: the evaluation certificate is new"
+    docker ps -q --filter label=com.docker.compose.project=poldrix | xargs -r docker restart >/dev/null \
+      || die "some services didn't restart: docker compose -p poldrix ps -a"
+  fi
   say "waiting until it's ready (up to 15 minutes)"
   POLDRIX_SITE='' scripts/wait-ready.sh "$t0" || die "not ready in 15 minutes: docker compose -p poldrix ps -a; scripts/logs.sh poldrix-init"
   done_text "$DOMAIN_IN" "$ADMIN"
@@ -553,7 +579,7 @@ ${G}${B}Poldrix is running at https://$d${N}
 EOF
   if [ "$(env_get TLS_MODE)" = local ]; then
     local ca_dir; ca_dir=$(env_get TLS_CERT_DIR); ca_dir=${ca_dir:-$PWD/.poldrix-local-ca}
-    local ip; ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || hostname -I 2>/dev/null | awk '{print $1}' || echo 127.0.0.1)
+    local ip; ip=$(host_ip)
     local prod_line
     if [[ "$d" == *.sslip.io || "$d" == "poldrix.local" ]]; then
       prod_line="Export any test workspaces, reset (docker compose -p poldrix down -v && rm -rf .env .poldrix-local-ca), and run ./poldrix setup with your domain (docs/going-to-production.md)."
@@ -700,7 +726,7 @@ harden() {
   scripts/install-host-firewall.sh
   say "checking it"
   scripts/check-egress.sh
-  good "allow a server on your network for them: Studio, Admin → Gateway"
+  good "allow a server on your network for them: Studio, Configuration › Gateway"
 }
 
 # ── upgrade (docs/operate.md; upgrades/README.md) ──
@@ -840,7 +866,7 @@ upgrade_continue() {   # from snap start [rollback]
   good "running $(git log -1 --format='%h (%cs) %s')"
 }
 
-# ── a lost second factor (docs/onboarding.md): Studio resets guests' and creators' (Admin → People); a platform admin's only
+# ── a lost second factor (docs/onboarding.md): Studio resets guests' and creators' (Configuration › People & Groups); a platform admin's only
 # here, with the server's Keycloak admin, since Studio's own Keycloak account may never change admins ──
 reset_2fa() {   # <username or email> [--yes]
   local who='' yes='' again out sub n

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-FROM quay.io/jupyterhub/jupyterhub:6.2.0@sha256:57905557c2e52e5ecb13d4fbaacea19bc4d4afbb9fed4405c6bc1b582e32e110
+FROM quay.io/jupyterhub/jupyterhub:6.3.0@sha256:c69819e439a77d718ae9dab0e736953996fad1664d979602fa318e62b0d1197d
 
 # every package pinned, dependencies too (constraints.txt: scripts/freeze-constraints.sh); a build-time ARG, so the
 # running image's own pip is free

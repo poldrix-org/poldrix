@@ -716,7 +716,7 @@ async def checked(user, pid: str, sql: str) -> str:
     plan = json.loads(rows[0][0])
     if plan.get("outputTable"):
         raise ApiError("Apps read; they don't write.")
-    shared = {(r["catalog"], r["schema_name"], r["table_name"]) for r in sharing.shared_with(pid)}
+    shared = {(r["catalog"], r["schema_name"], r["table_name"]) for r in sharing.shared_with(pid)} | udf.definer_tables(pid)
     behind = {t[0] for t in udf.touched_tables(rows[0][0]) if t[0] not in mine and t not in shared}
     other = sorted((behind | udf.named(q, mine)) - set(mine))
     if other:

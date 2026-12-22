@@ -135,6 +135,94 @@ def test_only_its_own_lakehouses(w, monkeypatch):
         ok("INSERT INTO lh.s.t SELECT 1")
 
 
+def test_definer_product_subscription_read_allowed_but_direct_and_writes_refused(w, monkeypatch):
+    """A UDF querying its own workspace's subscribed SECURITY DEFINER data product view may read the
+    producer's underlying tables, but still cannot name the producer lakehouse directly, read unsubscribed
+    producer tables, write to the producer lakehouse, or read after the subscription ends."""
+    from app import db, productdefiner, products, productsubs, productviews, sharing
+
+    products.init()
+    productsubs.init()
+    productviews.init()
+    productdefiner.init()
+    monkeypatch.setattr(sharing, "refs_shared_with", lambda pid: set())
+
+    with db.conn() as c:
+        c.execute(
+            "insert into products (id, slug, name, project_id, catalog, status) values (33, 'wwi_sales_orders', 'WWI Sales & orders', 'producer', 'wwi_sales', 'published')"
+        )
+        c.execute(
+            "insert into product_versions (product_id, version, major, minor, patch, tables) values (33, '1.3.0', 1, 3, 0, ?)",
+            (json.dumps([{"schema": "gold_core", "table": "dim_customer", "view": "dim_customer__v1_3"}]),),
+        )
+        c.execute(
+            "insert into product_subs (id, product_id, to_pid, lakehouse, major, minor, status, runs_as) values (47, 33, 'w', 'lh', 1, 3, 'active', 'definer')"
+        )
+        c.execute(
+            "insert or ignore into lakehouses (catalog, project_id, warehouse_id) values ('wwi_sales', 'producer', 'wh-sales')"
+        )
+
+    plan_json = {
+        "v": json.dumps(
+            {
+                "inputTableColumnInfos": [
+                    {"table": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "dim_customer"}}}
+                ]
+            }
+        )
+    }
+
+    async def run_sql(user, sql, catalog=None, limit=None, **k):
+        assert sql.startswith("EXPLAIN (TYPE IO") and user is U
+        return [], [(plan_json["v"],)]
+
+    monkeypatch.setattr(svc, "run_sql", run_sql)
+    ok = lambda q: run(udf.check(U, "w", q, "lh"))
+
+    # Reading via the workspace's own subscribed product view succeeds
+    assert ok("SELECT customer_name FROM lh.product_wwi_sales_orders.dim_customer__v1_3 WHERE customer_id = 930") == "lh"
+
+    # Direct naming of the producer lakehouse in SQL text is still blocked
+    with pytest.raises(ApiError, match="own workspace"):
+        ok("SELECT customer_name FROM wwi_sales.gold_core.dim_customer")
+
+    # Unsubscribed table in the same producer lakehouse is still blocked
+    plan_json["v"] = json.dumps(
+        {
+            "inputTableColumnInfos": [
+                {"table": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "secret_margins"}}}
+            ]
+        }
+    )
+    with pytest.raises(ApiError, match="own workspace"):
+        ok("SELECT * FROM lh.product_wwi_sales_orders.dim_customer__v1_3")
+
+    # Writing to the producer lakehouse is still blocked
+    plan_json["v"] = json.dumps(
+        {
+            "inputTableColumnInfos": [
+                {"table": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "dim_customer"}}}
+            ],
+            "outputTable": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "dim_customer"}},
+        }
+    )
+    with pytest.raises(ApiError, match="own workspace"):
+        ok("INSERT INTO lh.product_wwi_sales_orders.dim_customer__v1_3 SELECT 1")
+
+    # Ending the subscription immediately revokes UDF read access
+    plan_json["v"] = json.dumps(
+        {
+            "inputTableColumnInfos": [
+                {"table": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "dim_customer"}}}
+            ]
+        }
+    )
+    with db.conn() as c:
+        c.execute("update product_subs set status='ended' where id=47")
+    with pytest.raises(ApiError, match="own workspace"):
+        ok("SELECT customer_name FROM lh.product_wwi_sales_orders.dim_customer__v1_3")
+
+
 def test_values_in_queries():
     assert fn.bind("a = ? AND b = '?' -- ?\nAND c = ?", ["it's", 1]) == "a = 'it''s' AND b = '?' -- ?\nAND c = 1"
     assert fn.bind("? ? ? ? ?", [None, True, 1.5, dt.date(2026, 1, 2), Decimal("1.10")]) == "NULL true 1.5E0 DATE '2026-01-02' DECIMAL '1.10'"

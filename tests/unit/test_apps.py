@@ -195,3 +195,55 @@ def test_an_app_reads_shared_tables_through_its_shortcuts(monkeypatch):
     monkeypatch.setattr(sharing, "shared_with", lambda pid: [])
     with pytest.raises(ApiError, match="gold_lh"):
         asyncio.run(apps.checked(None, "p1", q))
+
+
+def test_an_app_reads_definer_product_subscriptions_only(monkeypatch):
+    """An app reading its own workspace's subscribed SECURITY DEFINER data product view succeeds, while direct naming
+    of the producer lakehouse, unsubscribed producer tables, and ended subscriptions are refused."""
+    import json
+    from app import db, productdefiner, products, productsubs, productviews, services as svc, sharing, udf
+
+    products.init()
+    productsubs.init()
+    productviews.init()
+    productdefiner.init()
+    monkeypatch.setattr(udf, "lakehouses", lambda pid: ["wwi_gold"])
+    monkeypatch.setattr(sharing, "shared_with", lambda pid: [])
+
+    with db.conn() as c:
+        c.execute(
+            "insert or replace into lakehouses (catalog, project_id, warehouse_id) values ('wwi_sales', 'sales_pid', 'wh-sales')"
+        )
+        c.execute(
+            "insert or replace into products (id, slug, name, project_id, catalog, status) values (33, 'wwi_sales_orders', 'WWI Sales & orders', 'sales_pid', 'wwi_sales', 'published')"
+        )
+        c.execute(
+            "insert or replace into product_versions (product_id, version, major, minor, patch, tables) values (33, '1.3.0', 1, 3, 0, ?)",
+            (json.dumps([{"schema": "gold_core", "table": "fact_sales", "view": "fact_sales__v1_3"}]),),
+        )
+        c.execute(
+            "insert or replace into product_subs (id, product_id, to_pid, lakehouse, major, minor, status, runs_as) values (47, 33, 'p1', 'wwi_gold', 1, 3, 'active', 'definer')"
+        )
+
+    plan = {"v": {"inputTableColumnInfos": [{"table": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "fact_sales"}}}]}}
+
+    async def run_sql(user, sql, catalog=None, *a, **k):
+        return ["Query Plan"], [[json.dumps(plan["v"])]]
+
+    monkeypatch.setattr(svc, "run_sql", run_sql)
+
+    q = "SELECT count(*) FROM wwi_gold.product_wwi_sales_orders.fact_sales__v1_3"
+    assert asyncio.run(apps.checked(None, "p1", q)) == q
+
+    with pytest.raises(ApiError, match="wwi_sales"):
+        asyncio.run(apps.checked(None, "p1", "SELECT count(*) FROM wwi_sales.gold_core.fact_sales"))
+
+    plan["v"] = {"inputTableColumnInfos": [{"table": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "secret_table"}}}]}
+    with pytest.raises(ApiError, match="wwi_sales"):
+        asyncio.run(apps.checked(None, "p1", q))
+
+    plan["v"] = {"inputTableColumnInfos": [{"table": {"catalog": "wwi_sales", "schemaTable": {"schema": "gold_core", "table": "fact_sales"}}}]}
+    with db.conn() as c:
+        c.execute("update product_subs set status='ended' where id=47")
+    with pytest.raises(ApiError, match="wwi_sales"):
+        asyncio.run(apps.checked(None, "p1", q))

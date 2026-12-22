@@ -242,6 +242,73 @@ def touched(plan: str) -> set[str]:
     return out
 
 
+def definer_tables(pid: str) -> set[tuple[str, str, str]]:
+    """Producer tables behind this workspace's active SECURITY DEFINER data product subscriptions (including chained
+    upstream products and views in the producer's lakehouse).
+
+    A definer subscription shares producer views (view_shares) rather than raw tables (table_shares), so Trino's
+    EXPLAIN (TYPE IO) sees the producer's underlying tables when a function or app queries its own workspace's
+    subscribed view. Direct naming of the producer lakehouse in the SQL text is still refused by named(sql, mine),
+    and writes never consult this."""
+    import sqlite3
+    from . import productviews
+    out: set[tuple[str, str, str]] = set()
+    try:
+        queue = [
+            (r["product_id"], r["major"], r["minor"])
+            for r in db.q(
+                "select product_id, major, minor from product_subs "
+                "where to_pid=? and status='active' and runs_as='definer'",
+                pid,
+            )
+        ]
+    except sqlite3.OperationalError:
+        queue = []
+    seen: set[tuple[int, int, int]] = set()
+    while queue:
+        prod_id, major, minor = queue.pop(0)
+        key = (prod_id, major, minor)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            rows = db.q(
+                "select p.catalog, v.tables, v.upstream from products p "
+                "join product_versions v on v.product_id = p.id "
+                "where p.id=? and v.major=? and v.minor=?",
+                prod_id,
+                major,
+                minor,
+            )
+        except sqlite3.OperationalError:
+            rows = []
+        for r in rows:
+            cat = str(r["catalog"] or "").lower()
+            for t in json.loads(r["tables"] or "[]"):
+                if cat and t.get("schema") and t.get("table"):
+                    out.add((cat, str(t["schema"]).lower(), str(t["table"]).lower()))
+            for up in json.loads(r["upstream"] or "[]"):
+                ver = str(up.get("version") or "").split(".")
+                if up.get("product_id") and len(ver) >= 2 and ver[0].isdigit() and ver[1].isdigit():
+                    queue.append((int(up["product_id"]), int(ver[0]), int(ver[1])))
+    try:
+        vrows = db.q(
+            "select distinct vs.catalog, vs.schema_name, vs.view_name from view_shares vs "
+            "join product_subs s on s.id = vs.sub_id "
+            "where vs.to_pid=? and s.status='active' and s.runs_as='definer'",
+            pid,
+        )
+    except sqlite3.OperationalError:
+        vrows = []
+    for r in vrows:
+        cat = str(r["catalog"] or "").lower()
+        if not cat or not productviews.get(cat, r["schema_name"], r["view_name"]):
+            continue
+        for s, t in productviews.chain(cat, r["schema_name"], r["view_name"]).get("tables") or []:
+            out.add((cat, str(s).lower(), str(t).lower()))
+    return out
+
+
 async def check(user, pid: str, sql: str, lakehouse: str) -> str | None:
     """May the function send this? Returns the lakehouse it runs on. It writes its own workspace's lakehouses only, and
     reads them, or tables another workspace shared with this one through a view or shortcut in them (as apps, SQL and
@@ -261,7 +328,7 @@ async def check(user, pid: str, sql: str, lakehouse: str) -> str | None:
     from . import sharing
     _, rows = await svc.run_sql(user, "EXPLAIN (TYPE IO, FORMAT JSON) " + sql, catalog=lh)
     plan = json.loads(rows[0][0])
-    shared = {tuple(x.split(".")) for x in sharing.refs_shared_with(pid)}
+    shared = {tuple(x.split(".")) for x in sharing.refs_shared_with(pid)} | definer_tables(pid)
     reads = {t[0] for t in touched_tables(rows[0][0]) if t not in shared}
     writes = {plan["outputTable"]["catalog"]} if plan.get("outputTable") else set()
     other = sorted((reads | writes | named(sql, mine)) - set(mine))

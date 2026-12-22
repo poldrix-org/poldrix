@@ -1,4 +1,4 @@
-"""Admin -> Observatory: the platform as an AI perceives it (observatory.py, docs/observatory.md)."""
+"""Status -> Observatory: the platform as an AI perceives it (observatory.py, docs/observatory.md)."""
 import asyncio
 import contextlib
 import json
@@ -7,19 +7,23 @@ import re
 import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, HTMLResponse, StreamingResponse
-from .. import observatory, observatory_demo, audit, status as platform_status
+from .. import db, observatory, observatory_demo, audit, status as platform_status
 from ..auth import User, current_user
 from .common import tpl
 
 router = APIRouter()
 
 
-# ── Admin → Observatory: the platform as an AI perceives it (observatory.py, docs/observatory.md) ──
+# ── Status → Observatory: the platform as an AI perceives it (observatory.py, docs/observatory.md) ──
 @router.get("/admin/observatory", response_class=HTMLResponse)
-async def observatory_page(request: Request, showcase: int = 0, user: User = Depends(current_user)):
+async def observatory_page(request: Request, showcase: int = 0, theme: str = "", user: User = Depends(current_user)):
     platform_status.require_admin(user)             # (a view: no step-up, it stays open on a screen)
     tools = await observatory.tool_areas()
-    return tpl.TemplateResponse(request, "observatory.html", {"showcase": bool(showcase), "tools": tools, "me": user.username})
+    if showcase:                                    # (a screen in front of people: dark, unless its address says &theme=light)
+        look = "light" if theme == "light" else "dark"
+    else:
+        look = (db.q("select theme from prefs where sub=?", user.sub) or [{"theme": ""}])[0]["theme"] or ""
+    return tpl.TemplateResponse(request, "observatory.html", {"showcase": bool(showcase), "tools": tools, "me": user.username, "theme": look})
 
 
 @router.get("/admin/observatory/machine")

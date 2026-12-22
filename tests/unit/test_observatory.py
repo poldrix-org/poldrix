@@ -454,7 +454,7 @@ def _side(showcase=False):
     from pathlib import Path
     import jinja2
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(Path(ob.__file__).parent / "templates")), autoescape=True)
-    html = env.get_template("observatory.html").render(static_v="1", showcase=showcase, tools={"count": 3}, me="me")
+    html = env.get_template("observatory.html").render(static_v="1", showcase=showcase, tools={"count": 3}, me="me", theme="")
     side = html[html.index('<aside class="obs-side"'):]
     side = side[:side.index("</aside>")]
     secs = re.findall(r'<section class="(obs-rank[^"]*)" data-sec="(\w+)"><h3><button type="button" class="obs-sec" aria-expanded="(true|false)" '

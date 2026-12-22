@@ -27,7 +27,14 @@ the flows between them, with AI agents' actions as one more flow. Everything sho
   **Ask** takes a question; the model answers from the last 15 minutes, the last day of the audit log, recent runs and
   read-only MCP tools, all as the viewer.
 
-The top bar has **Show tests**, **Just me**, **Pause**, **Sound** (off by default), **Quality** and **Demo**.
+The top bar has **Show tests**, **Just me**, **Pause**, **Sound** (off by default), **Quality**, **Theme** and **Demo**.
+
+## Light and dark
+
+The Observatory follows the appearance setting on your **Account** page (light, dark, or the system's). **Theme** switches
+it for this browser only; switching back to what Account says makes it follow Account again. The colours mean the same
+in both. In light the scene is painted rather than lit, without the glow that **Quality: high** adds in dark. A showcase
+screen is dark; add `&theme=light` to its address for a light one.
 
 ## Showcase and demo modes
 

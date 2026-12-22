@@ -389,6 +389,329 @@ def _poldrix_downloads(app):
         return None
 
 
+# ── Studio's sync (POST /poldrix/internal/sync below), a function per part of its body ──
+def _ws_role(sm, pid):
+    name = WS_ROLE_PREFIX + str(pid)
+    return sm.find_role(name) or sm.add_role(name)
+
+
+def _person(sm, sub):
+    return sm.find_user(username=sub)
+
+
+def _sync_roles_of_workspaces(sm, body, out):
+    from superset import db as sdb
+    from superset.models.dashboard import Dashboard
+    for pid, w in (body.get("workspaces") or {}).items():
+        role = _ws_role(sm, pid)
+        want = {sm.get_catalog_perm("Lakehouses", c) for c in w.get("catalogs") or []}
+        for pv in list(role.permissions):          # lakehouses that left the workspace
+            if pv.permission.name == "catalog_access" and pv.view_menu.name not in want:
+                sm.del_permission_role(role, pv)
+        for perm in want:
+            sm.add_permission_role(role, sm.add_permission_view_menu("catalog_access", perm))
+        shared = w.get("shared") or {}             # Studio: reports shared with other workspaces (their roles see them too, read-only)
+        for dash_id in w.get("dashboards") or []:
+            d = sdb.session.get(Dashboard, int(dash_id))
+            roles = [role] + [_ws_role(sm, p) for p in shared.get(str(dash_id), []) if p != pid]
+            if d is not None and sorted(r.name for r in d.roles) != sorted(r.name for r in roles):
+                d.roles = roles
+            if d is not None and not d.published:      # (a workspace's report has no draft: its role reaches published ones only)
+                d.published = True
+        out["workspaces"] += 1
+
+
+def _sync_people(sm, body, out):
+    from superset import db as sdb
+    from superset.models.dashboard import Dashboard
+    base = [r for r in (sm.find_role(n) for n in BASE_ROLES) if r]
+    for u in body.get("users") or []:
+        user = _person(sm, u["sub"])
+        if user is None:                           # never signed in to Superset yet
+            continue
+        keep = [r for r in user.roles if not r.name.startswith(WS_ROLE_PREFIX) and r.name != "Alpha"]
+        user.roles = keep + [r for r in base if r not in keep] + [_ws_role(sm, p) for p in u.get("workspaces") or []]
+        if "edits" in u:                           # who may edit a workspace's reports: its contributors (Superset: the owners)
+            edits = set(u["edits"])
+            owned = u.get("dashboards")              # {workspace: its own dashboards}: shared ones carry its role too, never its owners
+            ps = dict.fromkeys([*(u.get("workspaces") or []), *(owned or {})])   # (owned: also workspaces whose role they don't get, a reader's: never an owner there)
+            for p in [x for x in ps if x not in (u.get("unknown") or [])]:
+                q = sdb.session.query(Dashboard)
+                q = q.filter(Dashboard.id.in_([int(x) for x in owned.get(p) or []])) if owned is not None else q.filter(Dashboard.roles.any(id=_ws_role(sm, p).id))
+                for d in q.all():
+                    for thing in [d, *d.slices]:
+                        if p in edits and user not in thing.owners:
+                            thing.owners = thing.owners + [user]
+                        elif p not in edits and user in thing.owners:
+                            thing.owners = [o for o in thing.owners if o != user]
+        out["users"] += 1
+
+
+def _sync_sign_outs(sm, body, out):
+    for s in body.get("sign_out") or []:
+        user = _person(sm, s.get("sub"))
+        if user is None:
+            continue
+        user.roles = [r for r in user.roles if not r.name.startswith(WS_ROLE_PREFIX) and r.name != "Admin"]
+        if s.get("disable"):
+            user.active = False
+        out["signed_out"] = out.get("signed_out", 0) + 1
+    for sub_ in body.get("enable") or []:
+        user = _person(sm, sub_)
+        if user is not None:
+            user.active = True
+
+
+def _sync_grants(sm, body, out):
+    from superset import db as sdb
+    from superset.models.dashboard import Dashboard
+    for g in body.get("grant") or []:
+        user, role = _person(sm, g["sub"]), _ws_role(sm, g["workspace"])
+        if user is not None and role not in user.roles:
+            user.roles = user.roles + [role]
+    for g in body.get("revoke") or []:
+        user, name = _person(sm, g["sub"]), WS_ROLE_PREFIX + str(g["workspace"])
+        if user is not None:
+            user.roles = [r for r in user.roles if r.name != name]
+            for d in (sdb.session.get(Dashboard, int(i)) for i in g.get("dashboards") or []):    # (owners get in without the role)
+                for thing in [d, *d.slices] if d is not None else []:
+                    if user in thing.owners:
+                        thing.owners = [o for o in thing.owners if o != user]
+
+
+def _sync_realtime(sm, body, out):
+    from superset import db as sdb
+    # live reports: a workspace's eventhouse as a database of its own, read-only, for its role only
+    from superset.models.core import Database
+    out["realtime"] = {}
+    for pid, uri in (body.get("realtime") or {}).items():
+        name = f"Eventhouse {pid}"
+        d = sdb.session.query(Database).filter_by(database_name=name).one_or_none()
+        if not uri:                                # real-time is off, or the workspace is gone
+            if d is not None:
+                from superset.connectors.sqla.models import SqlaTable
+                if sdb.session.query(SqlaTable).filter_by(database_id=d.id).count() == 0:
+                    sdb.session.delete(d)
+            continue
+        if d is None:
+            d = Database(database_name=name)
+            sdb.session.add(d)
+        if not d.password or uri != d.sqlalchemy_uri_decrypted:
+            d.set_sqlalchemy_uri(uri)
+        d.expose_in_sqllab, d.allow_ctas, d.allow_cvas, d.allow_dml, d.allow_file_upload = True, False, False, False, False
+        d.cache_timeout = 0
+        sdb.session.flush()
+        sm.add_permission_role(_ws_role(sm, pid), sm.add_permission_view_menu("database_access", d.perm or sm.get_database_perm(d.id, name)))
+        out["realtime"][pid] = d.id
+
+
+def _sync_metrics(sm, body, out):
+    from superset import db as sdb
+    # a semantic model's measures: saved metrics of its views' datasets (marked, so only those are replaced)
+    out["metrics"] = {}
+    for ds_id, wanted in (body.get("metrics") or {}).items():
+        from superset.connectors.sqla.models import SqlaTable, SqlMetric
+        t = sdb.session.get(SqlaTable, int(ds_id))
+        if t is None:
+            continue
+        names = {m["name"]: m for m in wanted}
+        have = {m.metric_name: m for m in t.metrics}
+        for n, m in have.items():
+            if '"poldrix"' in (m.extra or "") and n not in names:
+                sdb.session.delete(m)
+        for n, w in names.items():
+            m = have.get(n)
+            if m is None:
+                m = SqlMetric(metric_name=n, table_id=t.id)
+                sdb.session.add(m)
+            m.expression, m.verbose_name, m.extra = w["expression"], w.get("label") or n, '{"poldrix": true}'
+            m.d3format = w.get("format") or None
+        out["metrics"][ds_id] = len(names)
+
+
+def _sync_export_reports(sm, body, out):
+    import json
+    from superset import db as sdb
+    from superset.models.dashboard import Dashboard
+    # reports as text (Studio's Git sync and deployment; Studio checked who asks, and whose they are)
+    out["reports"] = {}
+    for dash_id in body.get("report_export") or []:
+        from superset.connectors.sqla.models import SqlaTable
+        d = sdb.session.get(Dashboard, int(dash_id))
+        if d is None:
+            continue
+        used = {c.datasource_id for c in d.slices if c.datasource_type == "table"}
+        try:
+            for f in json.loads(d.json_metadata or "{}").get("native_filter_configuration") or []:
+                used |= {t["datasetId"] for t in f.get("targets") or [] if isinstance(t.get("datasetId"), int)}
+        except (ValueError, AttributeError, TypeError):
+            pass
+        out["reports"][str(d.id)] = {
+            "position": d.position_json or "", "metadata": d.json_metadata or "", "css": d.css or "",
+            "charts": [{"id": c.id, "name": c.slice_name, "type": c.viz_type, "params": c.params or "", "query_context": c.query_context or "",
+                        "dataset": c.datasource_id if c.datasource_type == "table" else None} for c in d.slices],
+            "datasets": [{"id": t.id, "name": t.table_name, "sql": t.sql or "", "database": t.database.database_name,
+                          "columns": {c.column_name: c.type or "" for c in t.columns if not c.expression}}
+                         for t in (sdb.session.get(SqlaTable, i) for i in used) if t is not None]}
+
+
+def _sync_apply_report(sm, body, out):
+    import json
+    from flask import abort
+    from superset import db as sdb
+    from superset.models.dashboard import Dashboard
+    a = body.get("report_apply")
+    if a:
+        from superset.connectors.sqla.models import SqlaTable
+        from superset.models.slice import Slice
+        d, user = sdb.session.get(Dashboard, int(a["dashboard"])), _person(sm, a["sub"])
+        if d is None:
+            abort(404)
+        # columns the charts use that the dataset doesn't know: its table may not be there yet
+        for i, cols in (a.get("columns") or {}).items():
+            from superset.connectors.sqla.models import TableColumn
+            t = sdb.session.get(SqlaTable, int(i))
+            if t is not None:
+                have = {c.column_name for c in t.columns}
+                for n, typ in cols.items():
+                    if n not in have:
+                        sdb.session.add(TableColumn(column_name=n, type=typ or None, table_id=t.id, groupby=True, filterable=True,
+                                                    is_dttm=typ.lower().startswith(("timestamp", "date"))))
+        called, taken = {}, set()                  # (as Studio names them: reportdefs.names)
+        for c in sorted(d.slices, key=lambda c: c.id):
+            base = (c.slice_name or "Chart").strip() or "Chart"
+            n, k = base, 2
+            while n in taken:
+                n, k = f"{base} ({k})", k + 1
+            taken.add(n)
+            called[n] = c
+        now = {}
+        for w in a["charts"]:
+            t = sdb.session.get(SqlaTable, int(w["dataset"]))
+            if t is None:
+                abort(400)
+            c = called.get(w["name"])
+            if c is None or any(x.id != d.id for x in c.dashboards):      # (one that's on another report too stays as it is there)
+                c = Slice(slice_name=w["name"], owners=[user] if user else [])
+                sdb.session.add(c)
+                c.dashboards = [d]
+            elif c.slice_name != w["name"] and not w["name"].startswith(c.slice_name or "Chart"):
+                c.slice_name = w["name"]
+            c.viz_type, c.datasource_id, c.datasource_type, c.datasource_name = w["type"], t.id, "table", t.table_name
+            c.perm, c.schema_perm, c.catalog_perm = t.perm, t.schema_perm, t.catalog_perm
+            c.params, c.query_context = w["params"], w["query_context"]
+            now[w["name"]] = c
+        sdb.session.flush()
+        keep = {c.id for c in now.values()}
+        for c in list(d.slices):
+            if c.id not in keep:
+                d.slices.remove(c)
+                sdb.session.flush()
+                if not c.dashboards or all(x.id == d.id for x in c.dashboards):
+                    c.dashboards = []
+                    sdb.session.delete(c)
+        d.slices = list(now.values())
+        layout = {}
+        for k, n in (a.get("layout") or {}).items():
+            if isinstance(n, dict) and n.get("type") == "CHART":
+                m = dict(n.get("meta") or {})
+                c = now.get(m.pop("chart", None))
+                if c is None:
+                    continue
+                n = {**n, "meta": {**m, "chartId": c.id, "sliceName": c.slice_name, "uuid": str(c.uuid)}}
+            elif isinstance(n, dict) and n.get("type") == "HEADER":
+                n = {**n, "meta": {**(n.get("meta") or {}), "text": d.dashboard_title}}
+            layout[k] = n
+        for n in layout.values():
+            if isinstance(n, dict) and isinstance(n.get("children"), list):
+                n["children"] = [x for x in n["children"] if x in layout]
+        meta = dict(a.get("metadata") or {})
+        for f in meta.get("native_filter_configuration") or []:
+            ex = (f.get("scope") or {}).get("excluded")
+            if isinstance(ex, list):
+                f["scope"]["excluded"] = [now[x].id for x in ex if x in now]
+        d.position_json, d.json_metadata, d.css = json.dumps(layout) if layout else "", json.dumps(meta), a.get("css") or ""
+        sdb.session.flush()
+        out["applied"] = d.id
+
+
+def _sync_apply_brand(sm, body, out):
+    import json
+    from superset import db as sdb
+    from superset.models.dashboard import Dashboard
+    ba = body.get("brand_apply")
+    if ba:                                         # a workspace's brand on its dashboards (Studio's brands.apply_reports)
+        from superset.models.core import Theme
+        theme, spec = None, ba.get("theme")
+        if spec:                                   # (the brand's theme, found by its key: a renamed brand keeps it)
+            theme = sdb.session.query(Theme).filter(Theme.theme_name.like(f"%{spec['key']}")).first()
+            if theme is None:
+                theme = Theme(is_system=False, is_system_default=False, is_system_dark=False)
+                sdb.session.add(theme)
+            theme.theme_name, theme.json_data = spec["name"], json.dumps(spec["json"])
+            sdb.session.flush()
+        n = 0
+        for x in ba.get("dashboards") or []:
+            d = sdb.session.get(Dashboard, int(x["id"]))
+            if d is None:
+                continue
+            d.json_metadata, d.css = json.dumps(x.get("metadata") or {}), x.get("css") or ""
+            if theme is not None:
+                d.theme_id = theme.id
+            elif d.theme is not None and "[poldrix brand " in (d.theme.theme_name or ""):
+                d.theme_id = None
+            n += 1
+        for key in ba.get("drop_themes") or []:     # (a deleted brand's theme, once no dashboard has it)
+            for t in sdb.session.query(Theme).filter(Theme.theme_name.like(f"%{key}")).all():
+                if not sdb.session.query(Dashboard).filter_by(theme_id=t.id).count():
+                    sdb.session.delete(t)
+        out["branded"] = n
+
+
+def _sync_usage(sm, body, out):
+    from superset import db as sdb
+    u = body.get("usage") or {}
+    if u:                                          # how often dashboards were opened, per person and day
+        import datetime as dt
+        from superset.models.core import Log
+        from sqlalchemy import func
+        day = func.date(Log.dttm)
+        since = dt.datetime.utcnow() - dt.timedelta(days=min(int(u.get("days") or 30), 400))
+        rows = sdb.session.query(Log.dashboard_id, sm.user_model.username, sm.user_model.first_name, sm.user_model.last_name, day, func.count(), func.max(Log.dttm)).join(
+            sm.user_model, sm.user_model.id == Log.user_id).filter(Log.action == "dashboard", Log.dashboard_id.in_([int(i) for i in u.get("dashboards") or []]), Log.dttm >= since).group_by(
+            Log.dashboard_id, sm.user_model.username, sm.user_model.first_name, sm.user_model.last_name, day).limit(50_000)
+        out["usage"] = [{"dash": d, "sub": s, "name": f"{a or ''} {b or ''}".strip(), "day": str(x), "n": n, "last": m.isoformat()} for d, s, a, b, x, n, m in rows]
+
+
+def _sync_purge(sm, body, out):
+    from superset import db as sdb
+    from superset.models.dashboard import Dashboard
+    p = body.get("purge") or {}
+    if p:                                          # deleted for good in Studio
+        from superset.connectors.sqla.models import SqlaTable
+        from superset.models.slice import Slice
+        dashes = [d for d in (sdb.session.get(Dashboard, int(i)) for i in p.get("dashboards") or []) if d is not None]
+        tables = [t for t in (sdb.session.get(SqlaTable, int(i)) for i in p.get("datasets") or []) if t is not None]
+        gone = {d.id for d in dashes}
+        charts = {c.id: c for d in dashes for c in d.slices if all(x.id in gone for x in c.dashboards)}
+        for t in tables:
+            for c in sdb.session.query(Slice).filter_by(datasource_id=t.id, datasource_type="table"):
+                charts[c.id] = c
+        for c in charts.values():
+            c.dashboards = []
+            sdb.session.delete(c)
+        for d in dashes:
+            d.slices, d.roles = [], []
+            sdb.session.delete(d)
+        for t in tables:
+            sdb.session.delete(t)
+        out["purged"] = len(dashes) + len(charts) + len(tables)
+
+
+SYNC_PARTS = (_sync_roles_of_workspaces, _sync_people, _sync_sign_outs, _sync_grants, _sync_realtime, _sync_metrics,
+              _sync_export_reports, _sync_apply_report, _sync_apply_brand, _sync_usage, _sync_purge)      # (in this order)
+
+
 def FLASK_APP_MUTATOR(app):
     _poldrix_thread_safe_celery_binding()
     _poldrix_embed_frame_ancestors(app)
@@ -483,285 +806,17 @@ def FLASK_APP_MUTATOR(app):
         they have then), and a disabled account is made inactive (FAB then refuses its session and any sign-in).
         enable: an account enabled again."""
         import hmac
-        import json
         from flask import abort, jsonify
         from superset import db as sdb
         from superset.extensions import appbuilder
-        from superset.models.dashboard import Dashboard
         if not POLDRIX_SYNC_SECRET or not hmac.compare_digest(
                 request.headers.get("Authorization", ""), f"Bearer {POLDRIX_SYNC_SECRET}"):
             abort(401)
         sm = appbuilder.sm
         body = request.get_json(force=True, silent=True) or {}
-
-        def ws_role(pid):
-            name = WS_ROLE_PREFIX + str(pid)
-            return sm.find_role(name) or sm.add_role(name)
-
         out = {"workspaces": 0, "users": 0}
-        for pid, w in (body.get("workspaces") or {}).items():
-            role = ws_role(pid)
-            want = {sm.get_catalog_perm("Lakehouses", c) for c in w.get("catalogs") or []}
-            for pv in list(role.permissions):          # lakehouses that left the workspace
-                if pv.permission.name == "catalog_access" and pv.view_menu.name not in want:
-                    sm.del_permission_role(role, pv)
-            for perm in want:
-                sm.add_permission_role(role, sm.add_permission_view_menu("catalog_access", perm))
-            shared = w.get("shared") or {}             # Studio: reports shared with other workspaces (their roles see them too, read-only)
-            for dash_id in w.get("dashboards") or []:
-                d = sdb.session.get(Dashboard, int(dash_id))
-                roles = [role] + [ws_role(p) for p in shared.get(str(dash_id), []) if p != pid]
-                if d is not None and sorted(r.name for r in d.roles) != sorted(r.name for r in roles):
-                    d.roles = roles
-                if d is not None and not d.published:      # (a workspace's report has no draft: its role reaches published ones only)
-                    d.published = True
-            out["workspaces"] += 1
-
-        def person(sub):
-            return sm.find_user(username=sub)
-
-        base = [r for r in (sm.find_role(n) for n in BASE_ROLES) if r]
-        for u in body.get("users") or []:
-            user = person(u["sub"])
-            if user is None:                           # never signed in to Superset yet
-                continue
-            keep = [r for r in user.roles if not r.name.startswith(WS_ROLE_PREFIX) and r.name != "Alpha"]
-            user.roles = keep + [r for r in base if r not in keep] + [ws_role(p) for p in u.get("workspaces") or []]
-            if "edits" in u:                           # who may edit a workspace's reports: its contributors (Superset: the owners)
-                edits = set(u["edits"])
-                owned = u.get("dashboards")              # {workspace: its own dashboards}: shared ones carry its role too, never its owners
-                ps = dict.fromkeys([*(u.get("workspaces") or []), *(owned or {})])   # (owned: also workspaces whose role they don't get, a reader's: never an owner there)
-                for p in [x for x in ps if x not in (u.get("unknown") or [])]:
-                    q = sdb.session.query(Dashboard)
-                    q = q.filter(Dashboard.id.in_([int(x) for x in owned.get(p) or []])) if owned is not None else q.filter(Dashboard.roles.any(id=ws_role(p).id))
-                    for d in q.all():
-                        for thing in [d, *d.slices]:
-                            if p in edits and user not in thing.owners:
-                                thing.owners = thing.owners + [user]
-                            elif p not in edits and user in thing.owners:
-                                thing.owners = [o for o in thing.owners if o != user]
-            out["users"] += 1
-        for s in body.get("sign_out") or []:
-            user = person(s.get("sub"))
-            if user is None:
-                continue
-            user.roles = [r for r in user.roles if not r.name.startswith(WS_ROLE_PREFIX) and r.name != "Admin"]
-            if s.get("disable"):
-                user.active = False
-            out["signed_out"] = out.get("signed_out", 0) + 1
-        for sub_ in body.get("enable") or []:
-            user = person(sub_)
-            if user is not None:
-                user.active = True
-        for g in body.get("grant") or []:
-            user, role = person(g["sub"]), ws_role(g["workspace"])
-            if user is not None and role not in user.roles:
-                user.roles = user.roles + [role]
-        for g in body.get("revoke") or []:
-            user, name = person(g["sub"]), WS_ROLE_PREFIX + str(g["workspace"])
-            if user is not None:
-                user.roles = [r for r in user.roles if r.name != name]
-                for d in (sdb.session.get(Dashboard, int(i)) for i in g.get("dashboards") or []):    # (owners get in without the role)
-                    for thing in [d, *d.slices] if d is not None else []:
-                        if user in thing.owners:
-                            thing.owners = [o for o in thing.owners if o != user]
-        # live reports: a workspace's eventhouse as a database of its own, read-only, for its role only
-        from superset.models.core import Database
-        out["realtime"] = {}
-        for pid, uri in (body.get("realtime") or {}).items():
-            name = f"Eventhouse {pid}"
-            d = sdb.session.query(Database).filter_by(database_name=name).one_or_none()
-            if not uri:                                # real-time is off, or the workspace is gone
-                if d is not None:
-                    from superset.connectors.sqla.models import SqlaTable
-                    if sdb.session.query(SqlaTable).filter_by(database_id=d.id).count() == 0:
-                        sdb.session.delete(d)
-                continue
-            if d is None:
-                d = Database(database_name=name)
-                sdb.session.add(d)
-            if not d.password or uri != d.sqlalchemy_uri_decrypted:
-                d.set_sqlalchemy_uri(uri)
-            d.expose_in_sqllab, d.allow_ctas, d.allow_cvas, d.allow_dml, d.allow_file_upload = True, False, False, False, False
-            d.cache_timeout = 0
-            sdb.session.flush()
-            sm.add_permission_role(ws_role(pid), sm.add_permission_view_menu("database_access", d.perm or sm.get_database_perm(d.id, name)))
-            out["realtime"][pid] = d.id
-
-        # a semantic model's measures: saved metrics of its views' datasets (marked, so only those are replaced)
-        out["metrics"] = {}
-        for ds_id, wanted in (body.get("metrics") or {}).items():
-            from superset.connectors.sqla.models import SqlaTable, SqlMetric
-            t = sdb.session.get(SqlaTable, int(ds_id))
-            if t is None:
-                continue
-            names = {m["name"]: m for m in wanted}
-            have = {m.metric_name: m for m in t.metrics}
-            for n, m in have.items():
-                if '"poldrix"' in (m.extra or "") and n not in names:
-                    sdb.session.delete(m)
-            for n, w in names.items():
-                m = have.get(n)
-                if m is None:
-                    m = SqlMetric(metric_name=n, table_id=t.id)
-                    sdb.session.add(m)
-                m.expression, m.verbose_name, m.extra = w["expression"], w.get("label") or n, '{"poldrix": true}'
-                m.d3format = w.get("format") or None
-            out["metrics"][ds_id] = len(names)
-
-        # reports as text (Studio's Git sync and deployment; Studio checked who asks, and whose they are)
-        out["reports"] = {}
-        for dash_id in body.get("report_export") or []:
-            from superset.connectors.sqla.models import SqlaTable
-            d = sdb.session.get(Dashboard, int(dash_id))
-            if d is None:
-                continue
-            used = {c.datasource_id for c in d.slices if c.datasource_type == "table"}
-            try:
-                for f in json.loads(d.json_metadata or "{}").get("native_filter_configuration") or []:
-                    used |= {t["datasetId"] for t in f.get("targets") or [] if isinstance(t.get("datasetId"), int)}
-            except (ValueError, AttributeError, TypeError):
-                pass
-            out["reports"][str(d.id)] = {
-                "position": d.position_json or "", "metadata": d.json_metadata or "", "css": d.css or "",
-                "charts": [{"id": c.id, "name": c.slice_name, "type": c.viz_type, "params": c.params or "", "query_context": c.query_context or "",
-                            "dataset": c.datasource_id if c.datasource_type == "table" else None} for c in d.slices],
-                "datasets": [{"id": t.id, "name": t.table_name, "sql": t.sql or "", "database": t.database.database_name,
-                              "columns": {c.column_name: c.type or "" for c in t.columns if not c.expression}}
-                             for t in (sdb.session.get(SqlaTable, i) for i in used) if t is not None]}
-        a = body.get("report_apply")
-        if a:
-            from superset.connectors.sqla.models import SqlaTable
-            from superset.models.slice import Slice
-            d, user = sdb.session.get(Dashboard, int(a["dashboard"])), person(a["sub"])
-            if d is None:
-                abort(404)
-            # columns the charts use that the dataset doesn't know: its table may not be there yet
-            for i, cols in (a.get("columns") or {}).items():
-                from superset.connectors.sqla.models import TableColumn
-                t = sdb.session.get(SqlaTable, int(i))
-                if t is not None:
-                    have = {c.column_name for c in t.columns}
-                    for n, typ in cols.items():
-                        if n not in have:
-                            sdb.session.add(TableColumn(column_name=n, type=typ or None, table_id=t.id, groupby=True, filterable=True,
-                                                        is_dttm=typ.lower().startswith(("timestamp", "date"))))
-            called, taken = {}, set()                  # (as Studio names them: reportdefs.names)
-            for c in sorted(d.slices, key=lambda c: c.id):
-                base = (c.slice_name or "Chart").strip() or "Chart"
-                n, k = base, 2
-                while n in taken:
-                    n, k = f"{base} ({k})", k + 1
-                taken.add(n)
-                called[n] = c
-            now = {}
-            for w in a["charts"]:
-                t = sdb.session.get(SqlaTable, int(w["dataset"]))
-                if t is None:
-                    abort(400)
-                c = called.get(w["name"])
-                if c is None or any(x.id != d.id for x in c.dashboards):      # (one that's on another report too stays as it is there)
-                    c = Slice(slice_name=w["name"], owners=[user] if user else [])
-                    sdb.session.add(c)
-                    c.dashboards = [d]
-                elif c.slice_name != w["name"] and not w["name"].startswith(c.slice_name or "Chart"):
-                    c.slice_name = w["name"]
-                c.viz_type, c.datasource_id, c.datasource_type, c.datasource_name = w["type"], t.id, "table", t.table_name
-                c.perm, c.schema_perm, c.catalog_perm = t.perm, t.schema_perm, t.catalog_perm
-                c.params, c.query_context = w["params"], w["query_context"]
-                now[w["name"]] = c
-            sdb.session.flush()
-            keep = {c.id for c in now.values()}
-            for c in list(d.slices):
-                if c.id not in keep:
-                    d.slices.remove(c)
-                    sdb.session.flush()
-                    if not c.dashboards or all(x.id == d.id for x in c.dashboards):
-                        c.dashboards = []
-                        sdb.session.delete(c)
-            d.slices = list(now.values())
-            layout = {}
-            for k, n in (a.get("layout") or {}).items():
-                if isinstance(n, dict) and n.get("type") == "CHART":
-                    m = dict(n.get("meta") or {})
-                    c = now.get(m.pop("chart", None))
-                    if c is None:
-                        continue
-                    n = {**n, "meta": {**m, "chartId": c.id, "sliceName": c.slice_name, "uuid": str(c.uuid)}}
-                elif isinstance(n, dict) and n.get("type") == "HEADER":
-                    n = {**n, "meta": {**(n.get("meta") or {}), "text": d.dashboard_title}}
-                layout[k] = n
-            for n in layout.values():
-                if isinstance(n, dict) and isinstance(n.get("children"), list):
-                    n["children"] = [x for x in n["children"] if x in layout]
-            meta = dict(a.get("metadata") or {})
-            for f in meta.get("native_filter_configuration") or []:
-                ex = (f.get("scope") or {}).get("excluded")
-                if isinstance(ex, list):
-                    f["scope"]["excluded"] = [now[x].id for x in ex if x in now]
-            d.position_json, d.json_metadata, d.css = json.dumps(layout) if layout else "", json.dumps(meta), a.get("css") or ""
-            sdb.session.flush()
-            out["applied"] = d.id
-
-        ba = body.get("brand_apply")
-        if ba:                                         # a workspace's brand on its dashboards (Studio's brands.apply_reports)
-            from superset.models.core import Theme
-            theme, spec = None, ba.get("theme")
-            if spec:                                   # (the brand's theme, found by its key: a renamed brand keeps it)
-                theme = sdb.session.query(Theme).filter(Theme.theme_name.like(f"%{spec['key']}")).first()
-                if theme is None:
-                    theme = Theme(is_system=False, is_system_default=False, is_system_dark=False)
-                    sdb.session.add(theme)
-                theme.theme_name, theme.json_data = spec["name"], json.dumps(spec["json"])
-                sdb.session.flush()
-            n = 0
-            for x in ba.get("dashboards") or []:
-                d = sdb.session.get(Dashboard, int(x["id"]))
-                if d is None:
-                    continue
-                d.json_metadata, d.css = json.dumps(x.get("metadata") or {}), x.get("css") or ""
-                if theme is not None:
-                    d.theme_id = theme.id
-                elif d.theme is not None and "[poldrix brand " in (d.theme.theme_name or ""):
-                    d.theme_id = None
-                n += 1
-            for key in ba.get("drop_themes") or []:     # (a deleted brand's theme, once no dashboard has it)
-                for t in sdb.session.query(Theme).filter(Theme.theme_name.like(f"%{key}")).all():
-                    if not sdb.session.query(Dashboard).filter_by(theme_id=t.id).count():
-                        sdb.session.delete(t)
-            out["branded"] = n
-
-        u = body.get("usage") or {}
-        if u:                                          # how often dashboards were opened, per person and day
-            import datetime as dt
-            from superset.models.core import Log
-            from sqlalchemy import func
-            day = func.date(Log.dttm)
-            since = dt.datetime.utcnow() - dt.timedelta(days=min(int(u.get("days") or 30), 400))
-            rows = sdb.session.query(Log.dashboard_id, sm.user_model.username, sm.user_model.first_name, sm.user_model.last_name, day, func.count(), func.max(Log.dttm)).join(
-                sm.user_model, sm.user_model.id == Log.user_id).filter(Log.action == "dashboard", Log.dashboard_id.in_([int(i) for i in u.get("dashboards") or []]), Log.dttm >= since).group_by(
-                Log.dashboard_id, sm.user_model.username, sm.user_model.first_name, sm.user_model.last_name, day).limit(50_000)
-            out["usage"] = [{"dash": d, "sub": s, "name": f"{a or ''} {b or ''}".strip(), "day": str(x), "n": n, "last": m.isoformat()} for d, s, a, b, x, n, m in rows]
-        p = body.get("purge") or {}
-        if p:                                          # deleted for good in Studio
-            from superset.connectors.sqla.models import SqlaTable
-            from superset.models.slice import Slice
-            dashes = [d for d in (sdb.session.get(Dashboard, int(i)) for i in p.get("dashboards") or []) if d is not None]
-            tables = [t for t in (sdb.session.get(SqlaTable, int(i)) for i in p.get("datasets") or []) if t is not None]
-            gone = {d.id for d in dashes}
-            charts = {c.id: c for d in dashes for c in d.slices if all(x.id in gone for x in c.dashboards)}
-            for t in tables:
-                for c in sdb.session.query(Slice).filter_by(datasource_id=t.id, datasource_type="table"):
-                    charts[c.id] = c
-            for c in charts.values():
-                c.dashboards = []
-                sdb.session.delete(c)
-            for d in dashes:
-                d.slices, d.roles = [], []
-                sdb.session.delete(d)
-            for t in tables:
-                sdb.session.delete(t)
-            out["purged"] = len(dashes) + len(charts) + len(tables)
+        for part in SYNC_PARTS:
+            part(sm, body, out)
         sdb.session.commit()
         return jsonify(out)
 

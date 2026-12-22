@@ -213,13 +213,13 @@
       <tr><td>{{ names.get(x.to_pid, x.to_pid) }} <small class="muted">· {{ x.lakehouse }}</small>{% if x.note %}<div><small class="muted">“{{ x.note }}”</small></div>{% endif %}</td>
         <td>{{ x.version }}</td><td><span class="badge prod-sub-{{ x.status }}">{{ sub_statuses[x.status] }}</span></td>
         <td><small>{{ x.accepted_by }} · {{ x.accepted_at | rel }} · terms of {{ x.terms_version }}{% if terms_changed(x) %} <span class="badge">terms changed</span>{% endif %}</small></td>
-        <td class="item-actions">{% if x.status == 'requested' %}
+        <td class="item-actions"><div class="sub-actions">{% if x.status == 'requested' %}
           <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/approve" class="inline"><button type="submit" class="small">Approve</button></form>
           <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/decline" class="inline"><input name="reason" required maxlength="1000" placeholder="Why not" aria-label="Why not"><button type="submit" class="small secondary">Decline</button></form>
         {% else %}{% if x.status == 'waiting' %}
           <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/approve" class="inline"><button type="submit" class="small secondary" title="Make it active, if the products it's built on are">Try again</button></form>{% endif %}
           <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/end" class="inline"><input name="reason" required maxlength="1000" placeholder="Why (mailed to its admins)" aria-label="Why it ends"><button type="submit" class="small secondary danger">End</button></form>
-        {% endif %}</td></tr>
+        {% endif %}</div></td></tr>
     {% else %}<tr><td colspan="5" class="muted">No subscribers yet.</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>

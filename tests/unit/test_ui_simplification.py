@@ -156,3 +156,13 @@ def test_mlflow_theme_syncs_with_studio_appearance():
     assert 'data-theme="light"' in html
     assert "_mlflow_dark_mode_toggle_enabled" in html
     assert "databricks-dark-mode-pref" in html
+
+
+def test_product_subscriber_actions_wrap_without_clipping():
+    from pathlib import Path
+    tpl_dir = Path(tpl.env.loader.searchpath[0])
+    tpl_src = (tpl_dir / "product.html").read_text()
+    css_src = (tpl_dir.parent / "static" / "style.css").read_text()
+    assert '<td class="item-actions"><div class="sub-actions">' in tpl_src
+    assert "#subscribers td.item-actions { width: auto; white-space: normal; }" in css_src
+    assert "#subscribers td.item-actions .sub-actions { display: flex; flex-wrap: wrap;" in css_src

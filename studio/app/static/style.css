@@ -393,6 +393,10 @@ pre.code { background: var(--code); padding: 10px 12px; border-radius: var(--rad
 .pl-sched { margin: 8px 0; } .pl-sched > b { display: block; margin-bottom: 2px; }
 /* rename an item in the workspace list */
 .items td.item-actions { width: 1%; white-space: nowrap; text-align: right; }
+#subscribers td.item-actions { width: auto; white-space: normal; }
+#subscribers td.item-actions .sub-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; }
+#subscribers td.item-actions form.inline { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin: 0; }
+#subscribers td.item-actions input { width: 150px; min-width: 110px; margin: 0; }
 .items details.rename summary { cursor: pointer; list-style: none; color: var(--muted); }
 .items details.rename summary::-webkit-details-marker { display: none; }
 .items details.rename[open] summary { display: none; }

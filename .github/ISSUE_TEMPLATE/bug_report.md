@@ -34,13 +34,17 @@ Run this one-command redacted diagnostic from your `poldrix/` directory and past
   ./poldrix check 2>&1 || true
   echo "--- containers ---"
   docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' | sort
-  for c in $(docker ps -a --filter 'health=unhealthy' --filter 'status=exited' --format '{{.Names}}'); do
+  for c in $( { docker ps -a --filter health=unhealthy --format '{{.Names}}'; docker ps -a --filter status=exited --format '{{.Names}} {{.Status}}' | grep -v 'Exited (0)' | cut -d' ' -f1; } | sort -u); do
     echo "--- logs: $c (last 25) ---"
     docker logs --tail 25 "$c" 2>&1 || true
   done
 ) | sed -E \
-  -e 's/(PASSWORD|SECRET|TOKEN|API_KEY|KEY|AUTH)([=: ]+)[^[:space:]"]+/\1\2[REDACTED]/gi' \
-  -e 's/Bearer [A-Za-z0-9._-]+/Bearer [REDACTED]/g' \
+  -e 's#(://[^:/@[:space:]]*):[^@/[:space:]]+@#\1:[REDACTED]@#g' \
+  -e 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]*)*/[REDACTED_TOKEN]/g' \
+  -e 's/(Bearer|Basic) +[A-Za-z0-9._~+/=-]+/\1 [REDACTED]/gi' \
+  -e 's/(PASSWORD|PASSWD|SECRET|TOKEN|KEY|AUTH)("?[[:space:]]*[=:][[:space:]]*)"([^"\\]|\\.)*"/\1\2"[REDACTED]"/gi' \
+  -e "s/(PASSWORD|PASSWD|SECRET|TOKEN|KEY|AUTH)('?[[:space:]]*[=:][[:space:]]*)'[^']*'/\1\2'[REDACTED]'/gi" \
+  -e 's/(PASSWORD|PASSWD|SECRET|TOKEN|KEY|AUTH)([=: ]+)[^[:space:]"'"'"',}]+/\1\2[REDACTED]/gi' \
   -e 's/(sk-|ghp_|gho_|pk1_)[A-Za-z0-9_-]+/[REDACTED_TOKEN]/g' \
   -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[REDACTED_EMAIL]/g'
 ```

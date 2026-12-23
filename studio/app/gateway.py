@@ -10,7 +10,10 @@ S3, a git server, a webhook receiver at home.
   `poldrix-egress.path` sees the file change and re-applies the firewall (deploy/host/poldrix-egress.sh),
   which opens each pair for notebooks and pipeline runs and writes back what it applied (applied.txt).
   The host checks again on its side: the server itself, loopback, link-local and multicast stay closed.
-- Names are resolved again every hour (an address from DHCP may change).
+- Names are re-resolved every minute in the background AND on demand when a registered hostname
+  resolves to a new private IPv4 during a Studio request. Previously-seen IPs stay open for a
+  30-minute rolling grace window (capped at 32 IPs/entry) so rotating DNS pools and failovers don't
+  drop connections; any hostname that resolves to a platform-own address is immediately cleared.
 
 Public internet addresses need no entry. The platform's own services can never be added.
 """
@@ -28,18 +31,61 @@ from .services import ApiError
 SCHEMA = """
 create table if not exists gateway (
   host text not null, port integer not null, note text not null default '',
-  addrs text not null default '[]', added_by text not null default '', added_at real not null,
+  addrs text not null default '[]', seen text not null default '{}',
+  added_by text not null default '', added_at real not null,
   resolved_at real not null default 0,
   primary key (host, port));
 """
 DIR = os.environ.get("POLDRIX_GATEWAY_DIR", "/gateway")
 HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 MAX = 200
+REFRESH_SECONDS = 60        # re-resolve gateway hostnames every minute (DHCP / failover / rotating DNS)
+GRACE_SECONDS = 1800        # keep recently-seen IPs open 30 min so rotating pools & active failover don't drop
+MAX_ADDRS_PER_ENTRY = 32    # cap IPs retained per hostname entry
 
 
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
+        cols = {r[1] for r in c.execute("pragma table_info(gateway)").fetchall()}
+        if "seen" not in cols:
+            c.execute("alter table gateway add column seen text not null default '{}'")
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def _load_seen(row: dict) -> dict[str, float]:
+    raw = json.loads(row.get("seen") or "{}")
+    if raw:
+        return {str(k): float(v) for k, v in raw.items()}
+    ts = float(row.get("resolved_at") or row.get("added_at") or 0)
+    return {str(a): ts for a in json.loads(row.get("addrs") or "[]")}
+
+
+def _merge_seen(prev_seen: dict[str, float], fresh_v4: list[str], now: float) -> tuple[list[str], dict[str, float]]:
+    """Retain IPs seen within GRACE_SECONDS plus fresh_v4, capped at MAX_ADDRS_PER_ENTRY (newest first)."""
+    merged: dict[str, float] = {}
+    for ip_str, ts in prev_seen.items():
+        if now - ts > GRACE_SECONDS:
+            continue
+        try:
+            a = _v4(ipaddress.ip_address(ip_str))
+        except ValueError:
+            continue
+        if a.version == 4 and not a.is_global and not _platform_own(a):
+            merged[str(a)] = ts
+    for ip_str in fresh_v4:
+        merged[ip_str] = now
+    if len(merged) > MAX_ADDRS_PER_ENTRY:
+        top = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_ADDRS_PER_ENTRY]
+        merged = dict(top)
+    return sorted(merged.keys()), merged
 
 
 def _norm_host(host: str) -> str:
@@ -130,9 +176,11 @@ async def add(host: str, port, note: str, by: str) -> dict:
         raise ApiError(f"{host} has no private IPv4 address (the platform's networks have no IPv6).")
     if len(db.q("select 1 from gateway")) >= MAX:
         raise ApiError(f"At most {MAX} entries.")
-    v4 = [str(a) for a in addrs if a.version == 4 and not a.is_global]
-    db.x("insert or replace into gateway (host, port, note, addrs, added_by, added_at, resolved_at) values (?,?,?,?,?,?,?)",
-         host, port, note, json.dumps(v4), by, time.time(), time.time())
+    now = time.time()
+    v4 = sorted({str(a) for a in addrs if a.version == 4 and not a.is_global})
+    seen = {a: now for a in v4}
+    db.x("insert or replace into gateway (host, port, note, addrs, seen, added_by, added_at, resolved_at) values (?,?,?,?,?,?,?,?)",
+         host, port, note, json.dumps(v4), json.dumps(seen), by, now, now)
     write()
     return {"host": host, "port": port, "addrs": v4}
 
@@ -148,15 +196,40 @@ def remove(host: str, port: int) -> bool:
     return bool(n)
 
 
+def _sync_hostname(host: str, port: int, found: list) -> bool:
+    """If (host, port) is a registered non-IP gateway hostname and `found` has valid private IPv4s (none platform-own),
+    merge them into its rolling pool and rewrite allow.txt immediately (0-second failover for Studio connections)."""
+    if _is_ip(host):
+        return False
+    rows = db.q("select * from gateway where host=? and port=?", host, port)
+    if not rows:
+        return False
+    if any(_platform_own(a) for a in found):
+        return False
+    if any(a.version != 4 for a in found if not a.is_global):
+        return False
+    fresh = sorted({str(a) for a in found if a.version == 4 and not a.is_global})
+    if not fresh:
+        return False
+    now = time.time()
+    v4, seen = _merge_seen(_load_seen(rows[0]), fresh, now)
+    db.x("update gateway set addrs=?, seen=?, resolved_at=? where host=? and port=?",
+         json.dumps(v4), json.dumps(seen), now, host, port)
+    write()
+    return set(fresh) <= set(v4)
+
+
 def allowed(host: str, port: int, addrs=None) -> bool:
     """host:port is a gateway entry, and the addresses it resolves to now are among the entry's (the ones the
-    firewall opened): by its name, or by its address. So a name that moved is refused until it's resolved again."""
+    firewall opened): by its name, or by its address. Pure read check (use check() for on-demand failover sync)."""
     try:
         port = int(port)
         host = _norm_host(host)
     except (ApiError, TypeError, ValueError):
         return False
     found = [_v4(a) for a in (addrs if addrs is not None else _resolve(host))]
+    if any(_platform_own(a) for a in found):
+        return False
     if any(a.version != 4 for a in found if not a.is_global):
         return False                                   # (a private IPv6 address: the firewall opens none)
     now = {str(a) for a in found if not a.is_global}  # (the private ones: public addresses need no entry)
@@ -164,11 +237,20 @@ def allowed(host: str, port: int, addrs=None) -> bool:
 
 
 def check(host: str, port: int, addrs: list, what: str = "") -> None:
-    """Raise unless every address is public or host:port is a gateway entry; the platform's own never."""
+    """Raise unless every address is public or host:port is a gateway entry; the platform's own never.
+    For a registered gateway hostname whose IP migrated or rotated, syncs the new private IPv4 into the
+    rolling pool and allow.txt on demand so Studio connections succeed immediately without waiting for refresh()."""
     addrs = [_v4(a) for a in addrs]
     if any(_platform_own(a) for a in addrs):
         raise ApiError(f"{host!r} is one of the platform's own services; {what or 'this'} must be outside it.")
     if all(a.is_global for a in addrs) or allowed(host, port, addrs):
+        return
+    try:
+        nh = _norm_host(host)
+        np = int(port)
+    except (ApiError, TypeError, ValueError):
+        nh, np = "", 0
+    if nh and 1 <= np <= 65535 and _sync_hostname(nh, np, addrs):
         return
     raise ApiError(f"{host}:{port} is on a private network. A platform admin can allow it under Configuration → Gateway.")
 
@@ -222,16 +304,24 @@ def firewall_seen() -> float | None:
 
 
 async def refresh() -> int:
-    """Resolve the names again: an address may have changed. Returns how many entries changed."""
+    """Resolve the names again: keep recently-seen IPs for GRACE_SECONDS (rotating DNS / failover), immediately
+    clear any hostname that now resolves to a platform-own address. Returns how many entries changed."""
     n = 0
-    for r in db.q("select host, port, addrs from gateway"):
+    now = time.time()
+    for r in db.q("select * from gateway"):
         addrs = await asyncio.to_thread(_resolve, r["host"])
         if not addrs:
             continue                                   # not resolvable just now: keep what it was
-        v4 = json.dumps([str(a) for a in addrs if a.version == 4 and not a.is_global and not _platform_own(a)])
-        if v4 != r["addrs"]:
+        if any(_platform_own(a) for a in addrs):
+            v4, seen = [], {}
+        else:
+            fresh = sorted({str(a) for a in addrs if a.version == 4 and not a.is_global})
+            v4, seen = _merge_seen(_load_seen(r), fresh, now)
+        v4_json = json.dumps(v4)
+        if v4_json != r["addrs"]:
             n += 1
-        db.x("update gateway set addrs=?, resolved_at=? where host=? and port=?", v4, time.time(), r["host"], r["port"])
+        db.x("update gateway set addrs=?, seen=?, resolved_at=? where host=? and port=?",
+             v4_json, json.dumps(seen), now, r["host"], r["port"])
     write()
     return n
 
@@ -245,7 +335,7 @@ async def loop():
                 print(f"studio: gateway: {n} name(s) resolved to new addresses", flush=True)
         except Exception as e:                         # noqa: BLE001
             print(f"studio: gateway refresh: {e!r}", flush=True)
-        await asyncio.sleep(3600)
+        await asyncio.sleep(REFRESH_SECONDS)
 
 
 def private_s3() -> bool:

@@ -64,15 +64,55 @@ def test_allowed_by_name_or_by_address(gw):
 
 
 def test_names_are_resolved_again(gw, monkeypatch):
+    t = [10_000.0]
+    monkeypatch.setattr(g.time, "time", lambda: t[0])
     run(g.add("nas.home", 9000, "", "ann"))
+    # IP migrates / rotates: both old (in 30-min grace window) and new are open
+    t[0] += 60
     monkeypatch.setattr(g, "_resolve", lambda h: [IP("192.168.1.99")])
     assert run(g.refresh()) == 1
+    assert open(gw / "allow.txt").read() == "192.168.1.20 9000\n192.168.1.99 9000\n"
+    # After grace window expires, old IP drops automatically and only new IP remains
+    t[0] += g.GRACE_SECONDS + 1
+    assert run(g.refresh()) == 1
     assert open(gw / "allow.txt").read() == "192.168.1.99 9000\n"
-    monkeypatch.setattr(g, "_resolve", lambda h: [])            # not resolvable just now: kept as it was
+    # Transient DNS failure: kept as it was
+    monkeypatch.setattr(g, "_resolve", lambda h: [])
     assert run(g.refresh()) == 0 and g.entries()[0]["addrs"] == ["192.168.1.99"]
-    monkeypatch.setattr(g, "_resolve", lambda h: [IP("172.20.0.5")])   # now inside the platform: never opened
+    # Poisoned to point inside the platform: cleared immediately (no grace window!)
+    monkeypatch.setattr(g, "_resolve", lambda h: [IP("172.20.0.5")])
     run(g.refresh())
     assert open(gw / "allow.txt").read() == ""
+
+
+def test_instant_on_demand_failover_and_rotating_pool(gw, monkeypatch):
+    t = [20_000.0]
+    monkeypatch.setattr(g.time, "time", lambda: t[0])
+    run(g.add("nas.home", 9000, "", "ann"))
+    # Registered hostname resolves to a brand-new private IP on first request -> opened immediately
+    t[0] += 5
+    g.check("nas.home", 9000, [IP("192.168.1.88")], "connections")
+    assert open(gw / "allow.txt").read() == "192.168.1.20 9000\n192.168.1.88 9000\n"
+    # Rotating DNS returns a third IP -> pool accumulates cleanly
+    t[0] += 5
+    g.check("nas.home", 9000, [IP("192.168.1.89")], "connections")
+    assert g.entries()[0]["addrs"] == ["192.168.1.20", "192.168.1.88", "192.168.1.89"]
+    # Unregistered raw IP literal or unregistered hostname is STILL refused
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
+        g.check("192.168.1.77", 9000, [IP("192.168.1.77")], "connections")
+    with pytest.raises(ApiError, match="Configuration → Gateway"):
+        g.check("other.home", 9000, [IP("192.168.1.77")], "connections")
+    # Platform-own address on registered hostname is STILL refused (never added!)
+    with pytest.raises(ApiError, match="platform's own"):
+        g.check("nas.home", 9000, [IP("172.20.0.9")], "connections")
+    assert "172.20.0.9" not in open(gw / "allow.txt").read()
+    # Cap at MAX_ADDRS_PER_ENTRY (keeps most recently seen IPs)
+    for i in range(40):
+        t[0] += 1
+        g.check("nas.home", 9000, [IP(f"192.168.2.{i + 1}")], "connections")
+    assert len(g.entries()[0]["addrs"]) == g.MAX_ADDRS_PER_ENTRY
+    assert "192.168.2.40" in g.entries()[0]["addrs"]
+    assert "192.168.1.20" not in g.entries()[0]["addrs"]
 
 
 def test_bucket_shortcuts_on_the_lan(gw, monkeypatch):

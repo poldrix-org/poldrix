@@ -49,7 +49,7 @@ if ! command -v docker >/dev/null; then
   sudo apt-get update -qq
   sudo apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 fi
-sudo usermod -aG docker "$USER"
+sudo usermod -aG docker "${SUDO_USER:-$USER}"
 sudo systemctl enable --now docker >/dev/null
 sudo install -d -m 700 /var/backups/poldrix && sudo install -d -m 700 -o 1000 -g 1000 /var/backups/poldrix/seaweed   # mirror (image user 1000)
 if [ -z "$AUTO" ]; then

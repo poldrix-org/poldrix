@@ -1,15 +1,8 @@
 # package  advisory  why it stays (scripts/check-vulnerabilities.py; a line that isn't needed any more is named by it)
-cryptography  GHSA-537c-gmf6-5ccf  Superset 6.1 allows below 47 only
-cryptography  GHSA-g6cj-pr64-35w5  Superset 6.1 allows below 47 only
-cryptography  GHSA-jwv3-5hgf-82ww  Superset 6.1 allows below 47 only
-cryptography  GHSA-m2h6-j472-rp4c  Superset 6.1 allows below 47 only
 flask  GHSA-68rp-wp8r-4726  low; Superset 6.1's own version, a major version behind the fixed one
 lightgbm  GHSA-fhjh-xqqj-cjf5  no fixed version yet; reached by loading a crafted model file
-msgpack  GHSA-6v7p-g79w-8964  Superset 6.1 allows below 1.1 only; it reads what Superset itself wrote
-msgpack  GHSA-j586-36cw-2gc2  Superset 6.1 allows below 1.1 only; it reads what Superset itself wrote
 orjson  GHSA-8w9h-qcf8-jg86  no fixed version yet; Trino's client needs it, Poldrix's own code doesn't use it
 orjson  GHSA-gxwc-9pfr-x84p  no fixed version yet; Trino's client needs it, Poldrix's own code doesn't use it
 orjson  GHSA-x24x-6cph-g679  no fixed version yet; Trino's client needs it, Poldrix's own code doesn't use it
 orjson  GHSA-xx49-6mph-j9xm  no fixed version yet; Trino's client needs it, Poldrix's own code doesn't use it
 pillow  GHSA-rr9w-vmjp-9cg9  moderate, no fixed version yet; only for image arithmetic on input of its own (ImageMath)
-pyarrow  GHSA-rgxp-2hwp-jwgg  Superset 6.1 allows below 19 only; it reads what Superset itself wrote

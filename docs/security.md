@@ -461,9 +461,9 @@ Desktop read ([excel.md](excel.md): as the token's person, every read audited).
   image's Maven jars are pinned by SHA-256.
 - **Known vulnerabilities**: every week `scripts/check-vulnerabilities.py` compares those packages with the OSV
   database (`.github/workflows/vulnerabilities.yml`) and fails on an advisory that isn't in
-  `scripts/vulnerabilities-accepted.txt`, which says for each why it stays. Remaining advisories are bounded by
-  Superset 6.1's upstream version caps (`cryptography <47`, `pyarrow <19`, `msgpack <1.1`, `flask <4`) or upstream
-  packages without a released fix yet (`orjson`, `lightgbm`, Pillow `ImageMath`).
+  `scripts/vulnerabilities-accepted.txt`, which says for each why it stays. Every remaining High/Critical advisory has
+  no upstream fix released yet (`orjson`, `lightgbm`), alongside Pillow `ImageMath` (moderate, unfixed) and one low
+  advisory in Superset 6.1's `flask 2.3`.
 - **OPA's policies**: Lakekeeper's are vendored in `deploy/opa-policies-lakekeeper.sh` from one Lakekeeper commit
   (`LAKEKEEPER_POLICY_COMMIT`) and checked against `LAKEKEEPER_POLICY_SHA256` before OPA starts; on a mismatch OPA
   doesn't start. `scripts/pin-opa-policies.sh <tag>` takes them from another release.

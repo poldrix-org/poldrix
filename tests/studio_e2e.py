@@ -53,7 +53,7 @@ ON_HOST = host_argv()
 SECTIONS = ["notebooks", "tokens", "isolation", "reports", "pipelines", "realtime", "sharing"]
 EXTRA = ["schedule",            # slow (waits for a cron tick): only when named in --only
          "long_run",            # slow (about 105 minutes): a run outlives its first sign-in
-         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
+         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
 
 
 def results_only(page: str, *, strip_to_report: bool = True) -> str:
@@ -1064,6 +1064,127 @@ def ai_functions(c: Ctx):
     check("translate, Spark", "bestelling" in v["nl"].lower() and v["spark"] == {"1": "praise", "2": "question"}, str(v))
 
 
+def release_2027_1(c: Ctx):
+    """Table branches, backfills, period locks and variance, column impact, picklist drift and auto-masking, on real tables."""
+    h = {**c.studio_token(c.user), "Content-Type": "application/json"}
+
+    def tool(name, **a):
+        r = requests.post(f"{STUDIO}/api/rest/{name}", headers=h, json=a, timeout=180)
+        try:
+            out = r.json()
+        except ValueError:
+            out = {}
+        return (out if r.status_code == 200 else None), r.text[:700]
+
+    def do(sql):
+        out, e = tool("run_sql", sql=sql, lakehouse=c.lh)
+        check(f"sql: {' '.join(sql.split())[:60]}", out is not None, e)
+        return out.get("rows")
+    at = {"lakehouse": c.lh, "schema": "gold"}
+    ref = f"{c.lh}.gold"
+    do("CREATE SCHEMA IF NOT EXISTS gold")
+
+    # ── a branch: merged when main stood still, refused when it didn't ──
+    do("CREATE OR REPLACE TABLE gold.ord AS SELECT * FROM (VALUES (1, DATE '2026-01-01', 10.0), (2, DATE '2026-01-02', 20.0), (3, DATE '2026-01-03', 30.0)) t(id, day, amount)")
+    append = """
+from pyiceberg.catalog import load_catalog
+from app import config, lakefiles
+import pyarrow as pa
+cat = load_catalog(LH, type="rest", uri=f"{config.LAKEKEEPER}/catalog", warehouse=lakefiles.warehouse_spec(LH), token=TOKEN, **{"header.X-Iceberg-Access-Delegation": "vended-credentials"})
+t = cat.load_table(("gold", "ord"))
+new = t.scan().to_arrow().slice(0, 1)
+t.append(new.set_column(0, new.schema.field(0), pa.array([N], new.schema.field(0).type)), branch=BRANCH)
+print("appended")
+"""
+
+    def to_branch(branch, n):
+        p = remote(f"docker exec -i -e PYTHONPATH=/srv/studio poldrix-studio-1 python -",
+                   stdin=f"LH, BRANCH, N, TOKEN = {c.lh!r}, {branch!r}, {int(n)}, {h['Authorization'][7:]!r}\n{append}")
+        check(f"a row written to {branch}", "appended" in p.stdout, (p.stdout + p.stderr)[-600:])
+    for b, moved in (("feat-a", False), ("feat-b", True)):
+        out, e = tool("create_table_branch", **at, table="ord", branch=b)
+        check(f"branch {b}", out, e)
+        to_branch(b, 100 + moved)
+        if moved:
+            do("INSERT INTO gold.ord VALUES (50, DATE '2026-01-05', 5.0)")
+        before = do("SELECT count(*) FROM gold.ord")[0][0]
+        out, e = tool("diff_table_branch", **at, table="ord", branch=b)
+        check(f"its difference (main moved: {moved})", out and out["main_moved"] is moved, e)
+        out, e = tool("merge_table_branch", **at, table="ord", branch=b)
+        now = do("SELECT count(*) FROM gold.ord")[0][0]
+        if moved:
+            check("a merge that would drop main's new rows is refused, and they're there", out is None and now == before, f"{now} rows, {before} before; {e}")
+        else:
+            check("merged: main has the branch's row", out and now == before + 1, f"{now} rows, {before} before; {e}")
+
+    # ── a backfill ──
+    window = dict(**at, table="ord", start_date="2026-01-01", end_date="2026-01-03")
+    out, e = tool("run_table_backfill", **window, sql_template="CREATE OR REPLACE TABLE gold.ord AS SELECT 1 AS id, DATE '{{start}}' AS day, 1.0 AS amount", force=True)
+    check("CREATE OR REPLACE over three days is refused, also when forced", out is None, e)
+    out, e = tool("run_table_backfill", **window, sql_template="INSERT INTO gold.ord SELECT 9, DATE '{{start}}', 1.0")
+    check("a bare INSERT is refused", out is None, e)
+    good = "DELETE FROM gold.ord WHERE day >= DATE '{{start}}' AND day < DATE '{{end}}'; INSERT INTO gold.ord SELECT 7, d, 1.5 FROM (VALUES DATE '{{start}}') t(d) WHERE d >= DATE '{{start}}' AND d < DATE '{{end}}'"
+    for n in (1, 2):
+        out, e = tool("run_table_backfill", **window, sql_template=good, wait_seconds=50)
+        check(f"backfill, time {n}: three days done", out and out["status"] == "ok" and out["partitions_done"] == 3, e)
+        got = do("SELECT count(*), count(DISTINCT day) FROM gold.ord WHERE day < DATE '2026-01-04'")[0]
+        check("one row a day, not two", [int(x) for x in got] == [3, 3], got)
+    check("other days weren't touched", int(do("SELECT count(*) FROM gold.ord WHERE day = DATE '2026-01-05'")[0][0]) == 1)
+
+    # ── a period lock and what moved since ──
+    do("CREATE OR REPLACE TABLE gold.arr AS SELECT * FROM (VALUES (1, 'EMEA', 100.0), (2, CAST(NULL AS varchar), 50.0), (3, 'NA', 25.0)) t(id, region, amount)")
+    out, e = tool("lock_period_snapshot", **at, table="arr", tag="2026-Q3-CLOSE")
+    check("period locked", out, e)
+    do("UPDATE gold.arr SET region = 'DACH' WHERE id = 2")
+    do("UPDATE gold.arr SET amount = 90.0 WHERE id = 1")
+    do("INSERT INTO gold.arr SELECT n, 'EMEA', 1.0 FROM UNNEST(sequence(100, 219)) t(n)")
+    v = dict(**at, table="arr", tag="2026-Q3-CLOSE", measure_column="amount", group_by="region")
+    out, e = tool("compare_period_variance", **v, key_columns=["id"], limit=5)
+    k = (out or {}).get("categories") or {}
+    check("variance: all 120 added rows count, 5 are shown", k and k["added"]["count"] == 120 and len(k["added"]["samples"]) == 5 and out["net_delta"] == 110, e)
+    check("...a region that was empty is a remap, a new amount a change", k["remapped"]["count"] == 1 and k["value_changed"]["count"] == 1, e)
+    out, e = tool("compare_period_variance", **v, key_columns=["region"])
+    check("keys that don't name one row are refused", out is None and "doesn't name one row" in e, e)
+    out, e = tool("unlock_period_snapshot", **at, table="arr", tag="2026-Q3-CLOSE", reason="e2e")
+    check("unlocked", out, e)
+
+    # ── what depends on a column ──
+    do("CREATE OR REPLACE MATERIALIZED LAKE VIEW gold.big AS SELECT id FROM gold.arr WHERE amount > 10")
+    out, e = tool("column_impact", target=f"{ref}.arr.amount")
+    check("a column a view only filters by has a consumer", out and out["severity"] != "none" and any(d["table"] == f"{ref}.big" for d in out["downstream_columns"]), e)
+
+    # ── picklist drift ──
+    do("CREATE OR REPLACE TABLE gold.deals AS SELECT n AS id, IF(n <= 50, 'Won', 'Lost') AS stage FROM UNNEST(sequence(1, 100)) t(n)")
+    out, e = tool("save_quality_checks", **at, table="deals", checks=[{"kind": "drift", "column": "stage"}])
+    check("a drift check", out, e)
+
+    def runs():
+        out, e = tool("run_quality_checks", lakehouse=c.lh, table="gold.deals")
+        return json.dumps(out or e)
+    check("its first run learns the values", "recorded as baseline" in runs())
+    do("UPDATE gold.deals SET stage = 'Won (Upsell)' WHERE id <= 40")
+    r = runs()
+    check("a renamed value is found, and not named", "1 unseen value in 40 rows" in r and "Upsell" not in r, r[:600])
+    out, e = tool("list_quality_incidents", workspace=c.pid)
+    inc = next((i for i in (out or {}).get("open", (out or {}).get("incidents", [])) if "deals" in json.dumps(i)), None)
+    check("an incident opened", inc, e)
+    out, e = tool("act_on_quality_incident", workspace=c.pid, incident=inc["id"], action="accept_values")
+    check("its values accepted", out, e)
+    check("the next run passes", "no drift" in runs())
+    out, e = tool("morning_confidence_digest", workspace=c.pid)
+    check("the digest", out, e)
+
+    # ── private data, with a rule the table has already ──
+    do("CREATE OR REPLACE TABLE gold.people AS SELECT * FROM (VALUES (1, 'EMEA', 'a@example.com', '{\"user\": {\"ssn\": \"123-45-6789\"}}'), "
+       "(2, 'NA', 'b@example.com', '{\"user\": {\"ssn\": \"234-56-7890\"}}'), (3, 'NA', 'c@example.com', '{\"user\": {\"ssn\": \"345-67-8901\"}}')) t(id, region, email, payload)")
+    out, e = tool("save_table_security", **at, table="people", rows=[{"people": ["*"], "filter": "region = 'EMEA'"}], columns=[{"column": "region", "mask": "null"}])
+    check("a rule by hand", out is not None, e)
+    out, e = tool("scan_new_pii", **at, table="people", auto_mask=True)
+    check("auto-mask: the e-mail and the JSON column", out and {m["column"]: m["mask"] for m in out["masked"]} == {"email": "email", "payload": "redact"}, e)
+    out, e = tool("get_table_security", lakehouse=c.lh, schema="gold", table="people")
+    check("...next to the rule that was there", "region = 'EMEA'" in e and '"region"' in e and '"payload"' in e, e)
+
+
 def mcp_tools(c: Ctx):
     """The newer capabilities, called over MCP as the person."""
     h = {**c.studio_token(c.user), "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
@@ -1850,7 +1971,7 @@ def quality(c: Ctx):
     check("all fine", out.startswith("ok") or " ok checked" in out, out[:800])
     check("what was found", "1 of 3 rows fail (33.33%)" in out and "all 3 rows pass" in out, out[:1200])
     out = post("settings", schedule="", webhook=f"https://ntfy.sh/{topic}", emails="someone@elsewhere.example")
-    check("only members are mailed", "Only members" in out, out[:300])
+    check("only members are mailed", "Only members" in out or "Email isn't set up" in out, out[:300])      # (an installation without mail says that first)
     out = post("settings", schedule="", webhook=f"https://ntfy.sh/{topic}")
     check("alert address saved", "Saved." in out, out[:300])
     c.sql("INSERT INTO bronze.dq VALUES (1, '  ', 99.0, current_timestamp), (NULL, 'd', 98.0, current_timestamp)")

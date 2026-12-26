@@ -5,7 +5,7 @@ import urllib.parse
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from urllib.parse import quote
-from .. import gateway, audit, capacity, insights, people, services as svc, status as platform_status
+from .. import gateway, audit, capacity, datagov, insights, people, recycle, services as svc, status as platform_status
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _admin, _workspace, flash_redirect, page
@@ -25,7 +25,13 @@ async def admin_gateway(request: Request, added: str = "", removed: str = "", ho
                                              or cn.is_test_host(h)])      # (what the code lets past its checks now)
     env = {"POLDRIX_CONNECTION_ALLOW_HOSTS": shown,
            "POLDRIX_GIT_ALLOW_HOSTS": sorted(gitcmd.ALLOW())}
-    return await page(request, "admin_gateway.html", user, entries=gateway.entries(), added=added, removed=removed,
+    rows = gateway.entries()
+    try:
+        used = await asyncio.wait_for(asyncio.to_thread(gateway.used_by, rows), 5)
+    except TimeoutError:                                         # (a name server that doesn't answer: by the names as they are)
+        used = gateway.used_by(rows, resolve=False)
+    return await page(request, "admin_gateway.html", user, entries=rows, used=used, names=await datagov.workspace_names(),
+                      mine={w["project-id"] for w in await svc.workspaces(user)}, added=added, removed=removed,
                       form={"host": host[:253], "port": port[:5], "note": note[:200]},     # (an entry refused: as it was typed)
                       private_s3=gateway.private_s3(), seen=gateway.firewall_seen(), env=env, max_entries=gateway.MAX)
 
@@ -85,29 +91,31 @@ async def workspace_audit(request: Request, pid: str, f: dict = Depends(_audit_f
     return await _audit_page(request, user, f, pid, ws)
 
 
-async def _insights_page(request, user, pid, ws, view, range, q, person, tests=True, sort="", direction=""):
-    view, range = view if view in insights.VIEWS else "frequent", insights.chosen(user.sub, range)
+async def _insights_page(request, user, pid, ws, view, range, q, person, tests=True, sort="", direction="", own=False):
+    # (a workspace's page opens on who uses its data; the platform's on what runs most)
+    view, range = view if view in insights.VIEWS else "people" if pid else "frequent", insights.chosen(user.sub, range)
     days = insights.RANGES[range][1]
-    rows = await asyncio.to_thread(insights.rows, view, pid, days, q, person, tests, sort, direction)
-    total = await asyncio.to_thread(insights.totals, pid, days, q, person, tests)
+    rows = await asyncio.to_thread(insights.rows, view, pid, days, q, person, tests, sort, direction, own)
+    total = await asyncio.to_thread(insights.totals, pid, days, q, person, tests, own)
+    common = None if q or person else await asyncio.to_thread(insights.failing, pid, days, tests)
     people_ = await insights.names({r["sub"] for r in rows if r.get("sub")} | ({person} if person else set()))
     return await page(request, "insights.html", user, columns=insights.COLUMNS[view], order=insights.ordered(view, sort, direction), text=insights.TEXT, sorted_=sort, rows=rows, total=total, view=view, range=range, q=q, person=person, people=people_,
-                      views=insights.VIEWS, ranges=insights.RANGES, label=insights.source_label, days=insights.KEEP_DAYS, tests=tests,
+                      views=insights.VIEWS, ranges=insights.RANGES, label=insights.source_label, days=insights.KEEP_DAYS, tests=tests, own=own, common=common, named=insights.named,
                       base=f"/w/{pid}/insights" if pid else "/admin/queries", **({"ws": ws} if ws else {}))
 
 
 @router.get("/admin/queries", response_class=HTMLResponse)
-async def admin_queries(request: Request, view: str = "", range: str = "", q: str = "", person: str = "", tests: str = "", sort: str = "", dir_: str = Query("", alias="dir"), user: User = Depends(current_user)):
+async def admin_queries(request: Request, view: str = "", range: str = "", q: str = "", person: str = "", tests: str = "", own: str = "", sort: str = "", dir_: str = Query("", alias="dir"), user: User = Depends(current_user)):
     """Every query on the SQL engine (insights.py)."""
     _admin(user)
-    return await _insights_page(request, user, None, None, view, range, q, person, bool(tests), sort, dir_)
+    return await _insights_page(request, user, None, None, view, range, q, person, bool(tests), sort, dir_, bool(own))
 
 
 @router.get("/w/{pid}/insights", response_class=HTMLResponse)
-async def workspace_queries(request: Request, pid: str, view: str = "", range: str = "", q: str = "", person: str = "", sort: str = "", dir_: str = Query("", alias="dir"), user: User = Depends(current_user)):
+async def workspace_queries(request: Request, pid: str, view: str = "", range: str = "", q: str = "", person: str = "", own: str = "", sort: str = "", dir_: str = Query("", alias="dir"), user: User = Depends(current_user)):
     ws = await _workspace(user, pid)
     await svc.require(user, pid, "read_grants", "see query insights")
-    return await _insights_page(request, user, pid, ws, view, range, q, person, True, sort, dir_)
+    return await _insights_page(request, user, pid, ws, view, range, q, person, True, sort, dir_, bool(own))
 
 
 @router.get("/admin/capacity", response_class=HTMLResponse)
@@ -116,16 +124,19 @@ async def admin_capacity(request: Request, range: str = "", tests: str = "", use
     platform_status.require_admin(user)
     range = capacity.chosen(user.sub, range)
     days = capacity.RANGES[range][1]
-    names = {w["project-id"]: w["project-name"] for w in await svc.workspaces(user)}
+    mine = {w["project-id"]: w["project-name"] for w in await svc.workspaces(user)}
+    names = {**await datagov.workspace_names(), **mine}         # (every live workspace, also the ones the admin isn't in)
+    known, deleted = datagov.names_known(), recycle.workspaces()
     host, disk = await asyncio.to_thread(capacity.series, "host", days), await asyncio.to_thread(capacity.series, "disk", days)
     try:
         now = await platform_status.collector("/v1/host")
     except platform_status.Unavailable:
         now = {}
-    total, fs = (now.get("mem") or {}).get("total"), (now.get("fs") or [{}])[0].get("total")
-    return await page(request, "capacity.html", user, range=range, ranges=capacity.RANGES, days=capacity.KEEP_DAYS, names=names,
-                      cpu=capacity.chart(host, "cpu", 100), mem=capacity.chart(host, "mem", total), disk=capacity.chart(disk, "mem", fs),
-                      mem_total=total, disk_total=fs, workspaces=await asyncio.to_thread(capacity.workspaces, days, names, None, bool(tests)),
+    total, disk0 = (now.get("mem") or {}).get("total"), (now.get("fs") or [{}])[0]
+    fs = disk0.get("total")
+    return await page(request, "capacity.html", user, range=range, ranges=capacity.RANGES, days=capacity.KEEP_DAYS, names=names, mine=mine, known=known,
+                      room=capacity.growth(disk, fs, disk0.get("free")), cpu=capacity.chart(host, "cpu", 100), mem=capacity.chart(host, "mem", total), disk=capacity.chart(disk, "mem", fs),
+                      mem_total=total, disk_total=fs, workspaces=await asyncio.to_thread(capacity.workspaces, days, names, None, bool(tests), deleted, known),
                       services=await asyncio.to_thread(capacity.services, days), items=await asyncio.to_thread(capacity.items, days, names, None, bool(tests)), tests=bool(tests))
 
 

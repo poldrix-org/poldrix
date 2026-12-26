@@ -332,6 +332,8 @@ async def nightly(t: dt.datetime | None = None):
 
 
 async def loop():
+    from . import insights, services as svc
+    svc.SOURCE.set(insights.UPKEEP)                      # (this task's queries: Poldrix's own, not people's)
     while True:
         await asyncio.sleep(900)
         try:

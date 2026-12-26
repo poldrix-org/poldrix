@@ -1953,7 +1953,7 @@ async def query_insights(workspace: str = "", view: str = "frequent", days: int 
     people_ = await insights.names({r["sub"] for r in rows if r.get("sub")})
     out = []
     for r in rows:
-        r = {k: v for k, v in r.items() if k not in ("shape", "projects", "query_id")}
+        r = {k: v for k, v in r.items() if k not in ("shape", "projects", "query_id", "own")}
         if "sub" in r:
             r["person"] = people_.get(r.pop("sub"), "")
         if r.get("sql"):

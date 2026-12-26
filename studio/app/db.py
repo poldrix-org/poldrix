@@ -119,7 +119,7 @@ INDEXES = [("pipelines", "project_id"), ("queries", "project_id"), ("lakehouses"
            ("run_nonces", "run_id"), ("tour_runs", "sub"), ("superset_roles", "project_id"),
            ("workspace_aliases", "project_id"), ("lake_view_runs", "catalog, started"), ("stream_rule_events", "status"),
            ("alert_events", "pipeline_id"), ("monitoring_runs", "project_id, at"), ("mail_sent", "pid, at"),
-           ("deployment_runs", "deployment_id"), ("item_shares", "to_pid, kind")]
+           ("deployment_runs", "deployment_id"), ("item_shares", "to_pid, kind"), ("sessions", "sub")]
 
 
 def ensure_indexes():

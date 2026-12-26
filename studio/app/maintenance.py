@@ -103,9 +103,13 @@ class Token:
 
 
 async def _sql(tok: Token, sql: str, catalog: str) -> list:
-    from . import services as svc
+    from . import insights, services as svc
     token = await tok.get()
-    _, rows = await asyncio.wait_for(asyncio.to_thread(svc._run_sql, token, sql, catalog, None, 0), TABLE_LIMIT)
+    was = svc.SOURCE.set(insights.UPKEEP)                 # (query insights tells it from people's queries)
+    try:
+        _, rows = await asyncio.wait_for(asyncio.to_thread(svc._run_sql, token, sql, catalog, None, 0), TABLE_LIMIT)
+    finally:
+        svc.SOURCE.reset(was)
     return rows
 
 

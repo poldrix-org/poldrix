@@ -197,7 +197,7 @@ def via_of(source: str) -> tuple[str, str]:
         return "notebook", path[i:] if i >= 0 else path
     if source.startswith("pipeline:") and source.split(":")[1].isdigit():
         return "pipeline", source.split(":", 1)[1]
-    if source == "poldrix-studio":
+    if source in ("poldrix-studio", "poldrix-maintenance"):
         return "sql", "Studio"
     return "sql", source or "SQL"
 

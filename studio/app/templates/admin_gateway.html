@@ -14,9 +14,9 @@
 {% if entries %}
 <div class="table-scroll"><table class="items panel">
   <caption class="sr-only">Servers on your network the platform may reach</caption>
-  <thead><tr><th>Server</th><th>Port</th><th>Addresses (for notebooks and pipelines)</th><th>Note</th><th>Added</th><th></th></tr></thead>
+  <thead><tr><th>Server</th><th class="num">Port</th><th>Addresses (for notebooks and pipelines)</th><th>Note</th><th>Used by</th><th>Added</th><th></th></tr></thead>
   <tbody>{% for e in entries %}
-  <tr><td class="name"><code>{{ e.host }}</code></td><td>{{ e.port }}</td>
+  <tr><td class="name"><code>{{ e.host }}</code></td><td class="num">{{ e.port }}</td>
     <td>{% for a in e.addrs %}<div><code>{{ a }}</code>
         {% set st = e.applied[a] if e.applied is not none else none %}
         {% if st == 'open' %}<span class="status success">open</span>
@@ -24,7 +24,11 @@
         {% else %}<span class="muted">not applied yet</span>{% endif %}</div>
       {% else %}<span class="status failure">name not found: nothing opened</span>{% endfor %}</td>
     <td>{{ e.note }}</td>
-    <td><small>{{ e.added_by }}<br>{{ e.added_at | ts }}</small></td>
+    {% set all_ = used.get((e.host, e.port), []) %}{% set live = all_ | rejectattr('gone') | list %}<td class="gw-used">{% for c in live[:3] %}
+      <div>{% if c.pid in mine %}<a href="/w/{{ c.pid }}/connections">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}<br><small class="muted">{{ names.get(c.pid) or 'workspace …' ~ c.pid[-8:] }}{% if c.shared %} and <span title="{% for s in c.shared %}{{ names.get(s) or '…' ~ s[-8:] }}{{ ', ' if not loop.last }}{% endfor %}">{{ c.shared | length }} more</span>{% endif %}</small></div>{% endfor %}
+      {% if live | length > 3 %}<small class="muted">and {{ live | length - 3 }} more connections</small>{% endif %}
+      {% if not live %}<span class="badge gov-issue" title="No saved connection uses this server and port. Notebooks, pipelines' own code, webhooks and git can still use it.">no connection</span>{% if all_ %}<br><small class="muted">only in a deleted workspace</small>{% endif %}{% endif %}</td>
+    <td><small>{{ e.added_by }}<br><span style="white-space:nowrap">{{ e.added_at | ts }}</span></small></td>
     <td class="item-actions"><form method="post" action="/admin/gateway/remove" data-confirm="Close {{ e.host }}:{{ e.port }}? Connections, pipelines and notebooks that use it stop reaching it.">
       <input type="hidden" name="host" value="{{ e.host }}"><input type="hidden" name="port" value="{{ e.port }}">
       <button class="small secondary" type="submit" aria-label="Remove {{ e.host }}:{{ e.port }}">Remove</button></form></td></tr>
@@ -37,7 +41,7 @@
   <label>Port <input name="port" type="number" min="1" max="65535" required placeholder="5432" style="min-width:0;width:7em" value="{{ form.port }}"></label>
   <label class="grow">Note <input name="note" maxlength="200" placeholder="what it is, who asked" autocomplete="off" value="{{ form.note }}"></label>
   <button type="submit" class="small">Allow</button></form>
-<p><small class="muted">Names are looked up again on demand and every minute; private IPv4 CIDRs up to <code>/24</code> (e.g. <code>10.20.4.0/28</code>) are supported for fixed database subnets. The platform's own addresses, and the host it runs on, can't be opened.
+<p><small class="muted">Used by shows saved connections; code in notebooks and pipelines, webhooks and git can reach a server without one. Names are looked up again on demand and every minute; private IPv4 CIDRs up to <code>/24</code> (e.g. <code>10.20.4.0/28</code>) are supported for fixed database subnets. The platform's own addresses, and the host it runs on, can't be opened.
   TCP only. At most {{ max_entries }} entries.</small></p>
 </div>
 

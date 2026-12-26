@@ -196,6 +196,40 @@ def entries() -> list[dict]:
     return rows
 
 
+def used_by(rows: list[dict], resolve: bool = True) -> dict[tuple[str, int], list[dict]]:
+    """{(host, port): [{pid, name, gone, shared: [pid]}]}: the saved connections that reach each entry's server and port, by its name or
+    an address, with the workspaces they're shared with. gone: its workspace is in the recycle bin. Notebooks, webhooks and git can
+    use an entry without a connection, so none here doesn't mean unused. resolve: look up names that no entry has."""
+    from . import recycle
+    gone = recycle.workspaces()
+    shared: dict[tuple[str, str], list[str]] = {}
+    for r in db.q("select owner_pid, name, to_pid from connection_shares order by to_pid"):
+        if r["to_pid"] not in gone:
+            shared.setdefault((r["owner_pid"], r["name"]), []).append(r["to_pid"])
+    ports = {r["port"] for r in rows}
+    addrs_of: dict[str, set[str]] = {}
+    for r in rows:
+        addrs_of.setdefault(r["host"], set()).update(r["addrs"])
+    out: dict[tuple[str, int], list[dict]] = {(r["host"], r["port"]): [] for r in rows}
+    for c in db.q("select project_id, name, host, port from connections order by project_id, name"):
+        if c["port"] not in ports:
+            continue
+        try:
+            host = _norm_host(c["host"])
+        except ApiError:
+            continue
+        if host not in addrs_of:
+            addrs_of[host] = {host} if _is_ip(host) else {str(a) for a in _resolve(host)} if resolve else set()
+        for r in rows:
+            if r["port"] != c["port"]:
+                continue
+            nets = [n for x in r["addrs"] if (n := _parse_cidr(x)) is not None]
+            if host == r["host"] or addrs_of[host] & set(r["addrs"]) or any(_is_ip(a) and ipaddress.ip_address(a) in n for a in addrs_of[host] for n in nets):
+                out[(r["host"], r["port"])].append({"pid": c["project_id"], "name": c["name"], "gone": c["project_id"] in gone,
+                                                    "shared": shared.get((c["project_id"], c["name"]), [])})
+    return out
+
+
 async def add(host: str, port, note: str, by: str) -> dict:
     host = _norm_host(host)
     try:

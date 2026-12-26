@@ -561,11 +561,7 @@ iframe.nb-preview { flex: 1 1 auto; width: 100%; min-height: 50vh; border: 1px s
 .st-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 18px; align-items: start; }
 .st-side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 64px; }
 .st-side h2 { margin: 0 0 10px; }
-@media (max-width: 1100px) { .st-layout { grid-template-columns: 1fr; } .st-side { position: static; } }
-.st-problems { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.st-problems li { padding: 7px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); display: flex; gap: 10px; align-items: center; }
-.st-problems li.lvl-bad { background: var(--danger-soft); border-color: var(--danger-line); font-weight: 600; }
-.st-problems li.lvl-warn { background: var(--warn-soft); border-color: var(--warn-line); }
+@media (max-width: 1100px) { .st-layout { grid-template-columns: minmax(0, 1fr); } .st-side { position: static; } }
 .st-allgood { margin: 0 0 14px; display: flex; gap: 10px; align-items: center; color: var(--muted); }
 .st-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .st-tile { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -1814,3 +1810,51 @@ label.agent-trow:hover { background: var(--panel-2); }
 label.agent-trow[hidden] { display: none; }
 label.agent-trow input[type=checkbox] { width: auto; min-height: 0; margin: 0; flex-shrink: 0; }
 .agent-tname { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ── admin ── */
+/* query insights: the table, then the query on one line; the whole query on a click */
+.iq-table { table-layout: fixed; min-width: 900px; }
+.iq-table th:first-child { width: 48%; }
+.iq > summary { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: baseline; list-style: none; font-weight: 400; color: var(--text); }
+.iq > summary::-webkit-details-marker { display: none; }
+.iq > summary::before { content: "▸"; font-size: 10px; color: var(--faint); }
+.iq[open] > summary::before { content: "▾"; }
+.iq > summary b, .iq > summary code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iq > summary code { grid-column: 2; background: none; border: 0; padding: 0; font-size: 12px; color: var(--muted); }
+.iq-table td { padding-top: 7px; padding-bottom: 7px; }
+.iq-table pre { margin: 6px 0 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* audit log: why something was refused stands under the action */
+.audit { table-layout: fixed; min-width: 860px; }
+.audit th:nth-child(1) { width: 9%; } .audit th:nth-child(2) { width: 21%; }
+.audit td { vertical-align: top; overflow-wrap: anywhere; }
+.audit-why { margin-top: 4px; }
+/* capacity */
+.cap-grew { display: block; font-size: 13px; color: var(--muted); } .cap-grew.short { color: var(--warn); font-weight: 600; }
+.cap-failed, a.cap-failed { color: var(--danger); font-weight: 600; }
+/* Status: Needs you */
+.st-needs.card { padding: 14px 18px 6px; margin: 0 0 16px; border-left: 4px solid var(--warn); } .st-needs.bad.card { border-left-color: var(--danger); }
+.st-needs-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .st-needs-head h2, .st-needs form { margin: 0; }
+.st-needs ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.st-needs li { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--border); }
+.st-needs li small { display: block; margin-top: 2px; overflow-wrap: anywhere; } .st-needs li .status { justify-self: start; }
+.st-needs-hidden { display: flex; gap: 4px; align-items: baseline; margin: 0 0 14px; } .st-needs.card .st-needs-hidden { margin: 0 0 8px; }
+@media (max-width: 700px) { .st-needs li { grid-template-columns: 74px minmax(0, 1fr); } .st-needs li > a { grid-column: 2; } }
+.st-side details > ul.st-alerts { max-height: 260px; overflow-y: auto; }
+/* runs: schedules that are off */
+.runs-off > .table-scroll { margin-top: 10px; }
+/* directory, in one line */
+.dir-card { padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 14px; align-items: center; } .dir-line { display: contents; } .dir-line form { margin: 0; order: 3; }
+.dir-card > details { border: 0; padding: 0; margin: 0; background: none; order: 2; } .dir-card > details[open] { grid-column: 1 / -1; order: 4; }
+@media (max-width: 700px) { .dir-line > span { grid-column: 1 / -1; } .dir-card { grid-template-columns: 1fr auto; } }
+ .dir-card > details > summary { color: var(--accent-2); font-weight: 500; font-size: 13px; }
+/* groups: one line each, its details under it */
+.group-more > td { background: var(--panel-2); padding: 12px 16px 16px; } .group-more h3 { margin: 14px 0 6px; } .group-more[hidden] { display: none; }
+table.items tr.group-more:hover > td { background: var(--panel-2); }
+.group-more .row-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+/* private data policy: what each choice would do */
+.dlp-policy .dlp-levels.explained { flex-direction: column; gap: 8px; margin-bottom: 12px; } .dlp-policy form:has(.explained) { display: block; }
+.dlp-policy .dlp-levels.explained label { display: grid; grid-template-columns: auto 230px minmax(0, 1fr); gap: 2px 8px; align-items: baseline; } .dlp-levels.explained small { font-weight: 400; font-size: 12.5px; }
+@media (max-width: 700px) { .dlp-policy .dlp-levels.explained label { grid-template-columns: auto minmax(0, 1fr); } .dlp-levels.explained small { grid-column: 2; } }
+.dlp-exposed > summary { cursor: pointer; font-weight: 400; } .dlp-exposed .as-link { color: var(--accent-2); text-decoration: underline; } .dlp-exposed ul { margin: 8px 0 0; padding-left: 20px; max-height: 320px; overflow-y: auto; }
+/* gateway */
+.gw-used { min-width: 130px; } .gw-used > div + div { margin-top: 6px; }

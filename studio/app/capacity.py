@@ -175,11 +175,24 @@ def services(days: int, now: float | None = None) -> list[dict]:
     return out
 
 
-def workspaces(days: int, names: dict[str, str], now: float | None = None, tests: bool = True) -> list[dict]:
+def growth(rows: list[dict], total: float | None, free: float | None = None) -> dict | None:
+    """What the disk has free now and how much it grew between the first and the last reading; `short` when that's more than is free."""
+    if not rows or not total:
+        return None
+    left = free if free is not None else max(0, total - (rows[-1]["mem"] or 0))
+    secs = rows[-1]["at"] - rows[0]["at"]
+    grew = (rows[-1]["mem"] or 0) - (rows[0]["mem"] or 0)
+    n, unit = (round(secs / 86400), "day") if secs >= 86400 else (round(secs / 3600), "hour")
+    return {"free": left, "total": total, "grew": grew if n else None, "over": f"{n} {unit}{'s' if n != 1 else ''}", "short": grew > left}
+
+
+def workspaces(days: int, names: dict[str, str], now: float | None = None, tests: bool = True, deleted: set[str] = frozenset(), known: bool = True) -> list[dict]:
+    """names: every live workspace's. One that isn't there counts as deleted when the names could be read (known), or when it's in
+    the recycle bin (deleted); otherwise it stands on its own line, without a name."""
     now = now or time.time()
     since = now - days * 86400
     out: dict[str, dict] = {}
-    row = lambda pid: out.setdefault(pid, {"pid": pid, "name": names.get(pid, "(deleted)"), "bytes": 0, "before": None, "sql": 0.0, "queries": 0, "read": 0, "runs": 0, "secs": 0.0, "failed": 0})  # noqa: E731
+    row = lambda pid: out.setdefault(pid, {"pid": pid, "name": names.get(pid) or f"Workspace …{pid[-8:]}", "bytes": 0, "before": None, "sql": 0.0, "queries": 0, "read": 0, "runs": 0, "secs": 0.0, "failed": 0})  # noqa: E731
     last = db.q("select max(day) d from cap_storage")[0]["d"]
     first = db.q("select min(day) d from cap_storage where day >= ?", dt.date.fromtimestamp(since).isoformat())[0]["d"]
     for r in db.q("select day, project_id, sum(bytes) b from cap_storage where day in (?, ?) group by day, project_id", last, first):
@@ -201,8 +214,9 @@ def workspaces(days: int, names: dict[str, str], now: float | None = None, tests
         from . import testtraces
         hide = testtraces.workspaces()
         out = {pid: w for pid, w in out.items() if pid not in hide}
-    gone = [w for pid, w in out.items() if pid not in names]
-    here = sorted((w for pid, w in out.items() if pid in names), key=lambda w: -w["bytes"])
+    is_gone = lambda pid: pid in deleted or (known and pid not in names)               # noqa: E731
+    gone = [w for pid, w in out.items() if is_gone(pid)]
+    here = sorted((w for pid, w in out.items() if not is_gone(pid)), key=lambda w: -w["bytes"])
     if gone:
         here.append({"pid": "", "name": f"{len(gone)} deleted workspace{'s' if len(gone) != 1 else ''}", "before": None,
                      **{k: sum(w[k] for w in gone) for k in ("bytes", "sql", "queries", "read", "runs", "secs", "failed")}})
@@ -212,10 +226,14 @@ def workspaces(days: int, names: dict[str, str], now: float | None = None, tests
 def items(days: int, names: dict[str, str], now: float | None = None, tests: bool = True) -> dict:
     since = (now or time.time()) - days * 86400
     no = "" if tests else "and project_id not in (select pid from test_workspaces) "
-    noq = "" if tests else "and sub not in (select sub from test_people) and not exists (select 1 from test_workspaces t where instr(projects, ',' || t.pid || ',') > 0) "
+    noq, noargs = "", []
+    if not tests:
+        from . import insights
+        cond, noargs = insights.without_tests()
+        noq = f"and {cond} "
     return {"pipelines": db.q("select project_id, pipeline_id, max(name) name, count(*) n, sum(secs) secs, max(secs) longest, sum(1 - ok) failed from cap_runs "
                               f"where start >= ? {no}group by project_id, pipeline_id order by secs desc limit 10", since),
             "tables": db.q("select t.catalog, t.schema_name, t.table_name, t.bytes, t.rows, l.project_id from table_maintenance t "
                            "join lakehouses l on l.catalog = t.catalog where t.bytes > 0 order by t.bytes desc limit 10"),
             "queries": db.q("select shape, max(sql) sql, count(*) n, sum(cpu) cpu, sum(bytes) bytes from trino_queries where at >= ? "
-                            f"{noq}group by shape order by cpu desc limit 10", since)}
+                            f"{noq}group by shape order by cpu desc limit 10", since, *noargs)}

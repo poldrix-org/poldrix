@@ -31,7 +31,7 @@
   {% if e.locked %}<details><summary><small>The exact versions</small></summary><pre class="code"><code>{{ e.packages | join('\n') }}</code></pre></details>{% endif %}
 </details>{% else %}<p class="muted">None yet.</p>{% endfor %}
 {% if can_write %}<form method="post" action="/w/{{ ws['project-id'] }}/environment/named" class="editor">
-  <label>New environment <input name="name" required pattern="[a-z][a-z0-9-]{0,39}" placeholder="churn-lgbm"></label>
+  <label>New environment <input name="name" required pattern="[a-z][a-z0-9\-]{0,39}" placeholder="churn-lgbm"></label>
   <label>Packages <small class="muted">(one per line; everything it needs, as the workspace's own list isn't added)</small>
     <textarea name="text" rows="4" required spellcheck="false" placeholder="lightgbm&#10;pandas>=2.2"></textarea></label>
   <div class="toolbar"><button type="submit">Add</button></div></form>{% endif %}

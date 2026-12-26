@@ -61,7 +61,7 @@ rclone mount poldrix-{{ catalog }}: ~/{{ catalog }}-files</pre>
   <form hx-post="{{ base }}/files/shortcut" hx-target="#pane" style="margin-top:10px" id="sc-form">
     <input type="hidden" name="path" value="{{ path }}">
     <div class="grid">
-      <label>Folder name <input name="name" required placeholder="sales_raw" pattern="[^/\\]{1,200}"></label>
+      <label>Folder name <input name="name" required placeholder="sales_raw" pattern="[^\/\\]{1,200}"></label>
       <label>Points to <select name="target" id="sc-target"><option value="lakehouse">a folder in another lakehouse</option>
         <option value="s3" {{ 'disabled' if not s3_connections }}>an S3 bucket{{ ' (add an S3 connection first)' if not s3_connections }}</option></select></label>
     </div>

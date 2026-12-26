@@ -64,7 +64,7 @@
   <h2 style="margin-top:0">New connection</h2>
   <form method="post" action="/w/{{ P }}/connections" id="conn-form">
     <div class="grid">
-      <label>Name <input name="name" required pattern="[a-z][a-z0-9_-]{0,62}" placeholder="crm"></label>
+      <label>Name <input name="name" required pattern="[a-z][a-z0-9_\-]{0,62}" placeholder="crm"></label>
       <label>Type <select name="kind" id="conn-kind">{% for k, (label, port) in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
     </div>
     <div class="grid">

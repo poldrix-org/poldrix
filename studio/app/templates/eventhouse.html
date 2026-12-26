@@ -78,7 +78,7 @@
     <details><summary>Send on as an eventstream</summary>
       <form method="post" action="/w/{{ P }}/realtime/derive">
         <div class="grid"><label>From <select name="source">{% for n in streamable %}<option>{{ n }}</option>{% endfor %}</select></label>
-          <label>New eventstream <input name="stream" required pattern="[a-z0-9][a-z0-9._-]{0,100}" placeholder="hot-machines"></label>
+          <label>New eventstream <input name="stream" required pattern="[a-z0-9][a-z0-9._\-]{0,100}" placeholder="hot-machines"></label>
           <label>Events <select name="mode"><option value="append-only">every new or changed row</option><option value="upsert">per key, with removals</option></select></label>
           <label>Key <small>(per key)</small><input name="key" placeholder="machine"></label></div>
         <small class="muted">Its rows arrive in the eventstream as JSON within a second or two: for streaming alerts, pipelines and apps. With a key, a row that goes away is an event without contents.</small>

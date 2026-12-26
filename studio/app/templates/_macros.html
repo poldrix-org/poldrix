@@ -180,7 +180,7 @@
       <input type="hidden" name="ref" value="{{ ref }}">
       <label class="im-label" for="im-name-{{ ref | replace(':', '-') | replace(' ', '-') }}">Rename</label>
       <div class="im-inline"><input id="im-name-{{ ref | replace(':', '-') | replace(' ', '-') }}" name="name" value="{{ name }}" required maxlength="200" aria-label="New name"
-        {% if kind == 'connection' %}pattern="[a-z][a-z0-9_-]{0,62}" title="lowercase letters, digits, - and _"{% endif %}>
+        {% if kind == 'connection' %}pattern="[a-z][a-z0-9_\-]{0,62}" title="lowercase letters, digits, - and _"{% endif %}>
       <button type="submit" class="small">Save</button></div>
     </form>
     {% endif %}

@@ -53,7 +53,7 @@
   {% elif type == 'eventstream' %}
     {% if realtime %}
     <form method="post" action="/w/{{ P }}/realtime/topics">
-      <label>Name <small>(apps send to <code>{{ realtime.prefix }}&lt;name&gt;</code>)</small><input name="name" required autofocus placeholder="orders" pattern="[a-z0-9][a-z0-9._-]{0,100}"></label>
+      <label>Name <small>(apps send to <code>{{ realtime.prefix }}&lt;name&gt;</code>)</small><input name="name" required autofocus placeholder="orders" pattern="[a-z0-9][a-z0-9._\-]{0,100}"></label>
       <label>Partitions <input name="partitions" type="number" min="1" max="12" value="1"></label>
       <button type="submit">Create</button>
     </form>
@@ -65,7 +65,7 @@
     <p><a role="button" href="/w/{{ P }}/pipelines/new">Open the pipeline builder</a></p>
   {% elif type == 'experiment' %}
     <form method="post" action="/w/{{ P }}/ml/experiments">
-      <label>Name <small>(in notebooks: <code>poldrix.mlflow("&lt;name&gt;")</code>)</small><input name="name" required autofocus placeholder="churn" pattern="[^/]{1,100}"></label>
+      <label>Name <small>(in notebooks: <code>poldrix.mlflow("&lt;name&gt;")</code>)</small><input name="name" required autofocus placeholder="churn" pattern="[^\/]{1,100}"></label>
       <button type="submit">Create</button>
     </form>
     <p><small>In a notebook or pipeline: <code>mlflow = poldrix.mlflow("churn", workspace="{{ ws['project-name'] }}")</code>, then

@@ -212,7 +212,10 @@ The owner states, in the draft (a change is a patch version):
 Studio measures every published product every 10 minutes (or **Measure now** on its page; MCP `measure_product`).
 The product shows **Warranty kept**, or **Degraded** with what's wrong and since when, on its page, in the catalog
 and over MCP (`get_product`'s `warranty_status`). A product that promises neither freshness, checks nor a
-minimum score shows that only its interface is measured.
+minimum score says *columns only* in the list. Its page still shows what was measured, marked *not promised* (when its
+tables last changed, how many of their checks pass), and offers its editors to promise a freshness.
+The list also has **Kept, 30 days** (the share of the last 30 days' measurements that kept the warranty) and **Used by**
+(the workspaces with an active subscription).
 
 **Who hears it.** When it becomes degraded, its owner gets one mail, and one more when it keeps its warranty again
 (and it's on their list under **Your products need you**). People in a subscribing workspace can ask for the same two

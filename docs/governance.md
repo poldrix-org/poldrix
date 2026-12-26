@@ -122,6 +122,10 @@ an outside address or a channel (#sales-data). Over MCP they're still named by e
   filter chips per issue. Each issue links to where it's fixed; the menu item shows a count. It holds table work only;
   products have their own to-do in Data Products. Failing quality is a table whose checks fail, unless its quality
   incident was accepted until a date. Copies of another team's data (below) are on it too.
+  The page lists production's tables: those of workspaces that are an earlier stage of a deployment pipeline wait under
+  *Also dev and test*. Tables of one schema that need the same are one line, where you can name an owner or a steward for
+  all of them at once, or have their descriptions drafted. That takes the same rights, table by table, and each table gets
+  its own entry in the audit log.
 - **Readiness**: sharing a table with a workspace in another domain warns (on the Security tab, before and after, and
   in `share_table` / `share_tables` answers' `warning` and `not_ready`) when the table lacks a description, an owner, a
   data steward, or has private data not handled; it's shared all the same.

@@ -27,23 +27,20 @@
   <label class="grow">New group <input name="name" required maxlength="80" placeholder="Sales managers" autocomplete="off"></label>
   <button type="submit" class="small">Make group</button></form>{% endif %}
 
+{% if groups %}<div class="table-scroll"><table class="items panel groups"><thead><tr><th>Group</th><th>Domain</th><th>People</th><th>Used in</th><th></th></tr></thead><tbody>
 {% for g in groups %}{% set where = used.get(g.ref, []) %}{% set member_subs = g.members | map(attribute='sub') | list %}
-<section class="card" id="g-{{ g.id }}" style="padding:12px 14px;margin:14px 0">
-  <div class="gov-row" style="margin-top:0;justify-content:space-between">
-    <h2 style="margin:0">{{ g.name }} <small class="muted">({{ g.members | length }} {{ 'person' if g.members | length == 1 else 'people' }})</small></h2>
-    <div class="row-actions">
-      <form method="post" action="/admin/groups/{{ g.id }}/rename" class="inline"><input type="hidden" name="group" value="{{ g.name }}">
-        <input name="name" required maxlength="80" value="{{ g.name }}" aria-label="New name for {{ g.name }}" style="width:14rem"><button class="small secondary">Rename</button></form>
-      {% if where %}<button class="small secondary" type="button" disabled title="Rules name it: take it out of them first">Delete</button>
-      {% else %}<form method="post" action="/admin/groups/{{ g.id }}/delete" class="inline" data-confirm="Delete the group {{ g.name }}? No rule names it." data-confirm-yes="Delete" data-confirm-no="Keep it">
-        <input type="hidden" name="group" value="{{ g.name }}"><button class="small danger">Delete</button></form>{% endif %}
-    </div></div>
+{% set reqs = greqs | selectattr('group_id', 'equalto', g.id) | list %}{% set linked = (dir_linked | default({})).get(g.id) %}
+<tr id="g-{{ g.id }}"><td class="name">{{ g.name }}{% if reqs %} <span class="badge gov-issue">{{ reqs | length }} waiting</span>{% endif %}{% if linked and linked.gone %} <span class="badge gov-issue bad">gone from the directory</span>{% endif %}</td>
+  <td>{{ (domains | selectattr('id', 'equalto', g.domain_id) | map(attribute='name') | first) if g.domain_id else '' }}{% if not g.domain_id %}<span class="muted">platform-wide</span>{% endif %}</td>
+  <td>{% if g.members %}{{ g.members[:3] | map(attribute='name') | join(', ') }}{% if g.members | length > 3 %} <span class="muted">and {{ g.members | length - 3 }} more</span>{% endif %}{% else %}<span class="muted">nobody yet</span>{% endif %}</td>
+  <td>{% if where %}{{ where | length }} table{{ 's' if where | length != 1 }}{% else %}<span class="muted">no rule</span>{% endif %}</td>
+  <td class="item-actions"><button type="button" class="small secondary" data-group-more aria-expanded="false" aria-controls="g-{{ g.id }}-more" aria-label="Details of {{ g.name }}">⋯</button></td></tr>
+<tr class="group-more" id="g-{{ g.id }}-more" hidden><td colspan="5">
   <form method="post" action="/admin/groups/{{ g.id }}/domain" class="gov-row"><label>Domain <select name="domain" onchange="this.form.submit()">
     <option value="">None: platform-wide (platform admins change it)</option>{% for d in domains %}<option value="{{ d.id }}" {{ 'selected' if g.domain_id == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
     <noscript><button class="small secondary">Save</button></noscript>
     {% if g.domain_id %}<small class="muted">Its domain's owners shape it; its members change by proposal, answered on <a href="/governance/domains/{{ g.domain_id }}#groups">the domain's page</a>.</small>{% endif %}</form>
-  {% set reqs = greqs | selectattr('group_id', 'equalto', g.id) | list %}{% if reqs %}<p class="notice warning">{{ reqs | length }} member change{{ 's' if reqs | length != 1 }} waiting: <a href="/governance/domains/{{ g.domain_id }}#groups">answer on the domain's page</a>.</p>{% endif %}
-  {% set linked = (dir_linked | default({})).get(g.id) %}
+  {% if reqs %}<p class="notice warning">{{ reqs | length }} member change{{ 's' if reqs | length != 1 }} waiting: <a href="/governance/domains/{{ g.domain_id }}#groups">answer on the domain's page</a>.</p>{% endif %}
   {% if linked %}<p class="notice">Follows the directory group <b>{{ linked.name }}</b>{% if linked.gone %}, <span class="error">which is gone from
     the directory: it has nobody now</span>{% endif %}. Its members change in {{ dir_label }}.</p>{% endif %}
   <h3>People</h3>
@@ -64,8 +61,25 @@
       <div class="meta">{{ workspaces.get(u.project_id, 'a workspace') }}</div></td>
       <td>{{ {'rows': 'row rules', 'columns': 'masks (not masked for it)', 'rows and columns': 'row rules and masks'}[u.how] }}</td></tr>
   {% endfor %}</tbody></table>{% else %}<p class="muted">No rule names it yet. Name it on a table's Security tab, in Who or Except.</p>{% endif %}
-</section>
-{% else %}<p class="muted">No groups yet: make one above.</p>{% endfor %}
+  <h3>Rename or delete</h3>
+  <div class="row-actions">
+      <form method="post" action="/admin/groups/{{ g.id }}/rename" class="inline"><input type="hidden" name="group" value="{{ g.name }}">
+        <input name="name" required maxlength="80" value="{{ g.name }}" aria-label="New name for {{ g.name }}" style="width:14rem"><button class="small secondary">Rename</button></form>
+      {% if where %}<button class="small secondary" type="button" disabled title="Rules name it: take it out of them first">Delete</button>
+      {% else %}<form method="post" action="/admin/groups/{{ g.id }}/delete" class="inline" data-confirm="Delete the group {{ g.name }}? No rule names it." data-confirm-yes="Delete" data-confirm-no="Keep it">
+        <input type="hidden" name="group" value="{{ g.name }}"><button class="small danger">Delete</button></form>{% endif %}</div>
+</td></tr>
+{% endfor %}</tbody></table></div>
+<script>
+// a group's details open from its line, and from an address that names it (after a change)
+(() => {
+  const more = (b, on) => { b.setAttribute("aria-expanded", String(on)); document.getElementById(b.getAttribute("aria-controls")).hidden = !on; };
+  document.querySelectorAll("[data-group-more]").forEach((b) => b.addEventListener("click", () => more(b, b.getAttribute("aria-expanded") !== "true")));
+  const named = () => { const b = location.hash.startsWith("#g-") && document.getElementById(location.hash.slice(1))?.querySelector("[data-group-more]"); if (b) { more(b, true); b.closest("tr").scrollIntoView(); } };
+  addEventListener("hashchange", named); named();
+})();
+</script>
+{% else %}<p class="muted">No groups yet: make one above.</p>{% endif %}
 <small class="muted" style="display:block;margin-top:8px">Guests and creators can be put in a group here. Platform admins are put in groups in Keycloak's
   admin console.</small>
 {% endblock %}

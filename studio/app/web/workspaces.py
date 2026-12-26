@@ -64,7 +64,8 @@ async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
             try:
                 roles = await dataroles.workspace_roles(pid) if ops else {}      # (cached: my_workspaces just read them)
                 d["members"], d["role"] = len(roles), roles.get(user.lakekeeper_id, "")
-                d["admins"] = sum(r == "admin" for r in roles.values())
+                d["admin_ids"] = [m for m, r in roles.items() if r == "admin"]
+                d["admins"] = len(d["admin_ids"])
             except Exception:                      # noqa: BLE001
                 d["members"], d["role"] = None, ""
             try:

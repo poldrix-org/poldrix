@@ -41,7 +41,7 @@ async def admin_ai(request: Request, edit: int = 0, new: str = "", user: User = 
                       overrides=aiconfig.overrides(), people=everyone, edit=aiconfig.model(edit) if edit else None,
                       new=new if new in aiconfig.PROVIDERS else "", features=aiconfig.FEATURES,
                       choices={k: aiconfig.choice(k) for k in aiconfig.FEATURES}, on_server=on_server,
-                      recommended=aiconfig.RECOMMENDED, evals=aievals.board(), evals_auto=aievals.automatic())
+                      recommended={k: r for k in aiconfig.FEATURES if (r := aiconfig.recommendation(k))}, evals=aievals.board(), evals_auto=aievals.automatic())
 
 
 @router.get("/admin/ai-apps", response_class=HTMLResponse)

@@ -76,7 +76,11 @@ async def settings_page(request: Request, pid: str, user: User = Depends(current
     left_kafka = kafkakeys.left_behind(pid, writers) if can_manage else []
     all_keys = eventkeys.all_for(pid) if can_manage else []
     all_kafka = kafkakeys.list_for(pid) if can_manage else []
-    return await page(request, "settings.html", user, ws=ws, members=members, can_manage=can_manage, invites_open=people.pending_for(pid) if can_manage else [], events_on=wsevents.enabled(pid), realtime_on=rt.info(pid) is not None, monitored=monitoring.get(pid), lakehouses_here=await _endpoints(user, pid), left_keys=left_keys, left_kafka=left_kafka, all_keys=all_keys, all_kafka=all_kafka,
+    made = db.q("select sub, created_at from workspace_owners where project_id=?", pid)
+    if made:                                             # (by name: a member's, else as the sign-in knows them)
+        known = next((m["name"] for m in members or [] if m["id"] == f"oidc~{made[0]['sub']}"), None) or (await people.label(made[0]["sub"]) or ("",))[0]
+        made = {"by": known or "a person who left", "at": made[0]["created_at"]}
+    return await page(request, "settings.html", user, made=made or None, ws=ws, members=members, can_manage=can_manage, invites_open=people.pending_for(pid) if can_manage else [], events_on=wsevents.enabled(pid), realtime_on=rt.info(pid) is not None, monitored=monitoring.get(pid), lakehouses_here=await _endpoints(user, pid), left_keys=left_keys, left_kafka=left_kafka, all_keys=all_keys, all_kafka=all_kafka,
                       aliases=svc.aliases(pid), renamed=request.query_params.get("renamed"),
                       can_write=can_write, roles=list(svc.ROLE_GRANTS),
                       invite=people.take(user.sub, request.query_params.get("notice")), identity=pl.identity(pid), realtime=rt.info(pid),

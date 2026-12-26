@@ -20,6 +20,7 @@
   {% if aliases %}Earlier names, still accepted in notebook code and tools: {% for a in aliases %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}.
   {% else %}The old name keeps working in notebook code (<code>workspace="…"</code>) and tools.{% endif %}
   The notebooks folder in JupyterLab takes the new name when your notebook server next starts.</small></p>
+{% if made %}<p class="muted"><small>Made by {{ made.by }}, {{ made.at | ts }}.</small></p>{% endif %}
 
 {% if can_manage %}
 <h2>Danger zone</h2>

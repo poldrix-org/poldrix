@@ -1,4 +1,5 @@
 {# The private data policy (dlp.py) of a scope: the platform's (/governance) or a domain's (/governance/domains/<id>).
+   exposed (the platform's only) = dlp.exposed(), names = every workspace's name.
    p = dlp.policy(scope); can = may change it; action = where the form posts; platform = the platform's level (on a domain). #}
 <section class="panel dlp-policy" id="policy" aria-labelledby="policy-h">
   <h2 id="policy-h" style="margin-top:0">{% if scope_name is defined %}Private data policy of {{ scope_name }} <small class="muted">(this domain only)</small>{% else %}Private data policy <small class="muted">(the whole platform)</small>{% endif %}</h2>
@@ -6,10 +7,19 @@
     aren't masked, when the data leaves its workspace: shared with another workspace, downloaded as CSV or Excel (from
     Studio, or exported from a report or SQL Lab), or read by an AI agent over MCP.
     {% if platform is defined %}This domain's tables follow the stricter of this and the platform's policy (now: {{ {'off': 'off', 'warn': 'warn', 'block': 'block until masked'}.get(platform, platform) }}, set by platform admins).{% else %}A domain's owners may set a stricter one for their tables.{% endif %}</small></p>
+  {% if exposed is defined %}{% set n = exposed | length %}{% set n_shared = exposed | selectattr('shared') | list | length %}
+  {% set own = exposed | rejectattr('level', 'equalto', 'off') | list | length %}{% set ts = n ~ (' table' if n == 1 else ' tables') %}{% set it = 'it' if n == 1 else 'they' %}
+  {% if n %}<details class="notice {{ 'warning' if p.level == 'off' }} dlp-exposed"><summary><b>{{ ts }} hold{{ 's' if n == 1 }} private data that isn't masked.</b>
+    {% if p.level == 'off' and own < n %}With Off, nobody is told when it's shared, downloaded or read by an AI agent{% if own %}, but for {{ own }} whose domain has its own policy{% endif %}.{% elif own and p.level != 'block' %}{{ own }} of them fall under a domain's own policy.{% endif %} <span class="as-link">See the tables</span></summary>
+    <ul>{% for x in exposed %}<li><a href="/governance/t/{{ x.pid }}/{{ x.catalog }}/{{ x.schema | urlencode }}/{{ x.table | urlencode }}">{{ x.catalog }}.{{ x.schema }}.{{ x.table }}</a>
+      <small class="muted">{{ x.kinds | join(', ') }} · {{ names.get(x.pid) or 'workspace …' ~ x.pid[-8:] }}{% if x.shared %} · shared with {{ x.shared }} workspace{{ 's' if x.shared != 1 }}{% endif %}</small></li>{% endfor %}</ul></details>
+  {% else %}<p class="muted">No table holds private data that isn't masked, as far as the nightly look at the tables has found.</p>{% endif %}
+  {% set does = {'off': 'nothing is stopped or logged', 'warn': 'the ' ~ ts ~ ' stay' ~ ('s' if n == 1) ~ ' usable; each use is in the audit log' if n else 'each use is in the audit log',
+    'block': ('the ' ~ ts ~ " can't be shared, downloaded or read by AI agents until " ~ it ~ ("'s" if n == 1 else "'re") ~ ' masked' ~ ('; ' ~ n_shared ~ (' is' if n_shared == 1 else ' are') ~ ' shared already, which stays' if n_shared else '')) if n else "tables with private data can't be shared, downloaded or read by AI agents until they're masked"} %}{% endif %}
   {% if can %}<form method="post" action="{{ action }}" class="filters" style="align-items:end">
-    <fieldset class="dlp-levels"><legend class="sr-only">Policy</legend>
+    <fieldset class="dlp-levels{{ ' explained' if does is defined }}"><legend class="sr-only">Policy</legend>
       {% for v, label in [('off', 'Off'), ('warn', 'Warn: allowed, and in the audit log'), ('block', 'Block until masked')] %}
-      <label><input type="radio" name="level" value="{{ v }}" {{ 'checked' if p.level == v }}> {{ label }}</label>{% endfor %}</fieldset>
+      <label><input type="radio" name="level" value="{{ v }}" {{ 'checked' if p.level == v }}> <span>{{ label }}</span>{% if does is defined %} <small class="muted">{{ does[v] }}</small>{% endif %}</label>{% endfor %}</fieldset>
     <button type="submit" class="small">Save</button></form>
   {% else %}<p><b>{{ {'off': 'Off', 'warn': 'Warn', 'block': 'Block until masked'}[p.level] }}</b></p>{% endif %}
   {% if p.by %}<small class="muted">Set by {{ p.by }} {{ p.at | rel }}.</small>{% endif %}

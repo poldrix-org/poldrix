@@ -6,12 +6,7 @@
   <div class="sub">Rules for AI-built apps and approved Python packages for apps and User Data Functions.
     <details class="sub-more"><summary>How it works</summary><span>App guidelines and safety rules go ahead of every prompt in the app builder, and safety checks run on every try-out and publish. The default company theme lives under <a href="/admin/brands#theme">Brands &amp; Theme</a>.</span></details></div></div></div>
 
-<nav class="chips" role="tablist" aria-label="Apps and packages" id="ai-apps-chips">
-  <button type="button" class="chip active" role="tab" data-atab="guides" aria-selected="true">App guidelines &amp; safety</button>
-  <button type="button" class="chip" role="tab" data-atab="packages" aria-selected="false">Packages (Apps &amp; Functions){% if packages or fn_packages %} <small class="muted">({{ (packages | length) + (fn_packages | length) }})</small>{% endif %}</button>
-</nav>
-
-<div data-atab-panel="guides" role="tabpanel">
+<div data-part-panel="guides">
 {% for key, title, what in [('guidelines', 'App guidelines', 'The look and feel all apps share: layout, numbers, charts, words.'),
                            ('safety', 'App safety', 'The rules every app is held to. The proposed text is a start: make it yours.')] %}
 {% set d = docs[key] %}
@@ -49,7 +44,7 @@ viewing them.)</small></p>
 </ul></details>
 </div>
 
-<div data-atab-panel="packages" role="tabpanel" hidden>
+<div data-part-panel="packages" hidden>
 <section class="card" id="packages">
   <h2 style="margin-top:0">Packages apps may import</h2>
   <p class="sub" style="margin-top:0">Apps have {{ base_pkgs | join(', ') if base_pkgs else 'Streamlit, pandas, numpy, Altair, Plotly and pyarrow' }}. Approve more
@@ -152,22 +147,7 @@ viewing them.)</small></p>
     form.addEventListener("submit", () => { saved = ta.value; });
     addEventListener("beforeunload", (e) => { if (ta.value !== saved) { e.preventDefault(); e.returnValue = ""; } });
   });
-  // In-page chips: App guidelines & safety | Packages (Apps & Functions); honors #packages, #fn-packages, #guidelines, #safety
-  const cTabs = [...document.querySelectorAll("[data-atab]")], cPanels = [...document.querySelectorAll("[data-atab-panel]")];
-  function openChip(k, push) {
-    cTabs.forEach((t) => { const on = t.dataset.atab === k; t.classList.toggle("active", on); t.setAttribute("aria-selected", String(on)); });
-    cPanels.forEach((p) => { p.hidden = p.dataset.atabPanel !== k; });
-    if (push) history.replaceState(null, "", "#" + k);
-  }
-  cTabs.forEach((t) => t.addEventListener("click", () => openChip(t.dataset.atab, true)));
-  function syncHash() {
-    const h = decodeURIComponent(location.hash.slice(1));
-    if (!h) return;
-    if (h === "packages" || h === "fn-packages") { openChip("packages", false); document.getElementById(h)?.scrollIntoView(); }
-    else if (h === "guides" || h === "guidelines" || h === "safety") { openChip("guides", false); document.getElementById(h)?.scrollIntoView(); }
-  }
-  addEventListener("hashchange", syncHash); syncHash();
 })();
 </script>
-<script src="/static/chip-tabs.js?v={{ static_v }}"></script>
+<script src="/static/page-parts.js?v={{ static_v }}"></script>
 {% endblock %}

@@ -215,7 +215,7 @@ async def export(user, pid: str, items_only: bool = False) -> tuple[dict[str, by
     for x in semantic.list_for(pid):
         put("semantic_models", x["name"], ".ossie.yaml", ossie.dumps(ossie.document(x)).encode())
     for a in agents.list_for(pid):
-        put("agents", a["name"], ".json", dump({"tables": a["tables"], "instructions": a["instructions"], "examples": a["examples"],
+        put("agents", a["name"], ".json", dump({"tables": a["tables"], "instructions": a["instructions"], "examples": a["examples"], "certified_only": a["certified_only"],
                                                 **({"model": models[a["model_id"]]} if a.get("model_id") in models else {})}))
     for x in scorecards.list_for(pid):
         put("scorecards", x["name"], ".json", dump(scorecards.definition(x, models)))
@@ -774,7 +774,8 @@ async def _one(user, pid, top, name, data, ctx: dict | None = None) -> str:
         _one_of("agents", pid, name)
         have = next((x for x in agents.list_for(pid) if x["name"] == name), None)
         d = _json(name, data)
-        agents.save(pid, have and have["id"], name, d.get("tables"), d.get("instructions") or "", d.get("examples") or [], user, _model_id(pid, d))
+        agents.save(pid, have and have["id"], name, d.get("tables"), d.get("instructions") or "", d.get("examples") or [], user, _model_id(pid, d),
+                    certified_only=bool(d["certified_only"]) if "certified_only" in d else None)      # (a file from before it was kept: as it is)
         return "replaced" if have else "added"
     first, _, sql = data.decode("utf-8").partition("\n")                     # a query
     m = re.match(r"^-- runs on: (eventhouse|lakehouse:[a-z][a-z0-9_]*)\s*$", first)

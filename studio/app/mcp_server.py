@@ -5058,10 +5058,10 @@ async def list_data_agents(workspace: str) -> dict:
 
 
 @tool()
-async def save_data_agent(workspace: str, name: str, tables: list[str], instructions: str = "", examples: list[str] | None = None, model: str | None = None, id: int = 0, certified_only: bool = False) -> dict:
+async def save_data_agent(workspace: str, name: str, tables: list[str], instructions: str = "", examples: list[str] | None = None, model: str | None = None, id: int = 0, certified_only: bool | None = None) -> dict:
     """Create a data agent (or change one, with its id): tables as lakehouse.schema.table of this workspace or shared with it (list_shared_tables; no shortcut needed), instructions on
     what columns mean and how to count, example questions; model: a semantic model whose measures it uses (tables may then be []; not given: a change keeps it, "": none);
-    certified_only: restrict answers to certified tables, data products, and semantic models. People ask it in Studio."""
+    certified_only: restrict answers to certified tables, data products, and a certified semantic model's measures (not given: a change keeps it, a new agent: off). People ask it in Studio."""
     from . import agents
     w = await _writer(workspace)
     mid = _model(w["project-id"], model, shared=True)["id"] if model else agents.get(w["project-id"], id).get("model_id") if id and model is None else None
@@ -5768,8 +5768,8 @@ def _agent(pid: str, agent: str | int) -> dict:
 @tool()
 async def ask_data_agent(workspace: str, agent: str | int, question: str, messages: list[dict] | None = None, certified_only: bool | None = None) -> dict:
     """Ask a data agent (its id or name) in plain language: its answer, the queries it ran as you with their rows, and provenance
-    (certification status, disclosed assumptions, and 1-click drill-through URLs to inspect underlying rows). certified_only: override the
-    agent's certified-only setting for this question. messages: the conversation so far, [{"role": "user"|"assistant", "content": "…"}]."""
+    (certification status, disclosed assumptions, and 1-click drill-through URLs to inspect underlying rows). certified_only=True: answer this
+    question from certified sources only (it can't turn the agent's own setting off). messages: the conversation so far, [{"role": "user"|"assistant", "content": "…"}]."""
     from . import agents, aiconfig
     w = await _ws(workspace)
     a = _agent(w["project-id"], agent)

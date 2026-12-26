@@ -89,7 +89,8 @@ def get(pid: str, aid: int) -> dict:
 
 
 def save(pid: str, aid: int | None, name: str, tables, instructions: str, examples, user, model_id: int | None = None,
-         certified_only: bool = False) -> int:
+         certified_only: bool | None = None) -> int:
+    """certified_only: None keeps what the agent has (a new one: off)."""
     name = " ".join((name or "").split())
     if not 1 <= len(name) <= 100:
         raise ApiError("Give the agent a name (100 characters at most).")
@@ -107,6 +108,8 @@ def save(pid: str, aid: int | None, name: str, tables, instructions: str, exampl
     ex = [x.strip()[:200] for x in (examples.splitlines() if isinstance(examples, str) else examples or []) if x.strip()][:8]
     if len(instructions or "") > 6000:
         raise ApiError("Instructions: 6,000 characters at most.")
+    if certified_only is None:
+        certified_only = bool(aid) and bool(get(pid, aid).get("certified_only"))
     vals = (name, json.dumps(lst), (instructions or "").strip(), json.dumps(ex), time.time(), model_id or None, int(bool(certified_only)))
     if aid:
         from . import audit
@@ -123,14 +126,17 @@ _DATE_COL_HINT = re.compile(r"(^|_)(date|dt|time|ts|timestamp|day|month|quarter|
 
 def certification_status(pid: str, tables: list[str], model: dict | None = None) -> dict[str, dict]:
     """Classify each table as certified (directly, via a certified Data Product, or via a certified Semantic Model)
-    or uncertified. Never raises on uninitialized optional tables."""
+    or uncertified. model: only for what its measures ask (query_model): certifying a model says its measures are right, not
+    any SQL on its tables. Never raises on uninitialized optional tables."""
     from . import marks
     out: dict[str, dict] = {}
     prod_cert: dict[str, dict] = {}
     try:
-        rows = db.q("select p.id, p.project_id, p.name, p.slug, p.catalog, v.major, v.minor, v.tables from products p "
+        rows = db.q("select v.*, p.id, p.project_id, p.name, p.slug, p.catalog from products p "
                     "join product_versions v on v.product_id=p.id where p.status='published'")
         for r in rows:
+            if r.get("deprecated_at") or r.get("retired_at"):       # (its owner says not to build on it any more)
+                continue
             m = marks.get(r["project_id"], f"product:{r['id']}")
             if m.get("state") == "certified" and not m.get("expired"):
                 info = {"certified": True, "source": "product",
@@ -420,12 +426,13 @@ async def query(user, a: dict, sql: str, allowed: set[str], *, cert_map: dict[st
         other = sorted(used - allowed)
         if other:
             return {"sql": sql, "error": f"This agent may not read {', '.join(other[:5])}."}
-        cmap = cert_map if cert_map is not None else certification_status(a.get("project_id") or "", sorted(used), a.get("model"))
+        cmap = cert_map if cert_map is not None else certification_status(a.get("project_id") or "", sorted(used))
         uncert = sorted(t for t in used if not cmap.get(t, {}).get("certified"))
         if certified_only and uncert:
             return {"sql": sql, "uncertified_tables": uncert, "certified": False,
                     "error": f"Certified-only AI mode is active: {', '.join(uncert[:5])} {'is' if len(uncert) == 1 else 'are'} not certified. "
-                             "Certify the table/data product (or semantic model), or explicitly allow uncertified sources."}
+                             "Use a certified source (a certified semantic model counts for its measures, through query_model, not for SQL), "
+                             "or say that no certified one answers this."}
         from . import tablesecurity
         hidden = {c: how for t in used for c, how in ((tablesecurity.for_person(getattr(user, "sub", ""), t) or {}).get("masked") or {}).items()}
         if bad := masked_use(sql, set(hidden)):
@@ -601,10 +608,11 @@ class _Turn:
     sql_dates() and elsewhere() are the hints a query that found no rows gets."""
 
     def __init__(self, user, a: dict, model, mm, mcols: dict, tables: dict, dates: dict, date_fields: set[str], allowed: set[str],
-                 cert_map: dict[str, dict] | None = None, certified_only: bool = False):
+                 cert_map: dict[str, dict] | None = None, sql_map: dict[str, dict] | None = None, certified_only: bool = False):
         self.user, self.a, self.model, self.mm, self.mcols = user, a, model, mm, mcols
         self.tables, self.dates, self.date_fields, self.allowed = tables, dates, date_fields, allowed
-        self.cert_map = cert_map if cert_map is not None else {}
+        self.cert_map = cert_map if cert_map is not None else {}      # (what the model's measures may read; sql_map: SQL)
+        self.sql_map = sql_map if sql_map is not None else self.cert_map
         self.certified_only = certified_only
         self.ran: list[dict] = []                     # the queries run, not shown yet
         self.all_ran: list[dict] = []                 # every query run in this turn (for provenance + audit ledger)
@@ -742,7 +750,7 @@ class _Turn:
             if about_dates([], [f for f in li("filters") if isinstance(f, dict)], self.date_fields):
                 self.of_period.update(of)
         elif name == "query":
-            r = await query(self.user, self.a, str(args.get("sql") or ""), self.allowed, cert_map=self.cert_map, certified_only=self.certified_only)
+            r = await query(self.user, self.a, str(args.get("sql") or ""), self.allowed, cert_map=self.sql_map, certified_only=self.certified_only)
         else:
             return json.dumps({"error": f"unknown tool {name}"})
         self.ran.append(r)
@@ -803,8 +811,9 @@ def _build_provenance(ran: list[dict], cert_map: dict[str, dict], certified_only
             asked.append(a_["asked"])
         if q.get("drill_through"):
             drills.append(q["drill_through"])
-    sources = [{"name": t, **cert_map.get(t, {"certified": False, "source": "uncertified", "label": "Uncertified", "who": "", "until": ""})}
-               for t in sorted(seen_tables)]
+    none = {"certified": False, "source": "uncertified", "label": "Uncertified", "who": "", "until": ""}
+    by_sql = {t for q in ok_queries for t in q.get("uncertified_tables") or []}      # (a certified model's table, read past its measures)
+    sources = [{"name": t, **(none if t in by_sql else cert_map.get(t, none))} for t in sorted(seen_tables)]
     uncert = [s["name"] for s in sources if not s["certified"]]
     cert_state = (not uncert) if sources else None
     return {
@@ -821,8 +830,43 @@ def _build_provenance(ran: list[dict], cert_map: dict[str, dict], certified_only
 
 
 async def ask(user, pid: str, a: dict, question: str, history: list[dict], *, certified_only: bool | None = None, via: str = "studio"):
-    """Streams NDJSON events like nbai.chat, and {"t": "query", …} for every query."""
-    from . import aiconfig, aiproviders, audit, sqlai
+    """Streams NDJSON events like nbai.chat, and {"t": "query", …} for every query. certified_only=True: this question from
+    certified sources only; it can't turn off what the agent's makers set. Audited however it ends, also when whoever asked
+    left halfway: what was read, never the question's words (they can hold anything)."""
+    state: dict = {}
+    try:
+        async for e in _ask(user, pid, a, question, history, state, certified_only=certified_only):
+            yield e
+    finally:
+        if "turn" in state:
+            _audit(user, pid, a, via, state)
+
+
+def _audit(user, pid: str, a: dict, via: str, state: dict) -> None:
+    from . import audit
+    ran = state["turn"].all_ran
+    p = _build_provenance(ran, state["cert_map"], state["certified_only"], state["model"])
+    hashes = [hashlib.sha256((q.get("sql") or "").encode()).hexdigest()[:12] for q in ran if "error" not in q and q.get("sql")]
+    audit.record(
+        getattr(user, "username", ""), getattr(user, "sub", ""), via, "Asked a data agent",
+        pid=pid, target=a.get("name") or "", ok=state.get("ok", False),
+        detail={
+            "agent_id": a.get("id") or "",
+            "model": state["model"],
+            "certified_only": state["certified_only"],
+            "certified": p["certified"],
+            "tables": ",".join(x["name"] for x in p["sources"])[:200],
+            "uncertified": ",".join(p["uncertified_tables"])[:200],
+            "queries": p["queries_count"],
+            "rows": p["rows_returned"],
+            "sql_hashes": ",".join(hashes)[:120],
+            **({} if "ok" in state else {"ended": "early"}),
+        },
+    )
+
+
+async def _ask(user, pid: str, a: dict, question: str, history: list[dict], state: dict, *, certified_only: bool | None = None):
+    from . import aiconfig, aiproviders, sqlai
     conn = aiconfig.model_for("agents", with_key=True)
     ev = lambda **k: json.dumps(k, default=str) + "\n"                    # noqa: E731
     if conn is None:
@@ -840,11 +884,12 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict], *, ce
         yield ev(t="error", v="None of the agent's tables can be read (they were dropped, or you may not read them).")
         return
     allowed = await allowed_tables(user, a)
-    enforce_certified = bool(a.get("certified_only")) if certified_only is None else bool(certified_only)
-    cert_map = certification_status(pid, sorted(allowed), model)
+    enforce_certified = bool(a.get("certified_only")) or bool(certified_only)
+    cert_map = certification_status(pid, sorted(allowed), model)                    # (what its measures may read)
+    sql_map = certification_status(pid, sorted(allowed)) if model else cert_map     # (and SQL)
     if enforce_certified and not any(v.get("certified") for v in cert_map.values()):
         yield ev(t="error", v="Certified-only AI mode is active, and none of this agent's tables or semantic models are certified. "
-                              "Certify at least one table, data product, or semantic model, or allow uncertified sources.")
+                              "Certify at least one table, data product, or semantic model, or ask the agent's makers to allow uncertified sources.")
         return
     dates = await semantic.coverage(user, model, mcols) if model else {}
     date_fields: set[str] = set()                             # the fields that say which dates: of the date's table, and made of it
@@ -859,8 +904,10 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict], *, ce
     missing = [t for t in a["tables"] if t not in tables]
     cert_note = ""
     if enforce_certified:
-        cert_list = sorted(t for t, info in cert_map.items() if info.get("certified"))
-        cert_note = f"\nCertified-only mode is ON: you may ONLY query these certified tables: {', '.join(cert_list)}.\n"
+        ok_sql = sorted(t for t, info in sql_map.items() if info.get("certified"))
+        by_model = any(info.get("source") == "semantic" for info in cert_map.values())
+        cert_note = "\nCertified-only mode is ON: " + (f"in SQL you may ONLY query these certified tables: {', '.join(ok_sql)}." if ok_sql else "no table is certified for SQL.") + \
+            (" The semantic model is certified: query_model works on all its measures." if by_model else "") + "\n"
     system = SYSTEM.format(name=a["name"]) + f"Today is {time.strftime('%Y-%m-%d')}.\n" + cert_note + \
         (f"\nInstructions from the people who made this agent:\n{a['instructions']}\n" if a["instructions"] else "") + \
         (f"\nSemantic model {model['name']}: its measures are the agreed definitions. Use query_model for anything they cover, and query (SQL) only for what "
@@ -876,7 +923,9 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict], *, ce
         msgs.pop(0)
     # (with the question, not in the answers: a model copies how its own answers look)
     msgs.append({"role": "user", "content": question.strip()[:4000] + _earlier([x for m in history[-8:] if m.get("role") == "assistant" and isinstance(m.get("queries"), list) for x in m["queries"]][-4:])})
-    turn = _Turn(user, a, model, mm, mcols, tables, dates, date_fields, allowed, cert_map=cert_map, certified_only=enforce_certified)
+    turn = _Turn(user, a, model, mm, mcols, tables, dates, date_fields, allowed, cert_map=cert_map, sql_map=sql_map, certified_only=enforce_certified)
+    model_label = f"{conn.get('provider', '')}/{conn.get('model', '')}".strip("/") or "default"
+    state.update(turn=turn, cert_map=cert_map, certified_only=enforce_certified, model=model_label)
     # A model may answer from the conversation, or from nothing, instead of querying: words are held back
     # until a query has answered in this turn. Numbers without one aren't passed on: it's asked again, once.
     queried, said, broke, last_word = False, "", False, False
@@ -948,23 +997,5 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict], *, ce
     elif not said.strip() and not broke:                      # never nothing
         yield ev(t="text", v=("Nothing in the data matches that." if turn.empty else "I couldn't work out an answer to that: the queries above are as far as I got.") +
                  (f" The data there is: {covers(dates)}." if dates else "") + " Try naming the period, or the values to filter by.")
-    model_label = f"{conn.get('provider', '')}/{conn.get('model', '')}".strip("/") or "default"
-    provenance = _build_provenance(turn.all_ran, cert_map, enforce_certified, model_label)
-    sql_hashes = [hashlib.sha256((q.get("sql") or "").encode()).hexdigest()[:12] for q in turn.all_ran if "error" not in q and q.get("sql")]
-    audit.record(
-        getattr(user, "username", ""), getattr(user, "sub", ""), via, "Asked a data agent",
-        pid=pid, target=a.get("name") or "", ok=not broke,
-        detail={
-            "agent_id": a.get("id") or "",
-            "question": question.strip()[:200],
-            "model": model_label,
-            "certified_only": enforce_certified,
-            "certified": provenance["certified"],
-            "tables": ",".join(s["name"] for s in provenance["sources"])[:200],
-            "uncertified": ",".join(provenance["uncertified_tables"])[:200],
-            "queries": provenance["queries_count"],
-            "rows": provenance["rows_returned"],
-            "sql_hashes": ",".join(sql_hashes)[:120],
-        },
-    )
-    yield ev(t="done", provenance=provenance)
+    state["ok"] = not broke
+    yield ev(t="done", provenance=_build_provenance(turn.all_ran, cert_map, enforce_certified, model_label))

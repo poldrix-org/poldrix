@@ -48,9 +48,9 @@ p.produce("{{ topic }}", b'{"id": 1, "item": "apple"}'); p.flush()</pre></div>{%
       <small>A webhook that can't send headers: <code class="wrap">https://key:{{ new_key }}@{{ domain }}/api/v1/events</code> (the sender
       turns that into a sign-in header). The key at the end of the address (<code>/api/v1/events/&lt;key&gt;</code>) still works for
       senders set up that way, but is deprecated: addresses end up in logs.</small></div>{% endif %}
-    {% if event_keys %}<table class="items"><thead><tr><th>Key</th><th>By</th><th>Last used</th><th>Events</th><th></th></tr></thead><tbody>{% for k in event_keys %}
+    {% if event_keys %}<table class="items"><thead><tr><th>Key</th><th>By</th><th>Last used</th><th class="num">Events</th><th></th></tr></thead><tbody>{% for k in event_keys %}
       <tr><td>{{ k.label }}<div><small class="muted"><code>poldrix_evt_{{ k.id }}_…</code></small></div></td><td><small>{{ k.created_by }}</small></td>
-        <td><small>{{ k.last_used | rel if k.last_used else 'never' }}</small></td><td><small>{{ k.events }}</small></td>
+        <td><small>{{ k.last_used | rel if k.last_used else 'never' }}</small></td><td class="num"><small>{{ k.events }}</small></td>
         <td><form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/keys/{{ k.id }}/revoke" data-confirm="Revoke {{ k.label }}? Whatever uses it can't send events any more."><button type="submit" class="small secondary">Revoke</button></form></td></tr>{% endfor %}</tbody></table>{% endif %}
     <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/keys" class="inline"><input name="label" placeholder="sensor, webhook…" required maxlength="80" aria-label="Key name"><button class="secondary" type="submit">Create key</button></form>
     <p class="muted"><small>A key can only send to this stream. <code>POST https://{{ domain }}/api/v1/events</code> with a JSON object, an array or JSON lines; up to 1 MB and 500 events per request, 10 requests per second, 200 MB a day per key.</small></p>

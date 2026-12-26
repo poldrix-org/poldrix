@@ -7,10 +7,10 @@
 {%- endmacro %}
 <div class="qs-explain">
   <h3>What it reads</h3>
-  {% if io.tables %}<table class="items"><thead><tr><th>Table</th><th>Filters given to the table</th><th>Estimated rows read</th><th>Data files</th><th>Stored</th></tr></thead><tbody>
+  {% if io.tables %}<table class="items"><thead><tr><th>Table</th><th>Filters given to the table</th><th class="num">Estimated rows read</th><th class="num">Data files</th><th class="num">Stored</th></tr></thead><tbody>
   {% for t in io.tables %}<tr><td><code>{{ t.table }}</code></td><td>{% for c in t.constraints %}<div><small>{{ c }}</small></div>{% else %}<small class="muted">none: every row</small>{% endfor %}</td>
-    <td>{{ '{:,.0f}'.format(t.rows) if t.rows is not none else '?' }}</td><td>{{ '{:,}'.format(t.files) if t.files is defined and t.files is not none else '' }}</td>
-    <td>{{ size(t.stored) if t.stored is defined and t.stored is not none else '' }}{% if t.records is defined and t.records %} <small class="muted">· {{ '{:,}'.format(t.records) }} rows</small>{% endif %}</td></tr>{% endfor %}</tbody></table>
+    <td class="num">{{ '{:,.0f}'.format(t.rows) if t.rows is not none else '?' }}</td><td class="num">{{ '{:,}'.format(t.files) if t.files is defined and t.files is not none else '' }}</td>
+    <td class="num">{{ size(t.stored) if t.stored is defined and t.stored is not none else '' }}{% if t.records is defined and t.records %} <small class="muted">· {{ '{:,}'.format(t.records) }} rows</small>{% endif %}</td></tr>{% endfor %}</tbody></table>
   {% if io.rows is not none %}<p class="muted"><small>The result: about {{ '{:,.0f}'.format(io.rows) }} row{{ '' if io.rows | round == 1 else 's' }}{% if io.bytes is not none %}, {{ size(io.bytes) }}{% endif %}.</small></p>{% endif %}
   {% else %}<p class="muted"><small>The engine didn't say what it reads (a view or a statement that writes).</small></p>{% endif %}
   <h3>How it runs <small class="muted">(the result at the top; what it starts from below)</small></h3>

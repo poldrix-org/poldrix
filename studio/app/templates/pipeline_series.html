@@ -14,14 +14,14 @@
 </svg>
 <p class="muted"><small>Bars: how long each run took (the dashed line: the median, {{ '%.0f' | format(s.median.seconds or 0) }} s); red: failed or unusual.</small></p>{% endif %}
 <table class="items panel">
-  <thead><tr><th>Run</th><th>Started</th><th>Status</th><th>Took</th><th>Rows read</th><th>Read</th><th>Rows written</th><th>Written</th><th>Advisor</th><th></th></tr></thead>
+  <thead><tr><th>Run</th><th>Started</th><th>Status</th><th class="num">Took</th><th class="num">Rows read</th><th class="num">Read</th><th class="num">Rows written</th><th class="num">Written</th><th class="num">Advisor</th><th></th></tr></thead>
   <tbody>{% for r in s.runs | reverse %}
     <tr{% if r.outliers %} class="outlier"{% endif %}><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
       <td><small>{{ r.start | ts if r.start else '' }}</small></td><td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span></td>
-      <td>{{ ('%.0f s' | format(r.seconds)) if r.seconds is not none else '' }}</td>
-      <td>{{ '{:,}'.format(r.read_rows) if r.read_rows is not none else '' }}</td><td>{{ r.read_bytes | filesizeformat if r.read_bytes is not none else '' }}</td>
-      <td>{{ '{:,}'.format(r.written_rows) if r.written_rows is not none else '' }}</td><td>{{ r.written_bytes | filesizeformat if r.written_bytes is not none else '' }}</td>
-      <td>{% if r.hints %}{{ '{:,}'.format(r.hints) }} hint{{ 's' if r.hints != 1 }}{% elif r.measured %}<small class="muted">—</small>{% endif %}</td>
+      <td class="num">{{ ('%.0f s' | format(r.seconds)) if r.seconds is not none else '' }}</td>
+      <td class="num">{{ '{:,}'.format(r.read_rows) if r.read_rows is not none else '' }}</td><td class="num">{{ r.read_bytes | filesizeformat if r.read_bytes is not none else '' }}</td>
+      <td class="num">{{ '{:,}'.format(r.written_rows) if r.written_rows is not none else '' }}</td><td class="num">{{ r.written_bytes | filesizeformat if r.written_bytes is not none else '' }}</td>
+      <td class="num">{% if r.hints %}{{ '{:,}'.format(r.hints) }} hint{{ 's' if r.hints != 1 }}{% elif r.measured %}<small class="muted">—</small>{% endif %}</td>
       <td>{% if r.outliers %}<b>{{ r.outliers | join('; ') }}</b>{% endif %}</td></tr>
   {% else %}<tr><td colspan="10" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
 </table>

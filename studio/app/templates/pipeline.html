@@ -49,9 +49,9 @@
     {% if stream.run_id %} · <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ stream.run_id }}">its run</a>{% endif %}</p>
   {% if stream.warning %}<p class="notice">{{ stream.warning }}</p>{% endif %}
   {% if stream.last_error %}<p class="notice error"><small>Last error{% if stream.last_error_at %} ({{ stream.last_error_at | rel }}){% endif %}:</small> {{ stream.last_error }}</p>{% endif %}
-  {% if stream.queries %}<table class="items"><thead><tr><th>Query</th><th>Last batch</th><th>Rows</th><th>Rows a second</th><th>When</th></tr></thead><tbody>
-    {% for q in stream.queries %}<tr><td>{{ q.name or '(no name)' }}</td><td>{{ q.batch | int if q.batch is not none else '' }}</td>
-      <td>{{ '{:,}'.format(q.rows | int) if q.rows is not none else '' }}</td><td>{{ '{:,.1f}'.format(q.rows_per_second) if q.rows_per_second is not none else '' }}</td><td><small>{{ q.at }}</small></td></tr>{% endfor %}
+  {% if stream.queries %}<table class="items"><thead><tr><th>Query</th><th class="num">Last batch</th><th class="num">Rows</th><th class="num">Rows a second</th><th>When</th></tr></thead><tbody>
+    {% for q in stream.queries %}<tr><td>{{ q.name or '(no name)' }}</td><td class="num">{{ q.batch | int if q.batch is not none else '' }}</td>
+      <td class="num">{{ '{:,}'.format(q.rows | int) if q.rows is not none else '' }}</td><td class="num">{{ '{:,.1f}'.format(q.rows_per_second) if q.rows_per_second is not none else '' }}</td><td><small>{{ q.at }}</small></td></tr>{% endfor %}
   </tbody></table>{% endif %}
   <p class="muted"><small>Always on once started: it restarts itself after a failure (resuming from its checkpoints in Files/_checkpoints/) and gives up after
     {{ stream.cfg.max_failures }} failures within {{ stream.cfg.failure_window }} minutes, then fails like any run (the pipeline's notifications go out).
@@ -64,7 +64,7 @@
 <p>{{ n_ok }} copied{% if n_bad %}, <span class="error">{{ n_bad }} failed</span>{% endif %}{% set n_wait = ct | length - n_ok - n_bad %}{% if n_wait %}, {{ n_wait }} not done{% endif %}.</p>{% endif %}
 <div class="table-scroll"><table class="items panel" id="copyjob-tables">
   <caption class="sr-only">The tables this copy job copies, and how each did in its last run</caption>
-  <thead><tr><th>Source</th><th>Into</th><th>How</th><th>Last run</th><th class="n">Rows</th></tr></thead>
+  <thead><tr><th>Source</th><th>Into</th><th>How</th><th>Last run</th><th class="num">Rows</th></tr></thead>
   <tbody>{% for t in (ct | selectattr('state', 'equalto', 'failed') | list) + (ct | rejectattr('state', 'equalto', 'failed') | list) %}
   <tr><td class="name"><code>{{ t.source }}</code></td>
     <td><a href="/w/{{ P }}/lh/{{ p.settings.copy_job.lakehouse }}/table?schema={{ p.settings.copy_job.schema | urlencode }}&table={{ t.target | urlencode }}">{{ p.settings.copy_job.schema }}.{{ t.target }}</a></td>
@@ -72,7 +72,7 @@
     <td>{% if t.state %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled', 'pending': 'not_started'}.get(t.state, '') }}">{{ {'success': 'copied', 'failed': 'failed', 'running': 'copying', 'pending': 'waiting', 'skipped': 'skipped', 'canceled': 'canceled'}.get(t.state, t.state) }}</span>
       {% if t.error %}{% if t.error | length > 200 %}<details><summary><small class="error">{{ t.error[:200] }}…</small></summary><small class="error">{{ t.error }}</small></details>
       {% else %}<div><small class="error">{{ t.error }}</small></div>{% endif %}{% endif %}{% else %}<span class="muted">not yet</span>{% endif %}</td>
-    <td class="n">{{ '{:,}'.format(t.rows) if t.rows is not none else ('—' if t.state == 'failed' else '') }}</td></tr>
+    <td class="num">{{ '{:,}'.format(t.rows) if t.rows is not none else ('—' if t.state == 'failed' else '') }}</td></tr>
   {% endfor %}</tbody></table></div>
 <p><small class="muted">Each table is copied on its own, {{ p.settings.parallel }} at a time; one that fails doesn't stop the others.</small></p>
 {% else %}
@@ -81,8 +81,8 @@
 {% endif %}
 {% if p.steps | selectattr('kind', 'equalto', 'alert') | list %}{% set fired = alert_events(p.id) %}
 <h2>Fired</h2>
-<table class="items panel"><thead><tr><th>When</th><th>Rows</th><th>What happened</th><th>Run</th></tr></thead><tbody>{% for e in fired %}
-  <tr><td><small title="{{ e.at | ts }}">{{ e.at | rel }}</small></td><td>{{ e.count }}{{ '+' if e.count > 20 }}</td>
+<table class="items panel"><thead><tr><th>When</th><th class="num">Rows</th><th>What happened</th><th>Run</th></tr></thead><tbody>{% for e in fired %}
+  <tr><td><small title="{{ e.at | ts }}">{{ e.at | rel }}</small></td><td class="num">{{ e.count }}{{ '+' if e.count > 20 }}</td>
     <td>{% for r in e.results %}<div><small>{{ '✓' if r.ok else '✗' }} {{ r.action }}: {{ r.text }}</small></div>{% else %}<small class="muted">webhook</small>{% endfor %}</td>
     <td><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ e.run_id }}"><code>{{ e.run_id[:8] }}</code></a></td></tr>
 {% else %}<tr><td colspan="4" class="muted">It hasn't fired.</td></tr>{% endfor %}</tbody></table>
@@ -93,9 +93,9 @@
 {% if ms.waiting is not none %}{% if ms.waiting > 1073741824 %}<p class="notice error">{{ ms.waiting | filesizeformat }} of changes wait at the source for this mirror. They take room there until they're read: run the mirror, schedule it more often, or delete it when you no longer use it.</p>
 {% else %}<p class="muted"><small>{{ ms.waiting | filesizeformat }} of changes were kept at the source for this mirror after its last run.</small></p>{% endif %}{% endif %}
 {% if ms.synced and p.schedule and now() - ms.synced > 86400 %}<p class="notice error">The last run that succeeded was {{ ms.synced | rel }}.{% if ms.cdc %} Until it runs, the source keeps its changes.{% endif %}</p>{% endif %}
-{% if not ms.stream %}<table class="items panel" id="mirror-tables"><thead><tr><th>Table</th><th>How</th><th>Rows at the last whole copy</th><th>Last changes</th><th>When</th></tr></thead><tbody>{% for t in ms.tables %}
+{% if not ms.stream %}<table class="items panel" id="mirror-tables"><thead><tr><th>Table</th><th>How</th><th class="num">Rows at the last whole copy</th><th>Last changes</th><th>When</th></tr></thead><tbody>{% for t in ms.tables %}
   <tr><td class="name"><a href="/w/{{ P }}/lh/{{ ms.lakehouse }}?schema={{ ms.schema | urlencode }}&table={{ t.name | lower | urlencode }}">{{ t.name }}</a></td><td><small>{{ ('only what changed' if t.cdc else 'whole, no primary key' if not t.pk else 'whole') if ms.cdc else 'whole' }}</small></td>
-    <td class="n">{{ '{:,}'.format(t.rows) if t.rows is defined else '' }}</td><td><small>{% if t.changed is defined or t.deleted is defined %}{{ '{:,}'.format(t.changed or 0) }} changed or new, {{ '{:,}'.format(t.deleted or 0) }} deleted{% endif %}</small></td>
+    <td class="num">{{ '{:,}'.format(t.rows) if t.rows is defined else '' }}</td><td><small>{% if t.changed is defined or t.deleted is defined %}{{ '{:,}'.format(t.changed or 0) }} changed or new, {{ '{:,}'.format(t.deleted or 0) }} deleted{% endif %}</small></td>
     <td><small title="{{ t.at | ts }}">{{ t.at | rel }}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
 {% endif %}
 {% if grants %}

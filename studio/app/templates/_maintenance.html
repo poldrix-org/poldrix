@@ -12,9 +12,9 @@
     {% if s.changed %}Changed by {{ s.changed_by }} {{ s.changed | rel }}.{% endif %}{% if s.last_night %} Last night run: {{ s.last_night }}.{% endif %}</small></p>
   {% if can_write %}<button type="submit" class="small">Save</button>{% endif %}
 </form>
-<table class="items panel" style="margin-top:14px"><thead><tr><th>Table</th><th>Size</th><th>Files</th><th>Snapshots</th><th>Last maintained</th><th>Result</th></tr></thead><tbody>
+<table class="items panel" style="margin-top:14px"><thead><tr><th>Table</th><th class="num">Size</th><th class="num">Files</th><th class="num">Snapshots</th><th>Last maintained</th><th>Result</th></tr></thead><tbody>
 {% for t in tables %}<tr><td><a href="#" hx-get="{{ base }}/table?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}" hx-target="#pane">{{ t.schema_name }}.{{ t.table_name }}</a></td>
-  <td><small>{{ t.bytes | filesizeformat }}</small></td><td><small>{{ t.files }}{% if t.small %} <span class="muted">({{ t.small }} small)</span>{% endif %}{% if t.deletes %} <span class="muted">+ {{ t.deletes }} delete files</span>{% endif %}</small></td>
-  <td><small>{{ t.snapshots }}{% if t.oldest %} <span class="muted">since {{ t.oldest | rel }}</span>{% endif %}</small></td>
+  <td class="num"><small>{{ t.bytes | filesizeformat }}</small></td><td class="num"><small>{{ t.files }}{% if t.small %} <span class="muted">({{ t.small }} small)</span>{% endif %}{% if t.deletes %} <span class="muted">+ {{ t.deletes }} delete files</span>{% endif %}</small></td>
+  <td class="num"><small>{{ t.snapshots }}{% if t.oldest %} <span class="muted">since {{ t.oldest | rel }}</span>{% endif %}</small></td>
   <td><small title="{{ t.at | ts }}">{{ t.at | rel }}</small></td><td><small>{% if t.status != 'success' %}<span class="status failure">failed</span> {% endif %}{{ t.message or 'nothing needed' }}</small></td></tr>
 {% else %}<tr><td colspan="6" class="muted">Nothing maintained yet: the first night or "Maintain all now" fills this in.</td></tr>{% endfor %}</tbody></table>

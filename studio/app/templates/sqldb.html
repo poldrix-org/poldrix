@@ -35,8 +35,8 @@
 </div>
 
 <h2>Tables</h2>
-<table class="items panel" id="sqldb-tables"><thead><tr><th>Table</th><th>Rows <small class="muted">(estimated)</small></th><th>Size</th></tr></thead><tbody>
-{% for t in tables %}<tr><td>{{ t.schema }}.{{ t.name }}{% if t.kind == 'view' %} <small class="muted">view</small>{% endif %}</td><td><small>{{ t.rows }}</small></td><td><small>{{ t.bytes | filesizeformat }}</small></td></tr>
+<table class="items panel" id="sqldb-tables"><thead><tr><th>Table</th><th class="num">Rows <small class="muted">(estimated)</small></th><th class="num">Size</th></tr></thead><tbody>
+{% for t in tables %}<tr><td>{{ t.schema }}.{{ t.name }}{% if t.kind == 'view' %} <small class="muted">view</small>{% endif %}</td><td class="num"><small>{{ t.rows }}</small></td><td class="num"><small>{{ t.bytes | filesizeformat }}</small></td></tr>
 {% else %}<tr><td colspan="3" class="muted">No tables yet{% if can_write %}: CREATE TABLE below, or from a notebook{% endif %}.</td></tr>{% endfor %}</tbody></table>
 
 {% if can_read %}

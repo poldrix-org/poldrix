@@ -298,6 +298,22 @@ def runs_activity(names: dict[str, str], now: float | None = None) -> dict:
             "limits": rq.LIMITS}
 
 
+_STARTED = re.compile(r"started run ([0-9a-f]{8})$")
+
+
+def _scheduled_runs(notes: list[tuple[int, str]]) -> dict[tuple[int, str], dict]:
+    """The runs that schedules' notes name, by (pipeline id, first 8 characters of the run's id), in one query."""
+    from . import approvals
+    want = {(p, m[1]) for p, note in notes if (m := _STARTED.search(note))}
+    if not want:
+        return {}
+    rows = db.q("select id, pipeline_id, status, created, started, ended from runs where pipeline_id in (select value from json_each(?)) "
+                "and substr(id, 1, 8) in (select value from json_each(?))", json.dumps(sorted({p for p, _ in want})), json.dumps(sorted({r for _, r in want})))
+    paused = approvals.paused_runs([r["id"] for r in rows if r["status"] == "FAILURE"])          # (waits for an answer: not failed)
+    return {(r["pipeline_id"], r["id"][:8]): {"id": r["id"], "status": paused.get(r["id"], r["status"]), "at": r["ended"] or r["started"] or r["created"]}
+            for r in rows if (r["pipeline_id"], r["id"][:8]) in want}
+
+
 def run_queue(names: dict[str, str], now: float | None = None) -> dict:
     """The admin Runs page: the runs that run or wait, across workspaces, why each waits, how full each limit is, and
     the schedules with their next run and what they last did."""
@@ -339,7 +355,12 @@ def run_queue(names: dict[str, str], now: float | None = None) -> dict:
                               "pipeline": p["name"], "when": schedules.describe_entry({**e, "on": True}), "on": schedules.is_on(e),
                               "next": nxt[0].timestamp() if nxt else None,
                               "note": note["outcome"] if note and note["outcome"] != "due" else "", "noted": note["at"] if note else None})
-    scheduled.sort(key=lambda x: (not x["on"], x["next"] is None, x["next"] or 0))
+    last = _scheduled_runs([(s["pipeline_id"], s["note"]) for s in scheduled])
+    for s in scheduled:
+        m = _STARTED.search(s["note"])
+        s["last"] = last.get((s["pipeline_id"], m[1])) if m else None
+        s["failed"] = bool(s["last"] and s["last"]["status"] == "FAILURE") or "not started:" in s["note"]
+    scheduled.sort(key=lambda x: (not x["on"], not x["failed"], x["next"] is None, x["next"] or 0))
     return {"rows": rows, "limits": limits, "lanes": sorted(lanes.values(), key=lambda x: x["workspace"] or x["pid"]),
             "schedules": scheduled, "paused": rq.PAUSED, "launcher": launcher.describe(), "start_wait": rq.START_WAIT,
             "log_days": rq.LOG_DAYS, "t": now}

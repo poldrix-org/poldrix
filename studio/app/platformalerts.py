@@ -71,6 +71,36 @@ def key_of(text: str) -> str:
 SKIP_GROUPS = {"notebooks", "tests"}                       # (people's servers, test fixtures: theirs, not the platform's)
 
 
+OLD_BACKUP = 86400                                         # (no backup at all: bad once that has lasted a day)
+
+
+def found(live: dict, every: bool = False) -> list[tuple[str, str, str]]:
+    """[(key, level, text)] of what's wrong in a status.live() answer, and what Studio's own watchers know. every: also what isn't
+    alerted about (people's notebook servers, runs, access rules being written), for the Status page's own list."""
+    from . import realtime, status, streamjobs
+    out = []
+    for lvl, t in status.host_problems(live["host"] or {}) if live["host"] is not None else []:
+        k = key_of(t)
+        if k == "backup" and lvl == "warn":
+            r = db.q("select first_seen from platform_alerts where key='backup' and resolved_at is null")
+            lvl = "bad" if r and time.time() - r[0]["first_seen"] > OLD_BACKUP else lvl
+        out.append((k, lvl, t))
+    for g in live["groups"]:
+        if g["key"] in SKIP_GROUPS and not every:
+            continue
+        for r in g["rows"]:
+            if r["level"] not in ("bad", "warn") or ((r.get("labels") or {}).get("poldrix.role") == "pipeline-run" and not every):
+                continue                                   # (a run's container is the run's business: Monitor)
+            out.append((f"svc:{g['key']}:{r['label']}", r["level"], f"{g['title']}: {r['label']} {r['note']}"))
+    out += [("rules", lvl, t) for lvl, t in live.get("problems") or [] if every and t.startswith("Access rules:")]
+    # (eventhouse sinks that stopped writing: realtime.maintain_sinks; keys a new broker doesn't know)
+    out += [(f"sink:{k}", "bad", t) for k, t in sorted(realtime.STALLED.items())]
+    out += [(f"kafkakey:{k}", "warn", t) for k, t in sorted(realtime.LOST_KEYS.items())]
+    out += [(f"sync:{k}", "bad", t) for k, t in sorted(SYNC_PROBLEMS.items())]
+    out += streamjobs.gave_up()                            # (streaming jobs that gave up: always on, so the platform's to know)
+    return out
+
+
 async def current() -> tuple[list[tuple[str, str, str]], bool]:
     """([(key, level, text)] of what's wrong now, whether the picture is whole). The collector being away is a problem,
     and then the rest isn't known."""
@@ -81,21 +111,7 @@ async def current() -> tuple[list[tuple[str, str, str]], bool]:
         return [("collector", "bad", f"The status collector (sysmon) doesn't answer: {type(e).__name__}")], False
     if live["errors"]:
         return [("collector", "bad", f"The status collector (sysmon) doesn't answer: {live['errors'][0][:200]}")], False
-    out = [(key_of(t), lvl, t) for lvl, t in status.host_problems(live["host"] or {})]
-    for g in live["groups"]:
-        if g["key"] in SKIP_GROUPS:
-            continue
-        for r in g["rows"]:
-            if r["level"] not in ("bad", "warn") or (r.get("labels") or {}).get("poldrix.role") == "pipeline-run":
-                continue                                   # (a run's container is the run's business: Monitor)
-            out.append((f"svc:{g['key']}:{r['label']}", r["level"], f"{g['title']}: {r['label']} {r['note']}"))
-    from . import realtime                                  # (eventhouse sinks that stopped writing: realtime.maintain_sinks)
-    out += [(f"sink:{k}", "bad", t) for k, t in sorted(realtime.STALLED.items())]
-    out += [(f"kafkakey:{k}", "warn", t) for k, t in sorted(realtime.LOST_KEYS.items())]     # (keys a new broker doesn't know)
-    out += [(f"sync:{k}", "bad", t) for k, t in sorted(SYNC_PROBLEMS.items())]
-    from . import streamjobs                                # (streaming jobs that gave up: always on, so the platform's to know)
-    out += streamjobs.gave_up()
-    return out, True
+    return found(live), True
 
 
 def step(now_problems: list[tuple[str, str, str]], now: float, whole: bool = True) -> tuple[list[dict], list[dict]]:

@@ -4,14 +4,6 @@
 <div id="status-live" hx-get="/admin/status/live" hx-trigger="every 5s [poldrixStatusLive()]" hx-swap="outerHTML">
 {% for e in live.errors %}<p class="notice error">Can't show everything: {{ e }}.</p>{% endfor %}
 
-{% if live.problems %}
-<ul class="st-problems" aria-label="Needs attention">
-  {% for level, text in live.problems %}<li class="lvl-{{ level }}"><span class="status {{ pill[level] }}">{{ 'problem' if level == 'bad' else 'check' }}</span> {{ text }}</li>{% endfor %}
-</ul>
-{% elif not live.errors %}
-<p class="st-allgood"><span class="status success">all good</span> Every service is up and healthy{% if h %}, disks and memory have room, the last backup is recent{% endif %}.</p>
-{% endif %}
-
 {% if h %}
 {% set mem_pct = (100 * h.mem.used / h.mem.total) if h.mem.total else 0 %}
 <div class="st-tiles">
@@ -76,7 +68,7 @@
 {% endif %}
 
 {% for g in live.groups %}
-<section class="st-group lvl-{{ g.level }}">
+<section class="st-group lvl-{{ g.level }}" id="st-{{ g.key }}">
   <h3><span class="st-dot {{ g.level }}"></span>{{ g.title }} <small class="muted">{{ g.running }} of {{ g.count }} running{% if g.cpu %} · CPU {{ g.cpu }}%{% endif %}{% if g.mem %} · {{ g.mem | bytes }}{% endif %}</small></h3>
   <table class="items panel st-ctr">
     <thead><tr><th>{{ 'Person' if g.key == 'notebooks' else 'Service' }}</th><th>State</th><th>Up</th><th title="Restarts since the container was created">Restarts</th><th>CPU</th><th>Memory</th><th>Network ↓ ↑</th><th>Disk R W</th></tr></thead>
@@ -98,3 +90,4 @@
 {% endfor %}
 <p class="muted"><small>Updated {{ live.now | ts }}{% if h %} · CPU % of one core (100% = a whole core) · memory without the page cache, against the container's limit{% endif %}.</small></p>
 </div>
+{% if oob %}{% include "_status_needs.html" %}{% endif %}

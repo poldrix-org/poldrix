@@ -6,7 +6,13 @@ in the repository folder.
 ## Is it healthy?
 
 - **Status › Status** in Studio: every service, the server's memory, disk and load, the backups' age, mail. Platform
-  admins get an email when something goes wrong there, and again when it's fixed.
+  admins get an email when something goes wrong there, and again when it's fixed. What waits for someone is at the top,
+  under **Needs you**: the problems of the services, disks and backups, alerts that reach nobody, a lakehouse whose
+  nightly maintenance keeps failing, pipelines whose last run failed. *Close* hides those problems for you only; a line
+  says how many are hidden, with *show*. The box returns by itself for a new problem, for one that got worse, and for
+  one that went away and came back.
+- **Status › Query insights**: which table most failed queries have in common. Poldrix's own queries (the nightly
+  maintenance) are left out of the lists unless you tick *Also Poldrix's own*.
 - `docker compose -p poldrix ps -a`: the containers; `scripts/logs.sh <service>` (e.g. `studio`, `traefik`,
   `poldrix-init`) a service's log.
 - `./poldrix check`: the server, DNS and certificate checks of the install, again.

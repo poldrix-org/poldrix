@@ -217,9 +217,9 @@ def test_the_switch_renders():
                             '{{ schedule_switch_form("w1", 5, 1, "sw") }}|{{ schedule_switch("w1", 5, 1, e, can_write=false) }}')
     html = t.render(e={"cron": "0 6 * * *", "on": False})
     plain, inside, ro = html.split("|")
-    assert 'action="/w/w1/pipelines/5/schedules/1/switch"' in plain and "Schedule off" in plain and 'value="on"' in plain
+    assert 'action="/w/w1/pipelines/5/schedules/1/switch"' in plain and ">Off</span>" in plain and 'value="on"' in plain
     assert "<form" not in inside.split('<form method="post"')[0] and 'form="sw"' in inside and 'id="sw"' in inside
-    assert "Schedule off" in ro and "<button" not in ro
+    assert ">Off</span>" in ro and "<button" not in ro
     assert 'value="off"' in t.render(e={"cron": "0 6 * * *"}).split("|")[0]
 
 

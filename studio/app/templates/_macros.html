@@ -129,7 +129,7 @@
 {% macro schedule_switch(pid, pipeline_id, n, e, back="", can_write=true, form_id="") -%}{% set on = schedule_on(e) %}
 {% set fa %}{% if form_id %} form="{{ form_id }}"{% endif %}{% endset %}
 {% if not form_id %}<form method="post" action="/w/{{ pid }}/pipelines/{{ pipeline_id }}/schedules/{{ n }}/switch" class="sched-switch">{% else %}<span class="sched-switch">{% endif %}
-  <span class="status {{ 'started' if on else 'canceled' }}" title="{{ 'Runs on this schedule' if on else 'Switched off: keeps its settings, runs nothing until switched on' }}">{{ 'On' if on else 'Schedule off' }}</span>
+  <span class="status {{ 'success' if on else 'idle' }}" title="{{ 'Runs on this schedule' if on else 'Switched off: keeps its settings, runs nothing until switched on' }}">{{ 'On' if on else 'Off' }}</span>
   {% if can_write %}<input type="hidden" name="schedule" value="{{ schedule_words(e) }}"{{ fa }}>
   {% if back %}<input type="hidden" name="back" value="{{ back }}"{{ fa }}>{% endif %}
   <button type="submit" name="state" value="{{ 'off' if on else 'on' }}" class="secondary small"{{ fa }} formnovalidate

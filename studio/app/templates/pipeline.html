@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import item_menu, icon, folder_crumbs, schedule_switch %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs, run_marks, run_status, schedule_switch %}
 {% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'copyjob' if copy_tables else 'sparkjob' if (p.settings or {}).get('spark_job') else 'alert' if p.steps|length == 1 and p.steps[0].kind == 'alert' else 'mirror' if p.steps|length == 1 and p.steps[0].kind == 'mirror' else 'pipeline', "title": p.name, "ws": ws["project-name"], "url": '/w/' ~ ws['project-id'] ~ '/pipelines/' ~ p.id} | tojson | forceescape }}'>{% endblock %}
 {% block title %}{{ p.name }}{% endblock %}
 {% block contentclass %}wide{% endblock %}
@@ -30,6 +30,11 @@
     {{ item_menu(P, 'pipeline:' ~ p.id, p.name, 'pipeline', move=true, return_to=request.url.path) }}
   </div>{% endif %}
 </div>
+{% if runs and not stream %}{% set last = marks[0] %}{% set row = namespace(n=0, ok=none) %}{% for m in marks if row.ok is none %}{% if m.status == 'success' %}{% set row.ok = m.start %}{% elif m.status == 'failed' and row.n == loop.index0 %}{% set row.n = row.n + 1 %}{% endif %}{% endfor %}
+<div class="card last-runs">{{ run_status(last.status) }}
+  <span>{% if row.n > 1 %}<b>Failed {{ row.n }}{{ ' or more' if row.n == marks | length and row.n >= 20 }} times in a row</b> {% endif %}<small class="muted">last run {{ last.start | rel if last.start else 'not started yet' }}{% if last.status != 'success' and row.ok %} · last success {{ row.ok | rel }}{% endif %}</small></span>
+  {{ run_marks(marks | reverse | list) }}
+  <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ runs[0].id }}">See the last run</a></div>{% endif %}
 {% set es = pl_schedules(p) %}{% if es %}{% set n_off = es | reject('switched_on') | list | length %}
 {% if n_off == es | length %}<p class="notice">Schedule off: {{ 'its schedules are' if es | length > 1 else 'its schedule is' }} switched off, so it runs only when someone or something starts it.</p>{% endif %}
 <table class="items" id="schedules"><caption class="sr-only">Schedules</caption>
@@ -111,12 +116,13 @@
 {% endif %}
 <h2>Runs <small class="muted"><a href="/w/{{ P }}/pipelines/{{ p.id }}/series">Run series</a></small></h2>
 <table class="items panel">
-  <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Trigger</th></tr></thead>
+  <thead><tr><th>Run</th><th>Status</th><th>Started</th>{% set any_moved = can_write and runs | selectattr('moved') | list %}{% if any_moved %}<th>Brought in</th>{% endif %}<th>Trigger</th></tr></thead>
   <tbody>{% for r in runs %}
     <tr><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
         <td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
         <td><small>{{ r.start | ts if r.start else '' }}</small></td>
+        {% if any_moved %}<td><small>{% if r.moved %}{% set w = moved_words(r.moved) %}{{ w.what }} {{ w.where }}{% endif %}</small></td>{% endif %}
         <td><small>{{ r.trigger }}{% if r.by and r.by != 'schedule' %} · {{ r.by }}{% endif %}</small></td></tr>
-  {% else %}<tr><td colspan="4" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
+  {% else %}<tr><td colspan="5" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
 </table>
 {% endblock %}

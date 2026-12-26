@@ -101,7 +101,9 @@
         <div class="pe-body">
           <div class="pe-main">
           {% if st %}
-            {% if st.error %}<div class="notice error"><b>Error:</b> {{ st.error }}</div>{% endif %}
+            {% if st.error %}{% set w = st.why %}<div class="notice error">{% if w and w.type %}<div><b>{{ w.type }}{{ ':' if w.message }}</b> {{ w.message }}</div>
+              <div class="run-where">Cell {{ w.cell }}{% if w.line %}, line {{ w.line }}{% endif %}{% if w.code %}: <code>{{ w.code }}</code>{% endif %}{% if w.tries > 1 %} · {{ 'the same on ' ~ ('both' if w.tries == 2 else 'all ' ~ w.tries) ~ ' tries' if w.same else 'after ' ~ w.tries ~ ' tries' }}{% endif %}</div>
+              {% else %}<b>Error:</b> {{ st.error }}{% if w and w.tries > 1 %}<div class="run-where">{{ 'The same on ' ~ ('both' if w.tries == 2 else 'all ' ~ w.tries) ~ ' tries' if w.same else 'After ' ~ w.tries ~ ' tries' }}</div>{% endif %}{% endif %}</div>{% endif %}
             {% if st.outputs %}<div class="pl-outs-row">{% for o in st.outputs %}
               <a class="btn small secondary" href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ run_id }}/outputs/{{ o | urlencode }}" target="_blank">{{ icon('notebook', 'sm') }} {{ o[3:] }} with outputs ↗</a>{% endfor %}</div>{% endif %}
             {% set shown = st.lines | rejectattr('internal') | list %}

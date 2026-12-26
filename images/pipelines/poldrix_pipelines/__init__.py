@@ -1522,8 +1522,46 @@ def _run_notebook(context, config, token, i, step, label, item=None):
         os.environ["POLDRIX_LINEAGE_SOURCE"] = f"pipeline:{config.pipeline_id}"
         _hand_advice(context, label if item is None else f"{label} ({item})", advice)
         if error:
-            raise Failure(f"{label}: {step.notebook} failed: {error}")
+            raise Failure(f"{label}: " + (cell_error(error) or f"{step.notebook} failed: {error}"))
         return {"exit_value": exit_value}
+
+
+# ── a failed cell, in one line ──────────────────────────────────────────────────────────────────────────────────────
+_CREDENTIALS = [
+    (re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/@'\"]+@", re.I), r"\1•••@"),                                       # user:password@host
+    (re.compile(r"\b(bearer|basic)\s+[\w.~+/=-]{8,}", re.I), r"\1 •••"),
+    # key=…, "password": "…", ?sig=…: a name that says it's a credential, and its value
+    (re.compile(r"""(?<![A-Za-z0-9])((?:[A-Za-z0-9]+[_-])*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|sig|signature|credentials?|auth(?:orization)?)["']?\s*[=:]\s*)"""
+                r"""(?:(["']).*?\2|[^\s"'&,;)}\]]+)""", re.I), r"\1•••"),
+    (re.compile(r"([?&]key=)[^\s&'\"]+", re.I), r"\1•••"),
+]
+
+
+def _no_credentials(text: str) -> str:
+    """What a notebook's own error or code may quote masked too: secrets the notebook got itself aren't known to the run."""
+    for rx, to in _CREDENTIALS:
+        text = rx.sub(to, text)
+    return text
+
+
+def cell_error(e: Exception) -> str:
+    """A cell's error as a person needs it, in one line: "HTTPError: 404 Client Error … (cell 2, line 8: rr.raise_for_status())".
+    papermill's own text is the traceback, whose last line (the message) is what a cut leaves out. "" for another error.
+    Secrets are masked before anything is cut short; it's kept with the run."""
+    name, frames = getattr(e, "ename", None), getattr(e, "traceback", None)
+    if not name or not isinstance(frames, (list, tuple)):
+        return ""
+    clean = lambda t: " ".join(_no_credentials(_redact(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", str(t or "")))).split())   # noqa: E731
+    cut = lambda t, n: t if len(t) <= n else t[:n - 1] + "…"                                                      # noqa: E731
+    cell = getattr(e, "exec_count", None)
+    said, where = cut(clean(getattr(e, "evalue", "")), 340), f"cell {cell}" if cell else ""
+    text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", "\n".join(map(str, frames)))
+    m = re.search(rf"Cell In\s?\[{cell}\], line (\d+)", text) if cell else None
+    if m:
+        lines, n = str(getattr(e, "source", "") or "").splitlines(), int(m[1])
+        code = cut(clean(lines[n - 1]), 120) if 0 < n <= len(lines) else ""
+        where += f", line {n}" + (f": {code}" if code else "")
+    return f"{clean(name)}" + (f": {said}" if said else "") + (f" ({where})" if where else "")
 
 
 # ── a notebook's parameters, as its parameters cell has them ────────────────────────────────────────────────────────

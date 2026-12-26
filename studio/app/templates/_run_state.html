@@ -22,6 +22,9 @@
   {% if hidden %}<div class="card" id="run-hidden">{% if summary %}<div class="notice error"><b>Error:</b> {{ summary }}</div>{% endif %}
     <p class="muted" style="margin:0"><small>{{ hidden }}</small></p></div>{% endif %}
   {% if status == 'FAILURE' and ai_model %}{% from "_macros.html" import ai_explain %}<div class="card ai-card">{{ ai_explain(ws['project-id'], p.id, run_id, ai_model) }}</div>{% endif %}
+  {% if moved %}<div class="card run-moved"><p><b>{{ moved_words.what }}</b> {{ moved_words.where }}.</p>
+    <div class="table-scroll"><table class="items"><thead><tr><th>Step</th><th>Into</th><th class="num">Rows read</th><th class="num">New or changed</th></tr></thead><tbody>
+    {% for t in moved %}<tr><td>{{ t.step }}</td><td><code>{{ t.into }}</code></td><td class="num">{{ '{:,}'.format(t.rows) }}</td><td class="num">{% if t.changed is none %}<span class="muted" title="The table was copied whole: what was new in it isn't counted">copied whole</span>{% else %}{{ '{:,}'.format(t.changed) }}{% endif %}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
   {{ canvas(p, ws['project-id'], states=states, run_id=run_id, setup=setup, status=status) }}
   {% if advice %}{% set t = advice.totals %}<section class="card spark-advice" style="padding:10px 14px;margin:12px 0">
     <h3 style="margin:0 0 6px">{{ 'Spark advisor' if t.jobs else 'Memory' }}</h3>

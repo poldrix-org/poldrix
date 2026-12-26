@@ -4,16 +4,20 @@
 {% block content %}
 <div class="page-head"><div><h1>Best-practice score {% if score is not none %}<span class="badge">{{ score }}%</span>{% endif %}</h1>
   <div class="sub">How {{ title }} follows <a href="/best-practices">the platform's best practices</a>: each check is the share of what passes, the score their mean. Nothing here blocks anything; it says what to fix. (MCP: <code>best_practice_score</code>.)</div></div></div>
-{% for w in workspaces %}
+{# The checks with something to fix first, the worst on top and their findings by name (all of the first two's, up to 5; one of the others'); what passes folds into a line. #}
+{% for w in workspaces %}{% set counted = w.checks | selectattr('total') | list %}
+{% set off = counted | selectattr('findings') | sort(attribute='pct') | list %}{% set fine = counted | rejectattr('findings') | list %}
 <section class="panel" aria-labelledby="bp-{{ loop.index }}">
   <h2 id="bp-{{ loop.index }}"><a href="/w/{{ w.pid }}">{{ w.workspace }}</a> {% if w.score is not none %}<span class="badge">{{ w.score }}%</span>{% else %}<small class="muted">nothing to count yet</small>{% endif %}</h2>
-  <div class="table-scroll"><table class="items">
-    <thead><tr><th>Check</th><th>Passes</th><th>To fix</th></tr></thead>
-    <tbody>{% for c in w.checks if c.total %}
-      <tr><td>{{ c.label }}</td><td>{{ c.passed }} of {{ c.total }} <small class="muted">({{ c.pct }}%)</small></td>
-        <td>{% if c.findings %}<details><summary>{{ c.total - c.passed }}</summary><ul class="plain">{% for f in c.findings %}<li><small>{{ f }}</small></li>{% endfor %}</ul></details>{% else %}<span class="muted">—</span>{% endif %}</td></tr>
-    {% endfor %}</tbody>
-  </table></div>
+  {% if counted %}<div class="table-scroll"><table class="items bp-checks">
+    {% if off %}<thead><tr><th>Check</th><th class="num">Passes</th><th class="num nowrap">To fix</th></tr></thead>{% endif %}
+    <tbody>{% for c in off %}{% set n = 5 if loop.index <= 2 else 1 %}{% set more = c.total - c.passed - (c.findings[:n] | length) %}
+      <tr><td>{{ c.label }}<div class="meta">{{ c.findings[:n] | join(' · ') }}</div>
+          {% if more > 0 %}<details><summary>and {{ more }} more</summary><ul class="plain">{% for f in c.findings[n:] %}<li>{{ f }}</li>{% endfor %}</ul>{% if c.total - c.passed > c.findings | length %}<p class="muted">The first {{ c.findings | length }} are listed.</p>{% endif %}</details>{% endif %}</td>
+        <td class="num">{{ c.passed }} of {{ c.total }} <small class="muted">({{ c.pct }}%)</small></td><td class="num">{{ c.total - c.passed }}</td></tr>
+    {% endfor %}{% if fine %}
+      <tr><td colspan="3"><details class="bp-fine"><summary>{{ fine | length }} {{ 'check passes' if fine | length == 1 else 'checks pass' }} completely</summary><ul class="plain">{% for c in fine %}<li>{{ c.label }} <small class="muted">({{ c.total }} of {{ c.total }})</small></li>{% endfor %}</ul></details></td></tr>{% endif %}</tbody>
+  </table></div>{% endif %}
 </section>
 {% else %}<p class="muted">No workspaces in it yet.</p>{% endfor %}
 {% endblock %}

@@ -9,10 +9,10 @@
 {% block content %}
 <h1>Write-backs</h1>
 <p class="muted">Rows that apps and assistants ask to write to a source system: yours, and the ones you may answer.</p>
-<form method="get" style="margin-bottom:12px">{% if app %}<input type="hidden" name="app" value="{{ app }}">{% endif %}
+{% if requests or status %}<form method="get" style="margin-bottom:12px">{% if app %}<input type="hidden" name="app" value="{{ app }}">{% endif %}
   <label>Show <select name="status"><option value="">everything</option>
     {% for s in statuses %}<option value="{{ s }}"{% if s == status %} selected{% endif %}>{{ LABEL[s] }}</option>{% endfor %}</select></label>
-  <button class="small secondary">Show</button></form>
+  <button class="small secondary">Show</button></form>{% endif %}
 {% for r in requests %}<section class="card" id="request-{{ r.request_id }}" style="padding:12px 14px;margin-bottom:12px">
   <b>{{ icon('app', 'sm') }} {{ r.action }}</b> in <a href="/w/{{ P }}/apps/{{ r.app_id }}">{{ r.app }}</a>
   <span class="status {{ LOOK[r.status] }}">{{ LABEL[r.status] }}</span>
@@ -29,5 +29,5 @@
     <label>Comment <small class="muted">(optional)</small><input name="comment" maxlength="1000"></label>
     <button name="answer" value="approve">{{ 'Run it again' if r.status == 'unclear' else 'Approve' }}</button> <button name="answer" value="reject" class="danger">{{ 'Close it' if r.status == 'unclear' else 'Reject' }}</button>
   </form>{% else %}<p class="muted" style="margin:6px 0 0">{{ r.why_not }}</p>{% endif %}{% endif %}
-</section>{% else %}<p class="empty">Nothing here.</p>{% endfor %}
+</section>{% else %}{% if status %}<div class="empty">No write-backs with this status.</div>{% else %}<div class="empty"><div class="empty-title">No write-backs yet</div>When an app or assistant asks to write rows to a source system, the request shows here for someone to approve or refuse.</div>{% endif %}{% endfor %}
 {% endblock %}

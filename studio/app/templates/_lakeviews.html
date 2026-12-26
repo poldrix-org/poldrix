@@ -43,13 +43,13 @@ AS SELECT * FROM bronze.orders</pre></div>
 
 <h3 id="lv-quality">Data quality report</h3>
 <table class="items panel">
-  <thead><tr><th>View</th><th>Constraint</th><th>On mismatch</th><th>Mismatching rows (last refresh)</th><th>Rows kept</th></tr></thead>
+  <thead><tr><th>View</th><th>Constraint</th><th>On mismatch</th><th class="num">Mismatching rows (last refresh)</th><th class="num">Rows kept</th></tr></thead>
   <tbody>{% for v in views %}{% for c in v.constraints %}
     {% set d = v.dropped.get(c.name, {}) %}
     <tr><td><code>{{ v.schema }}.{{ v.name }}</code></td><td><code>{{ c.name }}</code> <small class="muted">CHECK ({{ c.check }})</small></td>
       <td><span class="badge">{{ c.action | upper }}</span></td>
-      <td>{% if d %}{{ '{:,}'.format(d.mismatches) }}{% if d.mismatches and c.action == 'drop' %} <small class="muted">dropped</small>{% elif d.mismatches %} <small class="error">refresh failed</small>{% endif %}{% else %}<small class="muted">not refreshed yet</small>{% endif %}</td>
-      <td>{{ '{:,}'.format(v.row_count) if v.row_count is not none else '' }}</td></tr>
+      <td class="num">{% if d %}{{ '{:,}'.format(d.mismatches) }}{% if d.mismatches and c.action == 'drop' %} <small class="muted">dropped</small>{% elif d.mismatches %} <small class="error">refresh failed</small>{% endif %}{% else %}<small class="muted">not refreshed yet</small>{% endif %}</td>
+      <td class="num">{{ '{:,}'.format(v.row_count) if v.row_count is not none else '' }}</td></tr>
   {% endfor %}{% endfor %}
   {% if not views | selectattr('constraints') | list %}<tr><td colspan="5" class="muted">No constraints declared. Add <code>CONSTRAINT name CHECK (condition) ON MISMATCH DROP|FAIL</code> to a view.</td></tr>{% endif %}
   </tbody>
@@ -62,7 +62,7 @@ AS SELECT * FROM bronze.orders</pre></div>
     <tr><td><small>{{ r.started | ts }}</small></td><td><span class="status {{ 'success' if r.status == 'success' else 'failure' }}">{{ r.status }}</span></td>
       <td><small>{{ r.trigger }}</small></td><td><small>{{ r.who }}</small></td>
       <td><details><summary><small>{{ r.detail | length }} view(s), {{ '%.1f' | format(r.finished - r.started) }} s</small></summary>
-        <table><tbody>{% for d in r.detail %}<tr><td><code>{{ d.view }}</code></td><td><small>{{ d.status }}</small></td><td><small>{{ '{:,}'.format(d.rows) if d.rows is not none else '' }}</small></td><td><small>{{ d.message }}</small></td></tr>{% endfor %}</tbody></table></details></td></tr>
+        <table><tbody>{% for d in r.detail %}<tr><td><code>{{ d.view }}</code></td><td><small>{{ d.status }}</small></td><td class="num"><small>{{ '{:,}'.format(d.rows) if d.rows is not none else '' }}</small></td><td><small>{{ d.message }}</small></td></tr>{% endfor %}</tbody></table></details></td></tr>
   {% else %}<tr><td colspan="5" class="muted">No refreshes yet.</td></tr>{% endfor %}</tbody>
 </table>
 

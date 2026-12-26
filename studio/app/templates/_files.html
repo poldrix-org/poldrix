@@ -86,11 +86,11 @@ rclone mount poldrix-{{ catalog }}: ~/{{ catalog }}-files</pre>
 </details>
 {% endif %}
 <table class="items panel">
-  <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th class="num">Size</th><th>Modified</th><th></th></tr></thead>
   <tbody>{% for f in files if f.name != '.keep' %}
     <tr><td class="name">{% if f.dir %}<a href="#" hx-get="{{ base }}/files?path={{ f.path | urlencode }}" hx-target="#pane">{{ icon('folder', 'sm') }} {{ f.name }}</a>{% if f.shortcut %} <span class="badge" title="Shortcut to {{ f.shortcut }}">↗ {{ f.shortcut }}</span>{% endif %}
         {% else %}<a href="{{ base }}/files/download?path={{ f.path | urlencode }}">{{ icon('file', 'sm') }} {{ f.name }}</a>{% endif %}</td>
-      <td class="nowrap"><small>{{ size(f.size) if not f.dir }}</small></td>
+      <td class="num"><small>{{ size(f.size) if not f.dir }}</small></td>
       <td class="nowrap"><small>{{ when(f.modified) }}</small></td>
       <td class="file-actions">
         {% if f.dir or f.name.lower().endswith(('.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.parquet', '.xlsx')) %}<button type="button" class="small secondary" hx-get="{{ base }}/files-sql?path={{ (f.path ~ ('/' if f.dir else '')) | urlencode }}" hx-target="#pane" title="Query it with SQL">SQL</button>{% endif %}

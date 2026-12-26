@@ -311,7 +311,11 @@ code.wrap { word-break: break-all; white-space: normal; }
 .lineage-node .ln-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .lineage-node .ln-msg { color: var(--danger); margin-top: 4px; }
 .lineage-node .ln-actions { margin-top: 4px; }
-.lineage-node .ln-def { display: inline; }
+.lineage-node .ln-def { display: inline; border: 0; padding: 0; margin: 0; background: none; }
+.lineage-node .ln-def > summary { display: inline; list-style: none; font-weight: 400; color: var(--accent); }
+.lineage-node .ln-def > summary::-webkit-details-marker { display: none; }
+.lineage-node .ln-def > summary:hover { text-decoration: underline; }
+.lineage-node .ln-actions small { color: var(--accent); }
 .lineage-node .ln-def pre { max-width: 520px; white-space: pre-wrap; font-size: 11.5px; }
 pre.code { background: var(--code); padding: 10px 12px; border-radius: var(--radius); overflow-x: auto; font-size: 12.5px; }
 
@@ -1743,7 +1747,7 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .products-todo-body .products-todo { padding: 10px 0 0; margin: 0; }
 
 /* Subtle inline "How it works" disclosure inside .sub headers */
-.sub-more { display: inline; margin-left: 6px; }
+.sub-more { display: inline; margin: 0 0 0 6px; border: 0; padding: 0; background: none; }
 .sub-more > summary { display: inline; cursor: pointer; list-style: none; color: var(--accent-2); font-size: 12.5px; font-weight: 550; }
 .sub-more > summary::-webkit-details-marker { display: none; }
 .sub-more > summary:hover { text-decoration: underline; }
@@ -1814,3 +1818,69 @@ label.agent-trow:hover { background: var(--panel-2); }
 label.agent-trow[hidden] { display: none; }
 label.agent-trow input[type=checkbox] { width: auto; min-height: 0; margin: 0; flex-shrink: 0; }
 .agent-tname { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ── shell ── */
+/* Numbers in tables: right-aligned, digits of equal width (on the th and its td). */
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num, th.nowrap { white-space: nowrap; }
+/* Small text in tables is what people scan for: readable, in the text's colour; .muted stays a side note. */
+table.items td small:not(.muted, .error, .menu-list *) { font-size: 13px; color: var(--text); }
+table.items td small.muted:not(.menu-list *) { font-size: 12.5px; }
+table.items td a small:not(.muted, .menu-list *) { color: inherit; }
+/* A name, and what explains it under it. */
+table.items td.name { font-weight: 550; }
+table.items td.name :is(small, .muted, .badge, .status, form, details) { font-weight: 400; }
+table.items td.name :is(.badge, .status) { font-weight: 600; }
+table.items td .meta { color: var(--muted); font-size: 12.5px; font-weight: 400; line-height: 1.5; margin-top: 1px; }
+/* A fold-out in a table is a link on one line, not a box (menus and buttons keep their own look). */
+td details:where(:not(.menu, .item-menu)) { border: 0; padding: 0; margin: 0; background: none; }
+td details:where(:not(.menu, .item-menu)) > summary:where(:not([role=button])) { white-space: nowrap; color: var(--accent); font-weight: 550; }
+td details:where(:not(.menu, .item-menu)) > summary:where(:not([role=button])) small { color: inherit; }
+/* Panels that hold a heading or text have a card's inner margin; a class with a padding of its own keeps it. */
+:where(.panel:has(> :is(h2, h3, p, label))) { padding: 16px 18px; }
+:where(section.panel:has(> :is(h2, h3, p))) { margin: 0 0 14px; }
+.panel > h2:first-child { margin-top: 0; }
+/* Rows of fields in a form: the same space between them, and before what follows (a label, the buttons). */
+form div.grid, form.grid { row-gap: 14px; }
+form div.grid:not(:last-child) { margin-bottom: 14px; }
+form fieldset + div.grid { margin-top: 14px; }
+/* What an empty page says first. */
+.empty-title { font-weight: 600; color: var(--text); margin-bottom: 4px; }
+/* The first Tab press on a page: past the menu, to the content. */
+.skip-link { position: fixed; left: 10px; top: 8px; width: 212px; justify-content: center; z-index: 1000; }
+.skip-link:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+#content:focus { outline: none; }
+
+/* A phone: one bar with the logo, search, account and Menu; the path on a slim line under it; Sign out in the menu. */
+.nav-phone { display: none; }
+@media (max-width: 860px) {
+  .nav, .nav.nav-open { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 8px 12px; border-right: 0; }
+  .nav .brand { padding: 0; margin-right: auto; }
+  .nav-toggle { margin: 0; }
+  .nav.nav-open > :not(.brand, .nav-phone, .nav-toggle) { flex: 1 0 100%; }
+  .nav .finder-open.nav-phone { display: inline-flex; }
+  .nav-me { display: inline-flex; } .nav-me:hover { text-decoration: none; }
+  .nav.nav-open .nav-signout { display: block; flex: 1 0 100%; margin: 6px 0 4px; padding: 10px 10px 4px; border-top: 1px solid var(--border); }
+  .top { position: static; padding: 4px 16px; min-height: 36px; gap: 8px; }
+  .top .finder-open, .top .user { display: none; }
+  .top .star { font-size: 16px; padding: 0 4px; }
+}
+
+/* A phone: a list's rows as cards, the name and state on the first line, the rest under it (table-cards.js picks the tables and
+   says which cell is which). A table with fields to fill in keeps scrolling sideways. */
+@media (max-width: 700px) {
+  .content table.items.cards-phone { display: block; overflow: visible; }
+  .cards-phone > thead { display: none; }
+  .cards-phone > tbody { display: block; }
+  .cards-phone > tbody > tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .cards-phone > tbody > tr:last-child { border-bottom: 0; }
+  .content .cards-phone > tbody > tr > td { display: block; flex: 0 1 auto; width: auto; min-width: 0; max-width: 100%; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  .cards-phone > tbody > tr:is(.st-failed, .lvl-bad) { box-shadow: inset 3px 0 0 var(--danger); }
+  .cards-phone > tbody > tr > td:first-child { box-shadow: none !important; }
+  .content .cards-phone > tbody > tr > td:is(.tc-long, [colspan]) { flex: 1 0 100%; }
+  .content .cards-phone > tbody > tr > td.tc-name { flex: 1 0 100%; order: -2; }
+  .content .cards-phone > tbody > tr.tc-stated > td.tc-name { flex: 1 1 calc(100% - 110px); }
+  .content .cards-phone > tbody > tr > td.tc-state { order: -1; }
+  .content .cards-phone > tbody > tr > td.tc-none { display: none; }
+  .cards-phone > tbody > tr > td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: 12.5px; }
+}

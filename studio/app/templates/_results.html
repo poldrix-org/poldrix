@@ -1,9 +1,10 @@
 {% if cols %}
+{% set numeric = [] %}{% for c in cols %}{% set v = rows | map(attribute=loop.index0) | reject('none') | first %}{% set _ = numeric.append(v is number and v is not boolean) %}{% endfor %}
 {% if chart is defined and chart %}{% include "_qs_chart.html" %}{% endif %}
 <div class="results"{% if qs_result is defined and qs_result %} data-qs='{{ qs_result | tojson }}'{% endif %}>
 <table class="striped">
-  <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
-  <tbody>{% for r in rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  <thead><tr>{% for c in cols %}<th{% if numeric[loop.index0] %} class="num"{% endif %}>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for r in rows %}<tr>{% for v in r %}<td{% if numeric[loop.index0] %} class="num"{% endif %}>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table>
 </div>
 {% if download is defined and download and rows %}<form method="post" action="{{ download.url }}" class="dl-form"><textarea name="query" hidden>{{ download.sql }}</textarea><input type="hidden" name="target" value="{{ download.target }}">

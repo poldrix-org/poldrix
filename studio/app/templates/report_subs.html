@@ -7,15 +7,16 @@
 {% block content %}
 {% set P = ws['project-id'] %}{% set base = base or ('/w/' ~ P ~ '/report/' ~ dash_id ~ '/subscriptions') %}{% set what = what or 'report' %}
 <div class="page-head"><div><h1>Subscriptions</h1><div class="sub"><b>{{ title }}</b>{{ ' (a snapshot of the app)' if what == 'app' }} by email, on a schedule, to members of this workspace.</div></div></div>
-{% if not mail %}<p class="notice error">Email isn't set up on this platform yet.</p>{% endif %}
+{% macro ask() %}{% if user.kind == 'admin' %}As a platform admin you set it up on the server (the Mail section of the installation guide){% else %}Ask a platform admin to set it up{% endif %}{% endmacro %}
+{% if not mail and not subs %}<div class="empty"><div class="empty-title">Email isn't set up on this platform yet</div>Subscriptions need it. {{ ask() }}, then choose here who gets this and when.</div>
+{% else %}{% if not mail %}<p class="notice warning">Email isn't set up on this platform, so these subscriptions aren't sent. {{ ask() }}.</p>{% endif %}
 <table class="items panel"><thead><tr><th>To</th><th>When</th><th>As</th><th>Shown as</th><th></th></tr></thead><tbody>{% for s in subs %}
   <tr><td><a href="/w/{{ P }}/pipelines/{{ s.pipeline_id }}">{{ s.to | join(', ') }}</a>{% if s.note %}<div><small class="muted">{{ s.note }}</small></div>{% endif %}</td>
     <td><small>{{ trigger_lines(s.pipeline) | join(' · ') or 'off' }}</small></td><td><small>{{ formats[s.format] }}</small></td><td><small>each recipient sees it</small></td>
     <td class="item-actions">{% if can_write %}<form method="post" action="/w/{{ P }}/pipelines/{{ s.pipeline_id }}/run"><button type="submit" class="small secondary" title="Sends it to everyone listed, now">Send now</button></form>{% endif %}
       {% if s.owner_sub == user.sub %}<a role="button" class="btn small secondary" href="{{ base }}?edit={{ s.pipeline_id }}">Edit</a>{% endif %}
       {% if can_write or s.owner_sub == user.sub %}<form method="post" action="{{ base }}/{{ s.pipeline_id }}/delete" data-confirm="Remove this subscription?"><button type="submit" class="small secondary">Remove</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="5" class="muted">No subscriptions yet.</td></tr>{% endfor %}</tbody></table>
-{% if not mail %}<p class="muted">Email isn't set up on this platform, so subscriptions can't be sent.</p>{% endif %}
+{% else %}<tr><td colspan="5" class="muted">No subscriptions yet.</td></tr>{% endfor %}</tbody></table>{% endif %}
 {% if mail %}
 <h2>{{ 'Change the subscription' if e else 'New subscription' }}</h2>
 {% if not granted %}

@@ -8,7 +8,7 @@
   <div class="sub">Combine streams (union, expand, join), filter, pick and rename fields, and aggregate per time window, without SQL.
     The result is a materialized view of the eventhouse: it stays up to date as events arrive, and reports, alerts and sinks
     can use it like any table.</div></div></div>
-{% if not rels %}<p class="empty">The eventhouse has no tables yet: bring an eventstream in first (Eventhouse → Get data from an eventstream).</p>
+{% if not rels %}<div class="empty"><div class="empty-title">No events to transform yet</div>Once the eventhouse has a table, you choose it here and say what to filter, combine or count. Bring an eventstream in first, under <a href="/w/{{ P }}/eventhouse">Eventhouse</a>, Get data from an eventstream.</div>
 {% else %}
 {% set un, ex, jn = combine.union or [], combine.expand or {}, combine.join or {} %}
 <form method="get" action="/w/{{ P }}/eventhouse/transform" class="card rtx" id="rtx-combine">

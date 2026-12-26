@@ -2618,10 +2618,10 @@ async def column_lineage(target: str, max_depth: int = 10) -> dict:
 async def morning_confidence_digest(workspace: str = "") -> dict:
     """Morning Confidence Digest (pre-meeting readiness): overall quality & freshness status, score, open business-meaning
     drift incidents (picklist drift, reconciliation mismatches, rules — routed to Stewards/Owners), open pipeline/freshness
-    health incidents (routed to Data Engineering), and unusual statistical drops. Leave workspace empty for platform-wide."""
+    health incidents (routed to Data Engineering), and unusual statistical drops. Leave workspace empty for all of yours."""
     from . import qualityincidents
-    pid = (await _ws(workspace))["project-id"] if workspace.strip() else None
-    return qualityincidents.morning_digest(pid)
+    pids = [(await _ws(workspace))["project-id"]] if workspace.strip() else [w["project-id"] for w in await svc.my_workspaces(me())]
+    return qualityincidents.morning_digest(pids)
 
 
 @tool(read_only=True)
@@ -2649,6 +2649,7 @@ CHECK_DOC = """
       {"kind": "not_null", "columns": ["id"]}  (or "expression": "...")       {"kind": "unique", "columns": ["id", "day"]}
       {"kind": "range", "columns": ["amount"], "min": 0, "max": 1000}  (also dates)
       {"kind": "pattern", "columns": ["vat"], "pattern": "^[A-Z]{2}[0-9]{8,12}$"}   {"kind": "in_list", "columns": ["status"], "values": ["open", "paid"]}
+      {"kind": "drift", "column": "stage"} (a picklist: fails on values not seen before or a share that drops by more than "max_drop_pct", 50; "expected": [..] instead of learning them)
       {"kind": "rule", "condition": "ship_date >= order_date"}   (any condition on a row; rows where it's NULL aren't counted)
       {"kind": "group_rule", "columns": ["order_id"], "condition": "sum(line_total) = max(order_total)"}   (per group)
       {"kind": "reference", "columns": ["customer_id"], "table": "lh.dbo.customers", "ref_columns": ["id"]}   (every key is found there)
@@ -2853,7 +2854,8 @@ async def list_quality_incidents(workspace: str) -> dict:
 async def act_on_quality_incident(workspace: str, incident: int, action: str, until: str = "", note: str = "") -> dict:
     """action "accept" (known: until a date YYYY-MM-DD, with a note; it leaves the to-do and comes back if it gets worse or the
     date passes), "reopen" (an accepted one) or "take" (make it yours). For its owner, the table's steward and the
-    workspace's writers."""
+    workspace's writers. "accept_values" (writers): the values its picklist (drift) checks found are fine and expected from now on;
+    show the person which first (quality_failing_rows)."""
     from . import qualityincidents
     w = await _ws(workspace)
     i = qualityincidents.get(incident)
@@ -2868,8 +2870,15 @@ async def act_on_quality_incident(workspace: str, incident: int, action: str, un
             i = qualityincidents.reopen(me(), incident)
         elif action == "take":
             i = qualityincidents.assign(incident, me().sub, me().name or me().username)
+        elif action == "accept_values":
+            mine = [c["check_id"] for c in i["checks"] if c["failing"] and (quality.check(c["check_id"]) or {}).get("kind") == "drift"]
+            if not mine:
+                raise ToolError("none of its failing checks is a picklist (drift) check")
+            for cid in mine:
+                await quality.accept_values(me(), w["project-id"], cid)
+            i = qualityincidents.get(incident)
         else:
-            raise ToolError('action: "accept", "reopen" or "take"')
+            raise ToolError('action: "accept", "reopen", "take" or "accept_values"')
     except ApiError as e:
         raise ToolError(str(e)) from None
     return {"id": i["id"], "state": i["state"], "owner": i["owner_name"], "accepted_until": i["accepted_until"]}

@@ -56,36 +56,34 @@ def test_drift_rule_clean_describe_sql_and_validation():
 
 def test_evaluate_drift_baseline_unseen_segment_drop_and_cardinality():
     c = qr.clean({"kind": "drift", "column": "stage", "max_drop_pct": 50, "max_values": 5})
-
-    # Empty table
-    empty = quality.evaluate_drift(c, [], None)
-    assert empty["ok"] is True and empty["pct"] is None
-
-    # High-cardinality protection
     with pytest.raises(ApiError, match="more than 5 distinct values"):
         quality.evaluate_drift(c, [(f"id-{i}", 1) for i in range(6)], None)
 
-    # First run: records baseline
     base = quality.evaluate_drift(c, [("Closed Won", 40), ("Negotiation", 35), ("Lost", 25)], None)
-    assert base["ok"] is True and base["pct"] == 100.0 and "3 distinct values recorded as baseline" in base["text"]
-    assert base["extra"]["shares"] == {"Closed Won": 40.0, "Negotiation": 35.0, "Lost": 25.0}
+    assert base["ok"] is True and "3 distinct values recorded as baseline" in base["text"]
 
-    # Second run: CRM silently renamed 'Closed Won' -> 'Closed Won (Upsell)' (drops Closed Won from 40% -> 10%!)
-    drifted = quality.evaluate_drift(
-        c,
-        [("Closed Won (Upsell)", 30), ("Negotiation", 35), ("Lost", 25), ("Closed Won", 10)],
-        base["extra"],
-    )
-    assert drifted["ok"] is False
-    assert drifted["extra"]["unseen"] == ["Closed Won (Upsell)"]
-    assert drifted["extra"]["dropped"][0]["value"] == "Closed Won"
-    assert drifted["pct"] == 70.0
-    assert "1 unseen value ('Closed Won (Upsell)') in 30 rows" in drifted["text"]
-    assert "segment dropped: 'Closed Won' (40% → 10%)" in drifted["text"]
+    drifted = quality.evaluate_drift(c, [("Closed Won (Upsell)", 30), ("Closed Won", 10), ("Negotiation", 35), ("Lost", 25)], base["extra"])
+    assert drifted["ok"] is False and drifted["pct"] == 70.0
+    assert drifted["text"] == "1 unseen value in 30 rows; 1 value with a much smaller share than before"
+    # which ones: only in the sample, for the workspace's writers
+    assert drifted["sample"]["rows"] == [["Closed Won (Upsell)", "not seen before", "30", "", "30"], ["Closed Won", "dropped", "10", "40", "10"]]
 
-    # Clean run with no drift
     steady = quality.evaluate_drift(c, [("Closed Won", 38), ("Negotiation", 37), ("Lost", 25)], base["extra"])
     assert steady["ok"] is True and "no drift" in steady["text"]
+
+
+def test_what_a_picklist_check_knows_survives_empty_failing_and_partial_runs():
+    c = qr.clean({"kind": "drift", "column": "stage", "max_drop_pct": 100})
+    first = quality.evaluate_drift(c, [], None)
+    assert first["ok"] is True and first["text"] == "no non-null values"
+    base = quality.evaluate_drift(c, [("a", 90), ("b", 9), ("rare", 1)], first["extra"])      # (an empty first run isn't a baseline)
+    assert base["ok"] is True and "recorded as baseline" in base["text"]
+    empty = quality.evaluate_drift(c, [], base["extra"])
+    assert quality.evaluate_drift(c, [("a", 90), ("b", 10)], empty["extra"])["ok"] is True
+    partial = quality.evaluate_drift(c, [("a", 90), ("b", 10)], base["extra"])
+    assert quality.evaluate_drift(c, [("a", 90), ("b", 9), ("rare", 1)], partial["extra"])["ok"] is True      # (seen before)
+    bad = quality.evaluate_drift(c, [("a", 90), ("new", 10)], base["extra"])
+    assert bad["ok"] is False and quality.evaluate_drift(c, [("a", 90), ("new", 10)], bad["extra"])["ok"] is False
 
 
 def test_drift_run_persona_routing_confidence_badge_and_morning_digest(qenv, monkeypatch):
@@ -145,6 +143,10 @@ def test_drift_run_persona_routing_confidence_badge_and_morning_digest(qenv, mon
     # Infra freshness breach routed directly to Owner (Sam)
     assert by_table["events"]["owner_sub"] == "sub-owner"
 
+    # No value of the column in what every member reads
+    shown = json.dumps([incs, qs.confidence_summary(pid), quality.find(pid, "lh", "gold", "deals")])
+    assert "Upsell" not in shown and "1 unseen value in 40 rows" in shown
+
     # Pre-meeting confidence badge flips to BROKEN with drift alert + freshness_ok=False
     conf_bad = qs.confidence_summary(pid, ["lh.gold.deals", "lh.gold.events"])
     assert conf_bad["status"] == "broken" and conf_bad["freshness_ok"] is False
@@ -152,14 +154,15 @@ def test_drift_run_persona_routing_confidence_badge_and_morning_digest(qenv, mon
     assert conf_bad["open_incidents"] == 2
 
     # Morning Confidence Digest partitions business_drift vs infra_health
-    dig = qi.morning_digest(pid)
+    dig = qi.morning_digest([pid])
     assert dig["overall_status"] == "broken" and dig["open_count"] == 2
     assert len(dig["business_drift"]) == 1 and dig["business_drift"][0]["table"] == "lh.gold.deals"
     assert len(dig["infra_health"]) == 1 and dig["infra_health"][0]["table"] == "lh.gold.events"
 
-    # Platform-wide morning digest works too
-    dig_all = qi.morning_digest(None)
-    assert dig_all["overall_status"] == "broken" and dig_all["open_count"] == 2
+    # Only the workspaces asked for: none of this one's in another's
+    other = qi.morning_digest(["another-workspace"])
+    assert other["open_count"] == 0 and other["business_drift"] == [] and other["overall_status"] == "unmonitored"
+    assert qi.morning_digest(["another-workspace", pid])["open_count"] == 2
 
     # Morning email digest formats persona-grouped sections cleanly
     sent = []
@@ -186,3 +189,59 @@ def test_drift_run_persona_routing_confidence_badge_and_morning_digest(qenv, mon
     monkeypatch.setattr(ms, "_ws", fake_ws)
     mcp_res = run(ms.morning_confidence_digest("Sales"))
     assert mcp_res["overall_status"] == "broken" and len(mcp_res["business_drift"]) == 1
+
+    # with no workspace named: the person's own only, not every one they can reach
+    mine = [[]]
+    async def fake_mine(user):
+        return [{"project-id": x} for x in mine[0]]
+    monkeypatch.setattr(ms, "me", lambda: U)
+    monkeypatch.setattr(svc, "my_workspaces", fake_mine)
+    assert run(ms.morning_confidence_digest())["open_count"] == 0
+    mine[0] = [pid]
+    assert run(ms.morning_confidence_digest())["open_count"] == 2
+
+
+def test_the_badge_says_ready_only_when_every_table_was_checked(qenv):
+    pid = qenv
+    def table(p, name, ok):
+        tid = db.x("insert into quality_tables (project_id, catalog, schema_name, table_name) values (?,?,?,?)", p, "lh", "gold", name)
+        cid = db.x("insert into quality_checks (table_id, kind, columns, params, severity, dimension, weight) values (?,?,?,?,?,?,?)", tid, "not_null", '["id"]', "{}", "fail", "completeness", 2)
+        if ok is not None:
+            db.x("insert into quality_results (table_id, check_id, run, at, ok, text, pct) values (?,?,?,?,?,?,?)", tid, cid, "r", 1.0, ok, "", 100.0 if ok else 50.0)
+    table(pid, "a", 1)
+    table("their-workspace", "b", 1)                       # (a report shared from elsewhere reads that workspace's tables)
+    table(pid, "new", None)
+    names = lambda *n: [f"lh.gold.{x}" for x in n]         # noqa: E731
+    assert qs.confidence_summary(pid, names("a", "b"))["status"] == "ready"
+    one = qs.confidence_summary(pid, names("a", *(f"x{i}" for i in range(9))))
+    assert one["status"] == "caution" and one["label"] == "1 of 10 tables checked"
+    assert qs.confidence_summary(pid, names("a", "new"))["label"] == "1 of 2 tables checked"
+    assert qs.confidence_summary(pid, names("x"))["status"] == "unmonitored"
+
+
+@pytest.mark.parametrize("expected", [None, ["Won", "Lost"]])
+def test_accepting_values_makes_them_expected(qenv, monkeypatch, expected):
+    pid, rows = qenv, [[("Won", 50), ("Lost", 50)]]
+    async def describe(user, *names):
+        return [{"name": "stage", "type": "varchar"}]
+    async def sql(user, q, catalog=None, limit=None, **kw):
+        return (["stage", "n"], rows[0]) if "GROUP BY 1" in q else (["x"], [])
+    monkeypatch.setattr(svc, "describe", describe)
+    monkeypatch.setattr(svc, "run_sql", sql)
+    run(quality.save(U, pid, "lh", "gold", "deals", [{"kind": "drift", "column": "stage", **({"expected": expected} if expected else {})}]))
+    t = quality.find(pid, "lh", "gold", "deals")
+    cid = t["checks"][0]["id"]
+    assert run(quality.run(pid, t["id"], U))["state"] == "ok"
+    rows[0] = [("Won", 50), ("Lost", 40), ("Paused", 10)]
+    assert run(quality.run(pid, t["id"], U))["state"] == "failing"
+    seen = run(quality.failing_rows(U, pid, cid))
+    assert seen["rows"][0][0] == "Paused" and seen["as_of"] == "run"
+    async def viewer(user, p):
+        return True, False
+    with monkeypatch.context() as m:
+        m.setattr(quality.nbstore, "access", viewer)
+        with pytest.raises(Exception, match="viewer"):
+            run(quality.accept_values(U, pid, cid))
+        assert "Paused" not in json.dumps(run(quality.failing_rows(U, pid, cid)))
+    assert run(quality.accept_values(U, pid, cid))["state"] == "ok"
+    assert run(quality.run(pid, t["id"], U))["state"] == "ok"

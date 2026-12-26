@@ -198,6 +198,8 @@ def _result(h: dict) -> dict:
     h = dict(h)
     for k in ("slices", "extra"):
         h[k] = json.loads(h[k]) if h.get(k) else ([] if k == "slices" else {})
+    if "known" in h["extra"]:                            # (a picklist check's memory: values, and only its own next run's)
+        h["extra"] = {}
     h["has_sample"] = bool(h.pop("sample", None))
     return h
 
@@ -495,15 +497,8 @@ async def measure_one(user, pid: str, t: dict, c: dict, types: dict, prior: dict
                "text": f"{v:,} {what}{learned}", "extra": {"value": v, "low": lo, "high": hi}}
     elif kind == "drift":
         _, rows = await svc.run_sql(user, qr.measure(c, ref), catalog=cat, limit=int(p.get("max_values") or 200) + 2)
-        prior_extra = None
-        if c.get("id"):
-            prev = db.q("select extra from quality_results where check_id=? and ok=1 and extra is not null order by id desc limit 1", c["id"])
-            if prev:
-                try:
-                    prior_extra = json.loads(prev[0]["extra"])
-                except ValueError:
-                    prior_extra = None
-        out = evaluate_drift(c, [(str(r[0]), int(r[1] or 0)) for r in rows], prior_extra)
+        prev = db.q("select extra from quality_results where check_id=? and extra is not null order by id desc limit 1", c.get("id") or 0)
+        out = evaluate_drift(c, [(str(r[0]), int(r[1] or 0)) for r in rows], json.loads(prev[0]["extra"]) if prev else None)
     elif kind in ("reconcile", "aggregate") and p["other"].get("connection"):
         from . import qualitycompare
         got = await qualitycompare.measure(user, pid, c, ref, cat)
@@ -541,63 +536,73 @@ async def measure_one(user, pid: str, t: dict, c: dict, types: dict, prior: dict
     return out
 
 
-def evaluate_drift(c: dict, counts: list[tuple[str, int]], prior_extra: dict | None = None) -> dict:
-    """Evaluate categorical/picklist drift (CORE-04): detects unseen enum values (e.g. renamed CRM stages) and
-    unexpected share drops vs explicit expected list or learned prior baseline."""
+def evaluate_drift(c: dict, counts: list[tuple[str, int]], prior: dict | None = None) -> dict:
+    """Evaluate categorical/picklist drift (CORE-04): values not seen before (e.g. renamed CRM stages) and unexpected share drops.
+    What's usual goes along with each result ("known": every value seen in a run that passed; "base": the shares of the last
+    one), so an empty or failing run doesn't change it; accept_values() does. prior: the last result's.
+    The text says how many, never which: everyone in the workspace reads it (the values: "sample", its writers)."""
     p = c["params"]
+    name = c["columns"][0]
     mv = int(p.get("max_values") or 200)
     if len(counts) > mv:
-        raise ApiError(f"{c['columns'][0]} has more than {mv} distinct values: picklist drift is for categorical columns (raise max_values or filter with where).")
+        raise ApiError(f"{name} has more than {mv} distinct values: picklist drift is for categorical columns (raise max_values or filter with where).")
+    prior = prior or {}
+    known, base = prior.get("known"), prior.get("base") or {}
     total = sum(n for _, n in counts)
     if total == 0:
-        return {"ok": True, "in_scope": 0, "passed": 0, "pct": None, "value": 0.0, "text": "no non-null values",
-                "extra": {"values": [], "shares": {}, "unseen": [], "dropped": [], "total": 0}}
-    cur = {v: n for v, n in counts}
+        return {"ok": True, "in_scope": 0, "passed": 0, "pct": None, "value": 0.0, "text": "no non-null values", "extra": {"known": known, "base": base}}
+    cur = dict(counts)
     shares = {v: round(100.0 * n / total, 2) for v, n in counts}
-    explicit = p.get("expected") or []
-    prior_shares = (prior_extra or {}).get("shares") if isinstance(prior_extra, dict) else None
-    prior_vals = (prior_extra or {}).get("values") if isinstance(prior_extra, dict) else None
-
-    if explicit:
-        expected_set = set(explicit)
-        baseline_shares = prior_shares or {}
-    elif prior_vals is not None:
-        expected_set = set(prior_vals)
-        baseline_shares = prior_shares or {}
-    else:
+    if known is None and not p.get("expected"):
         return {"ok": True, "in_scope": total, "passed": total, "pct": 100.0, "value": 0.0,
-                "text": f"{len(cur)} distinct value{'s' if len(cur) != 1 else ''} recorded as baseline",
-                "extra": {"values": sorted(cur), "shares": shares, "unseen": [], "dropped": [], "total": total}}
-
-    unseen = sorted(v for v in cur if v not in expected_set)
+                "text": f"{len(cur)} distinct value{'s' if len(cur) != 1 else ''} recorded as baseline", "extra": {"known": sorted(cur), "base": shares}}
+    unseen = sorted(set(cur) - set(p.get("expected") or known))
     unseen_rows = sum(cur[v] for v in unseen)
     passed = total - unseen_rows
     pct_val = round(100.0 * passed / total, 4)
-
-    max_drop = float(p.get("max_drop_pct") or 50.0)
-    dropped = []
-    for v, prev_sh in sorted(baseline_shares.items()):
-        if prev_sh < 1.0:
-            continue
-        cur_sh = shares.get(v, 0.0)
-        rel_drop = (prev_sh - cur_sh) / prev_sh * 100.0
-        if rel_drop > max_drop:
-            dropped.append({"value": v, "was_pct": prev_sh, "now_pct": cur_sh, "drop_pct": round(rel_drop, 1)})
-
-    ok = (not unseen) and (not dropped) and pct_val >= qr.target(c)
+    most = float(p.get("max_drop_pct") or 50.0)
+    dropped = [v for v, was in sorted(base.items()) if was >= 1.0 and (was - shares.get(v, 0.0)) / was * 100.0 > most]
+    ok = not unseen and not dropped and pct_val >= qr.target(c)
     parts = []
     if unseen:
-        sample_u = ", ".join(repr(v) for v in unseen[:4]) + (f" (+{len(unseen) - 4} more)" if len(unseen) > 4 else "")
-        parts.append(f"{len(unseen)} unseen value{'s' if len(unseen) != 1 else ''} ({sample_u}) in {unseen_rows:,} row{'s' if unseen_rows != 1 else ''}")
+        parts.append(f"{len(unseen)} unseen value{'s' if len(unseen) != 1 else ''} in {unseen_rows:,} row{'s' if unseen_rows != 1 else ''}")
     if dropped:
-        d_txt = ", ".join(f"{d['value']!r} ({d['was_pct']:g}% → {d['now_pct']:g}%)" for d in dropped[:3])
-        parts.append(f"segment dropped: {d_txt}")
-    text = "; ".join(parts) if parts else f"{len(cur)} expected value{'s' if len(cur) != 1 else ''}, no drift ({total:,} rows)"
-    return {
-        "ok": ok, "in_scope": total, "passed": passed, "pct": pct_val, "value": float(len(unseen) + len(dropped)),
-        "text": text,
-        "extra": {"values": sorted(cur), "shares": shares, "unseen": unseen, "dropped": dropped, "total": total},
-    }
+        parts.append(f"{len(dropped)} value{'s' if len(dropped) != 1 else ''} with a much smaller share than before")
+    text = "; ".join(parts) or f"{len(cur)} expected value{'s' if len(cur) != 1 else ''}, no drift ({total:,} rows)"
+    out = {"ok": ok, "in_scope": total, "passed": passed, "pct": pct_val, "value": float(len(unseen) + len(dropped)), "text": text,
+           "extra": {"known": sorted({*(known or []), *cur}), "base": shares} if ok else {"known": known, "base": base}}
+    if not ok:
+        out["sample"] = {"columns": [name, "What", "Rows", "% before", "% now"],
+                         "rows": [[v, "not seen before", str(cur[v]), "", f"{shares[v]:g}"] for v in unseen[:50]] +
+                                 [[v, "dropped", str(cur.get(v, 0)), f"{base[v]:g}", f"{shares.get(v, 0.0):g}"] for v in dropped[:50]]}
+    return out
+
+
+async def accept_values(user, pid: str, cid: int) -> dict:
+    """The values and shares a picklist check found last are fine: from now on they're what's usual. Runs the check's table again."""
+    c = check(cid)
+    if not c or c["project_id"] != pid or c["kind"] != "drift":
+        raise ApiError("That picklist check isn't there any more.")
+    if not (await nbstore.access(user, pid))[1]:
+        raise Forbidden("You're a viewer in this workspace; ask an admin or contributor.")
+    names = (c["catalog"], c["schema_name"], c["table_name"])
+    _, rows = await svc.run_sql(await _reader(pid, user), qr.measure(c, _q(*names)), catalog=c["catalog"], limit=int(c["params"].get("max_values") or 200) + 2)
+    counts = {str(r[0]): int(r[1] or 0) for r in rows}
+    total = sum(counts.values())
+    if not total:
+        raise ApiError("The column has no values now.")
+    if c["params"].get("expected"):
+        if c.get("template_id"):
+            raise ApiError("This check's list comes from a template: add the values there.")
+        params = {**c["params"], "expected": list(dict.fromkeys([*c["params"]["expected"], *counts]))}
+        db.x("update quality_checks set params=? where id=?", json.dumps(qr.clean({"kind": "drift", "columns": c["columns"], **params})["params"]), cid)
+    last = db.q("select id, extra from quality_results where check_id=? and extra is not null order by id desc limit 1", cid)
+    if last:
+        known = json.loads(last[0]["extra"]).get("known") or []
+        db.x("update quality_results set extra=? where id=?", json.dumps({"known": sorted({*known, *counts}), "base": {v: round(100.0 * n / total, 2) for v, n in counts.items()}}), last[0]["id"])
+    from . import audit
+    audit.record(user.username, user.sub, "studio", "Accepted a picklist check's values", pid=pid, target=".".join(names), detail={"check": cid, "values": len(counts)})
+    return await run(pid, c["table_id"], user, who=user.username)
 
 
 def _breakdown(x: dict) -> str:
@@ -688,7 +693,7 @@ async def preview(user, pid: str, catalog: str, schema: str, table: str, raw: di
     q = qr.failures(c, _q(catalog, schema, table), types, 20)
     held: dict = {}
     if leaving and (got.get("sample") or (q and got.get("pct") is not None and got["pct"] < 100)) and not await _may_leave(
-            held, leaving, q or f"SELECT {', '.join(_q(x) for x in got['sample']['columns'])} FROM {_q(catalog, schema, table)}", catalog):
+            held, leaving, q or f"SELECT {', '.join(_q(x) for x in (c['columns'] if c['kind'] == 'drift' else got['sample']['columns']))} FROM {_q(catalog, schema, table)}", catalog):
         rows["withheld"] = held["rows_withheld"]
     elif q and not got.get("sample") and got.get("pct") is not None and got["pct"] < 100:
         try:
@@ -829,7 +834,7 @@ async def failing_rows(user, pid: str, cid: int, result_id: int | None = None, l
     if r and r["sample"] and writer:
         s = json.loads(r["sample"])
         if leaving and not await _may_leave(out, leaving, qr.failures(c, ref, types, limit) or
-                                          f"SELECT {', '.join(_q(x) for x in s['columns'])} FROM {ref}", c["catalog"]):
+                                          f"SELECT {', '.join(_q(x) for x in (c['columns'] if c['kind'] == 'drift' else s['columns']))} FROM {ref}", c["catalog"]):
             return out
         out.update(columns=s["columns"], rows=s["rows"][:limit], as_of="run")
         return out
@@ -843,7 +848,8 @@ async def failing_rows(user, pid: str, cid: int, result_id: int | None = None, l
     else:
         q = qr.failures(c, ref, types, limit)
     if not q:
-        out["note"] = "This kind of check has no rows to show: its history is what it found."
+        out["note"] = "The values it found are kept with the run for the workspace's writers." if c["kind"] == "drift" else \
+            "This kind of check has no rows to show: its history is what it found."
         return out
     if has_own_sql(c):
         await _checked(user, pid, qr.failures(c, ref, types, limit))     # (as it reads now; time travel doesn't change what it reads)

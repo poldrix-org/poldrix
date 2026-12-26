@@ -337,6 +337,18 @@ async def table_quality_check(request: Request, pid: str, catalog: str, schema: 
                  rows=rows, why=explained or (qualityexplain.cached(check) if chosen and not result and can_write else None), can_write=can_write)
 
 
+@router.post("/w/{pid}/lh/{catalog}/table/quality/accept-values", response_class=HTMLResponse)
+async def table_quality_accept_values(request: Request, pid: str, catalog: str, schema: str = Form(...), table: str = Form(...), check: int = Form(...),
+                                      user: User = Depends(current_user)):
+    """What a picklist check found is fine: it becomes what's usual, and the table is checked again."""
+    await _writer(user, pid)
+    try:
+        await quality.accept_values(user, pid, check)
+    except ApiError as e:
+        return HTMLResponse(f'<p class="notice error">{escape(str(e))}</p>')
+    return await table_quality_check(request, pid, catalog, schema, table, check, None, user)
+
+
 @router.post("/w/{pid}/lh/{catalog}/table/quality/explain", response_class=HTMLResponse)
 async def table_quality_explain(request: Request, pid: str, catalog: str, schema: str = Form(...), table: str = Form(...), check: int = Form(...),
                                 user: User = Depends(current_user)):

@@ -10,7 +10,7 @@
   <a href="/w/{{ ws['project-id'] }}/settings">Add yourself under Settings → Members</a> (viewer to read, contributor to change things).</div>{% endif %}
 <div class="embed-bar"><span class="ib-title">{{ icon('report', 'sm') }}<b>{{ title }}</b>
   {% if confidence is defined and confidence and confidence.status != 'unmonitored' %}
-  <a href="/w/{{ ws['project-id'] }}/quality" class="badge {{ {'ready': 'success', 'caution': 'warning', 'broken': 'failure'}.get(confidence.status, '') }}" title="Data quality & freshness confidence ({{ confidence.score ~ '%' if confidence.score is not none else 'unscored' }})">{{ confidence.label }}</a>
+  <a href="/w/{{ ws['project-id'] }}/quality" class="badge {{ {'ready': 'success', 'caution': 'warning', 'broken': 'failure'}.get(confidence.status, '') }}" title="Data quality & freshness confidence ({{ confidence.score ~ '%' if confidence.score is not none else 'unscored' }}; {{ confidence.tables_checked }} of {{ confidence.tables_total }} tables checked)">{{ confidence.label }}</a>
   {% endif %}
   <span class="muted">{{ 'Report' if dash_id is defined else 'Explore' }} · every chart queries as the viewer (live ones: as the workspace): people only see data they may read</span></span>
   <span style="display:flex;gap:14px;align-items:center">

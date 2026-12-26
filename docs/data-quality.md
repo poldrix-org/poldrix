@@ -75,6 +75,17 @@ that snapshot, the rows failing now are shown instead. Checks over other dataset
 `query_rule`, `sql`) keep a sample of up to 100 failing rows with the run, readable by the workspace's
 writers.
 
+## Picklist drift
+
+`drift` watches a column with a small set of values (a stage, a status). It fails when a value turns up that wasn't there
+before, or when a value's share of the rows drops by more than `max_drop_pct` (default 50). What's expected is the list you
+give (`expected`), or else every value seen in runs that passed; the shares are those of the last run that passed. An empty
+or failing run changes neither.
+
+The result everyone reads says how many values, not which: those are kept with the run for the workspace's writers. When
+they're fine, a writer chooses **These values are fine** (over MCP: `act_on_quality_incident` with `accept_values`): they
+are expected from then on, and the table is checked again.
+
 Comparing with a connection's database reads at most 100,000 rows of each side; for bigger tables compare totals per
 group (`aggregate`).
 

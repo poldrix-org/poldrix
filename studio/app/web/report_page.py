@@ -91,7 +91,7 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
             pass
     from .. import qualityscores
     rpt_tables = await rpt.tables_of(user, dash_id)
-    confidence = qualityscores.confidence_summary(pid, sorted(rpt_tables)) if rpt_tables else qualityscores.confidence_summary(pid)
+    confidence = qualityscores.confidence_summary(pid, sorted(rpt_tables)) if rpt_tables else None      # (tables unknown: nothing to say about them)
     return await page(request, "report.html", user, ws=ws, title=d["dashboard_title"],
                       src=rpt.go(path + "?edit=true" if edit else path + "?standalone=1"), edit=edit, open_url=rpt.go(path),
                       dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables, confidence=confidence,

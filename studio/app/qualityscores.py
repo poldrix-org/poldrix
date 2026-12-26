@@ -100,16 +100,23 @@ def domains() -> list[dict]:
     return [{"id": d["id"], "name": d["name"], **{k: v for k, v in domain(d["id"]).items() if k != "worst"}} for d in datagov.domains()]
 
 
-def confidence_summary(pid: str, tables: list[str] | None = None) -> dict:
-    """Pre-meeting Freshness, Reconciliation & Picklist Drift confidence badge (CORE-04)
-    for Superset reports, Excel OData feeds, and Morning Confidence Digests."""
+def confidence_summary(pids: str | list[str], tables: list[str] | None = None) -> dict:
+    """Pre-meeting Freshness, Reconciliation & Picklist Drift confidence badge (CORE-04) for Superset reports, Excel OData feeds
+    and Morning Confidence Digests: of the tables with checks in these workspaces, or of `tables` (lakehouse.schema.table,
+    whichever workspace they're in). It says "ready" only when each of `tables` has been checked."""
     from . import qualityincidents
-    want = set(tables) if tables is not None else None
-    all_t = _tables("project_id=?", pid)
-    scoped = [t for t in all_t if want is None or t["name"] in want]
+    if tables is None:
+        pids = [pids] if isinstance(pids, str) else list(pids)
+        scoped = [t for pid in pids for t in _tables("project_id=?", pid)]
+    else:
+        scoped = [t for name in dict.fromkeys(tables) if name.count(".") == 2
+                  for t in _tables("catalog=? and schema_name=? and table_name=?", *name.split("."))]
+    scoped = [t for t in scoped if t["checks_list"]]
+    of = len(set(tables)) if tables is not None else len(scoped)
+    checked = sum(1 for t in scoped if t["score"]["ran"])
     if not scoped:
         return {"status": "unmonitored", "label": "No quality checks configured", "score": None,
-                "tables": 0, "tables_passing": 0, "freshness_ok": None, "reconciliation_ok": None,
+                "tables": 0, "tables_passing": 0, "tables_checked": 0, "tables_total": of, "freshness_ok": None, "reconciliation_ok": None,
                 "drift_alerts": [], "open_incidents": 0, "checked_at": None}
     roll = rollup(scoped)
     fresh_res, recon_res, drift_alerts = [], [], []
@@ -127,7 +134,7 @@ def confidence_summary(pid: str, tables: list[str] | None = None) -> dict:
                 recon_res.append(bool(last["ok"]))
             elif c["kind"] == "drift" and last.get("ok") is not None and not last.get("ok"):
                 drift_alerts.append({"table": t["name"], "column": (c["columns"] or [""])[0], "text": last.get("text") or ""})
-    open_tables = qualityincidents.failing_tables_open(pid)
+    open_tables = {x for pid in {t["project_id"] for t in scoped} for x in qualityincidents.failing_tables_open(pid)}
     open_here = sum(1 for t in scoped if t["name"] in open_tables)
     freshness_ok = all(fresh_res) if fresh_res else None
     reconciliation_ok = all(recon_res) if recon_res else None
@@ -135,13 +142,15 @@ def confidence_summary(pid: str, tables: list[str] | None = None) -> dict:
     has_warn = any(t["state"] == "warning" for t in scoped)
     if has_fail:
         status, label = "broken", "Data issue — check before presenting"
-    elif has_warn or not roll["scored"]:
+    elif has_warn:
         status, label = "caution", "Review warnings"
+    elif checked < of:
+        status, label = "caution", f"{checked} of {of} tables checked"
     else:
         status, label = "ready", "Ready for meeting"
     return {
         "status": status, "label": label, "score": roll["score"],
-        "tables": roll["tables"], "tables_passing": roll["tables_passing"],
+        "tables": roll["tables"], "tables_passing": roll["tables_passing"], "tables_checked": checked, "tables_total": of,
         "freshness_ok": freshness_ok, "reconciliation_ok": reconciliation_ok,
         "drift_alerts": drift_alerts, "open_incidents": open_here, "checked_at": checked_at,
     }

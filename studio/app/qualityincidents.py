@@ -323,27 +323,14 @@ def _incident_route(i: dict) -> str:
     return route_role(defs)
 
 
-def morning_digest(pid: str | None = None) -> dict:
-    """Morning Confidence Digest (CORE-04): partitions open incidents into business-meaning drift (Steward/Owner)
-    vs infrastructure/freshness health (Data Engineer/Admins) alongside table readiness and statistical drops."""
+def morning_digest(pids: list[str]) -> dict:
+    """Morning Confidence Digest (CORE-04) of these workspaces (the caller's to see): partitions open incidents into
+    business-meaning drift (Steward/Owner) vs infrastructure/freshness health (Data Engineer/Admins) alongside table
+    readiness and statistical drops."""
     from . import quality, qualityscores
-    if pid:
-        summary = qualityscores.confidence_summary(pid)
-        open_inc = [i for i in for_workspace(pid, closed_days=0) if i and i["state"] == "open"]
-        unusual = quality.unusual(pid)
-    else:
-        rows = db.q("select id from quality_incidents where state='open' order by opened_at desc")
-        open_inc = [i for r in rows if (i := get(r["id"]))]
-        all_tables = qualityscores._tables()
-        rollup = qualityscores.rollup(all_tables)
-        summary = {
-            "status": "broken" if open_inc else ("ready" if rollup["scored"] and rollup["tables_passing"] == rollup["tables"] else "caution"),
-            "label": "Data issue — check before presenting" if open_inc else ("Ready for meeting" if rollup["scored"] and rollup["tables_passing"] == rollup["tables"] else "Review warnings"),
-            "score": rollup["score"],
-            "tables": rollup["tables"],
-            "tables_passing": rollup["tables_passing"],
-        }
-        unusual = []
+    summary = qualityscores.confidence_summary(pids)
+    open_inc = [i for pid in pids for i in for_workspace(pid, closed_days=0) if i and i["state"] == "open"]
+    unusual = [x for pid in pids for x in quality.unusual(pid)]
     business_drift, infra_health = [], []
     for i in open_inc:
         entry = {

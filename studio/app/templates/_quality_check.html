@@ -13,6 +13,7 @@
     {% if why.upstream %}<div><small class="muted">Upstream: </small>{% for u in why.upstream %}<div><small>{{ u }}</small></div>{% endfor %}</div>{% endif %}
     {% if why.downstream %}<div><small class="muted">Who it affects: </small>{% for d in why.downstream %}<span class="badge">{{ d }}</span> {% endfor %}</div>{% endif %}
   </div>{% elif chosen and not chosen.ok and can_write %}<button type="button" class="small" hx-post="{{ base }}/explain" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#dq-check-{{ c.id }}" hx-swap="outerHTML" hx-disabled-elt="this">Explain why it fails</button>{% endif %}
+  {% if c.kind == 'drift' and chosen and not chosen.ok and can_write %}<button type="button" class="small secondary" hx-post="{{ base }}/accept-values" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#dq-check-{{ c.id }}" hx-swap="outerHTML" hx-disabled-elt="this" title="From now on, the values and shares in the table now are what's expected">These values are fine</button>{% endif %}
 
   {% if chosen and chosen.slices %}<table class="items dq-slices"><thead><tr><th>{{ c.params.slice or 'Slice' }}</th><th class="n">% correct</th><th class="n">Failing</th></tr></thead><tbody>
     {% for s in chosen.slices %}<tr><td>{{ s.slice }}</td><td class="n"><span class="{{ pct_class(s.pct, c.target) }}">{{ pct_text(s.pct) }}</span></td><td class="n">{{ '{:,}'.format(s.in_scope - s.passed) }} of {{ '{:,}'.format(s.in_scope) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
@@ -20,7 +21,7 @@
   {% if chosen and chosen.extra and (chosen.extra.only_here is defined) %}<p><span class="badge">{{ '{:,}'.format(chosen.extra.only_here) }} only here</span> <span class="badge">{{ '{:,}'.format(chosen.extra.only_there) }} only there</span> <span class="badge">{{ '{:,}'.format(chosen.extra.different) }} different</span></p>{% endif %}
 
   {% if rows %}{% if rows.error %}<p class="notice error"><small>{{ rows.error }}</small></p>
-  {% elif rows.rows %}<details open><summary>Failing rows <small class="muted">({{ 'as they were at that run' if rows.as_of == 'run' else 'as they are now' }}; the first {{ rows.rows | length }}{% if rows.query %}; <a href="/w/{{ pid }}/lh/{{ catalog }}?pane=sql&sql={{ rows.query | urlencode }}">open all in Query Studio</a>{% endif %})</small></summary>
+  {% elif rows.rows %}<details open><summary>{{ 'What changed' if c.kind == 'drift' and rows.as_of == 'run' else 'Failing rows' }} <small class="muted">({{ 'as they were at that run' if rows.as_of == 'run' else 'as they are now' }}; the first {{ rows.rows | length }}{% if rows.query %}; <a href="/w/{{ pid }}/lh/{{ catalog }}?pane=sql&sql={{ rows.query | urlencode }}">open all in Query Studio</a>{% endif %})</small></summary>
     {% if rows.note %}<p class="muted"><small>{{ rows.note }}</small></p>{% endif %}
     <div class="table-scroll"><table class="items dq-rows"><thead><tr>{% for col in rows.columns %}<th>{{ col }}</th>{% endfor %}</tr></thead><tbody>
     {% for r in rows.rows %}<tr>{% for v in r %}<td>{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>

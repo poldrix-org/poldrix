@@ -30,7 +30,7 @@ from .services import ApiError
 
 KINDS = {
     "not_null": "No empty values", "unique": "Unique", "range": "In range", "pattern": "Matches a pattern",
-    "in_list": "One of a list", "rule": "A rule on each row", "group_rule": "A rule on each group",
+    "in_list": "One of a list", "drift": "Picklist / value drift", "rule": "A rule on each row", "group_rule": "A rule on each group",
     "reference": "Found in another table", "reconcile": "Matches another dataset", "aggregate": "Totals match",
     "query_rule": "A rule over a query", "fresh": "Fresh", "volume": "Row count", "sql": "SQL: rows that fail",
     "ratio": "SQL: total and passed",
@@ -41,7 +41,7 @@ DIMENSIONS = {
 }
 DEFAULT_DIMENSION = {
     "not_null": "completeness", "unique": "uniqueness", "range": "validity", "pattern": "validity", "in_list": "validity",
-    "rule": "validity", "group_rule": "consistency", "reference": "consistency", "reconcile": "accuracy",
+    "drift": "consistency", "rule": "validity", "group_rule": "consistency", "reference": "consistency", "reconcile": "accuracy",
     "aggregate": "accuracy", "query_rule": "consistency", "fresh": "timeliness", "volume": "completeness",
     "sql": "validity", "ratio": "validity",
 }
@@ -155,7 +155,7 @@ def clean(raw: dict) -> dict:
     p = raw.get("params") if isinstance(raw.get("params"), dict) else raw
     cols = _cols(raw.get("columns") or ([raw["column"]] if raw.get("column") else []))
     params: dict = {}
-    need = {"not_null": "1", "range": "1", "pattern": "1", "in_list": "1", "unique": "1+", "reference": "1+", "reconcile": "1+",
+    need = {"not_null": "1", "range": "1", "pattern": "1", "in_list": "1", "drift": "1", "unique": "1+", "reference": "1+", "reconcile": "1+",
             "fresh": "0-1", "group_rule": "1+", "aggregate": "0+", "volume": "0", "rule": "0", "query_rule": "0", "sql": "0", "ratio": "0"}[kind]
     expr = str(p.get("expression") or "").strip() if kind in ("not_null", "unique") else ""
     if expr:
@@ -189,6 +189,17 @@ def clean(raw: dict) -> dict:
         if not vals or len(vals) > MAX_LIST or any(len(v) > 200 for v in vals):
             raise ApiError(f"One of a list: the allowed values (1 to {MAX_LIST}).")
         params["values"] = list(dict.fromkeys(vals))
+    elif kind == "drift":
+        raw_exp = p.get("expected")
+        if raw_exp not in (None, "", []):
+            vals = [str(v).strip() for v in (raw_exp if isinstance(raw_exp, list) else str(raw_exp).split(",")) if str(v).strip()]
+            if len(vals) > MAX_LIST or any(len(v) > 200 for v in vals):
+                raise ApiError(f"Picklist drift: at most {MAX_LIST} expected values.")
+            params["expected"] = list(dict.fromkeys(vals))
+        drop = _num(p.get("max_drop_pct"), "Max segment drop (%)", 1, 100, 50.0)
+        params["max_drop_pct"] = round(float(drop), 2)
+        mv = _num(p.get("max_values"), "Max distinct values", 1, MAX_LIST, 200)
+        params["max_values"] = int(mv)
     elif kind == "rule":
         params["condition"] = _expr(p.get("condition"), "A rule: the condition each row must meet, e.g. ship_date >= order_date")
         if not params["condition"]:
@@ -235,7 +246,7 @@ def clean(raw: dict) -> dict:
             params["population"] = _select(p.get("population"), "The population (what's counted, for a %)")
     elif kind == "ratio":
         params["sql"] = _select(p.get("sql"), "A SQL check: a SELECT returning the columns total and passed (or failed)")
-    if kind in TABLE_KINDS + ("reference", "reconcile", "aggregate", "volume") and p.get("where"):
+    if kind in TABLE_KINDS + ("drift", "reference", "reconcile", "aggregate", "volume") and p.get("where"):
         params["where"] = _expr(p.get("where"), "Filter (which rows the check is about)")
     if p.get("slice") and kind in TABLE_KINDS + ("reference", "query_rule"):
         params["slice"] = _cols([p["slice"]], "Slice by", 1)[0]
@@ -318,6 +329,10 @@ def describe(c: dict) -> str:
     elif kind == "in_list":
         v = p["values"]
         s = f"{cols} is one of {', '.join(v[:6])}" + (f" (and {len(v) - 6} more)" if len(v) > 6 else "")
+    elif kind == "drift":
+        exp = p.get("expected") or []
+        base = f"baseline: {', '.join(exp[:5])}" + (f" (+{len(exp) - 5} more)" if len(exp) > 5 else "") if exp else "learned baseline"
+        s = f"{cols} has no unseen values or >{p.get('max_drop_pct', 50):g}% share drop ({base})"
     elif kind == "rule":
         s = f"every row: {p['condition']}"
     elif kind == "group_rule":
@@ -361,7 +376,7 @@ def problem(c: dict, types: dict[str, str]) -> str:
             return f"{n} is {t}: the minimum and maximum don't fit."
         if c["kind"] == "fresh" and not WHEN.match(t):
             return f"{n} is {t}: a date or timestamp column is needed."
-        if c["kind"] in ("unique", "reference", "reconcile", "group_rule", "aggregate") and re.match(r"^(row|array|map)\b", t, re.I):
+        if c["kind"] in ("unique", "drift", "reference", "reconcile", "group_rule", "aggregate") and re.match(r"^(row|array|map)\b", t, re.I):
             return f"{n} is {t}: it can't be compared."
     return ""
 
@@ -450,6 +465,10 @@ def measure(c: dict, ref: str) -> str:
         nn = [f"({k}) IS NOT NULL" for k in keys]
         return (f"SELECT coalesce(sum(n), 0), coalesce(sum(n), 0) - coalesce(sum(n - 1) FILTER (WHERE n > 1), 0) FROM "
                 f"(SELECT count(*) AS n FROM {ref}{_where(c, nn)} GROUP BY {', '.join(keys)})")
+    if kind == "drift":
+        x = col(c["columns"][0])
+        mv = int(p.get("max_values") or 200) + 1
+        return f"SELECT cast({x} AS varchar), count(*) FROM {ref}{_where(c, [f'{x} IS NOT NULL'])} GROUP BY 1 ORDER BY 2 DESC LIMIT {mv}"
     if kind == "group_rule":
         g = ", ".join(col(x) for x in c["columns"])
         return f"SELECT count_if(ok IS NOT NULL), count_if(ok) FROM (SELECT ({p['condition']}) AS ok FROM {ref}{_where(c)} GROUP BY {g})"
@@ -507,6 +526,10 @@ def failures(c: dict, ref: str, types: dict[str, str], limit: int = 100) -> str:
         nn = [f"({k}) IS NOT NULL" for k in keys]
         names = ", ".join(f"{k} AS key{i}" if p.get("expression") else k for i, k in enumerate(keys))
         return f"SELECT {names}, count(*) AS rows FROM {ref}{_where(c, nn)} GROUP BY {', '.join(keys)} HAVING count(*) > 1 ORDER BY count(*) DESC LIMIT {limit}"
+    if kind == "drift" and p.get("expected"):
+        x = col(c["columns"][0])
+        vals = ", ".join(lit(v) for v in p["expected"])
+        return f"SELECT * FROM {ref}{_where(c, [f'{x} IS NOT NULL', f'cast({x} AS varchar) NOT IN ({vals})'])} LIMIT {limit}"
     if kind == "group_rule":
         g = ", ".join(col(x) for x in c["columns"])
         return f"SELECT {g}, count(*) AS rows FROM {ref}{_where(c)} GROUP BY {g} HAVING NOT coalesce(({p['condition']}), TRUE) LIMIT {limit}"

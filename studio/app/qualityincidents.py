@@ -23,6 +23,15 @@ log = logging.getLogger("studio.quality")
 REOPEN_DAYS = 7
 OK_RUNS = 2
 DIGEST_HOUR = 8
+BUSINESS_KINDS = frozenset({"drift", "in_list", "rule", "group_rule", "reconcile", "aggregate", "query_rule"})
+
+
+def route_role(checks: list[dict] | None) -> str:
+    """Classify failing checks into 'business' (Steward/Owner: drift, picklist, reconciliation, rules)
+    vs 'infra' (Data Engineer/Owner/Admins: freshness, volume, nulls, uniqueness)."""
+    if not checks:
+        return "infra"
+    return "business" if any(c.get("kind") in BUSINESS_KINDS for c in checks) else "infra"
 
 SCHEMA = """
 create table if not exists quality_incidents (id integer primary key autoincrement, project_id text, table_id integer, catalog text,
@@ -102,13 +111,16 @@ def accepted_tables(pid: str) -> set[str]:
 
 
 # ── after each run ────────────────────────────────────────────────────────
-def _owner(pid: str, t: dict) -> tuple[str | None, str]:
+def _owner(pid: str, t: dict, checks: list[dict] | None = None) -> tuple[str | None, str]:
     from . import datagov
     try:
         i = datagov.info(pid, datagov.table_ref(t["catalog"], t["schema_name"], t["table_name"]))
     except Exception:                                    # noqa: BLE001
         i = {}
-    for k in ("owner", "steward"):
+    # Business-meaning failures (drift, reconciliation, rules) route to Steward first, then Owner;
+    # infrastructure/pipeline failures route to Owner first, then Steward/workspace admins.
+    order = ("steward", "owner") if checks and route_role(checks) == "business" else ("owner", "steward")
+    for k in order:
         if i.get(f"{k}_sub"):
             return i[f"{k}_sub"], i.get(f"{k}_name") or ""
     return None, "the workspace admins"
@@ -175,7 +187,8 @@ def after_run(pid: str, t: dict, checks: list[dict], found: list[dict], now: flo
                         c.execute("update quality_incidents set state='open', closed_at=null, closed_how=null, reopened=reopened+1, updated_at=? where id=?", (now, iid))
                         events.append(("reopened", iid))
                     else:
-                        sub, name = _owner(pid, t)
+                        failing_defs = [x for x in checks if x["id"] in fails]
+                        sub, name = _owner(pid, t, failing_defs)
                         cur = c.execute("insert into quality_incidents (project_id, table_id, catalog, schema_name, table_name, state, opened_at, updated_at, owner_sub, owner_name) "
                                         "values (?,?,?,?,?,'open',?,?,?,?)", (pid, t["id"], t["catalog"], t["schema_name"], t["table_name"], now, now, sub, name))
                         iid = cur.lastrowid
@@ -304,8 +317,60 @@ async def _mail(event: str, iid: int):
         log.warning("mailing about incident %s: %s", iid, e)
 
 
+def _incident_route(i: dict) -> str:
+    from . import quality
+    defs = [c for ck in i.get("checks") or [] if ck.get("failing") and (c := quality.check(ck["check_id"]))]
+    return route_role(defs)
+
+
+def morning_digest(pid: str | None = None) -> dict:
+    """Morning Confidence Digest (CORE-04): partitions open incidents into business-meaning drift (Steward/Owner)
+    vs infrastructure/freshness health (Data Engineer/Admins) alongside table readiness and statistical drops."""
+    from . import quality, qualityscores
+    if pid:
+        summary = qualityscores.confidence_summary(pid)
+        open_inc = [i for i in for_workspace(pid, closed_days=0) if i and i["state"] == "open"]
+        unusual = quality.unusual(pid)
+    else:
+        rows = db.q("select id from quality_incidents where state='open' order by opened_at desc")
+        open_inc = [i for r in rows if (i := get(r["id"]))]
+        all_tables = qualityscores._tables()
+        rollup = qualityscores.rollup(all_tables)
+        summary = {
+            "status": "broken" if open_inc else ("ready" if rollup["scored"] and rollup["tables_passing"] == rollup["tables"] else "caution"),
+            "label": "Data issue — check before presenting" if open_inc else ("Ready for meeting" if rollup["scored"] and rollup["tables_passing"] == rollup["tables"] else "Review warnings"),
+            "score": rollup["score"],
+            "tables": rollup["tables"],
+            "tables_passing": rollup["tables_passing"],
+        }
+        unusual = []
+    business_drift, infra_health = [], []
+    for i in open_inc:
+        entry = {
+            "id": i["id"], "project_id": i["project_id"],
+            "table": f"{i['catalog']}.{i['schema_name']}.{i['table_name']}",
+            "title": i["title"], "owner": i["owner_name"],
+            "failing_checks": [c["text_check"] + ": " + c["text"] for c in i["checks"] if c["failing"]],
+        }
+        if _incident_route(i) == "business":
+            business_drift.append(entry)
+        else:
+            infra_health.append(entry)
+    return {
+        "overall_status": summary["status"],
+        "label": summary["label"],
+        "score": summary.get("score"),
+        "business_drift": business_drift,
+        "infra_health": infra_health,
+        "unusual": unusual[:10],
+        "open_count": len(open_inc),
+        "tables": summary.get("tables", 0),
+        "tables_passing": summary.get("tables_passing", 0),
+    }
+
+
 async def digest(now: dt.datetime | None = None):
-    """Once a day (from 08:00): each person with open incidents gets one mail listing them."""
+    """Once a day (from 08:00): each person with open incidents gets one persona-grouped Morning Confidence Digest mail."""
     from . import config, mailer, people
     now = now or dt.datetime.now()
     if now.hour < DIGEST_HOUR or not mailer.enabled():
@@ -319,11 +384,19 @@ async def digest(now: dt.datetime | None = None):
         mine = open_for(sub)
         if not mine:
             continue
-        lines = [f"- {i['title']} (open since {dt.datetime.fromtimestamp(i['opened_at']).strftime('%d %b')}): "
-                 f"{config.PUBLIC_URL}/w/{i['project_id']}/quality/incidents/{i['id']}" for i in mine]
+        biz = [i for i in mine if _incident_route(i) == "business"]
+        inf = [i for i in mine if _incident_route(i) != "business"]
+        fmt = lambda items: "\n".join(f"- {i['title']} (open since {dt.datetime.fromtimestamp(i['opened_at']).strftime('%d %b')}): "
+                                      f"{config.PUBLIC_URL}/w/{i['project_id']}/quality/incidents/{i['id']}" for i in items)
+        sections = []
+        if biz:
+            sections.append("Business-meaning & picklist drift (Steward / Owner):\n" + fmt(biz))
+        if inf:
+            sections.append("Freshness & pipeline health (Data Engineering):\n" + fmt(inf))
+        body = "Morning Confidence Digest — open data quality incidents:\n\n" + "\n\n".join(sections) + \
+               "\n\nThey close by themselves when their checks pass twice in a row.\n"
         try:
-            await mailer.send(mine[0]["project_id"], [everyone[sub]["email"]], f"{len(mine)} data quality incident{'s' if len(mine) != 1 else ''} still open",
-                              "Still open:\n\n" + "\n".join(lines) + "\n\nThey close by themselves when their checks pass twice in a row.\n")
+            await mailer.send(mine[0]["project_id"], [everyone[sub]["email"]], f"{len(mine)} data quality incident{'s' if len(mine) != 1 else ''} still open", body)
             db.x("insert or replace into quality_incident_digest values (?,?)", sub, today)
         except Exception as e:                           # noqa: BLE001
             log.warning("quality digest for %s: %s", sub, e)

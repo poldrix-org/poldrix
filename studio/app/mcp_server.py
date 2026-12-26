@@ -2489,6 +2489,16 @@ async def storage_report(workspace: str) -> dict:
 
 
 @tool(read_only=True)
+async def morning_confidence_digest(workspace: str = "") -> dict:
+    """Morning Confidence Digest (pre-meeting readiness): overall quality & freshness status, score, open business-meaning
+    drift incidents (picklist drift, reconciliation mismatches, rules — routed to Stewards/Owners), open pipeline/freshness
+    health incidents (routed to Data Engineering), and unusual statistical drops. Leave workspace empty for platform-wide."""
+    from . import qualityincidents
+    pid = (await _ws(workspace))["project-id"] if workspace.strip() else None
+    return qualityincidents.morning_digest(pid)
+
+
+@tool(read_only=True)
 async def list_quality(workspace: str, lakehouse: str = "") -> dict:
     """Data quality: the workspace's tables with checks; per table how many checks pass and its quality score (the checks'
     % correct, weighted), per dimension; per check its % correct (passed of in scope), target, what it found, and the trend."""

@@ -89,12 +89,15 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
             tables += [f"{rpt.LIVE}.public.{n}" for n in await rt.relations(pid)]
         except ApiError:
             pass
+    from .. import qualityscores
+    rpt_tables = await rpt.tables_of(user, dash_id)
+    confidence = qualityscores.confidence_summary(pid, sorted(rpt_tables)) if rpt_tables else qualityscores.confidence_summary(pid)
     return await page(request, "report.html", user, ws=ws, title=d["dashboard_title"],
                       src=rpt.go(path + "?edit=true" if edit else path + "?standalone=1"), edit=edit, open_url=rpt.go(path),
-                      dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables,
+                      dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables, confidence=confidence,
                       chart_of=request.query_params.get("chart") if request.query_params.get("chart") in tables else "", added=request.query_params.get("added"),
                       member=await svc.is_member(user, pid),
-                      sharing=None if shared else await _share_box(user, pid, "report", dash_id, await rpt.tables_of(user, dash_id)),
+                      sharing=None if shared else await _share_box(user, pid, "report", dash_id, rpt_tables),
                       public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
                       shared_from=(await datagov.workspace_names(shared["project_id"])).get(shared["project_id"], "another workspace") if shared else "")
 

@@ -889,6 +889,13 @@ async def entity_set(user, f: Feed, name: str, params: dict[str, str], count_onl
         head += f',"@odata.count":{int(total)}'
     if warned:
         head += f',"@Poldrix.warning":{json.dumps(warned)}'
+    try:
+        from . import qualityscores
+        conf = qualityscores.confidence_summary(f.pid, [es.target]) if f.pid and es.target else None
+        if conf and conf.get("status") != "unmonitored":
+            head += f',"@Poldrix.confidence":{json.dumps({k: conf[k] for k in ("status", "label", "score", "freshness_ok", "reconciliation_ok", "open_incidents")})}'
+    except Exception:                                     # noqa: BLE001 — never fail OData reads on optional quality metadata
+        pass
     tail = ""
     if more and (want is None or want > n):
         tail = f',"@odata.nextLink":{json.dumps(next_link(f, name, params, o.token + n))}'

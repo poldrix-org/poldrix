@@ -493,6 +493,17 @@ async def measure_one(user, pid: str, t: dict, c: dict, types: dict, prior: dict
         what = "rows added since the last run" if p["what"] == "added" else "rows"
         out = {"ok": ok, "in_scope": n, "passed": good, "pct": round(100 * good / n, 4), "value": float(v),
                "text": f"{v:,} {what}{learned}", "extra": {"value": v, "low": lo, "high": hi}}
+    elif kind == "drift":
+        _, rows = await svc.run_sql(user, qr.measure(c, ref), catalog=cat, limit=int(p.get("max_values") or 200) + 2)
+        prior_extra = None
+        if c.get("id"):
+            prev = db.q("select extra from quality_results where check_id=? and ok=1 and extra is not null order by id desc limit 1", c["id"])
+            if prev:
+                try:
+                    prior_extra = json.loads(prev[0]["extra"])
+                except ValueError:
+                    prior_extra = None
+        out = evaluate_drift(c, [(str(r[0]), int(r[1] or 0)) for r in rows], prior_extra)
     elif kind in ("reconcile", "aggregate") and p["other"].get("connection"):
         from . import qualitycompare
         got = await qualitycompare.measure(user, pid, c, ref, cat)
@@ -528,6 +539,65 @@ async def measure_one(user, pid: str, t: dict, c: dict, types: dict, prior: dict
         if s:
             out["sample"] = s
     return out
+
+
+def evaluate_drift(c: dict, counts: list[tuple[str, int]], prior_extra: dict | None = None) -> dict:
+    """Evaluate categorical/picklist drift (CORE-04): detects unseen enum values (e.g. renamed CRM stages) and
+    unexpected share drops vs explicit expected list or learned prior baseline."""
+    p = c["params"]
+    mv = int(p.get("max_values") or 200)
+    if len(counts) > mv:
+        raise ApiError(f"{c['columns'][0]} has more than {mv} distinct values: picklist drift is for categorical columns (raise max_values or filter with where).")
+    total = sum(n for _, n in counts)
+    if total == 0:
+        return {"ok": True, "in_scope": 0, "passed": 0, "pct": None, "value": 0.0, "text": "no non-null values",
+                "extra": {"values": [], "shares": {}, "unseen": [], "dropped": [], "total": 0}}
+    cur = {v: n for v, n in counts}
+    shares = {v: round(100.0 * n / total, 2) for v, n in counts}
+    explicit = p.get("expected") or []
+    prior_shares = (prior_extra or {}).get("shares") if isinstance(prior_extra, dict) else None
+    prior_vals = (prior_extra or {}).get("values") if isinstance(prior_extra, dict) else None
+
+    if explicit:
+        expected_set = set(explicit)
+        baseline_shares = prior_shares or {}
+    elif prior_vals is not None:
+        expected_set = set(prior_vals)
+        baseline_shares = prior_shares or {}
+    else:
+        return {"ok": True, "in_scope": total, "passed": total, "pct": 100.0, "value": 0.0,
+                "text": f"{len(cur)} distinct value{'s' if len(cur) != 1 else ''} recorded as baseline",
+                "extra": {"values": sorted(cur), "shares": shares, "unseen": [], "dropped": [], "total": total}}
+
+    unseen = sorted(v for v in cur if v not in expected_set)
+    unseen_rows = sum(cur[v] for v in unseen)
+    passed = total - unseen_rows
+    pct_val = round(100.0 * passed / total, 4)
+
+    max_drop = float(p.get("max_drop_pct") or 50.0)
+    dropped = []
+    for v, prev_sh in sorted(baseline_shares.items()):
+        if prev_sh < 1.0:
+            continue
+        cur_sh = shares.get(v, 0.0)
+        rel_drop = (prev_sh - cur_sh) / prev_sh * 100.0
+        if rel_drop > max_drop:
+            dropped.append({"value": v, "was_pct": prev_sh, "now_pct": cur_sh, "drop_pct": round(rel_drop, 1)})
+
+    ok = (not unseen) and (not dropped) and pct_val >= qr.target(c)
+    parts = []
+    if unseen:
+        sample_u = ", ".join(repr(v) for v in unseen[:4]) + (f" (+{len(unseen) - 4} more)" if len(unseen) > 4 else "")
+        parts.append(f"{len(unseen)} unseen value{'s' if len(unseen) != 1 else ''} ({sample_u}) in {unseen_rows:,} row{'s' if unseen_rows != 1 else ''}")
+    if dropped:
+        d_txt = ", ".join(f"{d['value']!r} ({d['was_pct']:g}% → {d['now_pct']:g}%)" for d in dropped[:3])
+        parts.append(f"segment dropped: {d_txt}")
+    text = "; ".join(parts) if parts else f"{len(cur)} expected value{'s' if len(cur) != 1 else ''}, no drift ({total:,} rows)"
+    return {
+        "ok": ok, "in_scope": total, "passed": passed, "pct": pct_val, "value": float(len(unseen) + len(dropped)),
+        "text": text,
+        "extra": {"values": sorted(cur), "shares": shares, "unseen": unseen, "dropped": dropped, "total": total},
+    }
 
 
 def _breakdown(x: dict) -> str:

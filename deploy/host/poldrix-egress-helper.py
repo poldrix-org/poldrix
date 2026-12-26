@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Host Firewall Dynamic Helper for Poldrix DNS-Intercepting Egress Gateway (CORE-02).
 
+NOT IN USE: scripts/install-host-firewall.sh doesn't install it, compose.yaml has no DNS proxy and no firewall rule reads the
+set it fills. Before it's connected: check each request against Studio's allow-hosts.json (now it takes the proxy's word for
+the name), let the proxy's user (10001) open the socket, read the Docker networks again when they change, and refuse instead
+of answering "ok" where there's neither nft nor ipset.
+
 Runs on the Linux host as root (never inside a container). Listens on a narrow Unix domain
 socket (`/run/poldrix-egress/gw.sock`) mounted into the unprivileged `poldrix-dns` container.
 
@@ -10,7 +15,7 @@ Protocol (newline-delimited JSON):
   Response: {"ok": true, "ip": "10.20.4.15", "port": 5432, "timeout": 600, "backend": "nft"}
          or {"ok": false, "error": "..."}
 
-Defense in depth (host never trusts container):
+Defense in depth (what it checks itself):
   - Independently validates strict private IPv4 and TCP port 1..65535.
   - Clamps kernel timeout to [MIN_TTL, MAX_TTL] = [600, 3600] seconds (`max(ttl * 2, 600)`).
   - Independently rejects loopback, link-local, multicast, reserved, 0/8, public/global IPs,

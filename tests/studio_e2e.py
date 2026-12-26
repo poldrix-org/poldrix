@@ -53,7 +53,7 @@ ON_HOST = host_argv()
 SECTIONS = ["notebooks", "tokens", "isolation", "reports", "pipelines", "realtime", "sharing"]
 EXTRA = ["schedule",            # slow (waits for a cron tick): only when named in --only
          "long_run",            # slow (about 105 minutes): a run outlives its first sign-in
-         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
+         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1", "governed_writeback", "source_limits", "ml_record"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
 
 
 def results_only(page: str, *, strip_to_report: bool = True) -> str:
@@ -1183,6 +1183,202 @@ print("appended")
     check("auto-mask: the e-mail and the JSON column", out and {m["column"]: m["mask"] for m in out["masked"]} == {"email": "email", "payload": "redact"}, e)
     out, e = tool("get_table_security", lakehouse=c.lh, schema="gold", table="people")
     check("...next to the rule that was there", "region = 'EMEA'" in e and '"region"' in e and '"payload"' in e, e)
+
+
+def rest_tool(c: Ctx):
+    """tool(name, **arguments): an MCP tool over REST as the test user: (its answer or None when refused, the text)."""
+    h = {**c.studio_token(c.user), "Content-Type": "application/json"}
+
+    def tool(tool_name, /, **a):
+        r = requests.post(f"{STUDIO}/api/rest/{tool_name}", headers=h, json=a, timeout=180)
+        try:
+            out = r.json()
+        except ValueError:
+            out = {}
+        return (out if r.status_code == 200 else None), r.text[:900]
+    return tool, h
+
+
+def governed_writeback(c: Ctx):
+    """Write-back from an app: an assistant asks, a person approves, once per key; and the hints every MCP tool sends."""
+    O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
+    tool, h = rest_tool(c)
+
+    # ── the hints, as a client gets them ──
+    r = requests.post(f"{STUDIO}/mcp", headers={**h, "Accept": "application/json, text/event-stream"}, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, timeout=60)
+    t = next((ln[5:] for ln in r.text.splitlines() if ln.startswith("data:")), r.text)
+    hints = {x["name"]: x.get("annotations") or {} for x in json.loads(t)["result"]["tools"]}
+    check(f"{len(hints)} tools, each with both hints", all(isinstance(a.get("readOnlyHint"), bool) and isinstance(a.get("destructiveHint"), bool) for a in hints.values()))
+    check("run_sql is destructive, list_tables reads, create_table adds", hints["run_sql"]["destructiveHint"] and hints["list_tables"]["readOnlyHint"]
+          and not (hints["create_table"]["destructiveHint"] or hints["create_table"]["readOnlyHint"]))
+
+    # ── write-back ──
+    c.sql("CREATE OR REPLACE TABLE bronze.wb (id integer, note varchar, asked varchar, approved varchar)")
+    src = f"""import fabric.functions as fn
+udf = fn.UserDataFunctions()
+
+@udf.function()
+def close(rows: list, idempotency_key: str, requested_by: str, approved_by: str) -> int:
+    for r in rows:
+        udf.sql("INSERT INTO {c.lh}.bronze.wb VALUES (?, ?, ?, ?)", [r["id"], r["note"], requested_by, approved_by])
+    return len(rows)
+"""
+    out, e = tool("save_functions", workspace=c.pid, name="wbf", source=src)
+    check("a function that writes", out, e)
+    out, e = tool("save_app", workspace=c.pid, name="Close Orders", code="import streamlit as st\nst.title('Close Orders')\n")
+    check("an app", out, e)
+    out, e = tool("define_app_writeback", workspace=c.pid, app="Close Orders", name="close", kind="function", target="wbf.close", approval=False, max_rows=3, fields=["id", "note"])
+    check("its write-back", out, e)
+    ask = dict(workspace=c.pid, app="Close Orders", name="close", idempotency_key=f"k-{c.run}", rows=[{"id": 1, "note": "paid"}, {"id": 2, "note": "<b>late</b>"}])
+    out, e = tool("submit_app_writeback", **ask)
+    check("an assistant's request waits for a person", out and out["status"] == "waiting", e)
+    rid = out["request_id"]
+    n = lambda: re.search(r"#(\d+)#", c.sql("SELECT '#' || CAST(count(*) AS varchar) || '#' AS n FROM bronze.wb"))[1]      # noqa: E731
+    check("nothing is written yet", n() == "0")
+    out, e = tool("submit_app_writeback", **ask)
+    check("the same key and rows: the same request", out and out["request_id"] == rid, e)
+    out, e = tool("submit_app_writeback", **{**ask, "rows": [{"id": 9, "note": "x"}]})
+    check("the same key with other rows is refused", out is None, e)
+    out, e = tool("submit_app_writeback", **{**ask, "idempotency_key": "many", "rows": [{"id": i, "note": "x"} for i in range(4)]})
+    check("more rows than allowed are refused", out is None, e)
+    check("no tool approves", not [x for x in hints if "writeback" in x and re.search("approve|answer|confirm", x)])
+    pg = c.s.get(f"{W}/writebacks").text
+    check("the page shows the rows, escaped", f'id="request-{rid}"' in pg and "&lt;b&gt;late" in pg and "<b>late" not in pg, text(c.s.get(f"{W}/writebacks")))
+    r = c.s.post(f"{W}/writebacks/{rid}", headers=O, data={"answer": "approve", "comment": "ok"})
+    check("approved in Studio", r.status_code == 200, text(r))
+    out, e = tool("list_app_writeback_requests", workspace=c.pid, app="Close Orders")
+    check("done", out and next(x for x in out["requests"] if x["request_id"] == rid)["status"] == "done", e)
+    check("both rows are written", n() == "2")
+    c.s.post(f"{W}/writebacks/{rid}", headers=O, data={"answer": "approve"})
+    check("approving again writes nothing", n() == "2")
+
+
+def source_limits(c: Ctx):
+    """Source databases see who asks, and limits hold: Postgres and MySQL (scripts/test-cdc.sh start), SQL Server
+    (scripts/test-mssql.sh start); those that run."""
+    import threading
+    O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
+    tool, _ = rest_tool(c)
+
+    # ── who asks, and how much at once ──
+    running = remote("docker ps --format '{{.Names}}'").stdout.split()
+    pw = secrets.token_hex(10)
+    PG, MY, MS = "poldrix-test-cdc-pg", "poldrix-test-mysql", "poldrix-test-mssql"
+    my = 'docker exec -i -e MYSQL_PWD="$(cat ~/.poldrix-test-cdc.pw)" poldrix-test-mysql mysql -N -h127.0.0.1 -uroot crm'
+    ms = 'docker exec -i poldrix-test-mssql /opt/mssql-tools18/bin/sqlcmd -C -b -I -y 0 -S localhost -U sa -P "$(cat ~/.poldrix-test-mssql.pw)" -d '
+    nums = "SELECT a.n + 10 * b.n AS id FROM (SELECT 0 n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) a CROSS JOIN (SELECT 0 n UNION SELECT 1 UNION SELECT 2) b"
+    sources = {
+        PG: ("postgres", 5432, "docker exec -i poldrix-test-cdc-pg psql -q -U postgres -d crm -v ON_ERROR_STOP=1 -At",
+             f"DROP TABLE IF EXISTS thirty; DROP ROLE IF EXISTS e2e_lim; CREATE ROLE e2e_lim LOGIN PASSWORD '{pw}'; CREATE TABLE thirty AS {nums}; GRANT USAGE ON SCHEMA public TO e2e_lim; GRANT SELECT ON thirty TO e2e_lim;",
+             "SELECT pg_sleep({s})", "SELECT query || ' ' || application_name FROM pg_stat_activity WHERE usename = 'e2e_lim';", "public.thirty"),
+        MY: ("mysql", 3306, my, f"DROP TABLE IF EXISTS thirty; DROP USER IF EXISTS e2e_lim; CREATE USER e2e_lim IDENTIFIED BY '{pw}'; CREATE TABLE thirty AS {nums}; GRANT SELECT ON crm.* TO e2e_lim;",
+             "SELECT SLEEP({s})", "SELECT info FROM information_schema.processlist WHERE user = 'e2e_lim';", "crm.thirty"),
+        MS: ("mssql", 1433, ms + "crm", f"DROP TABLE IF EXISTS dbo.thirty; SELECT * INTO dbo.thirty FROM ({nums}) x;\nIF SUSER_ID('e2e_lim') IS NOT NULL DROP LOGIN e2e_lim; CREATE LOGIN e2e_lim WITH PASSWORD = 'Aa1-{pw}', CHECK_POLICY = OFF;\nDROP USER IF EXISTS e2e_lim; CREATE USER e2e_lim FOR LOGIN e2e_lim; GRANT SELECT ON dbo.thirty TO e2e_lim;\nGO\n",
+             "WAITFOR DELAY '00:00:{s:02d}'; SELECT 1 AS one", "SELECT t.text FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id WHERE s.login_name = 'e2e_lim'\nGO\n", "dbo.thirty")}
+    made = []
+
+    def run(i):
+        r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
+        for _ in range(60):
+            t = c.s.get(r.url).text
+            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            if st in ("success", "failure", "canceled"):
+                break
+            time.sleep(3)
+        return st, html.unescape(re.sub(r"<[^>]+>", " ", (re.findall(r'<pre class="runlog">(.*?)</pre>', t, re.S) or [""])[-1]))
+    for host, (kind, port, sh, prep, slow, seen, tab) in sources.items():
+        if host not in running:
+            print(f"  ({host} isn't running: scripts/test-cdc.sh start, scripts/test-mssql.sh start)")
+            continue
+        if kind == "mssql":
+            remote(ms + "master", stdin="IF DB_ID('crm') IS NULL CREATE DATABASE crm\nGO\n")
+        r = remote(sh, stdin=prep)
+        check(f"{kind}: source prepared", r.returncode == 0, (r.stdout + r.stderr)[-500:])
+        name = f"lim_{kind}"
+        out, e = tool("create_connection", workspace=c.pid, name=name, kind=kind, host=host, port=port, database="crm", username="e2e_lim",
+                      password=pw if kind != "mssql" else "Aa1-" + pw, tls_unverified=True)
+        check(f"{kind}: connected", out, e)
+        lims = lambda: next(x for x in (tool("list_connections", workspace=c.pid)[0] or {}).get("connections", []) if x["name"] == name).get("limits")      # noqa: E731, B023
+        check(f"{kind}: a new connection starts with limits", (lims() or {}).get("at_once") == 4, str(lims()))
+        got = []
+
+        def query(sql, into=got, name=name):
+            into.append(tool("query_connection", workspace=c.pid, connection=name, sql=sql))
+        th = threading.Thread(target=query, args=(slow.format(s=8),))
+        th.start()
+        time.sleep(3)
+        there = remote(sh, stdin=seen).stdout
+        th.join()
+        check(f"{kind}: the database's own list says who asks", f"poldrix user={c.user}" in there and "ws=" in there, there[-600:])
+        check(f"{kind}: ...and the query worked", got[0][0] is not None, got[0][1])
+        out, e = tool("set_connection_limits", workspace=c.pid, connection=name, at_once=1, seconds=3, rows=5)
+        check(f"{kind}: limits set", out, e)
+        t0 = time.time()
+        out, e = tool("query_connection", workspace=c.pid, connection=name, sql=slow.format(s=20))
+        took = time.time() - t0
+        check(f"{kind}: stopped after its seconds ({took:.0f} s)", took < 15 and (out is None or kind == "mysql"), e)
+        out, e = tool("query_connection", workspace=c.pid, connection=name, sql=f"SELECT id FROM {tab}")
+        check(f"{kind}: a query gives at most its rows", out and len(out["rows"]) == 5, e)
+        r = c.s.post(f"{W}/pipelines/save", headers=O, json={"name": f"lim {kind} {c.run}", "schedule": "", "settings": {}, "steps": [
+            {"kind": "copy", "name": "c", "connection": name, "lakehouse": c.lh, "target": f"bronze.lim_{kind}", "mode": "overwrite", "sql": f"SELECT id FROM {tab}"}]})
+        check(f"{kind}: a copy", r.status_code == 200, r.text[:300])
+        made.append(r.json()["url"].rsplit("/", 1)[1])
+        st, lg = run(made[-1])
+        check(f"{kind}: a copy past its rows fails, saying so", st == "failure" and "5" in lg and "rows" in lg, lg[-900:])
+        out, e = tool("set_connection_limits", workspace=c.pid, connection=name, at_once=1, seconds=60, rows=100)
+        st, lg = run(made[-1])
+        check(f"{kind}: within its rows it's whole", st == "success" and "#30#" in c.sql(f"SELECT '#' || CAST(count(*) AS varchar) || '#' AS n FROM bronze.lim_{kind}"), lg[-900:])
+        got.clear()
+        ths = [threading.Thread(target=query, args=(slow.format(s=4),)) for _ in range(2)]
+        t0 = time.time()
+        [x.start() for x in ths]
+        [x.join() for x in ths]
+        check(f"{kind}: one at a time: the second waits ({time.time() - t0:.0f} s)", time.time() - t0 >= 7.5 and all(g[0] is not None for g in got), str(got)[:600])
+        out, e = tool("set_connection_limits", workspace=c.pid, connection=name, closed_from="00:00", closed_to="23:59", closed_days="every")
+        out, e = tool("query_connection", workspace=c.pid, connection=name, sql="SELECT 1 AS one")
+        check(f"{kind}: closed hours refuse, saying until when", out is None and "closed to queries until" in e, e)
+        remote(sh, stdin=f"DROP TABLE {tab};\n" + ("GO\n" if kind == "mssql" else ""))      # (the cdc check mirrors this whole database)
+    r = c.s.get(f"{W}/connections")
+    check("the connections page", r.status_code == 200 and "Queries at once" in html.unescape(r.text) or "at once" in r.text, text(r))
+    for i in made:
+        c.s.post(f"{W}/pipelines/{i}/delete", headers=O)
+
+
+def ml_record(c: Ctx):
+    """A named, locked environment in a notebook run, and what an ML run records by itself."""
+    W = f"{STUDIO}/w/{c.pid}"
+    tool, _ = rest_tool(c)
+
+    # ── a named environment, and what a run records ──
+    c.sql("CREATE OR REPLACE TABLE bronze.mlrec AS SELECT * FROM (VALUES (1, 2.0), (2, 4.0)) t(x, y)")
+    out, e = tool("set_environment", workspace=c.pid, name="e2e-small", requirements="humanize==4.9.0")
+    check("a named environment", out, e)
+    cells = [{"type": "code", "source": f"""import poldrix
+poldrix.environment(name="e2e-small")
+import humanize, importlib.metadata as md
+print("HUMANIZE", md.version("humanize"))
+lh = poldrix.lakehouse({c.lh!r})
+df = lh.sql("SELECT x, y FROM bronze.mlrec")
+mlflow = poldrix.mlflow("rec {c.run}")
+with mlflow.start_run():
+    mlflow.log_metric("rows", 2)"""}]
+    out, e = tool("write_notebook", workspace=c.pid, notebook="rec", cells=cells, lakehouse=c.lh)
+    check("a notebook", out, e)
+    for turn in ("first", "second"):
+        t0 = time.time()
+        out, e = tool("run_notebook", workspace=c.pid, notebook="rec", wait_seconds=50)
+        while out and not out.get("done") and time.time() - t0 < 280:
+            out, e = tool("get_run", workspace=c.pid, pipeline=out["pipeline_id"], run_id=out["run_id"], wait_seconds=45)
+        check(f"it ran, the {turn} time ({time.time() - t0:.0f} s)", out and out.get("status", "").lower() == "success", e)
+    out, e = tool("get_environment", workspace=c.pid)
+    check("the environment is locked", out and "humanize==4.9.0" in json.dumps(next(x for x in out["named"] if x["name"] == "e2e-small")), e)
+    out, e = tool("list_ml_runs", workspace=c.pid, experiment=f"rec {c.run}")
+    rec = json.dumps((out or {"runs": [{}]})["runs"][0].get("record", {}))
+    check("the run says its table and snapshot, notebook, environment, packages and pipeline run",
+          re.search(r"bronze\.mlrec", rec) and re.search(r"\d{15,}", rec) and "rec.ipynb" in rec and "e2e-small" in rec and '"packages"' in rec and '"pipeline_run"' in rec, rec[:900])
+    check("the Environment page", "e2e-small" in c.s.get(f"{W}/environment").text)
+    out, e = tool("delete_environment", workspace=c.pid, name="e2e-small")
+    check("deleted", out is not None, e)
 
 
 def mcp_tools(c: Ctx):

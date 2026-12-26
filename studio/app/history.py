@@ -162,7 +162,8 @@ def _remove_iceberg_tag(token: str, catalog: str, schema: str, table: str, tag: 
     cat = load_catalog(catalog, type="rest", uri=f"{config.LAKEKEEPER}/catalog", warehouse=lakefiles.warehouse_spec(catalog), token=token,
                        **{"header.X-Iceberg-Access-Delegation": "vended-credentials"})
     t = cat.load_table((schema, table))
-    t.manage_snapshots().remove_tag(tag_name=tag).commit()
+    if tag in t.metadata.refs:                            # (else it's gone already)
+        t.manage_snapshots().remove_tag(tag_name=tag).commit()
 
 
 def list_period_locks(catalog: str, schema: str = "", table: str = "") -> list[dict]:
@@ -224,8 +225,8 @@ async def unlock_period(user, catalog: str, schema: str, table: str, tag: str, r
         raise ApiError(f"No period lock {tag!r} on {catalog}.{schema}.{table}.")
     try:
         await asyncio.to_thread(_remove_iceberg_tag, getattr(user, "token", ""), catalog, schema, table, tag)
-    except Exception as e:                                # noqa: BLE001
-        log.warning("removing iceberg tag %s: %s", tag, e)
+    except Exception as e:                                # noqa: BLE001 — PyIceberg / catalog errors -> readable message
+        raise ApiError(f"Couldn't remove the Iceberg tag {tag!r}, so the period stays locked: {str(e)[:300]}") from e
     db.x("delete from period_locks where id=?", lk["id"])
     from . import audit
     audit.record(user.username, getattr(user, "sub", ""), "studio", "Unlocked a period snapshot",
@@ -241,37 +242,52 @@ def _col_ident(name: str) -> str:
     return '"' + n.replace('"', '""') + '"'
 
 
+EXAMPLES = 10
+
+
+def _sides(catalog: str, schema: str, table: str, lock_sid: int, compare_sid: int | None) -> tuple[str, str]:
+    ref = _q(catalog, schema, table)
+    return f"{ref} FOR VERSION AS OF {snapshot_id(lock_sid)}", f"{ref} FOR VERSION AS OF {snapshot_id(compare_sid)}" if compare_sid is not None else ref
+
+
+def build_keys_sql(catalog: str, schema: str, table: str, lock_sid: int, key_columns: list[str], *, compare_sid: int | None = None) -> str:
+    """How many keys are there more than once: locked, compared with."""
+    ks = ", ".join(_col_ident(k) for k in key_columns)
+    return "SELECT " + ", ".join(f"(SELECT count(*) FROM (SELECT 1 AS x FROM {src} GROUP BY {ks} HAVING count(*) > 1) AS d)"
+                                 for src in _sides(catalog, schema, table, lock_sid, compare_sid))
+
+
 def build_variance_sql(catalog: str, schema: str, table: str, lock_sid: int, key_columns: list[str],
-                       measure_column: str, *, group_by: str = "", compare_sid: int | None = None, limit: int = 50) -> str:
+                       measure_column: str, *, group_by: str = "", compare_sid: int | None = None, limit: int = EXAMPLES) -> str:
     """Build a Trino FULL OUTER JOIN SQL query comparing a locked snapshot against current (or compare_sid)
-    to decompose variance into added/backdated rows, deleted rows, attribute remaps, and value restatements."""
+    to decompose variance into added/backdated rows, deleted rows, attribute remaps, and value restatements: the largest
+    `limit` differences of each, every one with how many its category has in all and what they add up to."""
     if not key_columns:
         raise ApiError("At least one key column is required to compute a variance diff.")
-    ref = _q(catalog, schema, table)
-    left_src = f"{ref} FOR VERSION AS OF {snapshot_id(lock_sid)}"
-    right_src = f"{ref} FOR VERSION AS OF {snapshot_id(compare_sid)}" if compare_sid is not None else ref
+    left_src, right_src = _sides(catalog, schema, table, lock_sid, compare_sid)
     ks = [_col_ident(k) for k in key_columns]
     m = _col_ident(measure_column)
-    g = _col_ident(group_by) if group_by else None
+    g = f"cast({_col_ident(group_by)} AS varchar)" if group_by else "''"
     key_expr = " || '|' || ".join(f"coalesce(cast({k} AS varchar), '')" for k in ks)
-    join_on = " AND ".join(f"l.{k} IS NOT DISTINCT FROM r.{k}" for k in ks)
-    g_sel_l = f", cast({g} AS varchar) AS __g" if g else ", '' AS __g"
-    g_sel_r = f", cast({g} AS varchar) AS __g" if g else ", '' AS __g"
+    side = lambda src: f"(SELECT {', '.join(f'{k} AS __k{i}' for i, k in enumerate(ks))}, {key_expr} AS __k, cast({m} AS double) AS __m, {g} AS __g FROM {src})"   # noqa: E731
+    join_on = " AND ".join(f"l.__k{i} IS NOT DISTINCT FROM r.__k{i}" for i in range(len(ks)))
+    moved, changed = "l.__g IS DISTINCT FROM r.__g", "coalesce(l.__m, 0.0) <> coalesce(r.__m, 0.0)"
     return (
-        f"WITH locked AS (SELECT {', '.join(ks)}, {key_expr} AS __k, cast({m} AS double) AS __m{g_sel_l} FROM {left_src}), "
-        f"cur AS (SELECT {', '.join(ks)}, {key_expr} AS __k, cast({m} AS double) AS __m{g_sel_r} FROM {right_src}) "
-        f"SELECT coalesce(r.__k, l.__k) AS key_id, "
+        f"WITH locked AS {side(left_src)}, cur AS {side(right_src)}, "
+        f"diff AS (SELECT coalesce(r.__k, l.__k) AS key_id, "
         f"CASE WHEN l.__k IS NULL THEN 'added' "
         f"WHEN r.__k IS NULL THEN 'deleted' "
-        f"WHEN coalesce(l.__m, 0.0) <> coalesce(r.__m, 0.0) AND l.__g <> r.__g THEN 'remapped_and_changed' "
-        f"WHEN l.__g <> r.__g THEN 'remapped' "
-        f"WHEN coalesce(l.__m, 0.0) <> coalesce(r.__m, 0.0) THEN 'value_changed' "
-        f"ELSE 'unchanged' END AS category, "
+        f"WHEN {changed} AND {moved} THEN 'remapped_and_changed' "
+        f"WHEN {moved} THEN 'remapped' "
+        f"ELSE 'value_changed' END AS category, "
         f"l.__m AS locked_val, r.__m AS current_val, coalesce(r.__m, 0.0) - coalesce(l.__m, 0.0) AS delta, "
         f"l.__g AS locked_group, r.__g AS current_group "
         f"FROM locked l FULL OUTER JOIN cur r ON {join_on} "
-        f"WHERE l.__k IS NULL OR r.__k IS NULL OR l.__g <> r.__g OR coalesce(l.__m, 0.0) <> coalesce(r.__m, 0.0) "
-        f"ORDER BY abs(coalesce(r.__m, 0.0) - coalesce(l.__m, 0.0)) DESC LIMIT {max(1, min(int(limit), 500))}"
+        f"WHERE l.__k IS NULL OR r.__k IS NULL OR {moved} OR {changed}), "
+        f"ranked AS (SELECT diff.*, count(*) OVER (PARTITION BY category) AS n, sum(delta) OVER (PARTITION BY category) AS total, "
+        f"row_number() OVER (PARTITION BY category ORDER BY abs(delta) DESC, key_id) AS place FROM diff) "
+        f"SELECT key_id, category, locked_val, current_val, delta, locked_group, current_group, n, total FROM ranked "
+        f"WHERE place <= {max(1, min(int(limit), 100))} ORDER BY category, place"
     )
 
 
@@ -285,11 +301,9 @@ def classify_variance(diff_rows: list[tuple], locked_total: float, current_total
         if cat not in buckets:
             continue
         b = buckets[cat]
-        b["count"] += 1
-        b["delta"] = round(b["delta"] + delta, 4)
-        if len(b["samples"]) < 10:
-            b["samples"].append({"key": str(key_id), "locked": lv, "current": cv, "delta": round(delta, 4),
-                                 **({"from_group": lg, "to_group": cg} if lg != cg else {})})
+        b["count"], b["delta"] = int(r[7]), round(float(r[8] or 0.0), 4)      # (of the whole category, not of these examples)
+        b["samples"].append({"key": str(key_id), "locked": lv, "current": cv, "delta": round(delta, 4),
+                             **({"from_group": lg, "to_group": cg} if lg != cg else {})})
     l_cols = {c["name"]: c["type"] for c in (locked_schema or [])}
     c_cols = {c["name"]: c["type"] for c in (current_schema or [])}
     schema_diff = {
@@ -326,7 +340,7 @@ def classify_variance(diff_rows: list[tuple], locked_total: float, current_total
 
 
 async def variance_diff(user, catalog: str, schema: str, table: str, tag: str, key_columns: list[str],
-                        measure_column: str, *, group_by: str = "", compare_to: str | None = None, limit: int = 50) -> dict:
+                        measure_column: str, *, group_by: str = "", compare_to: str | None = None, limit: int = EXAMPLES) -> dict:
     """Compare a Period Lock snapshot against current main (or another tag/snapshot) and explain why history moved."""
     lk = get_period_lock(catalog, schema, table, validate_tag(tag))
     if not lk:
@@ -335,14 +349,17 @@ async def variance_diff(user, catalog: str, schema: str, table: str, tag: str, k
     if compare_to:
         other_lk = get_period_lock(catalog, schema, table, compare_to)
         compare_sid = int(other_lk["snapshot_id"]) if other_lk else snapshot_id(compare_to)
-    ref = _q(catalog, schema, table)
     m = _col_ident(measure_column)
     lock_sid = int(lk["snapshot_id"])
-    right_src = f"{ref} FOR VERSION AS OF {compare_sid}" if compare_sid is not None else ref
-    _, tot_l = await svc.run_sql(user, f"SELECT coalesce(sum(cast({m} AS double)), 0.0) FROM {ref} FOR VERSION AS OF {lock_sid}", catalog=catalog, limit=1)
-    _, tot_r = await svc.run_sql(user, f"SELECT coalesce(sum(cast({m} AS double)), 0.0) FROM {right_src}", catalog=catalog, limit=1)
+    left_src, right_src = _sides(catalog, schema, table, lock_sid, compare_sid)
     sql = build_variance_sql(catalog, schema, table, lock_sid, key_columns, measure_column, group_by=group_by, compare_sid=compare_sid, limit=limit)
-    _, diff_rows = await svc.run_sql(user, sql, catalog=catalog, limit=limit)
+    _, dup = await svc.run_sql(user, build_keys_sql(catalog, schema, table, lock_sid, key_columns, compare_sid=compare_sid), catalog=catalog, limit=1)
+    if dup and any(dup[0]):                               # (each such row would be compared with every other: made-up differences)
+        raise ApiError(f"{', '.join(key_columns)} doesn't name one row: {int(dup[0][0]):,} of its values are there more than once at the lock, "
+                       f"{int(dup[0][1]):,} in what it's compared with. Add the columns that make a row unique.")
+    _, tot_l = await svc.run_sql(user, f"SELECT coalesce(sum(cast({m} AS double)), 0.0) FROM {left_src}", catalog=catalog, limit=1)
+    _, tot_r = await svc.run_sql(user, f"SELECT coalesce(sum(cast({m} AS double)), 0.0) FROM {right_src}", catalog=catalog, limit=1)
+    _, diff_rows = await svc.run_sql(user, sql, catalog=catalog, limit=500)
     try:
         cur_schema = [{"name": c["name"], "type": c["type"]} for c in await svc.describe(user, catalog, schema, table)]
     except Exception:                                     # noqa: BLE001

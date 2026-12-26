@@ -2580,8 +2580,8 @@ async def unlock_period_snapshot(lakehouse: str, schema: str, table: str, tag: s
 
 
 @tool(read_only=True)
-async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: str, key_columns: list[str], measure_column: str, group_by: str = "", compare_to: str = "", limit: int = 50) -> dict:
-    """'Why Did History Move?' variance diff: compare a Period Lock tag against current main (or another tag/snapshot), decomposing movement into added/backdated rows, deleted rows, attribute/territory remaps, value restatements, and schema changes."""
+async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: str, key_columns: list[str], measure_column: str, group_by: str = "", compare_to: str = "", limit: int = 10) -> dict:
+    """'Why Did History Move?' variance diff: compare a Period Lock tag against current main (or another tag/snapshot), decomposing movement into added/backdated rows, deleted rows, attribute/territory remaps, value restatements, and schema changes. key_columns must name one row each. Counts and totals are of every difference; limit: how many examples of each kind."""
     from . import history
     await _lh(lakehouse)
     return await history.variance_diff(me(), lakehouse, schema, table, tag, key_columns, measure_column,

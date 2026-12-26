@@ -7,18 +7,25 @@ Data Quality Checks, and Data Agents to answer:
   "If I drop, rename, or retype `lakehouse.schema.table.column`, what breaks downstream?"
 and
   "Where does `lakehouse.schema.table.column` come from upstream?"
+
+A column a view only filters, joins, groups or sorts by is a dependency too (kind "filter"): without it the whole view
+fails. A view whose SQL can't be read counts as a consumer of every table its text names.
 """
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import deque
 
 import sqlglot
 from sqlglot import exp
 
-from . import db
+from . import db, lakefiles
 from .services import ApiError
+
+log = logging.getLogger("studio.columnlineage")
+HIDDEN = "(in a workspace you can't open)"
 
 TARGET_RE = re.compile(r"^[A-Za-z_][\w$-]*\.[A-Za-z_][\w$-]*\.[A-Za-z_][\w$-]*(?:\.[A-Za-z_][\w$-]*)?$")
 
@@ -41,179 +48,139 @@ def _qualify_table(tbl: exp.Table, default_catalog: str, default_schema: str) ->
     return f"{cat}.{sch}.{name}" if cat else f"{sch}.{name}"
 
 
-def _extract_select_edges(select: exp.Select, dst_table: str, default_catalog: str, default_schema: str,
-                          cte_maps: dict[str, dict[str, list[tuple[str, str]]]]) -> list[dict]:
-    """Map each output column of a SELECT to its source (table, column) pairs, resolving aliases & CTEs."""
-    alias_to_source: dict[str, tuple[str, str]] = {}      # alias -> ("table"|"cte", name)
-    ordered_sources: list[tuple[str, str]] = []
+class _Reader:
+    """What one statement's columns are made of, by its scopes (sqlglot's: CTEs, subqueries, unions, correlated ones)."""
 
-    def _register(node):
-        if isinstance(node, exp.Table):
-            raw_name = (node.name or "").lower()
-            alias = (node.alias or raw_name).lower()
-            if not node.db and not node.catalog and raw_name in cte_maps:
-                src = ("cte", raw_name)
-            else:
-                src = ("table", _qualify_table(node, default_catalog, default_schema))
-            alias_to_source[alias] = src
-            if src not in ordered_sources:
-                ordered_sources.append(src)
-        elif isinstance(node, exp.Subquery) and node.alias:
-            sub = node.this
-            if isinstance(sub, exp.Select):
-                sub_edges = _extract_select_edges(sub, "__sub__", default_catalog, default_schema, cte_maps)
-                sub_map: dict[str, list[tuple[str, str]]] = {}
-                for e in sub_edges:
-                    sub_map.setdefault(e["dst_col"], []).append((e["src_table"], e["src_col"]))
-                sub_key = f"__sub_{node.alias.lower()}"
-                cte_maps[sub_key] = sub_map
-                src = ("cte", sub_key)
-                alias_to_source[node.alias.lower()] = src
-                ordered_sources.append(src)
+    def __init__(self, tree, catalog: str, schema: str):
+        from sqlglot.optimizer.scope import traverse_scope
+        self.catalog, self.schema = catalog, schema
+        self.scopes = traverse_scope(tree)
+        self.of: dict[int, object] = {}                    # column node -> its innermost scope
+        for sc in self.scopes:
+            for c in self.inside(sc):
+                self.of.setdefault(id(c), sc)
+        self.made: dict[int, dict] = {}
 
-    frm = select.args.get("from_")
-    if frm is not None:
-        _register(frm.this)
-    for j in select.args.get("joins") or []:
-        _register(j.this)
+    @staticmethod
+    def inside(scope) -> list:
+        """The columns a scope names itself (ORDER BY one of its own outputs isn't a table's column)."""
+        own = set(scope.expression.named_selects) if isinstance(scope.expression, exp.Query) else set()
+        return [c for c in scope.find_all(exp.Column) if not c.is_star and not (not c.table and c.name in own and isinstance(c.find_ancestor(exp.Order, exp.Select), exp.Order))]
 
-    def _resolve_col(table_qualifier: str, col_name: str) -> list[tuple[str, str]]:
-        cname = col_name.lower()
-        q = table_qualifier.lower()
-        targets: list[tuple[str, str]] = []
-        if q and q in alias_to_source:
-            targets = [alias_to_source[q]]
-        elif len(ordered_sources) == 1:
-            targets = [ordered_sources[0]]
-        else:
-            targets = list(ordered_sources)
-        resolved: list[tuple[str, str]] = []
-        for kind, ref in targets:
-            if kind == "cte":
-                cmap = cte_maps.get(ref) or {}
-                if cname in cmap:
-                    resolved.extend(cmap[cname])
-                elif "*" in cmap:
-                    resolved.extend((t, cname if c == "*" else c) for t, c in cmap["*"])
-            else:
-                resolved.append((ref, cname))
-        return resolved
+    def source(self, src, name: str) -> list[tuple[str, str]]:
+        """The table columns that make column `name` ("*": all) of a scope's source."""
+        if isinstance(src, exp.Table):
+            return [(_qualify_table(src, self.catalog, self.schema), name)]
+        if not isinstance(src.expression, exp.Query):     # (unnest, lateral: whatever it's made of)
+            return [x for c in src.expression.find_all(exp.Column) for x in self.column(c, src)]
+        out = self.outputs(src)
+        if name == "*":
+            return [x for v in out.values() for x in v]
+        return out.get(name) or [(t, name if c == "*" else c) for t, c in out.get("*", [])]
 
-    edges: list[dict] = []
-    seen: set[tuple[str, str, str, str]] = set()
-    for idx, proj in enumerate(select.expressions):
-        # Wildcard SELECT * or SELECT t.*
-        if isinstance(proj, exp.Star):
-            for kind, ref in ordered_sources:
-                if kind == "cte":
-                    for dst_c, pairs in (cte_maps.get(ref) or {}).items():
-                        for st, sc in pairs:
-                            key = (st, sc, dst_table, dst_c)
-                            if key not in seen:
-                                seen.add(key)
-                                edges.append({"src_table": st, "src_col": sc, "dst_table": dst_table, "dst_col": dst_c,
-                                              "kind": "wildcard", "expression": "*"})
-                else:
-                    key = (ref, "*", dst_table, "*")
-                    if key not in seen:
-                        seen.add(key)
-                        edges.append({"src_table": ref, "src_col": "*", "dst_table": dst_table, "dst_col": "*",
-                                      "kind": "wildcard", "expression": "*"})
-            continue
-        if isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
-            q = (proj.table or "").lower()
-            src = alias_to_source.get(q)
-            if src:
-                kind, ref = src
-                if kind == "cte":
-                    for dst_c, pairs in (cte_maps.get(ref) or {}).items():
-                        for st, sc in pairs:
-                            key = (st, sc, dst_table, dst_c)
-                            if key not in seen:
-                                seen.add(key)
-                                edges.append({"src_table": st, "src_col": sc, "dst_table": dst_table, "dst_col": dst_c,
-                                              "kind": "wildcard", "expression": f"{q}.*"})
-                else:
-                    key = (ref, "*", dst_table, "*")
-                    if key not in seen:
-                        seen.add(key)
-                        edges.append({"src_table": ref, "src_col": "*", "dst_table": dst_table, "dst_col": "*",
-                                      "kind": "wildcard", "expression": f"{q}.*"})
-            continue
+    def column(self, c, scope=None) -> list[tuple[str, str]]:
+        scope, q = self.of.get(id(c)) or scope, c.table
+        while scope is not None:
+            if q and q in scope.sources:
+                return self.source(scope.sources[q], c.name)
+            if not q and scope.selected_sources:
+                return [x for _, src in scope.selected_sources.values() for x in self.source(src, c.name)]
+            scope = scope.parent                           # (a correlated subquery: its outer query's)
+        return []
 
-        if isinstance(proj, exp.Alias):
-            dst_col = proj.alias.lower()
-            inner = proj.this
-        elif isinstance(proj, exp.Column):
-            dst_col = proj.name.lower()
-            inner = proj
-        else:
-            dst_col = f"col_{idx + 1}"
-            inner = proj
-
-        is_direct = isinstance(inner, exp.Column)
-        expr_sql = inner.sql(dialect="trino")[:160]
-        cols = list(inner.find_all(exp.Column))
-        for c in cols:
-            if isinstance(c.this, exp.Star):
+    def outputs(self, scope) -> dict[str, list[tuple[str, str]]]:
+        """{output column: the table columns it's made of}, in order; "*" for what a wildcard over a table brings."""
+        if id(scope) in self.made:
+            return self.made[id(scope)]
+        out = self.made[id(scope)] = {}                    # (there already for a recursive CTE that reads itself)
+        if scope.set_operation_scopes:                             # (a union's columns go by their place, named by its first part)
+            parts = [self.outputs(u) for u in scope.set_operation_scopes]
+            for i, name in enumerate(parts[0]):
+                out[name] = list(parts[0][name])
+                for other in parts[1:]:
+                    out[name] += other["*"] if "*" in other else list(other.values())[i] if i < len(other) else []
+            return out
+        for i, e in enumerate(scope.expression.selects):
+            inner = e.unalias()
+            if inner.is_star:
+                srcs = [scope.sources[inner.table]] if isinstance(inner, exp.Column) and inner.table in scope.sources else \
+                    [src for _, src in scope.selected_sources.values()]
+                for src in srcs:
+                    if isinstance(src, exp.Table) or not isinstance(src.expression, exp.Query):
+                        out.setdefault("*", []).extend(self.source(src, "*"))
+                    else:
+                        for k, v in self.outputs(src).items():
+                            out.setdefault(k, []).extend(v)
                 continue
-            for st, sc in _resolve_col(c.table or "", c.name):
-                key = (st, sc, dst_table, dst_col)
-                if key not in seen:
-                    seen.add(key)
-                    edges.append({
-                        "src_table": st, "src_col": sc, "dst_table": dst_table, "dst_col": dst_col,
-                        "kind": "direct" if is_direct else "derived", "expression": expr_sql,
-                    })
-    return edges
+            out.setdefault(e.alias_or_name or f"col_{i + 1}", []).extend(x for c in inner.find_all(exp.Column) if not c.is_star for x in self.column(c))
+        return out
+
+    def needed(self) -> list[tuple[str, str]]:
+        """The table columns the statement can't run without, besides what its own columns show: those in WHERE, JOIN, GROUP BY,
+        HAVING, ORDER BY, and in subqueries."""
+        root, out = self.scopes[-1], []
+        shown = {x for v in self.outputs(root).values() for x in v}
+        for sc in self.scopes:
+            for c in self.inside(sc):
+                if self.of.get(id(c)) is not sc:
+                    continue
+                at = c
+                while at.parent is not None and not isinstance(at.parent, exp.Select):
+                    at = at.parent
+                in_list = at.parent is not None and at.arg_key == "expressions"
+                out += [x for x in self.column(c) if not in_list or x not in shown]
+            for j in (sc.expression.args.get("joins") or []) if isinstance(sc.expression, exp.Select) else []:
+                for u in j.args.get("using") or []:
+                    out += [x for _, src in sc.selected_sources.values() for x in self.source(src, u.name)]
+        return list(dict.fromkeys(out))
+
+
+def _edges(sql: str, target_table: str, default_catalog: str = "", default_schema: str = "dbo", dialect: str = "trino") -> list[dict] | None:
+    """A statement's column edges; None when its SQL can't be read."""
+    if not sql or not sql.strip():
+        return []
+    dst = target_table.strip().lower()
+    tree = None
+    for d in dict.fromkeys(["spark" if str(dialect or "").lower() == "spark" else "trino", "trino"]):
+        try:
+            tree = sqlglot.parse_one(sql, read=d)
+            break
+        except Exception:                                 # noqa: BLE001 — the next dialect, or unknown
+            continue
+    if isinstance(tree, exp.Create):
+        tree = tree.expression
+    if isinstance(tree, exp.Subquery):
+        tree = tree.unnest()
+    if not isinstance(tree, exp.Query):
+        return None
+    for i in tree.find_all(exp.Identifier):
+        i.set("this", i.name.lower())                     # (names are found whatever their case, as Trino does)
+    try:
+        r = _Reader(tree, (default_catalog or "").lower(), (default_schema or "dbo").lower())
+        root = r.scopes[-1]
+        outputs, needed = r.outputs(root), r.needed()
+    except (sqlglot.errors.SqlglotError, RecursionError) as e:   # (valid for the engine, not understood here)
+        log.info("the lineage of %s can't be read: %s", dst, e)
+        return None
+    first = tree
+    while isinstance(first, exp.SetOperation):
+        first = first.this.unnest()
+    said = {e.alias_or_name or f"col_{i + 1}": e.unalias() for i, e in enumerate(first.selects)}
+    out: dict[tuple, dict] = {}
+    for col, pairs in outputs.items():
+        inner = said.get(col)
+        for t, c in pairs:
+            out.setdefault((t, c, col), {"src_table": t, "src_col": c, "dst_table": dst, "dst_col": col,
+                                         "kind": "wildcard" if inner is None or inner.is_star else "direct" if isinstance(inner, exp.Column) else "derived",
+                                         "expression": "*" if inner is None or inner.is_star else inner.sql(dialect="trino")[:160]})
+    return [*out.values(), *({"src_table": t, "src_col": c, "dst_table": dst, "dst_col": "*", "kind": "filter", "expression": ""} for t, c in needed)]
 
 
 def sql_column_edges(sql: str, target_table: str, default_catalog: str = "", default_schema: str = "dbo",
                      dialect: str = "trino") -> list[dict]:
-    """Parse a SQL SELECT / WITH / CTAS statement and extract column-to-column lineage edges."""
-    if not sql or not sql.strip():
-        return []
-    dst = target_table.strip().lower()
-    read_dialect = "spark" if str(dialect or "").lower() == "spark" else "trino"
-    try:
-        tree = sqlglot.parse_one(sql, read=read_dialect)
-    except Exception:                                     # noqa: BLE001 — fallback to trino or empty
-        try:
-            tree = sqlglot.parse_one(sql, read="trino")
-        except Exception:                                 # noqa: BLE001
-            return []
-    if isinstance(tree, exp.Create) and tree.expression is not None:
-        tree = tree.expression
-
-    cte_maps: dict[str, dict[str, list[tuple[str, str]]]] = {}
-    with_ = tree.args.get("with_")
-    if with_ is not None:
-        for cte in with_.expressions:
-            cname = (cte.alias or "").lower()
-            if not cname:
-                continue
-            cbody = cte.this
-            if isinstance(cbody, exp.Select):
-                cedges = _extract_select_edges(cbody, f"__cte_{cname}", default_catalog, default_schema, cte_maps)
-                cmap: dict[str, list[tuple[str, str]]] = {}
-                for e in cedges:
-                    cmap.setdefault(e["dst_col"], []).append((e["src_table"], e["src_col"]))
-                cte_maps[cname] = cmap
-
-    selects = []
-    if isinstance(tree, exp.Union):
-        selects = [s for s in tree.find_all(exp.Select) if s.parent is tree or isinstance(s.parent, exp.Union)]
-    elif isinstance(tree, exp.Select):
-        selects = [tree]
-    edges: list[dict] = []
-    seen: set[tuple[str, str, str, str]] = set()
-    for sel in selects:
-        for e in _extract_select_edges(sel, dst, default_catalog, default_schema, cte_maps):
-            key = (e["src_table"], e["src_col"], e["dst_table"], e["dst_col"])
-            if key not in seen:
-                seen.add(key)
-                edges.append(e)
-    return edges
+    """Column-to-column edges of a SELECT / WITH / CTAS ([] when it can't be read). Kind "filter": a column the whole result
+    needs without showing it there (dst_col "*")."""
+    return _edges(sql, target_table, default_catalog, default_schema, dialect) or []
 
 
 # ── Workspace / Platform Graph Loaders ────────────────────────────────────
@@ -224,13 +191,16 @@ def _safe_q(sql: str, *args) -> list[dict]:
         return []
 
 
-def _lake_view_edges() -> list[dict]:
-    edges: list[dict] = []
+def _lake_view_edges() -> tuple[list[dict], list[dict]]:
+    """(the lake views' column edges, [{view, words}] of the views whose SQL can't be read)."""
+    edges, unread = [], []
     for r in _safe_q("select catalog, schema_name, name, select_sql, dialect from lake_views"):
         dst = f"{r['catalog']}.{r['schema_name']}.{r['name']}".lower()
-        for e in sql_column_edges(r.get("select_sql") or "", dst, r["catalog"], r["schema_name"], r.get("dialect") or "trino"):
-            edges.append({**e, "via": f"lake_view:{dst}"})
-    return edges
+        got = _edges(r.get("select_sql") or "", dst, r["catalog"], r["schema_name"], r.get("dialect") or "trino")
+        if got is None:
+            unread.append({"view": dst, "words": set(re.findall(r"\w+", (r["select_sql"] or "").lower()))})
+        edges += [{**e, "via": f"lake_view:{dst}"} for e in got or []]
+    return edges, unread
 
 
 def _openlineage_table_edges() -> list[dict]:
@@ -442,10 +412,29 @@ def render_markdown(report: dict) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+def _seen_by(allowed: set[str] | None, target: str):
+    """Whether a person may see a table's name: those of their workspaces, and the one they asked about."""
+    known: dict[str, bool] = {}
+
+    def may(table: str) -> bool:
+        cat = table.split(".")[0]
+        if allowed is None or table == target:
+            return True
+        if cat not in known:
+            known[cat] = lakefiles.project_of(cat) in allowed
+        return known[cat]
+    return may
+
+
+def _path(path: list[str], may) -> list[str]:
+    return [x if may(".".join(x.split(".")[:3])) else HIDDEN for x in path]
+
+
 def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | None = None) -> dict:
-    """Compute end-to-end downstream blast radius for a table or table.column."""
+    """End-to-end downstream blast radius of a table or table.column. allowed_projects: the workspaces the person belongs to. How
+    bad it is counts every consumer; those elsewhere are only a number ("hidden")."""
     table, col = parse_target(target)
-    edges = _lake_view_edges()
+    edges, unread = _lake_view_edges()
     ol_edges = _openlineage_table_edges()
 
     # Build forward adjacency for column edges
@@ -469,7 +458,7 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
             matches = (cur_c == "*") or (e["src_col"] == "*") or (e["src_col"] == cur_c)
             if not matches:
                 continue
-            next_c = cur_c if e["dst_col"] == "*" and cur_c != "*" else e["dst_col"]
+            next_c = cur_c if e["dst_col"] == "*" and cur_c != "*" and e["kind"] != "filter" else e["dst_col"]
             node = (e["dst_table"], next_c)
             if node in visited:
                 continue
@@ -496,7 +485,8 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
         ct, d = tq.popleft()
         if d >= max_depth:
             continue
-        for e in ol_by_src.get(ct) or []:
+        word = ct.rsplit(".", 1)[-1]
+        for e in [*(ol_by_src.get(ct) or []), *({"dst_table": u["view"], "via": "lake view (its SQL couldn't be read)"} for u in unread if word in u["words"])]:
             dt = e["dst_table"]
             if dt not in seen_ol:
                 seen_ol.add(dt)
@@ -510,12 +500,6 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
     prod_hits = _product_impacts(all_impacted_tables)
     qual_hits = _quality_impacts(impacted_cols, whole_tables)
     agent_hits = _agent_impacts(all_impacted_tables, {s["model_id"] for s in sem_hits})
-
-    if allowed_projects is not None:
-        sem_hits = [s for s in sem_hits if s["project_id"] in allowed_projects]
-        prod_hits = [p for p in prod_hits if p["project_id"] in allowed_projects]
-        qual_hits = [qc for qc in qual_hits if qc["project_id"] in allowed_projects]
-        agent_hits = [a for a in agent_hits if a["project_id"] in allowed_projects]
 
     if prod_hits or any(s["certified"] for s in sem_hits) or agent_hits:
         severity = "breaking"
@@ -538,8 +522,17 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
     if downstream_unparsed:
         counts.append(f"{len(downstream_unparsed)} table-level consumer{'s' if len(downstream_unparsed) != 1 else ''}")
 
+    hidden = 0
+    if allowed_projects is not None:
+        may = _seen_by(allowed_projects, table)
+        every = [downstream_columns, downstream_unparsed, sem_hits, prod_hits, qual_hits, agent_hits]
+        mine = [[{**d, "path": _path(d["path"], may)} for d in downstream_columns if may(d["table"])], [d for d in downstream_unparsed if may(d["table"])],
+                *([h for h in hits if h["project_id"] in allowed_projects] for hits in every[2:])]
+        hidden = sum(map(len, every)) - sum(map(len, mine))
+        downstream_columns, downstream_unparsed, sem_hits, prod_hits, qual_hits, agent_hits = mine
+
     lbl = f"{table}.{col}" if col else table
-    summary = (f"{severity.upper()}: {', '.join(counts)} depend on {lbl}." if counts
+    summary = (f"{severity.upper()}: {', '.join(counts)} depend on {lbl}." + (f" {hidden} of them {'is' if hidden == 1 else 'are'} in workspaces you can't open." if hidden else "") if counts
                else f"No downstream consumers found for {lbl}.")
 
     rep = {
@@ -552,6 +545,7 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
         "data_products": prod_hits,
         "quality_checks": qual_hits,
         "data_agents": agent_hits,
+        "hidden": hidden,
     }
     rep["markdown"] = render_markdown(rep)
     return rep
@@ -560,7 +554,7 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
 def lineage_of(target: str, *, max_depth: int = 10, allowed_projects: set[str] | None = None) -> dict:
     """Return both upstream origins and downstream impact for a table or table.column."""
     table, col = parse_target(target)
-    edges = _lake_view_edges()
+    edges, unread = _lake_view_edges()
     by_dst: dict[str, list[dict]] = {}
     for e in edges:
         by_dst.setdefault(e["dst_table"], []).append(e)
@@ -577,7 +571,7 @@ def lineage_of(target: str, *, max_depth: int = 10, allowed_projects: set[str] |
             matches = (cur_c == "*") or (e["dst_col"] == "*") or (e["dst_col"] == cur_c)
             if not matches:
                 continue
-            prev_c = cur_c if e["src_col"] == "*" and cur_c != "*" else e["src_col"]
+            prev_c = cur_c if e["src_col"] == "*" and cur_c != "*" and e["kind"] != "filter" else e["src_col"]
             node = (e["src_table"], prev_c)
             if node in visited:
                 continue
@@ -585,9 +579,14 @@ def lineage_of(target: str, *, max_depth: int = 10, allowed_projects: set[str] |
             prev_path = [f"{e['src_table']}.{prev_c}" if prev_c != "*" else e["src_table"], *path]
             upstream.append({
                 "table": e["src_table"], "column": prev_c, "hop": depth + 1,
-                "kind": e["kind"], "via": e["via"], "expression": e.get("expression") or "", "path": prev_path,
+                "kind": e["kind"], "via": e["via"], "expression": e.get("expression") or "", "path": prev_path, "of": cur_t,
             })
             q.append((e["src_table"], prev_c, depth + 1, prev_path))
 
+    may = _seen_by(allowed_projects, table)
+    seen = [{**u, "path": _path(u["path"], may), **({} if may(u["of"]) else {"via": HIDDEN, "expression": ""})} for u in upstream if may(u["table"])]
+    for u in seen:
+        del u["of"]
     down = impact(target, max_depth=max_depth, allowed_projects=allowed_projects)
-    return {"target": down["target"], "upstream_columns": upstream, "downstream": down}
+    return {"target": down["target"], "upstream_columns": seen, "upstream_hidden": len(upstream) - len(seen),
+            "upstream_unknown": any(u["view"] in {table, *(x["table"] for x in upstream)} for u in unread), "downstream": down}

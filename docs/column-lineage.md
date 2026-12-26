@@ -9,6 +9,11 @@ When an application or ETL migration drops, renames, or retypes a column, `poldr
 5. **Data Quality Checks** (column, `WHERE`, and expression rules)
 6. **Data Agents** (direct tables and linked semantic models)
 
+A column counts as used when a view shows it, and also when it only filters, joins, groups or sorts by it (kind `filter`,
+on the view as a whole). The severity counts everything that depends on the column; things in workspaces you can't open
+are left out by name and given as a number (`hidden`). What it can't follow, it says: views whose SQL couldn't be read and
+notebooks count as table-level consumers ("review"), and code outside Poldrix isn't seen at all.
+
 ## CLI Usage
 
 ```bash
@@ -43,5 +48,5 @@ jobs:
 
 ## REST & MCP Endpoints
 
-- **MCP tools:** `column_impact(target, max_depth=10)` and `column_lineage(target, max_depth=10)` (**384 MCP tools** total)
+- **MCP tools:** `column_impact(target, max_depth=10)` and `column_lineage(target, max_depth=10)`
 - **REST API:** `POST /api/rest/column_impact` and `POST /api/rest/column_lineage`

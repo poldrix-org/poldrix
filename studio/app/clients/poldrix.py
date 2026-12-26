@@ -435,6 +435,9 @@ def cmd_impact(a):
             print("\nDownstream columns:")
             table([[f"{d['table']}.{d['column']}", d["hop"], d["kind"], " -> ".join(d["path"])]
                    for d in res["downstream_columns"]], ["Column", "Hop", "Kind", "Path"])
+        if res.get("downstream_tables_unparsed"):
+            print("\nRead the whole table, or in a way that can't be followed (review):")
+            table([[u["table"], u["hop"], u["via"]] for u in res["downstream_tables_unparsed"]], ["Table", "Hop", "Via"])
         if res.get("semantic_models"):
             print("\nSemantic models:")
             table([[s["name"], s["item_kind"], s["item_name"], s["source_column"], "yes" if s["certified"] else "no"]

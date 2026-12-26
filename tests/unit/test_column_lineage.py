@@ -177,6 +177,55 @@ def test_end_to_end_column_impact_and_upstream_lineage(lineage_graph):
     # Workspace access scoping filters out unauthorized projects
     scoped = cl.impact("sales.bronze.orders.amount", allowed_projects={"other-ws"})
     assert scoped["semantic_models"] == [] and scoped["data_products"] == [] and scoped["data_agents"] == []
+    # ... from the names, not from how bad it is
+    assert scoped["severity"] == "breaking" and scoped["hidden"] > 5 and "can't open" in scoped["summary"]
+
+
+def test_nothing_of_another_workspace_is_named(lineage_graph, monkeypatch):
+    from app import lakefiles
+    monkeypatch.setattr(lakefiles, "project_of", lambda c: {"sales": "w-sales", "secret_hr": "w-hr", "mart": "w-mart"}.get(c))
+    view = lambda cat, name, sql: db.x("insert into lake_views (catalog, schema_name, name, select_sql, dialect) values (?,?,?,?,?)", cat, "s", name, sql, "trino")   # noqa: E731
+    view("secret_hr", "layoffs", "SELECT amount * 0.9 AS severance FROM sales.bronze.orders WHERE region = 'x'")
+    view("mart", "costs", "SELECT severance AS cost FROM secret_hr.s.layoffs")
+    db.x("insert into lineage_writes (out_catalog, out_schema, out_table, src_kind, src, via_kind, via, who, engine, last_seen, runs) values (?,?,?,?,?,?,?,?,?,?,?)",
+         "secret_hr", "s", "export", "table", "sales.bronze.orders", "notebook", "secret_plan.ipynb", "x", "spark", 1.0, 1)
+    down = cl.impact("sales.bronze.orders.amount", allowed_projects={"w-sales", "w-mart"})
+    up = cl.lineage_of("mart.s.costs.cost", allowed_projects={"w-sales", "w-mart"})
+    for got in (down, up):
+        text = json.dumps(got)
+        assert "secret" not in text and "layoffs" not in text and "severance" not in text and "0.9" not in text
+    assert down["hidden"] >= 2 and any(d["table"] == "mart.s.costs" for d in down["downstream_columns"])
+    assert [u["table"] for u in up["upstream_columns"]] == ["sales.bronze.orders"] * len(up["upstream_columns"]) and up["upstream_hidden"] == 1
+
+
+@pytest.mark.parametrize("sql, column", [
+    ("SELECT id FROM sales.b.t WHERE status = 'x'", "status"),
+    ("SELECT t.id FROM sales.b.t JOIN sales.b.u ON t.status = u.k", "status"),
+    ("SELECT t.id FROM sales.b.t JOIN sales.b.u USING (status)", "status"),
+    ("SELECT count(*) AS n FROM sales.b.t GROUP BY status", "status"),
+    ("SELECT id FROM sales.b.t GROUP BY id HAVING max(status) > 1", "status"),
+    ("SELECT id FROM sales.b.t ORDER BY status LIMIT 5", "status"),
+    ("WITH a AS (SELECT id FROM sales.b.t WHERE status = 1) SELECT id FROM a", "status"),
+    ("WITH a AS (SELECT id, status AS st FROM sales.b.t) SELECT id FROM a WHERE st = 1", "status"),
+    ("SELECT id FROM sales.b.u WHERE EXISTS (SELECT 1 FROM sales.b.t WHERE t.status = u.id)", "status"),
+    ("SELECT id FROM sales.b.u WHERE id IN (SELECT status FROM sales.b.t)", "status"),
+    ("SELECT id FROM (SELECT id FROM sales.b.t WHERE Status = 1) x UNION SELECT 1", "status"),
+])
+def test_columns_a_view_only_needs_are_dependencies(lineage_graph, sql, column):
+    db.x("insert into lake_views (catalog, schema_name, name, select_sql, dialect) values (?,?,?,?,?)", "sales", "g", "v", sql, "trino")
+    got = cl.impact(f"sales.b.t.{column}")
+    assert got["severity"] != "none" and any(d["table"] == "sales.g.v" for d in got["downstream_columns"]), got["summary"]
+    assert cl.impact("sales.b.t.never_used")["severity"] == "none"
+
+
+def test_unions_in_ctes_go_by_place_and_unread_sql_still_counts(lineage_graph):
+    edges = cl.sql_column_edges("WITH a AS (SELECT x AS k, y FROM s.b.t UNION ALL SELECT p, q FROM s.b.u) SELECT y FROM a", "s.g.v")
+    assert {(e["src_table"], e["src_col"]) for e in edges if e["dst_col"] == "y"} == {("s.b.t", "y"), ("s.b.u", "q")}
+    db.x("insert into lake_views (catalog, schema_name, name, select_sql, dialect) values (?,?,?,?,?)",
+         "sales", "g", "odd", "SELECT FROM WHERE ((( sales.b.gadgets", "trino")
+    got = cl.impact("sales.b.gadgets.id")
+    assert got["severity"] == "warning" and got["downstream_tables_unparsed"][0]["table"] == "sales.g.odd"
+    assert cl.impact("sales.b.other.id")["severity"] == "none"
 
 
 def test_mcp_and_cli_impact_commands(lineage_graph, monkeypatch, capsys):
@@ -184,10 +233,13 @@ def test_mcp_and_cli_impact_commands(lineage_graph, monkeypatch, capsys):
     monkeypatch.setattr(ms, "me", lambda: U)
     async def _lh(lh):
         return "w-sales"
+    mine = ["w-sales"]
     async def _workspaces(u):
-        return [{"project-id": "w-sales", "project-name": "Sales"}]
+        return [{"project-id": x} for x in mine]
+    from app import lakefiles
+    monkeypatch.setattr(lakefiles, "project_of", lambda c: "w-sales" if c == "sales" else None)
     monkeypatch.setattr(ms, "_lh", _lh)
-    monkeypatch.setattr(svc, "workspaces", _workspaces)
+    monkeypatch.setattr(svc, "my_workspaces", _workspaces)
 
     mcp_imp = run(ms.column_impact("sales.bronze.orders.amount"))
     assert mcp_imp["severity"] == "breaking" and len(mcp_imp["data_products"]) == 1

@@ -2592,11 +2592,13 @@ async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: 
 async def column_impact(target: str, max_depth: int = 10) -> dict:
     """Upstream schema blast-radius analysis (CORE-05): given 'lakehouse.schema.table.column' (or 'lakehouse.schema.table'),
     traces downstream column lineage across materialized lake views, OpenLineage writes, semantic model measures/dimensions/relationships,
-    published Data Products, data quality checks, and Data Agents, returning severity ('breaking'|'warning'|'none') and a PR-ready Markdown report."""
+    published Data Products, data quality checks, and Data Agents, returning severity ('breaking'|'warning'|'none') and a PR-ready Markdown report.
+    Columns only filtered, joined or grouped by count too. Consumers in workspaces you don't belong to count in the severity and are only a number ("hidden").
+    It can't see SQL that was never run or saved here, or ordinary views: "none" isn't proof that nothing uses it."""
     from . import columnlineage
     table, _ = columnlineage.parse_target(target)
     await _lh(table.split(".")[0])
-    readable = {w["project-id"] for w in await svc.workspaces(me())}
+    readable = {w["project-id"] for w in await svc.my_workspaces(me())}
     return columnlineage.impact(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
 
 
@@ -2606,7 +2608,7 @@ async def column_lineage(target: str, max_depth: int = 10) -> dict:
     from . import columnlineage
     table, _ = columnlineage.parse_target(target)
     await _lh(table.split(".")[0])
-    readable = {w["project-id"] for w in await svc.workspaces(me())}
+    readable = {w["project-id"] for w in await svc.my_workspaces(me())}
     return columnlineage.lineage_of(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
 
 

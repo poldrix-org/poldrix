@@ -1,4 +1,4 @@
-"""CORE-08 unit tests: Verifiable One-Click DR Restore Drill (scripts/dr_verify_drill.py)."""
+"""The restore drill (scripts/dr_verify_drill.py). The restore into Postgres itself needs Docker: here it's faked."""
 import importlib.util
 import json
 import sqlite3
@@ -25,11 +25,11 @@ def _make_healthy_snapshot(root: Path) -> Path:
     (root / "seaweed/ws/p1/wh/gold/orders/metadata").mkdir(parents=True)
     (root / "seaweed/ws/p1/wh/gold/orders/data").mkdir(parents=True)
 
-    (root / "stage/BACKUP_INFO").write_text("2026-12-26T04:00:00Z snapshot=abc123\n")
-    (root / "config/compose.yaml").write_text("services:\n  studio: {}\n")
+    (root / "stage/BACKUP_INFO").write_text("prepared_at=2026-12-26T04:00:00Z\ndatabases=lakekeeper \nseaweed_files=2\n")
+    (root / "config/compose.yaml").write_text("services:\n  poldrix-db:\n    image: postgres:17-alpine@sha256:abc\n")
     (root / "config/env").write_text("DOMAIN=data.example.com\nWAREHOUSE=lakehouse\n")
     (root / "stage/db/lakekeeper.dump").write_bytes(b"PGDMP" + b"\x00" * 64)
-    (root / "stage/db/roles.sql").write_text("CREATE ROLE poldrix;\n")
+    (root / "stage/db/globals.sql").write_text("CREATE ROLE poldrix;\n")
 
     # Valid Studio SQLite DB with tables
     conn = sqlite3.connect(root / "stage/volumes/poldrix_studio-data/studio.db")
@@ -44,56 +44,109 @@ def _make_healthy_snapshot(root: Path) -> Path:
     (root / "seaweed/ws/p1/wh/gold/orders/metadata/00001-abc.metadata.json").write_text(
         json.dumps({"format-version": 2, "table-uuid": "11111111-2222-3333-4444-555555555555", "current-snapshot-id": 99})
     )
-    (root / "seaweed/ws/p1/wh/gold/orders/data/part-000.parquet").write_bytes(b"PAR1" + b"\x00" * 128)
+    (root / "seaweed/ws/p1/wh/gold/orders/data/part-000.parquet").write_bytes(b"PAR1" + b"\x00" * 128 + b"PAR1")
     return root
 
 
-def test_healthy_dr_verify_drill_emits_receipt_and_passes(tmp_path, capsys):
-    mod = _load_drill()
-    snap = _make_healthy_snapshot(tmp_path / "snap")
-    out_file = tmp_path / "receipts/latest.json"
-
-    rc = mod.main(["--from-dir", str(snap), "--out", str(out_file)])
-    assert rc == 0
-    stdout = capsys.readouterr().out
-    assert "PASS (5/5 checks)" in stdout and "receipt_sha256:" in stdout
-
-    receipt = json.loads(out_file.read_text())
-    assert receipt["status"] == "PASS" and receipt["passed"] == 5 and len(receipt["receipt_sha256"]) == 64
-    by_name = {c["name"]: c for c in receipt["checks"]}
-    assert by_name["studio_sqlite"]["row_counts"] == {"lakehouses": 2, "products": 1}
-    assert by_name["iceberg_storage"]["tables"] == 1 and by_name["iceberg_storage"]["data_files"] == 1
-
-    # JSON output mode works cleanly
-    assert mod.main(["--from-dir", str(snap), "--json"]) == 0
-    j_rec = json.loads(capsys.readouterr().out)
-    assert j_rec["status"] == "PASS" and len(j_rec["receipt_sha256"]) == 64
+@pytest.fixture
+def mod(monkeypatch):
+    m = _load_drill()
+    monkeypatch.setattr(m.shutil, "which", lambda x: "/usr/bin/" + x)
+    monkeypatch.setattr(m, "restore_databases", lambda snap, image, timeout=0: ([f"{p.stem} (3 tables)" for p in (snap / "stage/db").glob("*.dump")], []))
+    return m
 
 
-def test_dr_verify_drill_catches_corruption_and_missing_artifacts(tmp_path):
-    mod = _load_drill()
+def _by_name(rec):
+    return {c["name"]: c for c in rec["checks"]}
 
-    # 1. Truncated Postgres dump + corrupt SQLite DB + invalid Iceberg metadata JSON
+
+def test_a_good_backup_passes_where_fetch_puts_it(mod, tmp_path, capsys):
+    snap = _make_healthy_snapshot(tmp_path / "snap/var/backups/poldrix")
+    out_file = tmp_path / "results/latest.json"
+    assert mod.main(["--from-dir", str(tmp_path / "snap"), "--out", str(out_file)]) == 0
+    assert "PASS (5/5 checks passed)" in capsys.readouterr().out
+    rec = json.loads(out_file.read_text())
+    assert rec["status"] == "PASS" and rec["not_verified"] == 0 and len(rec["receipt_sha256"]) == 64
+    by = _by_name(rec)
+    assert by["studio_sqlite"]["row_counts"] == {"lakehouses": 2, "products": 1}
+    assert by["iceberg_storage"]["tables"] == 1 and by["iceberg_storage"]["data_files"] == 1
+    assert by["postgres_dumps"]["restored"] == ["lakekeeper (3 tables)"]
+    assert mod.main(["--from-dir", str(snap), "--json"]) == 0             # (the inner folder works too)
+    assert json.loads(capsys.readouterr().out)["status"] == "PASS"
+
+
+def test_fetching_a_snapshot(mod, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(mod, "LIVE", tmp_path / "none")
+    seen = []
+
+    def fetch(cmd, **kw):
+        seen.append(cmd)
+        _make_healthy_snapshot(Path(cmd[3]) / "var/backups/poldrix")
+        return mod.subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(mod.subprocess, "run", fetch)
+    assert mod.main(["--work-dir", str(tmp_path)]) == 0
+    assert seen[0][:3] == ["poldrix-backup", "fetch", "latest"] and not Path(seen[0][3]).exists()      # (cleaned up)
+
+    def slow(cmd, **kw):
+        raise mod.subprocess.TimeoutExpired(cmd, 1)
+    monkeypatch.setattr(mod.subprocess, "run", slow)
+    assert mod.main(["--work-dir", str(tmp_path)]) == 1 and "couldn't be fetched" in capsys.readouterr().err
+    assert not list(tmp_path.glob("poldrix-dr-drill-*"))
+
+
+def test_no_room_for_the_snapshot_is_said_before_fetching(mod, tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "LIVE", tmp_path)
+    monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: mod.subprocess.CompletedProcess(cmd, 0, f"{10**12}\t/x\n", ""))
+    assert "--work-dir" in mod.room_for(tmp_path)
+
+
+def test_what_wasnt_looked_at_isnt_ok(mod, tmp_path, monkeypatch):
+    snap = _make_healthy_snapshot(tmp_path / "enc")
+    (snap / "config/env").unlink()
+    (snap / "config/env.age").write_bytes(b"age-encryption.org/v1\n...")
+    rec = mod.verify_snapshot_dir(snap)
+    assert rec["status"] == "PARTIAL" and _by_name(rec)["config_and_keys"]["verified"] is False
+    assert mod.main(["--from-dir", str(snap)]) == 2
+    bad = mod.check_config_and_keys(snap, age_key=str(tmp_path / "missing.key"))
+    assert bad["ok"] is False and "not found" in bad["detail"]
+    assert mod.check_postgres_dumps(snap, restore=False)["verified"] is False
+    monkeypatch.setattr(mod.shutil, "which", lambda x: None)
+    assert "no Docker" in mod.check_postgres_dumps(snap)["detail"]
+
+
+def test_a_dump_that_doesnt_restore_fails(mod, tmp_path, monkeypatch):
+    snap = _make_healthy_snapshot(tmp_path / "s")
+    monkeypatch.setattr(mod, "restore_databases", lambda *a, **k: ([], ["lakekeeper.dump: unexpected end of file"]))
+    rec = mod.verify_snapshot_dir(snap)
+    assert rec["status"] == "FAIL" and "unexpected end" in _by_name(rec)["postgres_dumps"]["detail"]
+
+
+def test_damage_and_missing_parts_fail(mod, tmp_path):
     bad = _make_healthy_snapshot(tmp_path / "bad")
     (bad / "stage/db/lakekeeper.dump").write_bytes(b"NOT_PGDMP")
     (bad / "stage/volumes/poldrix_studio-data/studio.db").write_bytes(b"corrupt sqlite bytes!!")
     (bad / "seaweed/ws/p1/wh/gold/orders/metadata/00001-abc.metadata.json").write_text("{not-json")
     (bad / "stage/BACKUP_INFO").unlink()
-
-    rec = mod.verify_snapshot_dir(bad, snapshot_id="corrupt-1")
+    rec = mod.verify_snapshot_dir(bad)
     assert rec["status"] == "FAIL" and rec["passed"] == 1
-    by_name = {c["name"]: c for c in rec["checks"]}
-    assert by_name["backup_manifest"]["ok"] is False
-    assert by_name["postgres_dumps"]["ok"] is False and "PGDMP" in by_name["postgres_dumps"]["detail"]
-    assert by_name["studio_sqlite"]["ok"] is False
-    assert by_name["iceberg_storage"]["ok"] is False
-    assert mod.main(["--from-dir", str(bad)]) == 1
+    by = _by_name(rec)
+    assert not by["backup_manifest"]["ok"] and "PGDMP" in by["postgres_dumps"]["detail"] and not by["studio_sqlite"]["ok"] and not by["iceberg_storage"]["ok"]
 
-    # 2. Encrypted config/env.age without key passes with note; missing key file fails
-    enc = _make_healthy_snapshot(tmp_path / "enc")
-    (enc / "config/env").unlink()
-    (enc / "config/env.age").write_bytes(b"age-encryption.org/v1\n...")
-    r_nokey = mod.check_config_and_keys(enc)
-    assert r_nokey["ok"] is True and "env.age" in r_nokey["detail"]
-    r_badkey = mod.check_config_and_keys(enc, age_key=str(tmp_path / "missing.key"))
-    assert r_badkey["ok"] is False and "not found" in r_badkey["detail"]
+    gone = _make_healthy_snapshot(tmp_path / "gone")
+    (gone / "stage/BACKUP_INFO").write_text("databases=lakekeeper keycloak\nseaweed_files=5000\n")
+    rec = mod.verify_snapshot_dir(gone)
+    assert "keycloak.dump is missing" in _by_name(rec)["postgres_dumps"]["detail"]
+    assert "2 files, while the backup counted 5,000" in _by_name(rec)["iceberg_storage"]["detail"]
+
+    cut = _make_healthy_snapshot(tmp_path / "cut")
+    (cut / "seaweed/ws/p1/wh/gold/orders/data/part-000.parquet").write_bytes(b"PAR1" + b"\x00" * 60)
+    assert "cut short" in mod.check_iceberg_storage(cut)["detail"]
+
+
+def test_compressed_table_metadata_is_read(mod, tmp_path):
+    import gzip
+    snap = _make_healthy_snapshot(tmp_path / "gz")
+    f = snap / "seaweed/ws/p1/wh/gold/orders/metadata/00001-abc.metadata.json"
+    f.with_name("00002-abc.gz.metadata.json").write_bytes(gzip.compress(f.read_bytes()))
+    f.unlink()
+    assert mod.check_iceberg_storage(snap)["ok"] is True

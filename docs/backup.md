@@ -74,6 +74,18 @@ doesn't start the stack and exits 1: fix the cause and restore again, or `FORCE=
 was in Studio's recycle bin at the backup stays there at least a day after the restore, even when its days are over, so
 something purged by mistake can be taken back from an older snapshot.
 
+### Checking that a backup can be restored
+
+`./poldrix backups verify-drill` fetches the latest snapshot (`--snapshot <id>`: another) and checks it without touching
+the running stack: it restores every database into throwaway Postgres containers, opens Studio's database, and compares the
+stored files and the tables' metadata with what the backup counted. It needs free disk space the size of the backup
+(`--work-dir`, default `/var/tmp`) and removes everything afterwards.
+
+`PASS` (exit 0) means every check was made and passed. `PARTIAL` (exit 2): nothing failed, but something wasn't verified,
+such as an encrypted `env.age` without `--age-key <file>`. `FAIL` is exit 1. `--out <file>` keeps the result as JSON; its
+SHA-256 shows damage to the file, it isn't a signature. The drill doesn't start the platform on the restored data: rehearse
+`restore.sh` on a spare server for that.
+
 **On the same server:**
 
 ```bash

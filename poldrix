@@ -614,7 +614,7 @@ backups() {
     list) sudo poldrix-backup list ;;
     fetch) sudo poldrix-backup fetch "$@" ;;
     verify-drill) sudo python3 scripts/dr_verify_drill.py "$@" ;;
-    *) die "./poldrix backups setup | now | list | fetch [<snapshot>|latest] <dir> | verify-drill [--snapshot <id>] [--from-dir <dir>] [--out <receipt.json>]" ;;
+    *) die "./poldrix backups setup | now | list | fetch [<snapshot>|latest] <dir> | verify-drill [--snapshot <id>] [--from-dir <dir>] [--age-key <file>] [--work-dir <dir>] [--out <result.json>]" ;;
   esac
 }
 

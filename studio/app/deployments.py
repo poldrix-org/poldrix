@@ -36,6 +36,16 @@ def _row(r: dict) -> dict:
     return {**r, "stages": json.loads(r["stages"]), "maps": json.loads(r["maps"] or "{}")}
 
 
+def before_production() -> set[str]:
+    """The workspaces that are a dev or test stage: in a deployment pipeline, and never the last stage of one."""
+    early, last = set(), set()
+    for r in db.q("select stages from deployments"):
+        pids = [s.get("pid") for s in json.loads(r["stages"] or "[]")]
+        early |= set(pids[:-1])
+        last |= set(pids[-1:])
+    return {p for p in early - last if p}
+
+
 async def list_for(user) -> list[dict]:
     mine = {w["project-id"]: w["project-name"] for w in await svc.my_workspaces(user)}    # (a role there: not a share's reach)
     out = []

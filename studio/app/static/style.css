@@ -1827,3 +1827,9 @@ details.dq-sql textarea { width: 100%; font-family: var(--mono, ui-monospace, mo
 /* who an incident touches, and telling their owners */
 table.dq-affected { width: 100%; border-collapse: collapse; } table.dq-affected td { padding: 9px 12px; border-bottom: 1px solid var(--border); } table.dq-affected td:nth-child(2) { width: 14%; } table.dq-affected td:nth-child(3) { width: 30%; }
 table.dq-affected a { color: var(--text); } #dq-affected { margin-top: 16px; } #dq-affected h2 { margin-top: 0; } #dq-affected > button { margin-top: 12px; } .dq-tell { margin-top: 12px; max-width: 640px; } .dq-tell label.check { display: block; font-weight: 500; margin: 4px 0; } .dq-tell p { margin: 6px 0; }
+/* the governance to-do: the why under its label, a schema's tables that miss the same on one line */
+#gov-todo td { vertical-align: top; } #gov-todo td:nth-child(3) { width: 38%; } .gov-why { display: block; margin-top: 4px; line-height: 1.5; overflow-wrap: anywhere; } .badge.gov-issue { white-space: nowrap; }
+.gov-early { display: inline-flex; align-items: center; margin: 0 0 0 6px; } .gov-early label.check { margin: 0; font-size: 13px; }
+.gov-group details { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .gov-group details > summary { padding: 0; cursor: pointer; font-weight: 400; } .gov-group ul.plain { margin: 8px 0 2px 18px; } .gov-group ul.plain li { padding: 2px 0; }
+.gov-group .gov-act { text-align: right; white-space: nowrap; } .gov-act form { display: inline; margin: 0; } .gov-name td { background: var(--panel-2); } .gov-name form { margin: 4px 0; align-items: flex-end; }
+@media (max-width: 700px) { .gov-group .gov-act { white-space: normal; text-align: left; } .gov-act button { margin: 0 0 6px; } }

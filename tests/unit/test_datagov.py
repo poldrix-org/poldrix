@@ -5,7 +5,7 @@ from types import SimpleNamespace as User
 
 import pytest
 
-from app import datagov as g, db, folders, marks, privatedata, quality, tablesecurity
+from app import datagov as g, db, folders, lakefiles, marks, privatedata, quality, tablesecurity
 from app.services import ApiError
 
 run = asyncio.run
@@ -660,3 +660,80 @@ def test_a_columns_display_name_is_a_header_of_its_own(w, monkeypatch):
     assert g.column_labels("lh2", "dbo", "ageing", cols) == ["customer_id", "not_due", "total_open"]
     g.save_column("w1", ref, "total_open", "", "", "ann", "", "")
     assert "total_open" not in g.columns_info("w1", ref)
+
+
+# ── the to-do on the page: production, a schema's tables on one line, an owner for several at once ──
+def test_the_to_do_is_productions(w):
+    import json
+    from app import deployments
+    deployments.init()
+    db.x("delete from deployments")
+    db.x("insert into deployments (name, stages) values ('a', ?), ('b', ?)", json.dumps([{"pid": "dev"}, {"pid": "test"}, {"pid": "prod"}]), json.dumps([{"pid": "prod"}, {"pid": "other"}]))
+    assert deployments.before_production() == {"dev", "test"}              # (prod is the last stage of one: production)
+    assert [r["pid"] for r in g.in_production([{"pid": p} for p in ("dev", "prod", "alone")])] == ["prod", "alone"]
+
+
+def _row(table, kinds, schema="bronze", role="steward"):
+    return {"pid": "w1", "workspace": "W", "catalog": "lh", "schema": schema, "table": table, "kinds": kinds, "issues": kinds, "role": role}
+
+
+def test_tables_of_a_schema_missing_the_same_are_one_line():
+    rows = [_row("a", ["undescribed", "owner"]), _row("p", ["private", "owner"]), _row("b", ["undescribed", "owner"]), _row("c", ["owner"]), _row("d", ["owner"], "gold")]
+    got = g.grouped(rows)
+    assert [[x["table"] for x in r["group"]] if "group" in r else r["table"] for r in got] == [["a", "b"], "p", "c", "d"]
+    assert got[0]["may_assign"] and not g.grouped([_row("a", ["owner"], role=""), _row("b", ["owner"])])[0]["may_assign"]
+
+
+@pytest.fixture
+def several(w, monkeypatch):
+    from app import audit, nbstore, services as svc
+    from app.web import governance as wg
+    audit.init()
+    db.x("delete from audit")
+    may = {"admin": True}
+
+    async def access(user, pid):
+        return True, may["admin"]
+
+    async def allowed(user, pid):
+        return {"read_grants"} if may["admin"] else set()
+
+    async def member(user, pid):
+        return True
+
+    async def spaces(pid=None):
+        return {"w1": "One"}
+    monkeypatch.setattr(nbstore, "access", access)
+    monkeypatch.setattr(svc, "allowed", allowed)
+    monkeypatch.setattr(svc, "is_member", member)
+    monkeypatch.setattr(wg, "_all_workspaces", spaces)
+    monkeypatch.setattr(lakefiles, "project_of", lambda c: {"lh": "w1"}.get(c))
+    return wg, may, User(sub="a", username="ann", name="Ann", kind="creator")
+
+
+def test_an_owner_for_several_tables_as_one_by_one(several):
+    wg, may, me = several
+    g.save_info("w1", "table:lh.bronze.a", "x", steward=ANN)
+    run(wg.gov_several_people("w1", "lh", "bronze", ["a", "b", "a"], "bob@x.test", "", me))
+    a, b = (g.info("w1", f"table:lh.bronze.{t}") for t in "ab")
+    assert a["owner_sub"] == b["owner_sub"] == "b" and a["owner_member"] == 1 and a["steward_sub"] == "a"      # (a steward left empty stays)
+    said = db.q("select action, project_id, target, ok from audit order by id")
+    assert [tuple(r.values()) for r in said] == [("Named a table's owner and steward", "w1", f"lh / bronze / {t}", 1) for t in "ab"]
+
+
+def test_who_may_not_name_one_owner_may_not_name_several(several):
+    wg, may, me = several
+    may["admin"] = False
+    r = run(wg.gov_several_people("w1", "lh", "bronze", ["a", "b"], "bob@x.test", "", me))
+    assert r.status_code == 303 and not db.q("select 1 from asset_info where owner_sub='b'")
+    assert [r["ok"] for r in db.q("select ok from audit")] == [0, 0]
+    run(wg.gov_several_people("w1", "lh2", "bronze", ["a"], "bob@x.test", "", me))         # (another workspace's lakehouse)
+    assert not db.q("select 1 from asset_info where owner_sub='b'")
+
+
+def test_ai_drafts_for_several_ask_the_same_rights(several):
+    from app.services import Forbidden
+    wg, may, me = several
+    may["admin"] = False
+    with pytest.raises(Forbidden):
+        run(wg.gov_several_draft(None, "w1", "lh", "bronze", ["a"], me))

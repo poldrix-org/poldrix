@@ -226,17 +226,19 @@
 
 {# What a table needs (datagov.health), each badge a link to where it's fixed; serious ones red #}
 {% macro gov_badges(pid, x, member=true) -%}
-{% for text in x.issues %}{% set k = x.kinds[loop.index0] %}{% set spec = gov_issues[k] %}
+{% set short = {'copied': 'copied data', 'uncertified': 'relied on, not certified'} %}{% set said = namespace(kinds=[], why=[]) %}
+{% for text in x.issues %}{% set k = x.kinds[loop.index0] %}{% if k in short %}{% set said.why = said.why + [text[:1] | upper ~ text[1:]] %}{% endif %}{% if k not in short or k not in said.kinds %}{% set said.kinds = said.kinds + [k] %}{% set spec = gov_issues[k] %}
 {%- if spec[2] in ('quality', 'security') and not member -%}{% set href = '/governance/t/' ~ pid ~ '/' ~ x.catalog ~ '/' ~ x.schema ~ '/' ~ x.table ~ '#gov-facts' %}
 {%- elif spec[2] in ('quality', 'security') -%}{% set href = '/w/' ~ pid ~ '/lh/' ~ x.catalog ~ '?schema=' ~ (x.schema | urlencode) ~ '&table=' ~ (x.table | urlencode) ~ '#' ~ spec[2] %}
 {%- else -%}{% set href = '/governance/t/' ~ pid ~ '/' ~ x.catalog ~ '/' ~ x.schema ~ '/' ~ x.table ~ '#' ~ spec[2] %}{%- endif -%}
-<a class="badge gov-issue{{ ' bad' if spec[1] }}" href="{{ href }}">{{ text }}</a> {% endfor %}
+<a class="badge gov-issue{{ ' bad' if spec[1] }}" href="{{ href }}">{{ short.get(k, text) }}</a> {% endif %}{% endfor %}
+{%- for w in said.why %}<small class="muted gov-why">{{ w }}</small>{% endfor %}
 {%- endmacro %}
 
 {# Filter chips over a list of tables that need attention (?issue=) #}
-{% macro gov_chips(counts, current, base, anchor='') -%}
+{% macro gov_chips(counts, current, base, anchor='') -%}{# (called with a body: more at the end of the row) #}
 {% if counts %}<div class="chips" role="group" aria-label="Show what needs attention">
   <a class="chip {{ 'active' if not current }}" href="{{ base }}{{ '#' ~ anchor if anchor }}" {{ 'aria-current=true' if not current }}>All</a>
-  {% for k, label, n in counts %}<a class="chip {{ 'active' if current == k }}" href="{{ base }}{{ '&' if '?' in base else '?' }}issue={{ k }}{{ '#' ~ anchor if anchor }}" {{ 'aria-current=true' if current == k }}>{{ label }} ({{ n }})</a>{% endfor %}
+  {% for k, label, n in counts %}<a class="chip {{ 'active' if current == k }}" href="{{ base }}{{ '&' if '?' in base else '?' }}issue={{ k }}{{ '#' ~ anchor if anchor }}" {{ 'aria-current=true' if current == k }}>{{ label }} ({{ n }})</a>{% endfor %}{{ caller() if caller }}
 </div>{% endif %}
 {%- endmacro %}

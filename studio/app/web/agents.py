@@ -22,7 +22,11 @@ async def _agent_page(request, user, pid, a):
         except ApiError:
             pass
         tables = sorted({*tables, *sharing.refs_shared_with(pid), *(a["tables"] if a else [])})      # (shared with it: named directly)
-    return await page(request, "agent.html", user, ws=ws, a=a, can_write=can_write, tables=tables, models=semantic.list_for(pid, shared=True), model=tpl.env.globals["ai_for"](user, "agents"))
+    models = semantic.list_for(pid, shared=True)
+    cert_map = agents.certification_status(pid, tables or (a["tables"] if a else []))
+    has_certified = any(v.get("certified") for v in cert_map.values())
+    return await page(request, "agent.html", user, ws=ws, a=a, can_write=can_write, tables=tables, models=models,
+                      cert_map=cert_map, has_certified=has_certified, model=tpl.env.globals["ai_for"](user, "agents"))
 
 
 @router.get("/w/{pid}/agents/new", response_class=HTMLResponse)
@@ -40,9 +44,9 @@ async def agent_page(request: Request, pid: str, aid: int, user: User = Depends(
 @router.post("/w/{pid}/agents")
 @router.post("/w/{pid}/agents/{aid}")
 async def save_agent(request: Request, pid: str, aid: int = 0, name: str = Form(...), tables: list[str] = Form([]), instructions: str = Form(""),
-                     examples: str = Form(""), model_id: int = Form(0), user: User = Depends(current_user)):
+                     examples: str = Form(""), model_id: int = Form(0), certified_only: bool = Form(False), user: User = Depends(current_user)):
     await _writer(user, pid)
-    n = agents.save(pid, aid or None, name, tables, instructions, examples, user, model_id or None)
+    n = agents.save(pid, aid or None, name, tables, instructions, examples, user, model_id or None, certified_only=certified_only)
     if not aid:
         _file_new(request, pid, f"agent:{n}")
     return flash_redirect(f"/w/{pid}/agents/{n}", "Saved.")
@@ -61,7 +65,8 @@ async def ask_agent(request: Request, pid: str, aid: int, user: User = Depends(c
     if not question:
         raise HTTPException(400, "Ask something.")
     msgs = [m for m in body.get("messages") or [] if isinstance(m, dict)]
-    return StreamingResponse(agents.ask(user, pid, a, question, msgs), media_type="application/x-ndjson",
+    cert_override = body.get("certified_only") if isinstance(body.get("certified_only"), bool) else None
+    return StreamingResponse(agents.ask(user, pid, a, question, msgs, certified_only=cert_override, via="studio"), media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 

@@ -83,7 +83,17 @@
   function ran(q) {
     const d = el("details", null, "agent-query");
     const n = q.rows ? `${q.rows.length}${q.more ? "+" : ""} row${q.rows.length === 1 ? "" : "s"}` : "failed";
-    d.append(el("summary", q.asked ? `${q.asked}: ${n}` : `Query: ${n}`), el("pre", q.sql, "code"));
+    const sum = el("summary", q.asked ? `${q.asked}: ${n}` : `Query: ${n}`);
+    if (q.certified === true) { sum.append(" ", el("span", "Certified", "badge success")); }
+    else if (q.certified === false && !q.error) { sum.append(" ", el("span", "Uncertified source", "badge warning")); }
+    d.append(sum, el("pre", q.sql, "code"));
+    if (q.drill_through && q.drill_through.url && !q.error) {
+      const p = el("p", null, "agent-drill");
+      const a = el("a", "Inspect underlying rows →", "small");
+      a.href = q.drill_through.url; a.target = "_blank"; a.rel = "noopener";
+      p.append(a);
+      d.append(p);
+    }
     if (q.error) d.append(el("p", q.error, "notice error"));
     else {
       const t = el("table", null, "items"), h = el("tr"), wrap = el("div", null, "table-scroll"), body = el("tbody"), head = el("thead");
@@ -96,6 +106,27 @@
       if (q.rows.length > 1 || (q.columns || []).length > 1) d.open = q.rows.length <= 20;
     }
     return d;
+  }
+  function provenanceBar(p) {
+    if (!p || !p.queries_count) return null;
+    const bar = el("div", null, "agent-provenance");
+    bar.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:.85em;";
+    if (p.certified === true) bar.append(el("span", "✓ Certified sources", "badge success"));
+    else if (p.certified === false) bar.append(el("span", `⚠ Uncertified source: ${(p.uncertified_tables || []).join(", ")}`, "badge warning"));
+    const bits = [];
+    if (p.sources && p.sources.length) bits.push(`Tables: ${p.sources.map(s => s.name).join(", ")}`);
+    const flt = (p.assumptions && p.assumptions.filters) || [];
+    if (flt.length) bits.push(`Filters: ${flt.slice(0, 3).join(" AND ")}`);
+    const dc = (p.assumptions && p.assumptions.date_columns) || [];
+    if (dc.length) bits.push(`Dates: ${dc.join(", ")}`);
+    bits.push(`${p.rows_returned} row${p.rows_returned === 1 ? "" : "s"}`);
+    bar.append(el("small", bits.join(" · "), "muted"));
+    if (p.drill_through && p.drill_through.length && p.drill_through[0].url) {
+      const a = el("a", "Inspect underlying rows →", "small");
+      a.href = p.drill_through[0].url; a.target = "_blank"; a.rel = "noopener";
+      bar.append(a);
+    }
+    return bar;
   }
   async function ask(question) {
     if (abort || !question.trim()) return;
@@ -119,6 +150,7 @@
       else if (d.t === "tool") { doing = "Querying"; text = ""; words.replaceChildren(); }
       else if (d.t === "replace") { text = d.v; draw(words, text); }
       else if (d.t === "query") { queries.append(ran(d)); if (d.rows) asked.push({sql: d.sql, columns: d.columns, rows: d.rows.slice(0, 15)}); doing = "Reading the result"; }
+      else if (d.t === "done" && d.provenance) { const bar = provenanceBar(d.provenance); if (bar) a.append(bar); }
       else if (d.t === "error") error = d.v;
     };
     try {

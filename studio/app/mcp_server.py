@@ -4918,17 +4918,18 @@ async def list_data_agents(workspace: str) -> dict:
     from . import agents
     w = await _ws(workspace)
     names = {x["id"]: x["name"] for x in semantic.list_for(w["project-id"])}
-    return {"agents": [{**{k: a[k] for k in ("id", "name", "tables", "instructions", "examples")}, "model": names.get(a.get("model_id"), "")} for a in agents.list_for(w["project-id"])]}
+    return {"agents": [{**{k: a[k] for k in ("id", "name", "tables", "instructions", "examples", "certified_only")}, "model": names.get(a.get("model_id"), "")} for a in agents.list_for(w["project-id"])]}
 
 
 @tool()
-async def save_data_agent(workspace: str, name: str, tables: list[str], instructions: str = "", examples: list[str] | None = None, model: str | None = None, id: int = 0) -> dict:
+async def save_data_agent(workspace: str, name: str, tables: list[str], instructions: str = "", examples: list[str] | None = None, model: str | None = None, id: int = 0, certified_only: bool = False) -> dict:
     """Create a data agent (or change one, with its id): tables as lakehouse.schema.table of this workspace or shared with it (list_shared_tables; no shortcut needed), instructions on
-    what columns mean and how to count, example questions; model: a semantic model whose measures it uses (tables may then be []; not given: a change keeps it, "": none). People ask it in Studio."""
+    what columns mean and how to count, example questions; model: a semantic model whose measures it uses (tables may then be []; not given: a change keeps it, "": none);
+    certified_only: restrict answers to certified tables, data products, and semantic models. People ask it in Studio."""
     from . import agents
     w = await _writer(workspace)
     mid = _model(w["project-id"], model, shared=True)["id"] if model else agents.get(w["project-id"], id).get("model_id") if id and model is None else None
-    n = agents.save(w["project-id"], id or None, name, tables, instructions, examples or [], me(), mid)
+    n = agents.save(w["project-id"], id or None, name, tables, instructions, examples or [], me(), mid, certified_only=certified_only)
     return {"id": n, "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/agents/{n}"}
 
 
@@ -5629,9 +5630,10 @@ def _agent(pid: str, agent: str | int) -> dict:
 
 
 @tool()
-async def ask_data_agent(workspace: str, agent: str | int, question: str, messages: list[dict] | None = None) -> dict:
-    """Ask a data agent (its id or name) in plain language: its answer, and the queries it ran as you with their rows. The platform's
-    model answers (seconds to a minute). messages: the conversation so far, [{"role": "user"|"assistant", "content": "…"}]."""
+async def ask_data_agent(workspace: str, agent: str | int, question: str, messages: list[dict] | None = None, certified_only: bool | None = None) -> dict:
+    """Ask a data agent (its id or name) in plain language: its answer, the queries it ran as you with their rows, and provenance
+    (certification status, disclosed assumptions, and 1-click drill-through URLs to inspect underlying rows). certified_only: override the
+    agent's certified-only setting for this question. messages: the conversation so far, [{"role": "user"|"assistant", "content": "…"}]."""
     from . import agents, aiconfig
     w = await _ws(workspace)
     a = _agent(w["project-id"], agent)
@@ -5639,11 +5641,16 @@ async def ask_data_agent(workspace: str, agent: str | int, question: str, messag
         raise ToolError("AI isn't available to you (a platform admin sets that up in Configuration › AI)")
     if not question.strip():
         raise ToolError("ask something")
-    answer, queries = "", []
+    answer, queries, provenance = "", [], {}
 
     async def go():
-        nonlocal answer
-        async for line in agents.ask(me(), w["project-id"], a, question, [m for m in messages or [] if isinstance(m, dict)]):
+        nonlocal answer, provenance
+        import inspect
+        msgs = [m for m in messages or [] if isinstance(m, dict)]
+        stream = (agents.ask(me(), w["project-id"], a, question, msgs, certified_only=certified_only, via="mcp")
+                  if "via" in inspect.signature(agents.ask).parameters
+                  else agents.ask(me(), w["project-id"], a, question, msgs))
+        async for line in stream:
             e = json.loads(line)
             if e["t"] == "text":
                 answer += e["v"]
@@ -5652,14 +5659,22 @@ async def ask_data_agent(workspace: str, agent: str | int, question: str, messag
             elif e["t"] == "replace":                   # (the answer, written again: it had corrected itself)
                 answer = e["v"]
             elif e["t"] == "query":
-                queries.append({**{k: e[k] for k in ("sql", "columns", "error", "warning") if k in e}, "rows": (e.get("rows") or [])[:50]})
+                q = {**{k: e[k] for k in ("sql", "columns", "error", "warning", "certified", "uncertified_tables", "assumptions") if k in e},
+                     "rows": (e.get("rows") or [])[:50]}
+                if e.get("drill_through"):
+                    q["drill_through"] = {**e["drill_through"], "url": f"{config.PUBLIC_URL}{e['drill_through']['url']}"}
+                queries.append(q)
+            elif e["t"] == "done" and e.get("provenance"):
+                p = dict(e["provenance"])
+                p["drill_through"] = [{**d, "url": f"{config.PUBLIC_URL}{d['url']}"} for d in p.get("drill_through") or []]
+                provenance = p
             elif e["t"] == "error":
                 raise ToolError(e["v"])
     try:
         await asyncio.wait_for(go(), 55)                  # (MCP clients give up after about a minute)
     except asyncio.TimeoutError:
         raise ToolError("the model took longer than 55 s: ask again, or something narrower") from None
-    return {"answer": answer, "queries": queries}
+    return {"answer": answer, "queries": queries, **({"provenance": provenance} if provenance else {})}
 
 
 @tool(destructive=True)

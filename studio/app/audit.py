@@ -147,7 +147,7 @@ def with_renames(f: dict) -> dict:
     return {**f, "renamed": "; ".join(f"{a} → {b}" for a, b in r)}
 
 
-LOOKING = ("Downloaded ", "Exported ", "Cloned ", "Ran ", "Called ", "Tried ")          # (nothing of the items changes: nobody becomes an author by it)
+LOOKING = ("Downloaded ", "Exported ", "Cloned ", "Ran ", "Called ", "Tried ", "Asked ")          # (nothing of the items changes: nobody becomes an author by it)
 
 
 def _touched(pid: str, who: str, sub: str, ok: bool):

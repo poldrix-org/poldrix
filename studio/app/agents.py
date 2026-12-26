@@ -9,9 +9,11 @@ private data policy as a result leaving the platform is (dlp.check_download_now:
 to the client): refused under "block" when it reads unmasked private columns, audited under "warn". The
 queries and their results are shown with the answer. Conversations aren't kept."""
 import datetime
+import hashlib
 import json
 import re
 import time
+import urllib.parse
 
 from . import db, lakefiles, nbai, services as svc  # noqa: F401  (lakefiles: through sharing.usable)
 from .services import ApiError
@@ -19,7 +21,7 @@ from .services import ApiError
 MAX_TABLES, MODEL_ROWS, SHOWN_ROWS = 40, 50, 200
 SCHEMA = """
 create table if not exists agents (id integer primary key autoincrement, project_id text, name text, tables text, instructions text,
-  examples text, created_by text, updated_at real, model_id integer);
+  examples text, created_by text, updated_at real, model_id integer, certified_only integer default 0);
 """
 SYSTEM = """You are {name}, a data agent in poldrix, a self-hosted platform that works like Microsoft Fabric. You answer questions about
 the tables below by querying them.
@@ -63,12 +65,16 @@ REF = re.compile(r"^[a-z][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_$
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
-        if "model_id" not in {r[1] for r in c.execute("pragma table_info(agents)")}:
+        cols = {r[1] for r in c.execute("pragma table_info(agents)")}
+        if "model_id" not in cols:
             c.execute("alter table agents add column model_id integer")
+        if "certified_only" not in cols:
+            c.execute("alter table agents add column certified_only integer default 0")
 
 
 def _row(r: dict) -> dict:
-    return {**r, "tables": json.loads(r["tables"] or "[]"), "examples": json.loads(r["examples"] or "[]")}
+    return {**r, "tables": json.loads(r["tables"] or "[]"), "examples": json.loads(r["examples"] or "[]"),
+            "certified_only": bool(r.get("certified_only"))}
 
 
 def list_for(pid: str) -> list[dict]:
@@ -82,7 +88,8 @@ def get(pid: str, aid: int) -> dict:
     return _row(r[0])
 
 
-def save(pid: str, aid: int | None, name: str, tables, instructions: str, examples, user, model_id: int | None = None) -> int:
+def save(pid: str, aid: int | None, name: str, tables, instructions: str, examples, user, model_id: int | None = None,
+         certified_only: bool = False) -> int:
     name = " ".join((name or "").split())
     if not 1 <= len(name) <= 100:
         raise ApiError("Give the agent a name (100 characters at most).")
@@ -100,14 +107,163 @@ def save(pid: str, aid: int | None, name: str, tables, instructions: str, exampl
     ex = [x.strip()[:200] for x in (examples.splitlines() if isinstance(examples, str) else examples or []) if x.strip()][:8]
     if len(instructions or "") > 6000:
         raise ApiError("Instructions: 6,000 characters at most.")
-    vals = (name, json.dumps(lst), (instructions or "").strip(), json.dumps(ex), time.time(), model_id or None)
+    vals = (name, json.dumps(lst), (instructions or "").strip(), json.dumps(ex), time.time(), model_id or None, int(bool(certified_only)))
     if aid:
         from . import audit
         audit.renamed(get(pid, aid)["name"], name)
-        db.x("update agents set name=?, tables=?, instructions=?, examples=?, updated_at=?, model_id=? where project_id=? and id=?", *vals, pid, aid)
+        db.x("update agents set name=?, tables=?, instructions=?, examples=?, updated_at=?, model_id=?, certified_only=? where project_id=? and id=?", *vals, pid, aid)
         return aid
-    return db.x("insert into agents (name, tables, instructions, examples, updated_at, model_id, project_id, created_by) values (?,?,?,?,?,?,?,?)",
+    return db.x("insert into agents (name, tables, instructions, examples, updated_at, model_id, certified_only, project_id, created_by) values (?,?,?,?,?,?,?,?,?)",
                 *vals, pid, user.username)
+
+
+# ── certification, assumption disclosure & 30s row provenance (CORE-03) ───
+_DATE_COL_HINT = re.compile(r"(^|_)(date|dt|time|ts|timestamp|day|month|quarter|year|at)$", re.I)
+
+
+def certification_status(pid: str, tables: list[str], model: dict | None = None) -> dict[str, dict]:
+    """Classify each table as certified (directly, via a certified Data Product, or via a certified Semantic Model)
+    or uncertified. Never raises on uninitialized optional tables."""
+    from . import marks
+    out: dict[str, dict] = {}
+    prod_cert: dict[str, dict] = {}
+    try:
+        rows = db.q("select p.id, p.project_id, p.name, p.slug, p.catalog, v.major, v.minor, v.tables from products p "
+                    "join product_versions v on v.product_id=p.id where p.status='published'")
+        for r in rows:
+            m = marks.get(r["project_id"], f"product:{r['id']}")
+            if m.get("state") == "certified" and not m.get("expired"):
+                info = {"certified": True, "source": "product",
+                        "label": f"Certified product: {r['name']}",
+                        "who": m.get("who") or "", "until": m.get("until") or ""}
+                for item in json.loads(r["tables"] or "[]"):
+                    if isinstance(item, dict) and item.get("schema") and item.get("table"):
+                        prod_cert.setdefault(f"{r['catalog']}.{item['schema']}.{item['table']}", info)
+                        if r.get("slug") is not None and r.get("major") is not None and r.get("minor") is not None:
+                            prod_cert.setdefault(f"{r['catalog']}.product_{r['slug']}.{item['table']}__v{r['major']}_{r['minor']}", info)
+    except Exception:                                     # noqa: BLE001 — products table optional in minimal unit tests
+        pass
+
+    model_tables: set[str] = set()
+    model_info: dict | None = None
+    if model and model.get("id"):
+        try:
+            mpid = model.get("project_id") or pid
+            mm = marks.get(mpid, f"semantic:{model['id']}")
+            if mm.get("state") == "certified" and not mm.get("expired"):
+                model_tables = {t["table"] for t in (model.get("definition") or {}).get("tables") or [] if t.get("table")}
+                model_info = {"certified": True, "source": "semantic",
+                              "label": f"Certified model: {model.get('name') or model['id']}",
+                              "who": mm.get("who") or "", "until": mm.get("until") or ""}
+        except Exception:                                 # noqa: BLE001
+            pass
+
+    for t in dict.fromkeys(tables):
+        parts = t.split(".")
+        owner_pid = (lakefiles.project_of(parts[0]) if len(parts) == 3 else None) or pid
+        try:
+            tm = marks.get(owner_pid, f"table:{t}")
+        except Exception:                                 # noqa: BLE001
+            tm = {}
+        if tm.get("state") == "certified" and not tm.get("expired"):
+            out[t] = {"certified": True, "source": "table", "label": "Certified table",
+                      "who": tm.get("who") or "", "until": tm.get("until") or ""}
+        elif t in prod_cert:
+            out[t] = prod_cert[t]
+        elif model_info and t in model_tables:
+            out[t] = model_info
+        else:
+            out[t] = {"certified": False, "source": "uncertified", "label": "Uncertified", "who": "", "until": ""}
+    return out
+
+
+def _split_and(expr) -> list[str]:
+    from sqlglot import exp
+    if isinstance(expr, exp.And):
+        return _split_and(expr.left) + _split_and(expr.right)
+    return [expr.sql(dialect="trino")]
+
+
+def extract_assumptions(sql: str, used_tables: list[str], cert_map: dict[str, dict], asked: str = "",
+                        dates: dict[str, tuple[str, str]] | None = None) -> dict:
+    """Extract transparent query assumptions (tables + cert status, WHERE filters, GROUP BY, date columns, limit)."""
+    sources = [{"name": t, **cert_map.get(t, {"certified": False, "source": "uncertified", "label": "Uncertified", "who": "", "until": ""})}
+               for t in sorted(dict.fromkeys(used_tables))]
+    uncertified = [s["name"] for s in sources if not s["certified"]]
+    filters, group_by, date_cols, limit = [], [], [], None
+    try:
+        import sqlglot
+        from sqlglot import exp
+        tree = sqlglot.parse_one(sql, read="trino")
+        for w in tree.find_all(exp.Where):
+            for pred in _split_and(w.this):
+                if pred not in filters:
+                    filters.append(pred[:200])
+        for g in tree.find_all(exp.Group):
+            for ge in g.expressions:
+                s = ge.sql(dialect="trino")[:120]
+                if s not in group_by:
+                    group_by.append(s)
+        for col in tree.find_all(exp.Column):
+            cname = col.name
+            if _DATE_COL_HINT.search(cname) and cname not in date_cols:
+                date_cols.append(cname)
+        lim = tree.args.get("limit")
+        if lim is not None and lim.expression is not None:
+            try:
+                limit = int(lim.expression.sql(dialect="trino"))
+            except ValueError:
+                pass
+    except Exception:                                     # noqa: BLE001 — never fail a query because AST parsing failed
+        pass
+    cov = covers({t: d for t, d in (dates or {}).items() if t in used_tables}) if dates else ""
+    return {
+        "sources": sources,
+        "certified": bool(sources) and not uncertified,
+        "uncertified_tables": uncertified,
+        "filters": filters[:8],
+        "group_by": group_by[:8],
+        "date_columns": date_cols[:6],
+        "limit": limit,
+        "asked": asked,
+        "data_coverage": cov,
+    }
+
+
+def build_drill_through(pid: str, sql: str, used_tables: list[str], limit: int = 200) -> dict | None:
+    """Build a 1-click Studio SQL drill-through query & URL for inspecting underlying rows behind an AI answer.
+    Preserves FROM/JOIN/WHERE filters on aggregated queries while stripping GROUP BY/HAVING/aggregates."""
+    if not pid or not used_tables:
+        return None
+    first = sorted(used_tables)[0]
+    parts = first.split(".")
+    if len(parts) != 3:
+        return None
+    catalog = parts[0]
+    detail_sql = sql.strip().rstrip(";").strip()
+    try:
+        import sqlglot
+        from sqlglot import exp
+        tree = sqlglot.parse_one(detail_sql, read="trino")
+        if isinstance(tree, exp.Select) and not tree.args.get("with_") and tree.args.get("from_"):
+            has_agg = any(True for _ in tree.find_all(exp.AggFunc)) or bool(tree.args.get("group")) or bool(tree.args.get("distinct"))
+            if has_agg:
+                drill = tree.copy()
+                drill.set("expressions", [exp.Star()])
+                drill.set("group", None)
+                drill.set("having", None)
+                drill.set("distinct", None)
+                drill.set("order", None)
+                drill.set("limit", exp.Limit(expression=exp.Literal.number(limit)))
+                detail_sql = drill.sql(dialect="trino")
+            elif tree.args.get("limit") is None:
+                drill = tree.copy()
+                drill.set("limit", exp.Limit(expression=exp.Literal.number(limit)))
+                detail_sql = drill.sql(dialect="trino")
+    except Exception:                                     # noqa: BLE001 — fallback to executed SQL
+        pass
+    url = f"/w/{pid}/lh/{urllib.parse.quote(catalog, safe='')}?sql={urllib.parse.quote(detail_sql[:4000])}&lens=sql"
+    return {"catalog": catalog, "sql": detail_sql, "url": url}
 
 
 # ── asking ────────────────────────────────────────────────────────────────
@@ -252,8 +408,9 @@ def masked_use(sql: str, masked: set[str]) -> list[str]:
     return hit
 
 
-async def query(user, a: dict, sql: str, allowed: set[str]) -> dict:
-    """One read-only query on the agent's tables, as the person: {"sql", "columns", "rows", "more"} or {"sql", "error"}."""
+async def query(user, a: dict, sql: str, allowed: set[str], *, cert_map: dict[str, dict] | None = None,
+                certified_only: bool = False) -> dict:
+    """One read-only query on the agent's tables, as the person: {"sql", "columns", "rows", "more", ...} or {"sql", "error"}."""
     sql = sql.strip().rstrip(";").strip()
     if ";" in re.sub(r"'(?:[^']|'')*'", "", sql) or not re.match(r"^[\s(]*(select|with)\b", sql, re.I):
         return {"sql": sql, "error": "One SELECT (or WITH … SELECT) statement."}
@@ -263,6 +420,12 @@ async def query(user, a: dict, sql: str, allowed: set[str]) -> dict:
         other = sorted(used - allowed)
         if other:
             return {"sql": sql, "error": f"This agent may not read {', '.join(other[:5])}."}
+        cmap = cert_map if cert_map is not None else certification_status(a.get("project_id") or "", sorted(used), a.get("model"))
+        uncert = sorted(t for t in used if not cmap.get(t, {}).get("certified"))
+        if certified_only and uncert:
+            return {"sql": sql, "uncertified_tables": uncert, "certified": False,
+                    "error": f"Certified-only AI mode is active: {', '.join(uncert[:5])} {'is' if len(uncert) == 1 else 'are'} not certified. "
+                             "Certify the table/data product (or semantic model), or explicitly allow uncertified sources."}
         from . import tablesecurity
         hidden = {c: how for t in used for c, how in ((tablesecurity.for_person(getattr(user, "sub", ""), t) or {}).get("masked") or {}).items()}
         if bad := masked_use(sql, set(hidden)):
@@ -279,14 +442,19 @@ async def query(user, a: dict, sql: str, allowed: set[str]) -> dict:
         cols, rows = await svc.run_sql(user, sql, catalog=lh, limit=SHOWN_ROWS + 1)
     except (ApiError, ValueError, KeyError, IndexError) as e:
         if (fixed := unglued(sql)) != sql:                # its line breaks were lost: with them put back, once
-            again = await query(user, a, fixed, allowed)
+            again = await query(user, a, fixed, allowed, cert_map=cert_map, certified_only=certified_only)
             if "error" not in again:
                 return again
         return {"sql": sql, "error": str(e)[:600]}
     if warned:                                            # (the private data policy only warns: kept in the audit log)
         audit.record(getattr(user, "username", ""), getattr(user, "sub", ""), "agent", "Read unmasked private data",
                      pid=a.get("project_id") or "", target=a.get("name") or "", detail={"why": warned[:500]})
+    used_list = sorted(used)
+    assumptions = extract_assumptions(sql, used_list, cmap)
+    drill = build_drill_through(a.get("project_id") or "", sql, used_list)
     return {"sql": sql, "columns": list(cols), "rows": [[_cell(v) for v in r] for r in rows[:SHOWN_ROWS]], "more": len(rows) > SHOWN_ROWS,
+            "tables": used_list, "certified": assumptions["certified"], "uncertified_tables": assumptions["uncertified_tables"],
+            "assumptions": assumptions, **({"drill_through": drill} if drill else {}),
             **({"warning": warned} if warned else {})}
 
 
@@ -432,10 +600,14 @@ class _Turn:
     model and the dates its data covers) and what this turn has run so far. answer() is the tools the model calls; nothing(),
     sql_dates() and elsewhere() are the hints a query that found no rows gets."""
 
-    def __init__(self, user, a: dict, model, mm, mcols: dict, tables: dict, dates: dict, date_fields: set[str], allowed: set[str]):
+    def __init__(self, user, a: dict, model, mm, mcols: dict, tables: dict, dates: dict, date_fields: set[str], allowed: set[str],
+                 cert_map: dict[str, dict] | None = None, certified_only: bool = False):
         self.user, self.a, self.model, self.mm, self.mcols = user, a, model, mm, mcols
         self.tables, self.dates, self.date_fields, self.allowed = tables, dates, date_fields, allowed
+        self.cert_map = cert_map if cert_map is not None else {}
+        self.certified_only = certified_only
         self.ran: list[dict] = []                     # the queries run, not shown yet
+        self.all_ran: list[dict] = []                 # every query run in this turn (for provenance + audit ledger)
         self.before: dict[str, str] = {}              # what was asked of the tables in this turn
         self.of_period: set[str] = set()              # the tables whose measures were asked for a period
         self.empty = False                            # the last query gave no rows
@@ -533,24 +705,31 @@ class _Turn:
                                                 order, args.get("descending") is not False, int(args.get("limit") or 200), hv)
             except (ApiError, ValueError, TypeError) as e:
                 return json.dumps({"error": str(e)[:500]})
-            r = await query(self.user, self.a, sql, self.allowed)
+            r = await query(self.user, self.a, sql, self.allowed, cert_map=self.cert_map, certified_only=self.certified_only)
             r["asked"] = in_words([str(x) for x in li("measures")], [str(x) for x in li("by")], flt, covers({t: d for t, d in self.dates.items() if t in of}), self.date_fields, hv)
+            if isinstance(r.get("assumptions"), dict):
+                r["assumptions"]["asked"] = r["asked"]
             plain = [x for x in li("measures") if "@" not in str(x)]
             if len(r.get("rows") or []) > 1 and plain and li("by") and not hv:      # (with conditions on measures, a total of everything would mislead)
                 # what they come to together, as the model defines it
                 try:
-                    t = await query(self.user, self.a, semantic.model(dated).sql([str(x) for x in plain], [], [f for f in li("filters") if isinstance(f, dict)], self.mcols), self.allowed)
+                    t = await query(self.user, self.a, semantic.model(dated).sql([str(x) for x in plain], [], [f for f in li("filters") if isinstance(f, dict)], self.mcols),
+                                    self.allowed, cert_map=self.cert_map, certified_only=self.certified_only)
                     if t.get("rows"):
                         extra["total"] = dict(zip(t["columns"], t["rows"][0]))
                 except ApiError:
                     pass
             if not has_rows(r) and "error" not in r and (e := early(self.dates, of)) and (other := instead(flt, e, self.date_fields, self.mm.time)):      # the latest period it does have, at once
                 try:
-                    r2 = await query(self.user, self.a, semantic.model(dated).sql([str(x) for x in li("measures")], [str(x) for x in li("by")], other, self.mcols, order, args.get("descending") is not False, int(args.get("limit") or 200), hv), self.allowed)
+                    r2 = await query(self.user, self.a, semantic.model(dated).sql([str(x) for x in li("measures")], [str(x) for x in li("by")], other, self.mcols, order, args.get("descending") is not False, int(args.get("limit") or 200), hv),
+                                     self.allowed, cert_map=self.cert_map, certified_only=self.certified_only)
                     if has_rows(r2):
                         r2["asked"] = in_words([str(x) for x in li("measures")], [str(x) for x in li("by")], other, "", self.date_fields, hv)
+                        if isinstance(r2.get("assumptions"), dict):
+                            r2["assumptions"]["asked"] = r2["asked"]
                         self.of_period.update(of)
                         self.ran.extend([r, r2])
+                        self.all_ran.extend([r, r2])
                         self.empty = False
                         return json.dumps({"note": f"No rows: this data ends on {e}, before the period asked for. So here is the latest period there is. Answer with it, and say in the first sentence that the data ends on {e} and which period this is.",
                                            "asked": r2["asked"], "columns": r2["columns"], "rows": r2["rows"][:MODEL_ROWS]}, default=str)[:12_000]
@@ -563,15 +742,17 @@ class _Turn:
             if about_dates([], [f for f in li("filters") if isinstance(f, dict)], self.date_fields):
                 self.of_period.update(of)
         elif name == "query":
-            r = await query(self.user, self.a, str(args.get("sql") or ""), self.allowed)
+            r = await query(self.user, self.a, str(args.get("sql") or ""), self.allowed, cert_map=self.cert_map, certified_only=self.certified_only)
         else:
             return json.dumps({"error": f"unknown tool {name}"})
         self.ran.append(r)
+        self.all_ran.append(r)
         if "error" in r:
             return json.dumps({"error": r["error"]})
         if not has_rows(r) and name == "query_model" and hv:     # was it the conditions on measures that left nothing?
             try:
-                r0 = await query(self.user, self.a, semantic.model(dated).sql([str(x) for x in li("measures")], [str(x) for x in li("by")], flt, self.mcols, "", True, 1), self.allowed)
+                r0 = await query(self.user, self.a, semantic.model(dated).sql([str(x) for x in li("measures")], [str(x) for x in li("by")], flt, self.mcols, "", True, 1),
+                                 self.allowed, cert_map=self.cert_map, certified_only=self.certified_only)
             except ApiError:
                 r0 = {}
             if has_rows(r0):
@@ -597,9 +778,51 @@ class _Turn:
 
 
 
-async def ask(user, pid: str, a: dict, question: str, history: list[dict]):
+def _build_provenance(ran: list[dict], cert_map: dict[str, dict], certified_only: bool, model_label: str) -> dict:
+    """Aggregate query-level provenance (sources, certification, assumptions, drill-through URLs) for UI, MCP & audit."""
+    ok_queries = [q for q in ran if "error" not in q and q.get("tables")]
+    seen_tables: list[str] = []
+    filters, date_cols, group_by, asked, drills = [], [], [], [], []
+    rows_returned = 0
+    for q in ok_queries:
+        rows_returned += len(q.get("rows") or [])
+        for t in q.get("tables") or []:
+            if t not in seen_tables:
+                seen_tables.append(t)
+        a_ = q.get("assumptions") or {}
+        for f in a_.get("filters") or []:
+            if f not in filters:
+                filters.append(f)
+        for dc in a_.get("date_columns") or []:
+            if dc not in date_cols:
+                date_cols.append(dc)
+        for gb in a_.get("group_by") or []:
+            if gb not in group_by:
+                group_by.append(gb)
+        if a_.get("asked") and a_["asked"] not in asked:
+            asked.append(a_["asked"])
+        if q.get("drill_through"):
+            drills.append(q["drill_through"])
+    sources = [{"name": t, **cert_map.get(t, {"certified": False, "source": "uncertified", "label": "Uncertified", "who": "", "until": ""})}
+               for t in sorted(seen_tables)]
+    uncert = [s["name"] for s in sources if not s["certified"]]
+    cert_state = (not uncert) if sources else None
+    return {
+        "certified": cert_state,
+        "certified_only": certified_only,
+        "sources": sources,
+        "uncertified_tables": uncert,
+        "assumptions": {"filters": filters[:8], "date_columns": date_cols[:6], "group_by": group_by[:8], "asked": asked[:4]},
+        "drill_through": drills[:6],
+        "queries_count": len(ok_queries),
+        "rows_returned": rows_returned,
+        "model": model_label,
+    }
+
+
+async def ask(user, pid: str, a: dict, question: str, history: list[dict], *, certified_only: bool | None = None, via: str = "studio"):
     """Streams NDJSON events like nbai.chat, and {"t": "query", …} for every query."""
-    from . import aiconfig, aiproviders, sqlai
+    from . import aiconfig, aiproviders, audit, sqlai
     conn = aiconfig.model_for("agents", with_key=True)
     ev = lambda **k: json.dumps(k, default=str) + "\n"                    # noqa: E731
     if conn is None:
@@ -617,6 +840,12 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict]):
         yield ev(t="error", v="None of the agent's tables can be read (they were dropped, or you may not read them).")
         return
     allowed = await allowed_tables(user, a)
+    enforce_certified = bool(a.get("certified_only")) if certified_only is None else bool(certified_only)
+    cert_map = certification_status(pid, sorted(allowed), model)
+    if enforce_certified and not any(v.get("certified") for v in cert_map.values()):
+        yield ev(t="error", v="Certified-only AI mode is active, and none of this agent's tables or semantic models are certified. "
+                              "Certify at least one table, data product, or semantic model, or allow uncertified sources.")
+        return
     dates = await semantic.coverage(user, model, mcols) if model else {}
     date_fields: set[str] = set()                             # the fields that say which dates: of the date's table, and made of it
     mm = semantic.model(model) if model else None
@@ -628,7 +857,11 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict]):
         except ApiError:
             pass
     missing = [t for t in a["tables"] if t not in tables]
-    system = SYSTEM.format(name=a["name"]) + f"Today is {time.strftime('%Y-%m-%d')}.\n" + \
+    cert_note = ""
+    if enforce_certified:
+        cert_list = sorted(t for t, info in cert_map.items() if info.get("certified"))
+        cert_note = f"\nCertified-only mode is ON: you may ONLY query these certified tables: {', '.join(cert_list)}.\n"
+    system = SYSTEM.format(name=a["name"]) + f"Today is {time.strftime('%Y-%m-%d')}.\n" + cert_note + \
         (f"\nInstructions from the people who made this agent:\n{a['instructions']}\n" if a["instructions"] else "") + \
         (f"\nSemantic model {model['name']}: its measures are the agreed definitions. Use query_model for anything they cover, and query (SQL) only for what "
          f"they don't.\n{semantic.described(model, mcols)}\n"
@@ -643,7 +876,7 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict]):
         msgs.pop(0)
     # (with the question, not in the answers: a model copies how its own answers look)
     msgs.append({"role": "user", "content": question.strip()[:4000] + _earlier([x for m in history[-8:] if m.get("role") == "assistant" and isinstance(m.get("queries"), list) for x in m["queries"]][-4:])})
-    turn = _Turn(user, a, model, mm, mcols, tables, dates, date_fields, allowed)
+    turn = _Turn(user, a, model, mm, mcols, tables, dates, date_fields, allowed, cert_map=cert_map, certified_only=enforce_certified)
     # A model may answer from the conversation, or from nothing, instead of querying: words are held back
     # until a query has answered in this turn. Numbers without one aren't passed on: it's asked again, once.
     queried, said, broke, last_word = False, "", False, False
@@ -715,4 +948,23 @@ async def ask(user, pid: str, a: dict, question: str, history: list[dict]):
     elif not said.strip() and not broke:                      # never nothing
         yield ev(t="text", v=("Nothing in the data matches that." if turn.empty else "I couldn't work out an answer to that: the queries above are as far as I got.") +
                  (f" The data there is: {covers(dates)}." if dates else "") + " Try naming the period, or the values to filter by.")
-    yield ev(t="done")
+    model_label = f"{conn.get('provider', '')}/{conn.get('model', '')}".strip("/") or "default"
+    provenance = _build_provenance(turn.all_ran, cert_map, enforce_certified, model_label)
+    sql_hashes = [hashlib.sha256((q.get("sql") or "").encode()).hexdigest()[:12] for q in turn.all_ran if "error" not in q and q.get("sql")]
+    audit.record(
+        getattr(user, "username", ""), getattr(user, "sub", ""), via, "Asked a data agent",
+        pid=pid, target=a.get("name") or "", ok=not broke,
+        detail={
+            "agent_id": a.get("id") or "",
+            "question": question.strip()[:200],
+            "model": model_label,
+            "certified_only": enforce_certified,
+            "certified": provenance["certified"],
+            "tables": ",".join(s["name"] for s in provenance["sources"])[:200],
+            "uncertified": ",".join(provenance["uncertified_tables"])[:200],
+            "queries": provenance["queries_count"],
+            "rows": provenance["rows_returned"],
+            "sql_hashes": ",".join(sql_hashes)[:120],
+        },
+    )
+    yield ev(t="done", provenance=provenance)

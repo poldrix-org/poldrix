@@ -2489,6 +2489,13 @@ async def storage_report(workspace: str) -> dict:
 
 
 @tool()
+async def scan_new_pii(lakehouse: str, schema: str, table: str, auto_mask: bool = False) -> dict:
+    """Scan newly landed or drifted columns and semi-structured JSON payloads for PII (SSN, IBAN, email, phone, card, BSN, IP) and optionally apply 1-click column masking via table security rules (CORE-09)."""
+    pid = await _lh(lakehouse, write=True)
+    return await privatedata.scan_new_columns(me(), pid, lakehouse, schema, table, auto_mask=auto_mask)
+
+
+@tool()
 async def create_table_branch(lakehouse: str, schema: str, table: str, branch: str, note: str = "") -> dict:
     """Create a zero-copy Iceberg table branch at the table's current snapshot for production-shape PR testing with zero data duplication."""
     from . import tablebranch

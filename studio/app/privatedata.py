@@ -6,6 +6,7 @@ person). Only what kind it looks like is kept, never a value. It's a hint, not a
 form, and somebody can say a column isn't."""
 import asyncio
 import datetime as dt
+import json
 import logging
 import re
 import time
@@ -15,7 +16,8 @@ from . import db, maintenance, nbstore, quality, schedules, services as svc
 from .services import Forbidden, _q
 
 log = logging.getLogger("studio.privatedata")
-KINDS = {"email": "email addresses", "phone": "phone numbers", "iban": "bank accounts (IBAN)", "card": "card numbers", "bsn": "citizen numbers (BSN)", "ip": "IP addresses",
+KINDS = {"email": "email addresses", "phone": "phone numbers", "iban": "bank accounts (IBAN)", "card": "card numbers",
+         "bsn": "citizen numbers (BSN)", "ssn": "social security numbers (SSN)", "ip": "IP addresses",
          "postcode": "postcodes", "name": "people's names", "address": "addresses", "birth": "birthdays"}
 SAMPLE, SHARE, MIN_VALUES, HOUR, PER_NIGHT = 500, 0.7, 3, 5, 300
 
@@ -23,6 +25,10 @@ SCHEMA = """
 create table if not exists private_scans (catalog text, schema_name text, table_name text, changed real, at real, error text, primary key (catalog, schema_name, table_name));
 create table if not exists private_columns (catalog text, schema_name text, table_name text, column_name text, kind text, share real, dismissed_by text default '', at real,
   primary key (catalog, schema_name, table_name, column_name));
+create table if not exists private_json_paths (catalog text, schema_name text, table_name text, column_name text, paths_json text default '[]',
+  primary key (catalog, schema_name, table_name, column_name));
+create table if not exists private_schema_seen (catalog text, schema_name text, table_name text, columns_json text, seen_at real,
+  primary key (catalog, schema_name, table_name));
 """
 _busy: set[str] = set()
 
@@ -33,7 +39,7 @@ def init():
 
 
 def forget_lakehouse(catalog: str):
-    for t in ("private_scans", "private_columns"):
+    for t in ("private_scans", "private_columns", "private_json_paths", "private_schema_seen"):
         db.x(f"delete from {t} where catalog=?", catalog)
 
 
@@ -62,6 +68,15 @@ def bsn(v: str) -> bool:
     return (sum(int(c) * w for c, w in zip(s, (9, 8, 7, 6, 5, 4, 3, 2, -1)))) % 11 == 0
 
 
+def ssn(v: str) -> bool:
+    """US SSN in AAA-GG-SSSS format, excluding invalid SSA area/group/serial blocks (000, 666, 9xx, 00, 0000)."""
+    m = re.fullmatch(r"(\d{3})-(\d{2})-(\d{4})", v.strip())
+    if not m:
+        return False
+    area, grp, ser = int(m[1]), int(m[2]), int(m[3])
+    return area not in (0, 666) and area < 900 and grp > 0 and ser > 0
+
+
 def ip(v: str) -> bool:
     import ipaddress
     try:
@@ -80,13 +95,15 @@ VALUES = {
     "iban": iban,
     "card": lambda v: bool(re.fullmatch(r"(\d[ -]?){12,18}\d", v.strip())) and 13 <= len(_digits(v)) <= 19 and _digits(v)[0] in "3456" and luhn(v),
     "ip": ip,
+    "ssn": ssn,
     "phone": lambda v: (bool(re.fullmatch(r"(\+|00?)[\d\s().-]{8,18}", v.strip())) and 9 <= len(_digits(v)) <= 15 and not re.fullmatch(r"\d+\.\d+", v.strip()))
     or bool(NANP.fullmatch(v.strip())),
     "postcode": lambda v: bool(re.fullmatch(r"[1-9]\d{3}\s?[A-Z]{2}", v.strip())),
     "bsn": bsn,
 }
 NAMES = {
-    "email": r"e?_?mail", "phone": r"phone|mobile|telefoon|mobiel|gsm|\btel\b|\bfax", "iban": r"\biban\b|bank_?account|rekening", "card": r"card_?(number|no)|creditcard", "bsn": r"\bbsn\b|\bssn\b|burgerservice|social_security",
+    "email": r"e?_?mail", "phone": r"phone|mobile|telefoon|mobiel|gsm|\btel\b|\bfax", "iban": r"\biban\b|bank_?account|rekening", "card": r"card_?(number|no)|creditcard",
+    "ssn": r"\bssn\b|social_?security", "bsn": r"\bbsn\b|burgerservice",
     "name": r"^(first|last|middle|full|sur|given|family|voor|achter|maiden)_?name?s?$|^(firstname|lastname|fullname|surname|voornaam|achternaam|naam|customer_name|contact_name|person_name|employee_name)$",
     "address": r"\baddress\b|street|straat|huisnummer|house_?number|woonplaats", "birth": r"birth|geboort|\bdob\b", "ip": r"\bip(_?addr(ess)?)?\b",
 }
@@ -115,7 +132,7 @@ def looks_like(column: str, typ: str, values: list) -> tuple[str, float]:
             break
         share = sum(f(v) for v in vals) / len(vals)
         # one in eleven numbers passes for a citizen number, and codes look like phone numbers: those need a name or near certainty
-        need = SHARE if kind in ("email", "iban", "ip", "postcode") or named == kind else 0.95 if kind != "phone" else 0.98
+        need = SHARE if kind in ("email", "iban", "ip", "postcode", "ssn") or named == kind else 0.95 if kind != "phone" else 0.98
         if number and named != kind:
             need = 1.01 if kind == "phone" else 0.98
         if kind == "bsn" and named != "bsn" and len(vals) < 20:
@@ -124,34 +141,139 @@ def looks_like(column: str, typ: str, values: list) -> tuple[str, float]:
             best = (kind, share)
     if best[0]:
         return best
-    if text and named in ("name", "address", "email", "phone", "iban", "bsn") and vals:
+    if text and named in ("name", "address", "email", "phone", "iban", "bsn", "ssn") and vals:
         return named, 0.0                                # (by its name only)
     return "", 0
 
 
+# ── Semi-structured JSON payload PII scanner & newly landed column discovery (CORE-09) ──
+def _flatten_json(obj, prefix: str, out: dict[str, list], depth: int = 0):
+    if depth > 5 or len(out) >= 50:
+        return
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            p = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, (dict, list)):
+                _flatten_json(v, p, out, depth + 1)
+            elif v is not None and str(v).strip():
+                out.setdefault(p, []).append(str(v))
+    elif isinstance(obj, list):
+        for item in obj[:10]:
+            if isinstance(item, (dict, list)):
+                _flatten_json(item, prefix, out, depth + 1)
+            elif item is not None and str(item).strip() and prefix:
+                out.setdefault(prefix, []).append(str(item))
+
+
+def looks_like_json(values: list) -> tuple[str, float, list[dict]]:
+    """Inspect semi-structured JSON strings inside a column for nested PII fields (email, SSN, IBAN, phone, card, etc.).
+    Returns (top_kind, top_share, [{path, kind, share}])."""
+    paths: dict[str, list] = {}
+    parsed = 0
+    for v in values[:200]:
+        if not isinstance(v, str):
+            continue
+        s = v.strip()
+        if not s or s[0] not in "{[":
+            continue
+        try:
+            obj = json.loads(s)
+        except ValueError:
+            continue
+        parsed += 1
+        _flatten_json(obj, "", paths)
+    if parsed == 0:
+        return "", 0.0, []
+    hits: list[dict] = []
+    for path, pvals in sorted(paths.items()):
+        leaf = path.rsplit(".", 1)[-1]
+        kind, share = looks_like(leaf, "varchar", pvals)
+        if kind:
+            hits.append({"path": path, "kind": kind, "share": round(share, 3)})
+    if not hits:
+        return "", 0.0, []
+    # Prioritize high-risk identifiers (ssn, card, iban, bsn, email, phone) first
+    priority = ("ssn", "card", "iban", "bsn", "email", "phone", "ip", "address", "birth", "name", "postcode")
+    hits.sort(key=lambda h: (priority.index(h["kind"]) if h["kind"] in priority else 99, -h["share"], h["path"]))
+    return hits[0]["kind"], hits[0]["share"], hits
+
+
 # ── scanning ──────────────────────────────────────────────────────────────
 async def scan(user, catalog: str, schema: str, table: str, changed=None) -> list[dict]:
-    """Look at one table; what was dismissed stays so."""
-    cols = [c for c in await svc.describe(user, catalog, schema, table) if re.match(r"^(varchar|char|integer|bigint|decimal|date|timestamp)\b", c["type"], re.I)][:200]
+    """Look at one table (scalar columns + semi-structured JSON payloads); what was dismissed stays so."""
+    all_cols = await svc.describe(user, catalog, schema, table)
+    cols = [c for c in all_cols if re.match(r"^(varchar|char|json|integer|bigint|decimal|date|timestamp)\b", c["type"], re.I)][:200]
     found = []
     if cols:
         _, rows = await svc.run_sql(user, f"SELECT {', '.join(chr(34) + c['name'].replace(chr(34), chr(34) * 2) + chr(34) for c in cols)} FROM {_q(catalog, schema, table)} LIMIT {SAMPLE}", catalog=catalog, limit=SAMPLE)
         for i, c in enumerate(cols):
-            kind, share = looks_like(c["name"], c["type"], [r[i] for r in rows])
+            sample = [r[i] for r in rows]
+            kind, share = looks_like(c["name"], c["type"], sample)
+            json_hits: list[dict] = []
+            if not kind and re.match(r"^(varchar|char|json)\b", c["type"], re.I):
+                kind, share, json_hits = looks_like_json(sample)
             if kind:
-                found.append({"column": c["name"], "kind": kind, "share": share})
+                found.append({"column": c["name"], "kind": kind, "share": share, "json_paths": json_hits})
     with db.conn() as c:
         old = {r[0]: (r[1], r[2]) for r in c.execute("select column_name, kind, dismissed_by from private_columns where catalog=? and schema_name=? and table_name=?", (catalog, schema, table))}
         c.execute("delete from private_columns where catalog=? and schema_name=? and table_name=?", (catalog, schema, table))
+        c.execute("delete from private_json_paths where catalog=? and schema_name=? and table_name=?", (catalog, schema, table))
         for f in found:
             was = old.get(f["column"])
-            c.execute("insert into private_columns values (?,?,?,?,?,?,?,?)", (catalog, schema, table, f["column"], f["kind"], f["share"], was[1] if was and was[0] == f["kind"] else "", time.time()))
+            c.execute("insert into private_columns values (?,?,?,?,?,?,?,?)",
+                      (catalog, schema, table, f["column"], f["kind"], f["share"], was[1] if was and was[0] == f["kind"] else "", time.time()))
+            if f.get("json_paths"):
+                c.execute("insert or replace into private_json_paths values (?,?,?,?,?)",
+                          (catalog, schema, table, f["column"], json.dumps(f["json_paths"])))
         c.execute("insert or replace into private_scans values (?,?,?,?,?,'')", (catalog, schema, table, changed, time.time()))
+        c.execute("insert or replace into private_schema_seen values (?,?,?,?,?)",
+                  (catalog, schema, table, json.dumps(sorted(x["name"] for x in all_cols)), time.time()))
     return found
 
 
+async def scan_new_columns(user, pid: str, catalog: str, schema: str, table: str, *, auto_mask: bool = False) -> dict:
+    """Detect newly landed or drifted columns on ingestion, scan them (incl. JSON payloads) for PII,
+    and optionally apply 1-click column masking via tablesecurity before downstream marts expose them."""
+    init()
+    all_cols = await svc.describe(user, catalog, schema, table)
+    cur_names = sorted(c["name"] for c in all_cols)
+    prev_row = db.q("select columns_json from private_schema_seen where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
+    prev_names = set(json.loads(prev_row[0]["columns_json"])) if prev_row else set()
+    new_cols = sorted(set(cur_names) - prev_names)
+    findings = await scan(user, catalog, schema, table)
+    new_findings = [f for f in findings if f["column"] in new_cols] if prev_row else findings
+    masked: list[str] = []
+    if auto_mask and new_findings:
+        from . import audit, tablesecurity
+        cur_rules = tablesecurity.get(pid, catalog, schema, table)
+        existing_cols = {c["column"]: c for c in (cur_rules.get("columns") or [])}
+        for f in new_findings:
+            if f["column"] not in existing_cols:
+                mask_kind = "email" if f["kind"] == "email" else "last4" if f["kind"] in ("card", "iban", "ssn", "bsn", "phone") else "redact"
+                existing_cols[f["column"]] = {"column": f["column"], "mask": mask_kind}
+                masked.append(f["column"])
+        if masked:
+            await tablesecurity.save(user, pid, catalog, schema, table, cur_rules.get("rows") or [], list(existing_cols.values()))
+            audit.record(user.username, getattr(user, "sub", ""), "studio", "Auto-masked newly discovered PII columns",
+                         pid=pid, target=f"{catalog}.{schema}.{table}", detail={"columns": ",".join(masked)})
+    return {
+        "table": f"{catalog}.{schema}.{table}",
+        "new_columns": new_cols,
+        "findings": findings,
+        "new_findings": new_findings,
+        "masked": masked,
+    }
+
+
 def columns_of(catalog: str, schema: str, table: str, all_=False) -> list[dict]:
-    return [{**r, "label": KINDS.get(r["kind"], r["kind"])} for r in db.q("select column_name, kind, share, dismissed_by from private_columns where catalog=? and schema_name=? and table_name=? order by column_name", catalog, schema, table)
+    jmap: dict[str, list] = {}
+    try:
+        for r in db.q("select column_name, paths_json from private_json_paths where catalog=? and schema_name=? and table_name=?", catalog, schema, table):
+            jmap[r["column_name"]] = json.loads(r["paths_json"] or "[]")
+    except Exception:                                     # noqa: BLE001
+        pass
+    return [{**r, "label": KINDS.get(r["kind"], r["kind"]), "json_paths": jmap.get(r["column_name"], [])}
+            for r in db.q("select column_name, kind, share, dismissed_by from private_columns where catalog=? and schema_name=? and table_name=? order by column_name", catalog, schema, table)
             if all_ or not r["dismissed_by"]]
 
 

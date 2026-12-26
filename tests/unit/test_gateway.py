@@ -109,9 +109,9 @@ def test_instant_on_demand_failover_and_rotating_pool(gw, monkeypatch):
     # Cap at MAX_ADDRS_PER_ENTRY (keeps most recently seen IPs)
     for i in range(40):
         t[0] += 1
-        g.check("nas.home", 9000, [IP(f"192.168.2.{i + 1}")], "connections")
+        g.check("nas.home", 9000, [IP(f"192.168.50.{i + 1}")], "connections")
     assert len(g.entries()[0]["addrs"]) == g.MAX_ADDRS_PER_ENTRY
-    assert "192.168.2.40" in g.entries()[0]["addrs"]
+    assert "192.168.50.40" in g.entries()[0]["addrs"]
     assert "192.168.1.20" not in g.entries()[0]["addrs"]
 
 

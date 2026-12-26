@@ -105,8 +105,16 @@ else
 fi
 
 docker build -q -t poldrix-studio-test studio >/dev/null
-docker run --rm -v "$PWD/tests/unit:/srv/studio/tests:ro" -v "$PWD/tests/fixtures:/srv/test-fixtures:ro" -v "$PWD/scripts:/srv/scripts:ro" -v "$PWD/images:/srv/images:ro" -v "$PWD/docs:/srv/docs:ro" -v "$PWD/skills:/srv/skills:ro" -v "$PWD/deploy:/srv/deploy:ro" -v "$PWD/compose.yaml:/srv/compose.yaml:ro" -v "$PWD/studio/Dockerfile:/srv/studio/Dockerfile:ro" -v "$PWD/THIRD-PARTY.md:/srv/THIRD-PARTY.md:ro" -v "$PWD/poldrix:/srv/poldrix:ro" -v "$PWD/.env.example:/srv/.env.example:ro" -v "$PWD/.github:/srv/.github:ro" -e PYTHONDONTWRITEBYTECODE=1 \
-  poldrix-studio-test sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq jq nodejs >/dev/null 2>&1 && pip install -q pytest==9.2.0 aiohttp==3.14.5 pandas==2.3.3 SQLAlchemy==2.0.58 duckdb==2.0.1 >/dev/null 2>&1 && python -m pytest -q -p no:cacheprovider -rs tests"
+if [ "${COVERAGE:-0}" = "1" ] || [ -n "${DIFF_COVER_BASE:-}" ]; then
+  docker run --rm -v "$PWD/tests/unit:/srv/studio/tests:ro" -v "$PWD/tests/fixtures:/srv/test-fixtures:ro" -v "$PWD/scripts:/srv/scripts:ro" -v "$PWD/images:/srv/images:ro" -v "$PWD/docs:/srv/docs:ro" -v "$PWD/skills:/srv/skills:ro" -v "$PWD/deploy:/srv/deploy:ro" -v "$PWD/compose.yaml:/srv/compose.yaml:ro" -v "$PWD/studio/Dockerfile:/srv/studio/Dockerfile:ro" -v "$PWD/THIRD-PARTY.md:/srv/THIRD-PARTY.md:ro" -v "$PWD/poldrix:/srv/poldrix:ro" -v "$PWD/.env.example:/srv/.env.example:ro" -v "$PWD/.github:/srv/.github:ro" -v "$tmp:/srv/out" -e PYTHONDONTWRITEBYTECODE=1 \
+    poldrix-studio-test sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq jq nodejs >/dev/null 2>&1 && pip install -q pytest==9.2.0 pytest-cov==6.1.1 aiohttp==3.14.5 pandas==2.3.3 SQLAlchemy==2.0.58 duckdb==2.0.1 >/dev/null 2>&1 && python -m pytest -q -p no:cacheprovider -rs --cov=/srv/studio/app --cov=/srv/scripts --cov=/srv/images --cov-report=json:/srv/out/coverage.json --cov-report=term:skip-covered tests"
+  if [ -n "${DIFF_COVER_BASE:-}" ]; then
+    scripts/diff_cover.py --coverage-json "$tmp/coverage.json" --base "$DIFF_COVER_BASE" --min-pct "${DIFF_COVER_MIN:-80}"
+  fi
+else
+  docker run --rm -v "$PWD/tests/unit:/srv/studio/tests:ro" -v "$PWD/tests/fixtures:/srv/test-fixtures:ro" -v "$PWD/scripts:/srv/scripts:ro" -v "$PWD/images:/srv/images:ro" -v "$PWD/docs:/srv/docs:ro" -v "$PWD/skills:/srv/skills:ro" -v "$PWD/deploy:/srv/deploy:ro" -v "$PWD/compose.yaml:/srv/compose.yaml:ro" -v "$PWD/studio/Dockerfile:/srv/studio/Dockerfile:ro" -v "$PWD/THIRD-PARTY.md:/srv/THIRD-PARTY.md:ro" -v "$PWD/poldrix:/srv/poldrix:ro" -v "$PWD/.env.example:/srv/.env.example:ro" -v "$PWD/.github:/srv/.github:ro" -e PYTHONDONTWRITEBYTECODE=1 \
+    poldrix-studio-test sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq jq nodejs >/dev/null 2>&1 && pip install -q pytest==9.2.0 aiohttp==3.14.5 pandas==2.3.3 SQLAlchemy==2.0.58 duckdb==2.0.1 >/dev/null 2>&1 && python -m pytest -q -p no:cacheprovider -rs tests"
+fi
 # (jq for init.sh's parts, Node.js for the Observatory's and the Excel add-in's scripts, pandas and SQLAlchemy for the
 # notebook and Query Studio tests, DuckDB for the file-SQL ones, compose.yaml for the services' settings: without them
 # those tests skip, and a skip here is a test that never ran)

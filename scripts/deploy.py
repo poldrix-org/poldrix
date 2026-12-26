@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -27,12 +28,8 @@ sys.path.insert(0, str(root / "scripts"))
 from poldrix_site import on_host, portainer_tls, site  # noqa: E402
 from render_compose import render  # noqa: E402  (inlines deploy/* files)
 
-S = site()
-name = os.environ.get("STACK_NAME", "poldrix")
-pull = bool(os.environ.get("PULL"))
 
-
-def host_cpus():
+def host_cpus(S):
     """The CPUs the stack's host lets its processes use, for RisingWave's pinning (render_compose.py); None when that
     can't be asked (Portainer): then compose's default stands, or RISINGWAVE_CPUSET in .env."""
     if (S.get("POLDRIX_DEPLOY") or "compose") != "compose":
@@ -45,27 +42,26 @@ def host_cpus():
     return [int(i) for i in ids] if r.returncode == 0 and ids and all(i.isdigit() for i in ids) else None
 
 
-compose = render((root / "compose.yaml").read_text(), cpus=host_cpus())
-# only what the stack uses goes to the stack's env (not e.g. the ghcr token or admin passwords)
-used = set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)", compose))
-env = []
-for line in (root / ".env").read_text().splitlines():
-    line = line.strip()
-    if line and not line.startswith("#") and "=" in line:
-        k, v = line.split("=", 1)
-        if k in used:
-            env.append({"name": k, "value": v})
+def build_stack_inputs(repo_root: Path, S: dict) -> tuple[str, list[dict], str]:
+    """Render compose.yaml and filter .env down to only variables referenced by the rendered stack."""
+    compose = render((repo_root / "compose.yaml").read_text(), cpus=host_cpus(S))
+    dotenv_text = (repo_root / ".env").read_text()
+    used = set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)", compose))
+    env = []
+    dotenv = {}
+    for line in dotenv_text.splitlines():
+        s = line.strip()
+        if s and not s.startswith("#") and "=" in s:
+            k, v = s.split("=", 1)
+            dotenv[k] = v
+            if k in used:
+                env.append({"name": k, "value": v})
+    if dotenv.get("DIRECTORY_SOURCE", "").strip() == "sim":
+        compose = compose.replace("    profiles: [test-directory]\n", "")      # (Portainer's stacks know no profiles)
+    return compose, env, dotenv_text
 
 
-# the test directory's service (compose profile test-directory) runs where the directory is the simulator: test sites
-# (docs/directory.md); the simulator itself refuses to start anywhere else
-dotenv = dict(e.split("=", 1) for e in (root / ".env").read_text().splitlines() if "=" in e and not e.lstrip().startswith("#"))
-profiles = ["test-directory"] if dotenv.get("DIRECTORY_SOURCE", "").strip() == "sim" else []
-if profiles:
-    compose = compose.replace("    profiles: [test-directory]\n", "")      # (Portainer's stacks know no profiles)
-
-
-def deploy_compose():
+def deploy_compose(S: dict, name: str, pull: bool, compose: str, env: list[dict], repo_root: Path = root):
     where = S.get("POLDRIX_HOST") or "this host"
     print(f"deploying stack {name} with docker compose on {where}")
     run_env = dict(os.environ)
@@ -76,7 +72,7 @@ def deploy_compose():
         envfile = Path(d) / "stack.env"
         envfile.write_text("".join(f"{e['name']}={e['value']}\n" for e in env))
         envfile.chmod(0o600)
-        cmd = ["docker", "compose", "-p", name, "--project-directory", str(root), "-f", str(Path(d) / "compose.yaml"),
+        cmd = ["docker", "compose", "-p", name, "--project-directory", str(repo_root), "-f", str(Path(d) / "compose.yaml"),
                "--env-file", str(envfile), "up", "-d", "--remove-orphans"]
         if pull:
             cmd += ["--pull", "always"]
@@ -87,7 +83,7 @@ def deploy_compose():
         sys.exit(f"docker compose up failed ({r.returncode})")
 
 
-def deploy_portainer():
+def deploy_portainer(S: dict, name: str, pull: bool, compose: str, env: list[dict]):
     url, key = S.get("PORTAINER_URL", ""), S.get("PORTAINER_API_KEY", "")
     if not (url and key) and S.get("PORTAINER_CONFIG"):
         c = json.loads(Path(S["PORTAINER_CONFIG"]).read_text())
@@ -138,25 +134,7 @@ def deploy_portainer():
         sys.exit(f"Portainer: the deployment failed: {last.get('Message') or 'see the stack in Portainer'}")
 
 
-method = S.get("POLDRIX_DEPLOY") or "compose"
-if method == "portainer":
-    deploy_portainer()
-elif method == "compose":
-    deploy_compose()
-else:
-    sys.exit(f"POLDRIX_DEPLOY={method}: compose or portainer")
-print("ok")
-
-# For the backups (docs/backup.md), on a site with BACKUP_CONFIG_HOST: the stack's env and compose file on the host, so a
-# restore has them. The settings never reach the backup server in the clear: the env (the stack's variables plus the few
-# the host and the tests need after a restore) and the whole .env go into /var/backups/poldrix/config encrypted with age to
-# the platform owner's key (only its public half is on the host: /etc/poldrix-backup/age.pub); the host's own copy for its
-# backup alerts stays outside what the backup server pulls (/etc/poldrix-backup/stack.env, root only). The data it pulls
-# (stage/) is NOT encrypted, and holds secrets of its own: Keycloak's database (client secrets, password hashes),
-# Traefik's certificate keys (acme.json), JupyterHub's cookie secret, OpenMetadata's signing key (docs/backup.md).
-backup_host = S.get("BACKUP_CONFIG_HOST", "")
-if backup_host:
-    dotenv = (root / ".env").read_text()
+def store_backup_config(backup_host: str, compose: str, env: list[dict], dotenv: str) -> bool:
     extra = {l.split("=", 1)[0]: l.split("=", 1)[1] for l in dotenv.splitlines()
              if l.split("=", 1)[0] in ("BACKUP_ALERT_EMAIL", "POLDRIX_TEST_PG_PASSWORD", "POLDRIX_TEST_PG_ADMIN_PASSWORD", "E2E_DEV_PASSWORD")}
     envtext = "".join(f"{e['name']}={e['value']}\n" for e in env) + "".join(f"{k}={v}\n" for k, v in extra.items())
@@ -175,3 +153,27 @@ if backup_host:
             stored = False
     if stored:
         print("config stored for the backups")
+    return stored
+
+
+def main():
+    S = site()
+    name = os.environ.get("STACK_NAME", "poldrix")
+    pull = bool(os.environ.get("PULL"))
+    compose, env, dotenv_text = build_stack_inputs(root, S)
+    method = S.get("POLDRIX_DEPLOY") or "compose"
+    if method == "portainer":
+        deploy_portainer(S, name, pull, compose, env)
+    elif method == "compose":
+        deploy_compose(S, name, pull, compose, env, root)
+    else:
+        sys.exit(f"POLDRIX_DEPLOY={method}: compose or portainer")
+    print("ok")
+
+    backup_host = S.get("BACKUP_CONFIG_HOST", "")
+    if backup_host:
+        store_backup_config(backup_host, compose, env, dotenv_text)
+
+
+if __name__ == "__main__":
+    main()

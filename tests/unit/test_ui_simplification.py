@@ -182,7 +182,7 @@ def test_connections_used_by_renders_wrapping_chips():
         nav_workspaces=[],
         ws={"project-id": "p1", "project-name": "WWI Data & IT"},
         connections=[{
-            "name": "wwi_erp", "kind": "mssql", "host": "192.168.2.103", "port": 1433,
+            "name": "wwi_erp", "kind": "mssql", "host": "192.168.50.103", "port": 1433,
             "database": "WideWorldImporters", "username": "cloth_reader",
             "created_at": 1764371400, "created_by": "admin", "options": None,
         }],

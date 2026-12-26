@@ -43,6 +43,7 @@ env = dict(l.split("=", 1) for l in (ROOT / ".env").read_text().splitlines()
 D = env["DOMAIN"]
 NB = env.get("NOTEBOOKS_HOST") or f"notebooks.{D}"
 KC = f"https://auth.{D}"
+KC_ADMIN = (os.environ.get("E2E_KC_ADMIN_URL") or KC).rstrip("/")
 STUDIO = f"https://{D}"
 MGMT = f"https://catalog.{D}/management/v1"
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -55,12 +56,14 @@ EXTRA = ["schedule",            # slow (waits for a cron tick): only when named 
          "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
 
 
-def results_only(page: str) -> str:
+def results_only(page: str, *, strip_to_report: bool = True) -> str:
     """A SQL result as checks read it: without the places the page repeats the query itself (the download form's hidden
     textarea, the column profiles' data-qs, the To a report form), or a '~' || x || '~' marker matches its own SQL first."""
     page = re.sub(r"<textarea[^>]*>.*?</textarea>", "", page, flags=re.S)
     page = re.sub(r"""\sdata-qs='[^']*'""", "", page)
-    return re.sub(r'<details class="to-report">.*?</details>', "", page, flags=re.S)
+    if strip_to_report:
+        page = re.sub(r'<details class="to-report">.*?</details>', "", page, flags=re.S)
+    return page
 
 
 def check(label, ok, detail=""):
@@ -70,11 +73,12 @@ def check(label, ok, detail=""):
 
 
 def text(r):
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text))[-400:]
+    body = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[-400:]
 
 
 def kc_admin():
-    t = requests.post(f"{KC}/realms/master/protocol/openid-connect/token", data={
+    t = requests.post(f"{KC_ADMIN}/realms/master/protocol/openid-connect/token", data={
         "grant_type": "password", "client_id": "admin-cli", "username": "admin",
         "password": env["KEYCLOAK_ADMIN_PASSWORD"]}).json()["access_token"]
     return {"Authorization": f"Bearer {t}"}
@@ -149,26 +153,34 @@ class Ctx:
         uid = self._ensure_user(username, recreate)
         # an automated test account: no second factor asked (group poldrix-test, docs/onboarding.md)
         h = kc_admin()
-        tg = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-test", "exact": "true"}, headers=h).json()
+        tg = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-test", "exact": "true"}, headers=h).json()
         if tg:
-            requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{tg[0]['id']}", headers=h)
+            requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{tg[0]['id']}", headers=h)
+        if env.get("DIRECTORY_SOURCE", "").strip() == "sim":
+            fids = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/federated-identity", headers=h).json()
+            if not any(f.get("identityProvider") == "directory" for f in (fids if isinstance(fids, list) else [])):
+                requests.post(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/federated-identity/directory", headers=h,
+                              json={"identityProvider": "directory", "userId": username, "userName": username})
+            ag = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()
+            if ag:
+                requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{ag[0]['id']}", headers=h)
         return uid
 
     def _ensure_user(self, username, recreate):
         h = kc_admin()
-        found = requests.get(f"{KC}/admin/realms/poldrix/users",
+        found = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users",
                              params={"username": username, "exact": "true"}, headers=h).json()
         first, last = display_name(username).split(" ", 1)
         if found and not recreate:
             u = found[0]
             if (u.get("firstName"), u.get("lastName")) != (first, last):             # (named before the test users had names)
-                requests.put(f"{KC}/admin/realms/poldrix/users/{u['id']}", headers=h, json={**u, "firstName": first, "lastName": last})
+                requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{u['id']}", headers=h, json={**u, "firstName": first, "lastName": last})
             self.kc_ids[username] = u["id"]
             return u["id"]
         for u in found:
-            requests.delete(f"{KC}/admin/realms/poldrix/users/{u['id']}", headers=h)
+            requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{u['id']}", headers=h)
             requests.delete(f"{MGMT}/user/oidc~{u['id']}", headers=ops())     # Lakekeeper's record too
-        r = requests.post(f"{KC}/admin/realms/poldrix/users", headers=h, json={
+        r = requests.post(f"{KC_ADMIN}/admin/realms/poldrix/users", headers=h, json={
             "username": username, "enabled": True, "email": f"{username}@example.invalid",
             "emailVerified": True, "firstName": first, "lastName": last,
             "credentials": [{"type": "password", "value": self.password, "temporary": False}]})
@@ -194,9 +206,10 @@ class Ctx:
         return {"Authorization": f"Bearer {out}"}
 
     # ── helpers ──
-    def sql(self, q, sess=None):
+    def sql(self, q, sess=None, *, strip_to_report: bool = True):
         return results_only((sess or self.s).post(f"{STUDIO}/w/{self.pid}/lh/{self.lh}/sql", data={"query": q},
-                                                  headers={"HX-Request": "true"}).text)
+                                                  headers={"HX-Request": "true"}).text,
+                            strip_to_report=strip_to_report)
 
     def rsql(self, q, sess=None):
         return (sess or self.s).post(f"{STUDIO}/w/{self.pid}/realtime/sql", data={"query": q},
@@ -260,11 +273,11 @@ def base(c: Ctx):
     uid = c.ensure_user(c.user, recreate=not c.dev)
     # an ordinary *creator* (docs/onboarding.md), not a Lakekeeper server admin
     h = kc_admin()
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-creators", "exact": "true"},
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-creators", "exact": "true"},
                        headers=h).json()[0]["id"]
     for _ in range(5):                                  # (checked: a creator, or the run fails at "create workspace" for no clear reason)
-        requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
-        if any(g["id"] == gid for g in requests.get(f"{KC}/admin/realms/poldrix/users/{uid}/groups", headers=h).json()):
+        requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        if any(g["id"] == gid for g in requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups", headers=h).json()):
             break
         time.sleep(2)
         h = kc_admin()
@@ -1467,7 +1480,11 @@ def semantic_model(c: Ctx):
         r = c.s.post(f"{W}/report/{dash}/charts", headers=O, data={"table": f"{c.lh}.models.sales_sales", "viz": "bar", "dim": "customers_region", "agg": "SUM", "measure": "measure:avg_order", "name": f"Avg {c.run}"})
     check("a chart of a measure", "Added chart" in r.text, text(r)[-900:])
     ch = c.s.get(f"{REP}/api/v1/dashboard/{dash}/charts").json()["result"][0]["id"]
-    data = (c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json().get("result") or [{}])[0].get("data") or []
+    ch_res = c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json()
+    if any(e.get("error_type") == "OAUTH2_REDIRECT" for e in (ch_res.get("errors") or [])) or not (ch_res.get("result") or [{}])[0].get("data"):
+        c.superset_query(c.s, c.user, "SELECT 1")
+        ch_res = c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json()
+    data = (ch_res.get("result") or [{}])[0].get("data") or []
     check("with its numbers", {x.get("customers_region"): float(next(v for k, v in x.items() if k != "customers_region")) for x in data} == {"north": 75.0, "south": 30.0}, str(data)[:400])
     r = c.s.post(f"{W}/agents", headers=O, data={"name": "SM agent", "model_id": mid})
     aid = re.search(r"/agents/(\d+)$", r.url).group(1)
@@ -2601,9 +2618,9 @@ def to_report(c: Ctx):
     """A query's result as a view on a report; a viewer's rights hold through it."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     c.sql("CREATE OR REPLACE TABLE bronze.tr AS SELECT * FROM (VALUES ('north', 10), ('south', 35)) AS t(region, amount)")
-    t = c.sql("SELECT region, sum(amount) AS total FROM bronze.tr GROUP BY 1;")
+    t = c.sql("SELECT region, sum(amount) AS total FROM bronze.tr GROUP BY 1;", strip_to_report=False)
     check("the result offers it", "To a report" in t, t[-400:])
-    check("not for SHOW", "To a report" not in c.sql("SHOW SCHEMAS"))
+    check("not for SHOW", "To a report" not in c.sql("SHOW SCHEMAS", strip_to_report=False))
     post = lambda **d: c.s.post(f"{W}/sql-report", headers=O, data={"query": "SELECT region, sum(amount) AS total FROM bronze.tr GROUP BY 1;", "target": f"lakehouse:{c.lh}", "name": f"tr_{c.run}", **d})
     for d, msg in ((dict(query="DELETE FROM bronze.tr"), "that reads"), (dict(name="A b"), "Name the view"), (dict(report="999999"), "isn't part"), (dict(target="eventhouse"), "on a lakehouse")):
         r = post(**d)
@@ -4559,9 +4576,9 @@ def apps_gallery(c: Ctx):
     nothing else that isn't there; the Apps gallery across workspaces with what each app is for; who opened it."""
     O = {"Origin": STUDIO}
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     s = requests.Session()
     try:
         c.login(s, f"{STUDIO}/login", c.user)
@@ -4603,11 +4620,14 @@ def apps_gallery(c: Ctx):
             rest("remove_app_package", name="tabulate")
         except Exception:                                   # noqa: BLE001
             pass
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
 
 def app_subs(c: Ctx):
     """Apps 2.0 (2): a snapshot of an app by email on a schedule, opened as its subscriber in the run's browser (its
     queries run as them), as a picture or a PDF; deleting the app bins its subscriptions."""
+    if (env.get("MAIL") or "none").strip() == "none":
+        print("  (MAIL=none: skipping app_subs SMTP delivery check)")
+        return
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     c.sql("CREATE OR REPLACE TABLE bronze.snap_sales AS SELECT * FROM (VALUES ('North', 120.0), ('South', 80.0)) AS t(region, amount)")
     tok = c.studio_token(c.user)
@@ -4662,9 +4682,9 @@ def dlp_policy(c: Ctx):
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     strip = lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())    # noqa: E731
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     s = requests.Session()
     did, pid2 = None, None
     try:
@@ -4711,7 +4731,7 @@ def dlp_policy(c: Ctx):
         if did:
             s.post(f"{STUDIO}/governance/domains/{did}/workspaces/{c.pid}", headers=O, data={"on": "0"})
             s.post(f"{STUDIO}/governance/domains/{did}/delete", headers=O)
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
 
 def open_mirror(c: Ctx):
     """Open mirroring: another tool drops change files in a landing zone of Files; each run applies the new ones in
@@ -4769,9 +4789,9 @@ def downloads_everywhere(c: Ctx):
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     strip = lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())    # noqa: E731
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     s, did = requests.Session(), None
     switch = lambda on: s.post(f"{STUDIO}/admin/tenant", headers=O, data={"key": "downloads", "on": "1" if on else "0"})   # noqa: E731
     rep = f"https://reports.{D}"
@@ -4848,7 +4868,7 @@ def downloads_everywhere(c: Ctx):
         if did:
             s.post(f"{STUDIO}/governance/domains/{did}/workspaces/{c.pid}", headers=O, data={"on": "0"})
             s.post(f"{STUDIO}/governance/domains/{did}/delete", headers=O)
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
 
 def ui_cleanup(c: Ctx):
     """The UI's item menus and lists: every item can be deleted from its ⋯ menu (apps, experiments, dataflows too); folders open
@@ -4888,9 +4908,9 @@ def ui_cleanup(c: Ctx):
     check("Home: favorite workspaces first, with their star", first and first.group(1) == c.ws_name and f'data-pin="{c.pid}" aria-pressed="true"' in t, first.group(1) if first else t[-300:])
     c.s.post(f"{STUDIO}/workspaces/{c.pid}/pin", headers=O, data={"on": ""})
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     name = f"UI bin {c.run}"
     try:
         s = requests.Session()
@@ -4908,7 +4928,7 @@ def ui_cleanup(c: Ctx):
         r = c.s.post(f"{STUDIO}/workspaces/{pid2}/purge", headers=O, data={"confirm_name": name}, timeout=200)
         check("...and purges it", name not in strip(c.s.get(f"{STUDIO}/workspaces").text), strip(r.text)[:200])
     finally:
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=kc_admin())
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=kc_admin())
 
 def tenant_settings(c: Ctx):
     """Tenant settings: a platform admin switches a feature off for everyone; it's refused (Studio and MCP) and
@@ -4916,9 +4936,9 @@ def tenant_settings(c: Ctx):
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     strip = lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())    # noqa: E731
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     s = requests.Session()
     switch = lambda key, on: s.post(f"{STUDIO}/admin/tenant", headers=O, data={"key": key, "on": "1" if on else "0"})   # noqa: E731
     try:
@@ -4951,7 +4971,7 @@ def tenant_settings(c: Ctx):
     finally:
         for k in ("downloads", "apps", "sharing"):
             switch(k, True)
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
 
 def stream_transform(c: Ctx):
     """No-code stream transformations: filter and fields, and an aggregate per minute, made from the form as
@@ -5147,9 +5167,9 @@ def run_limits(c: Ctx):
     until the first is done, instead of taking another of the platform's slots."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     a = requests.Session()
     made = None
     try:
@@ -5177,7 +5197,7 @@ def run_limits(c: Ctx):
         check(f"...then it starts: {seen}", seen[:1] == ["started"] or seen == ["success", "success"], seen)
     finally:
         a.post(f"{STUDIO}/admin/workspaces/{c.pid}/limit", headers=O, data={"runs": ""})
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
         if made:
             for rid in set(re.findall(rf"/pipelines/{made}/runs/([0-9a-f-]{{36}})", c.s.get(f"{W}/pipelines/{made}").text)):
                 c.s.post(f"{W}/pipelines/{made}/runs/{rid}/cancel", headers=O)
@@ -5192,9 +5212,9 @@ def observatory(c: Ctx):
           c.s.post(f"{STUDIO}/admin/observatory/ask", headers={**O, "Content-Type": "application/json"}, json={"q": "hi"}).status_code >= 400 and
           c.s.post(f"{STUDIO}/admin/observatory/demo", headers={**O, "Content-Type": "application/json"}, json={"on": True}).status_code >= 400)
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     try:
         s = requests.Session()
         c.login(s, f"{STUDIO}/login", c.user)
@@ -5297,7 +5317,7 @@ def observatory(c: Ctx):
         check("questions are JSON only (not a form another site posts)", r.status_code == 415, r.status_code)
         rest("delete_folder", workspace=c.pid, path=tag)
     finally:
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=kc_admin())
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=kc_admin())
 
 
 def data_roles(c: Ctx):
@@ -5536,8 +5556,8 @@ def admin_workspaces(c: Ctx):
     O = {"Origin": STUDIO}
     h = kc_admin()
     uid2 = c.ensure_user(c.user2, False)
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid2}/groups/{gid}", headers=h)
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid2}/groups/{gid}", headers=h)
     try:
         s2 = requests.Session()
         c.login(s2, f"{STUDIO}/login", c.user2)
@@ -5554,7 +5574,7 @@ def admin_workspaces(c: Ctx):
         r = s2.post(f"{STUDIO}/admin/workspaces/{c.pid}/delete", headers=O, data={"confirm_name": "not it"})
         check("deleting needs the workspace's name", r.status_code >= 400 or "Type the workspace" in html.unescape(r.text), r.status_code)
     finally:
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid2}/groups/{gid}", headers=kc_admin())
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid2}/groups/{gid}", headers=kc_admin())
         c.s.post(f"{STUDIO}/w/{c.pid}/members/remove", headers=O, data={"member": f"oidc~{uid2}"})
 
 def lakeview_on_change(c: Ctx):
@@ -5772,15 +5792,15 @@ def admin_signin(c: Ctx):
     from playwright.sync_api import sync_playwright
     h = kc_admin()
     name = f"e2e-adm-{c.run}".lower()
-    for u in requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": name, "exact": "true"}, headers=h).json():
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{u['id']}", headers=h)
-    r = requests.post(f"{KC}/admin/realms/poldrix/users", headers=h, json={
+    for u in requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": name, "exact": "true"}, headers=h).json():
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{u['id']}", headers=h)
+    r = requests.post(f"{KC_ADMIN}/admin/realms/poldrix/users", headers=h, json={
         "username": name, "enabled": True, "email": f"{name}@example.invalid", "emailVerified": True, "firstName": "Admin", "lastName": "Probe",
         "requiredActions": ["CONFIGURE_TOTP"], "credentials": [{"type": "password", "value": c.password, "temporary": False}]})
     uid = r.headers["Location"].rsplit("/", 1)[1]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
-    console = f"{KC}/admin/poldrix/console/"
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    console = f"{KC_ADMIN}/admin/poldrix/console/"
     secret = {"v": "", "used": -1}
 
     def code():                                       # (a code is good once: the next window if this one's used)
@@ -5839,11 +5859,11 @@ def admin_signin(c: Ctx):
             asked = sign_in(pg3)
             check(f"another browser: asked again ({', '.join(asked)})", "password" in asked and "2FA" in asked, pg3.url)
             h = kc_admin()                                 # (its token lasts a minute: a fresh one)
-            cl = requests.get(f"{KC}/admin/realms/poldrix/clients", params={"clientId": "security-admin-console"}, headers=h).json()[0]
+            cl = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/clients", params={"clientId": "security-admin-console"}, headers=h).json()[0]
             check("the console's sessions last 24 hours", cl["attributes"].get("client.session.max.lifespan") == "86400" and cl["attributes"].get("minimum.acr.value") == "2fa", str(cl["attributes"])[:200])
             b.close()
     finally:
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}", headers=kc_admin())
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}", headers=kc_admin())
 
 def sign_in_callbacks(c: Ctx):
     """Exact callback paths: signing in to the catalog UI, Trino's web UI and governance still
@@ -6015,9 +6035,9 @@ def embed_reports(c: Ctx):
     parent = D.split(".", 1)[1]
     ok_site, other = f"https://embedtest.{parent}", f"https://notallowed.{parent}"
     h = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
     a = requests.Session()
     try:
         c.login(a, f"{STUDIO}/login", c.user)
@@ -6065,7 +6085,7 @@ def embed_reports(c: Ctx):
             b.close()
     finally:
         a.post(f"{STUDIO}/admin/tenant/embed", headers=O, data={"sites": ""})
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
 
 def query_studio(c: Ctx):
     """Query Studio (docs/query-studio.md): a run of only the selection, results with types; format, profiles, a
@@ -6662,6 +6682,7 @@ def view_products(c: Ctx):
         check("Customer Service subscribes to Sales", got and got["status"] == "Active", e)
         tool("run_sql", lakehouse=lakes["cs"], sql="CREATE SCHEMA IF NOT EXISTS dbo")
         got, e = tool("run_sql", lakehouse=lakes["cs"], sql="CREATE TABLE dbo.vp_tickets AS SELECT * FROM (VALUES (1, 2), (2, 0)) AS t(customer_id, open_tickets)")
+        c.s.get(f"{STUDIO}/w/{pids['cs']}/lh/{lakes['cs']}/table", params={"schema": "dbo", "table": "vp_tickets"}, timeout=60)
         got, e = tool("run_sql", lakehouse=lakes["cs"], sql=(
             f"CREATE OR REPLACE VIEW dbo.vp_c360 SECURITY INVOKER AS SELECT o.customer_id, sum(o.amount) AS amount, max(t.open_tickets) AS open_tickets "
             f"FROM product_{sslug}.{sv} o JOIN dbo.vp_tickets t ON t.customer_id = o.customer_id GROUP BY o.customer_id"))
@@ -7699,7 +7720,7 @@ def teardown(c: Ctx, ok: bool):
             print(f"(!! workspace {c.ws_name} {c.pid} NOT cleaned up ({purged.status_code}): delete it on the Workspaces page)")
     h = kc_admin()
     for uid in c.kc_ids.values():
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}", headers=h)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}", headers=h)
         requests.delete(f"{MGMT}/user/oidc~{uid}", headers=ops())   # else Studio's member picker keeps it
     hub, hh = f"https://{NB}/hub/api", {"Authorization": f"token {env['POLDRIX_TEST_HUB_TOKEN']}"}
     for name in (c.user, c.user2):          # through the hub API, so its state stays consistent
@@ -8043,9 +8064,9 @@ def excel_odata(c: Ctx):
 
     # the private data policy and the downloads switch
     hk = kc_admin()
-    uid = requests.get(f"{KC}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=hk).json()[0]["id"]
-    gid = requests.get(f"{KC}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=hk).json()[0]["id"]
-    requests.put(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=hk)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=hk).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=hk).json()[0]["id"]
+    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=hk)
     s, did = requests.Session(), None
     switch = lambda on: s.post(f"{STUDIO}/admin/tenant", headers=O, data={"key": "downloads", "on": "1" if on else "0"})   # noqa: E731
     try:
@@ -8075,7 +8096,7 @@ def excel_odata(c: Ctx):
         if did:
             s.post(f"{STUDIO}/governance/domains/{did}/workspaces/{c.pid}", headers=O, data={"on": "0"})
             s.post(f"{STUDIO}/governance/domains/{did}/delete", headers=O)
-        requests.delete(f"{KC}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=hk)
+        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=hk)
 
     # a viewer: their rows, masked
     c.ensure_user(c.user2, False)

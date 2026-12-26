@@ -22,7 +22,7 @@ Treat `<ip>.sslip.io` / `poldrix.local` as a disposable 30-day sandbox. To move 
    ```
 3. **Reset the evaluation stack and run permanent setup** (or install fresh on your permanent server):
    ```bash
-   docker compose -p poldrix down -v && rm -rf .env .poldrix-local-ca
+   docker compose -p poldrix down -v && docker volume rm -f poldrix-nb-local-ca && rm -rf .env .poldrix-local-ca
    ./poldrix setup
    ```
    Answer the prompts with your permanent domain (`data.example.com`), certificate route (`dns:<provider>`, `http`, or `manual`), mail (`resend`, `smtp`, or `none`), and optional Ollama URL (press Enter to skip).

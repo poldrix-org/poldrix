@@ -582,7 +582,7 @@ EOF
     local ip; ip=$(host_ip)
     local prod_line
     if [[ "$d" == *.sslip.io || "$d" == "poldrix.local" ]]; then
-      prod_line="Export any test workspaces, reset (docker compose -p poldrix down -v && rm -rf .env .poldrix-local-ca), and run ./poldrix setup with your domain (docs/going-to-production.md)."
+      prod_line="Export any test workspaces, reset (docker compose -p poldrix down -v && docker volume rm -f poldrix-nb-local-ca && rm -rf .env .poldrix-local-ca), and run ./poldrix setup with your domain (docs/going-to-production.md)."
     else
       prod_line="Upgrade in place keeping all data: ./poldrix setup --tls dns:<provider> --mail smtp|resend (docs/going-to-production.md)."
     fi

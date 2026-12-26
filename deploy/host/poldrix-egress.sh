@@ -81,9 +81,14 @@ host_ordered() {     # POLDRIX-HOST: answers to its own connections, then refuse
   fi
 }
 
-DNS=$(awk '/^nameserver/ && $2 ~ /^[0-9.]+$/ {print $2}' /run/systemd/resolve/resolv.conf 2>/dev/null || true)
-# Early in boot the resolver may not be known yet: then allow DNS (only) to private addresses.
-[ -n "$DNS" ] || DNS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
+if [ -n "${POLDRIX_DNS_PROXY_IP:-}" ]; then
+  # When Poldrix DNS-intercepting proxy is enabled, allow UDP/TCP 53 ONLY to the proxy (closes port-53 exfiltration).
+  DNS="$POLDRIX_DNS_PROXY_IP"
+else
+  DNS=$(awk '/^nameserver/ && $2 ~ /^[0-9.]+$/ {print $2}' /run/systemd/resolve/resolv.conf 2>/dev/null || true)
+  # Early in boot the resolver may not be known yet: then allow DNS (only) to private addresses.
+  [ -n "$DNS" ] || DNS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
+fi
 
 ip2int() { IFS=. read -r a b c d <<EOF
 $1
@@ -95,6 +100,13 @@ in_net() {   # in_net <address> <a.b.c.d/len>
   m=$(( (0xFFFFFFFF << (32 - l)) & 0xFFFFFFFF ))
   [ $(( $(ip2int "$1") & m )) -eq $(( $(ip2int "$n") & m )) ]
 }
+nets_overlap() {   # nets_overlap <a.b.c.d/len1> <a.b.c.d/len2>
+  n1=${1%/*}; l1=${1#*/}; n2=${2%/*}; l2=${2#*/}
+  l=$l1; [ "$l2" -lt "$l" ] && l=$l2
+  [ "$l" -eq 0 ] && return 0
+  m=$(( (0xFFFFFFFF << (32 - l)) & 0xFFFFFFFF ))
+  [ $(( $(ip2int "$n1") & m )) -eq $(( $(ip2int "$n2") & m )) ]
+}
 
 # The host's own addresses, and the networks of its Docker bridges (the platform's own services).
 OWN=$(ip -o -4 addr show 2>/dev/null | awk '{split($4, a, "/"); print a[1]}')
@@ -103,21 +115,24 @@ NETS=$(ip -o -4 route show proto kernel 2>/dev/null | awk '$3 ~ /^(docker|br-|po
 exceptions() {   # what POLDRIX-EGRESS lets through ahead of its refusals: "<destination> <udp|tcp> <port>" per line (DNS,
                  # then the gateway's entries), with "#applied <address> <port> <open, or why not>" lines for Studio
   for d in $DNS; do echo "$d udp 53"; echo "$d tcp 53"; done
-  # Gateway entries: "a.b.c.d port" per line (no leading zeros); anything else is ignored. Never the host
-  # itself, its Docker networks, loopback, link-local, multicast or 0/8.
+  # Gateway entries: "a.b.c.d port" or narrow CIDR "a.b.c.d/24..32 port" per line (no leading zeros);
+  # anything else is ignored. Never the host itself, its Docker networks, loopback, link-local, multicast or 0/8.
   if [ -f "$GATEWAY/allow.txt" ] && [ ! -L "$GATEWAY/allow.txt" ]; then
     O='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
-    grep -E "^$O\\.$O\\.$O\\.$O [1-9][0-9]{0,4}\$" "$GATEWAY/allow.txt" | head -n 1000 | while read -r addr port; do
+    P='(/(2[4-9]|3[0-2]))?'
+    grep -E "^$O\\.$O\\.$O\\.$O$P [1-9][0-9]{0,4}\$" "$GATEWAY/allow.txt" | head -n 1000 | while read -r spec port; do
       why=""
       [ "$port" -le 65535 ] || continue
-      for x in "0.0.0.0/8" "127.0.0.0/8" "169.254.0.0/16" "224.0.0.0/3"; do in_net "$addr" "$x" && why="loopback, link-local or multicast"; done
-      for n in $NETS; do in_net "$addr" "$n" && why="the platform's own network"; done
-      for a in $OWN; do [ "$a" = "$addr" ] && why="the host itself"; done
+      cidr=$spec
+      case "$spec" in */*) ;; *) cidr="$spec/32" ;; esac
+      for x in "0.0.0.0/8" "127.0.0.0/8" "169.254.0.0/16" "224.0.0.0/3"; do nets_overlap "$cidr" "$x" && why="loopback, link-local or multicast"; done
+      for n in $NETS; do nets_overlap "$cidr" "$n" && why="the platform's own network"; done
+      for a in $OWN; do in_net "$a" "$cidr" && why="the host itself"; done
       if [ -z "$why" ]; then
-        echo "$addr/32 tcp $port"
+        echo "$cidr tcp $port"
         why=open
       fi
-      echo "#applied $addr $port $why"
+      echo "#applied $spec $port $why"
     done
   fi
 }

@@ -44,7 +44,7 @@ for name, extra in {"dns": {"TLS_MODE": "dns:cloudflare", "CF_DNS_API_TOKEN": "x
 PY
 ok "every certificate mode renders and validates"
 
-docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning -s sh deploy/db-init.sh deploy/init.sh deploy/opa-policies*.sh
+docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning -s sh deploy/db-init.sh deploy/init.sh deploy/opa-policies*.sh deploy/host/poldrix-egress.sh
 docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning -s bash deploy/risingwave-run.sh
 shopt -s nullglob     # (upgrades/ may have no steps)
 docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning poldrix scripts/*.sh scripts/lib/*.sh upgrades/*.sh
@@ -65,7 +65,7 @@ python3 -m compileall -q studio/app images tests scripts >/dev/null
 ok "Python compiles"
 
 # unused imports and variables, names that don't exist (ruff; the ./poldrix script is bash, tests keep imports for their effects)
-docker run --rm -v "$PWD:/src:ro" -w /src "$RUFF" check --no-cache --quiet --select F401,F811,F821,F841 studio/app images scripts
+docker run --rm -v "$PWD:/src:ro" -w /src "$RUFF" check --no-cache --quiet --select F401,F811,F821,F841 studio/app images scripts deploy/host
 ok "ruff: nothing unused, no unknown names"
 
 scripts/pin-images.py --check
@@ -107,7 +107,7 @@ fi
 docker build -q -t poldrix-studio-test studio >/dev/null
 if [ "${COVERAGE:-0}" = "1" ] || [ -n "${DIFF_COVER_BASE:-}" ]; then
   docker run --rm -v "$PWD/tests/unit:/srv/studio/tests:ro" -v "$PWD/tests/fixtures:/srv/test-fixtures:ro" -v "$PWD/scripts:/srv/scripts:ro" -v "$PWD/images:/srv/images:ro" -v "$PWD/docs:/srv/docs:ro" -v "$PWD/skills:/srv/skills:ro" -v "$PWD/deploy:/srv/deploy:ro" -v "$PWD/compose.yaml:/srv/compose.yaml:ro" -v "$PWD/studio/Dockerfile:/srv/studio/Dockerfile:ro" -v "$PWD/THIRD-PARTY.md:/srv/THIRD-PARTY.md:ro" -v "$PWD/poldrix:/srv/poldrix:ro" -v "$PWD/.env.example:/srv/.env.example:ro" -v "$PWD/.github:/srv/.github:ro" -v "$tmp:/srv/out" -e PYTHONDONTWRITEBYTECODE=1 \
-    poldrix-studio-test sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq jq nodejs >/dev/null 2>&1 && pip install -q pytest==9.2.0 pytest-cov==6.1.1 aiohttp==3.14.5 pandas==2.3.3 SQLAlchemy==2.0.58 duckdb==2.0.1 >/dev/null 2>&1 && python -m pytest -q -p no:cacheprovider -rs --cov=/srv/studio/app --cov=/srv/scripts --cov=/srv/images --cov-report=json:/srv/out/coverage.json --cov-report=term:skip-covered tests"
+    poldrix-studio-test sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq jq nodejs >/dev/null 2>&1 && pip install -q pytest==9.2.0 pytest-cov==6.1.1 aiohttp==3.14.5 pandas==2.3.3 SQLAlchemy==2.0.58 duckdb==2.0.1 >/dev/null 2>&1 && python -m pytest -q -p no:cacheprovider -rs --cov=/srv/studio/app --cov=/srv/scripts --cov=/srv/images --cov=/srv/deploy/host --cov-report=json:/srv/out/coverage.json --cov-report=term:skip-covered tests"
   if [ -n "${DIFF_COVER_BASE:-}" ]; then
     scripts/diff_cover.py --coverage-json "$tmp/coverage.json" --base "$DIFF_COVER_BASE" --min-pct "${DIFF_COVER_MIN:-80}"
   fi

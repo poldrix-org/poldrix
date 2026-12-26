@@ -42,7 +42,7 @@ def parse_diff_added_lines(diff_text: str) -> dict[str, set[int]]:
 def evaluate_diff_coverage(
     cov_data: dict,
     changed_lines: dict[str, set[int]],
-    prefixes: tuple[str, ...] = ("studio/app/", "images/", "scripts/"),
+    prefixes: tuple[str, ...] = ("studio/app/", "images/", "scripts/", "deploy/host/"),
 ) -> tuple[int, int, dict[str, tuple[int, int, list[int]]]]:
     """Compute (covered_changed, total_executable_changed, per_file_details)."""
     files = cov_data.get("files") or {}
@@ -56,6 +56,8 @@ def evaluate_diff_coverage(
                     nk = "studio/" + nk[len(marker):]
                 else:
                     nk = nk[len(marker):]
+        if nk.startswith("app/"):
+            nk = "studio/" + nk
         norm_cov[nk] = v
 
     covered = 0

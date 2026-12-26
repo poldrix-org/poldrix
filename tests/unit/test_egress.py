@@ -300,3 +300,35 @@ def test_the_hosts_own_addresses_go_to_studio(tmp_path):
     assert p.returncode == 0, p.stderr
     assert (tmp_path / "gw" / "host.txt").read_text() == "192.168.1.5\n"
     assert not [f for f in (tmp_path / "gw").iterdir() if f.name.startswith(".host.")]
+
+
+def test_narrow_private_cidr_and_dns_proxy_lockdown(tmp_path):
+    """CORE-02: /24../32 CIDRs accepted with overlap checks; broader CIDRs ignored; POLDRIX_DNS_PROXY_IP locks port 53."""
+    p, rules, applied = _run(
+        tmp_path,
+        "10.20.4.0/28 5432\n"
+        "10.20.0.0/23 5432\n"          # too broad -> ignored by regex
+        "172.18.0.0/24 5432\n"         # overlaps Docker bridge 172.18.0.0/16 -> refused
+        "192.168.1.0/28 5432\n"        # contains host IP 192.168.1.5 -> refused
+        "169.254.1.0/28 80\n",         # link-local -> refused
+        POLDRIX_DNS_PROXY_IP="172.30.0.53",
+    )
+    assert p.returncode == 0, p.stderr
+    assert "-A POLDRIX-EGRESS -d 10.20.4.0/28 -p tcp --dport 5432 -j RETURN" in rules
+    assert "10.20.0.0/23" not in rules
+    assert "172.18.0.0/24" not in rules
+    assert "192.168.1.0/28" not in rules
+    assert "169.254.1.0/28" not in rules
+    # DNS port 53 locked strictly to POLDRIX_DNS_PROXY_IP
+    dns_rules = [ln for ln in rules.splitlines() if "--dport 53 " in ln]
+    assert dns_rules == [
+        "-A POLDRIX-EGRESS -d 172.30.0.53 -p udp --dport 53 -j RETURN",
+        "-A POLDRIX-EGRESS -d 172.30.0.53 -p tcp --dport 53 -j RETURN",
+    ]
+    assert applied.splitlines() == [
+        "10.20.4.0/28 5432 open",
+        "172.18.0.0/24 5432 the platform's own network",
+        "192.168.1.0/28 5432 the host itself",
+        "169.254.1.0/28 80 loopback, link-local or multicast",
+    ]
+    assert _run(tmp_path, None, "--check", POLDRIX_DNS_PROXY_IP="172.30.0.53")[0].returncode == 0

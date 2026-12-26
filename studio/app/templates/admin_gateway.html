@@ -33,11 +33,11 @@
 
 <div id="add">
 <form method="post" action="/admin/gateway" class="gov-row">
-  <label>Server name or address <input name="host" required maxlength="253" placeholder="nas.home or 192.168.1.20" autocomplete="off" spellcheck="false" value="{{ form.host }}"></label>
+  <label>Server name, address, or narrow CIDR <input name="host" required maxlength="253" placeholder="nas.home, 192.168.1.20, or 10.20.4.0/28" autocomplete="off" spellcheck="false" value="{{ form.host }}"></label>
   <label>Port <input name="port" type="number" min="1" max="65535" required placeholder="5432" style="min-width:0;width:7em" value="{{ form.port }}"></label>
   <label class="grow">Note <input name="note" maxlength="200" placeholder="what it is, who asked" autocomplete="off" value="{{ form.note }}"></label>
   <button type="submit" class="small">Allow</button></form>
-<p><small class="muted">Names are looked up again every hour. The platform's own addresses, and the host it runs on, can't be opened.
+<p><small class="muted">Names are looked up again on demand and every hour; private IPv4 CIDRs up to <code>/24</code> (e.g. <code>10.20.4.0/28</code>) are supported for fixed database subnets. The platform's own addresses, and the host it runs on, can't be opened.
   TCP only. At most {{ max_entries }} entries.</small></p>
 </div>
 

@@ -39,6 +39,7 @@ create table if not exists gateway (
 DIR = os.environ.get("POLDRIX_GATEWAY_DIR", "/gateway")
 HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 MAX = 200
+MIN_CIDR_PREFIX = 24        # narrow private CIDRs only (/24 to /32, at most 256 addresses)
 REFRESH_SECONDS = 60        # re-resolve gateway hostnames every minute (DHCP / failover / rotating DNS)
 GRACE_SECONDS = 1800        # keep recently-seen IPs open 30 min so rotating pools & active failover don't drop
 MAX_ADDRS_PER_ENTRY = 32    # cap IPs retained per hostname entry
@@ -58,6 +59,35 @@ def _is_ip(host: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _parse_cidr(host: str) -> ipaddress.IPv4Network | None:
+    if "/" not in (host or ""):
+        return None
+    try:
+        net = ipaddress.ip_network(host, strict=False)
+    except ValueError:
+        return None
+    return net if isinstance(net, ipaddress.IPv4Network) else None
+
+
+def _cidr_overlaps_forbidden(net: ipaddress.IPv4Network) -> bool:
+    from .connections import _local_networks
+    forbidden = (
+        ipaddress.IPv4Network("0.0.0.0/8"),
+        ipaddress.IPv4Network("127.0.0.0/8"),
+        ipaddress.IPv4Network("169.254.0.0/16"),
+        ipaddress.IPv4Network("224.0.0.0/3"),
+    )
+    if any(net.overlaps(f) for f in forbidden):
+        return True
+    for ln in _local_networks():
+        if isinstance(ln, ipaddress.IPv4Network) and net.overlaps(ln):
+            return True
+    for ha in host_addrs():
+        if ha.version == 4 and ha in net:
+            return True
+    return False
 
 
 def _load_seen(row: dict) -> dict[str, float]:
@@ -92,6 +122,16 @@ def _norm_host(host: str) -> str:
     host = (host or "").strip().lower().rstrip(".")
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
+    if "/" in host:
+        try:
+            net = ipaddress.ip_network(host, strict=False)
+        except ValueError:
+            raise ApiError("Host: a name (nas.home), an address (192.168.1.20), or a narrow CIDR (10.20.4.0/28).")
+        if net.version != 4:
+            raise ApiError("IPv4 addresses only (the platform's networks have no IPv6).")
+        if net.prefixlen < MIN_CIDR_PREFIX:
+            raise ApiError(f"CIDR too broad (/{net.prefixlen}): use /{MIN_CIDR_PREFIX} to /32 (at most 256 addresses).")
+        return str(net.network_address) if net.prefixlen == 32 else str(net)
     try:
         a = _v4(ipaddress.ip_address(host))
     except ValueError:
@@ -101,7 +141,7 @@ def _norm_host(host: str) -> str:
             raise ApiError("IPv4 addresses only (the platform's networks have no IPv6).")
         return str(a)
     if not HOST_RE.match(host):
-        raise ApiError("Host: a name (nas.home) or an address (192.168.1.20).")
+        raise ApiError("Host: a name (nas.home), an address (192.168.1.20), or a narrow CIDR (10.20.4.0/28).")
     return host
 
 
@@ -165,6 +205,21 @@ async def add(host: str, port, note: str, by: str) -> dict:
     if not 1 <= port <= 65535:
         raise ApiError("Port: a number from 1 to 65535.")
     note = (note or "").strip()[:200]
+    net = _parse_cidr(host)
+    if net is not None:
+        if _cidr_overlaps_forbidden(net):
+            raise ApiError(f"{host} overlaps the platform itself (or loopback, link-local or multicast): those stay closed.")
+        if net.is_global:
+            raise ApiError(f"{host} is on the internet: public addresses need no gateway entry.")
+        if len(db.q("select 1 from gateway")) >= MAX:
+            raise ApiError(f"At most {MAX} entries.")
+        now = time.time()
+        v4 = [str(net)]
+        seen = {str(net): now}
+        db.x("insert or replace into gateway (host, port, note, addrs, seen, added_by, added_at, resolved_at) values (?,?,?,?,?,?,?,?)",
+             host, port, note, json.dumps(v4), json.dumps(seen), by, now, now)
+        write()
+        return {"host": host, "port": port, "addrs": v4}
     addrs = await asyncio.to_thread(_resolve, host)
     if not addrs:
         raise ApiError(f"Can't resolve {host}: the platform's DNS doesn't know it.")
@@ -199,7 +254,7 @@ def remove(host: str, port: int) -> bool:
 def _sync_hostname(host: str, port: int, found: list) -> bool:
     """If (host, port) is a registered non-IP gateway hostname and `found` has valid private IPv4s (none platform-own),
     merge them into its rolling pool and rewrite allow.txt immediately (0-second failover for Studio connections)."""
-    if _is_ip(host):
+    if _is_ip(host) or _parse_cidr(host) is not None:
         return False
     rows = db.q("select * from gateway where host=? and port=?", host, port)
     if not rows:
@@ -232,8 +287,16 @@ def allowed(host: str, port: int, addrs=None) -> bool:
         return False
     if any(a.version != 4 for a in found if not a.is_global):
         return False                                   # (a private IPv6 address: the firewall opens none)
-    now = {str(a) for a in found if not a.is_global}  # (the private ones: public addresses need no entry)
-    return bool(now) and any(now <= set(json.loads(r["addrs"] or "[]")) for r in db.q("select addrs from gateway where port=?", port))
+    now_ips = [a for a in found if not a.is_global]      # (the private ones: public addresses need no entry)
+    if not now_ips:
+        return False
+    for r in db.q("select addrs from gateway where port=?", port):
+        allowed_items = json.loads(r["addrs"] or "[]")
+        nets = [n for item in allowed_items if (n := _parse_cidr(item)) is not None]
+        exact = {item for item in allowed_items if "/" not in item}
+        if all((str(ip) in exact) or any(ip in n for n in nets) for ip in now_ips):
+            return True
+    return False
 
 
 def check(host: str, port: int, addrs: list, what: str = "") -> None:
@@ -265,11 +328,20 @@ def _lines() -> str:
     return "\n".join(sorted(set(out))) + ("\n" if out else "")
 
 
-def write() -> bool:
-    """allow.txt: one 'address port' per line. Written only when it changes (the host re-applies on change)."""
-    if not os.path.isdir(DIR):
-        return False
-    path, text = os.path.join(DIR, "allow.txt"), _lines()
+def _allow_hosts_json() -> str:
+    """Structured allowlist for the Poldrix DNS-intercepting proxy (allow-hosts.json)."""
+    hosts: dict[str, list[int]] = {}
+    cidrs: list[dict] = []
+    for r in db.q("select host, port from gateway order by host, port"):
+        h, p = r["host"], int(r["port"])
+        if _parse_cidr(h) is not None:
+            cidrs.append({"cidr": h, "port": p})
+        elif not _is_ip(h):
+            hosts.setdefault(h, []).append(p)
+    return json.dumps({"version": 1, "hosts": hosts, "cidrs": cidrs}, indent=2, sort_keys=True) + "\n"
+
+
+def _write_if_changed(path: str, text: str) -> bool:
     try:
         if open(path).read() == text:
             return False
@@ -280,6 +352,15 @@ def write() -> bool:
         f.write(text)
     os.replace(tmp, path)
     return True
+
+
+def write() -> bool:
+    """allow.txt: one 'address-or-cidr port' per line; allow-hosts.json: hostname->ports map for DNS proxy."""
+    if not os.path.isdir(DIR):
+        return False
+    changed = _write_if_changed(os.path.join(DIR, "allow.txt"), _lines())
+    _write_if_changed(os.path.join(DIR, "allow-hosts.json"), _allow_hosts_json())
+    return changed
 
 
 def _applied() -> dict | None:
@@ -309,6 +390,12 @@ async def refresh() -> int:
     n = 0
     now = time.time()
     for r in db.q("select * from gateway"):
+        if _parse_cidr(r["host"]) is not None:
+            net = _parse_cidr(r["host"])
+            if _cidr_overlaps_forbidden(net):
+                db.x("update gateway set addrs='[]', seen='{}', resolved_at=? where host=? and port=?", now, r["host"], r["port"])
+                n += 1
+            continue
         addrs = await asyncio.to_thread(_resolve, r["host"])
         if not addrs:
             continue                                   # not resolvable just now: keep what it was

@@ -379,7 +379,8 @@ async def admin_governance(request: Request, user: User = Depends(current_user))
     """Configuration › Governance: what holds for the whole platform (its private data policy); domains are on Governance."""
     from .. import dlp
     _admin(user)
-    return await page(request, "admin_governance.html", user, dlp_p=dlp.policy("platform"))
+    return await page(request, "admin_governance.html", user, dlp_p=dlp.policy("platform"), exposed=await asyncio.to_thread(dlp.exposed),
+                      names=await datagov.workspace_names())
 
 
 @router.post("/governance/policy")

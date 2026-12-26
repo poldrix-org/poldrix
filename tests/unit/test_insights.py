@@ -111,3 +111,66 @@ def test_the_time_is_remembered_per_person():
     ins.init()
     d.x("delete from insights_range")
     assert ins.chosen("a") == "7d" and ins.chosen("a", "1d") == "1d" and ins.chosen("a") == "1d" and ins.chosen("b") == "7d" and ins.chosen("a", "nonsense") == "1d"
+
+
+def upkeep(table="ins_a.events.readings", fail=None):
+    c, s, t = table.split(".")
+    e = event(f'ALTER TABLE "{c}"."{s}"."{t}" EXECUTE optimize', () if fail else ((c, s, t),), kind="ALTER_TABLE_EXECUTE", sub="sa-a",
+              fail=fail and {"errorCode": {"name": "GENERIC_INTERNAL_ERROR"}, "failureMessage": fail})
+    e["context"]["source"] = ins.UPKEEP
+    return e
+
+
+def test_poldrix_own_queries_are_counted_apart(i):
+    i.add(event("SELECT * FROM t")); i.add(upkeep()); i.add(upkeep(fail="gone"))
+    assert len(i.rows("recent", "pa", 7)) == 3 and [r["sub"] for r in i.rows("recent", "pa", 7, own=False)] == ["ann"]
+    t = i.totals("pa", 7, own=False)
+    assert (t["n"], t["own"], t["own_failed"]) == (1, 2, 1) and i.totals("pa", 7)["n"] == 3
+    # what ran before the maintenance had its own source: by what it does, and only as a workspace's identity
+    sql = 'ALTER TABLE "a"."b"."c" EXECUTE optimize'
+    assert ins.is_own("poldrix-studio", "sa-a", sql, "", {"sa-a"}) and not ins.is_own("poldrix-studio", "ann", sql, "", {"sa-a"})
+    assert not ins.is_own("poldrix-studio", "sa-a", "SELECT * FROM a.b.c", "a.b.c", {"sa-a"}) and not ins.is_own("superset", "sa-a", sql, "", {"sa-a"})
+    assert ins.is_own("poldrix-studio", "ann", "x", "a.b.c$files, a.b.c$snapshots", set()) and not ins.is_own("poldrix-studio", "ann", "x", "a.b.c, a.b.c$files", set())
+
+
+def test_what_most_failures_have_in_common(i):
+    assert i.failing("pa", 7) is None
+    for _ in range(4):
+        i.add(upkeep(fail="Failed to get status for file: x.parquet"))
+    assert i.failing("pa", 7) is None                                       # (a few failures aren't a pattern)
+    for _ in range(2):
+        i.add(upkeep(fail="Failed to get status for file: x.parquet"))
+    i.add(upkeep()); i.add(event("SELECT nope", fail={"errorCode": {"name": "COLUMN_NOT_FOUND"}, "failureMessage": "no column"}))
+    f = i.failing("pa", 7)
+    assert (f["table"], f["n"], f["total"], f["runs"], f["runs_failed"], f["what"], f["own"]) == ("ins_a.events.readings", 6, 7, 7, 6, "optimize", True)
+    assert f["error"] == "Failed to get status for file: x.parquet" and i.failing("pb", 7) is None
+    for k in range(20):                                                     # spread over many tables: nothing stands out
+        i.add(event(f"SELECT * FROM t{k}", (("ins_a", "dbo", f"t{k}"),), fail={"errorCode": {"name": "X"}, "failureMessage": "y"}))
+    assert i.failing("pa", 7) is None
+
+
+def test_the_tests_queries_are_left_out_without_comparing_each_with_every_test_workspace(i):
+    from app import testtraces
+    testtraces.init()
+    try:
+        db.x("insert or ignore into test_workspaces values ('pb')")
+        i.add(event("SELECT 1 FROM t")); i.add(event("SELECT 2 FROM x", (("ins_b", "dbo", "x"),)))
+        i.add(event("SELECT 3 FROM t, x", (("ins_a", "dbo", "t"), ("ins_b", "dbo", "x"))))
+        assert i.totals(None, 7)["n"] == 3 and i.totals(None, 7, tests=False)["n"] == 1
+        with db.conn() as c:                                                # as on a busy install: many queries, many test workspaces
+            c.executemany("insert or ignore into test_workspaces values (?)", [(f"tw-{k}",) for k in range(1500)])
+            c.executemany("insert into trino_queries (query_id, at, sub, source, projects, tables, sql, shape, wall, error) values (?,?,?,?,?,?,?,?,1,'')",
+                          [(f"q{k}", time.time(), "ann", "poldrix-studio", ",pa," if k % 9 else f",tw-{k % 1500},", "ins_a.dbo.t", "s", f"s{k % 50}") for k in range(20000)])
+        t0 = time.process_time()
+        n = i.totals(None, 7, tests=False)["n"]; i.rows("frequent", None, 7, tests=False); i.rows("people", None, 7, tests=False); i.failing(None, 7, tests=False)
+        assert n == 1 + sum(1 for k in range(20000) if k % 9) and time.process_time() - t0 < 3      # (it took over 10 s)
+    finally:
+        db.x("delete from test_workspaces")
+
+
+def test_an_existing_install_gets_its_own_queries_marked(i):
+    i.add(event('SELECT * FROM "t$files"', (("ins_a", "dbo", "t$files"),))); i.add(event("SELECT * FROM t"))
+    with db.conn() as c:
+        c.execute("alter table trino_queries drop column own")
+    ins.init(); ins.init()
+    assert i.totals("pa", 7, own=False)["n"] == 1 and i.totals("pa", 7, own=False)["own"] == 1

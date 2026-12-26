@@ -100,6 +100,7 @@ def _rel(t) -> str:
 
 
 tpl.env.filters["dur"] = _dur
+tpl.env.filters["lasted"] = lambda s: " ".join(_dur(max(0, s)).split(" ")[:2])        # (how long something lasts: the biggest unit)
 tpl.env.filters["rel"] = _rel
 
 

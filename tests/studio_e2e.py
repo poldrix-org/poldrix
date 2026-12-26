@@ -809,10 +809,10 @@ def query_insights(c: Ctx):
     get = lambda **p: html.unescape(c.s.get(f"{W}/insights", params=p).text)
     for _ in range(10):
         t = get(view="frequent", q=f"qi{c.run}")
-        if "<td class=\"n\">3</td>" in t:
+        if "<td class=\"n num\">3</td>" in t:
             break
         time.sleep(2)
-    check("three runs of one query", "<td class=\"n\">3</td>" in t and t.count(f"qi{c.run}") >= 2 and "bronze.orders" in t, t[-1500:])
+    check("three runs of one query", "<td class=\"n num\">3</td>" in t and t.count(f"qi{c.run}") >= 2 and "bronze.orders" in t, t[-1500:])
     t = get(view="failed", q=f"nocol_{c.run}")
     check("the failed one, with why", "COLUMN_NOT_FOUND" in t, t[-1200:])
     check("by person", c.user in get(view="people"))

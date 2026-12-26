@@ -15,12 +15,12 @@
   <button type="submit" class="small secondary">Apply</button>{% if keep %} <a class="small clear" href="{{ base }}">Clear</a>{% endif %}
 </form>
 {% if rows %}
-<div class="table-scroll"><table class="items panel"><thead><tr><th>When</th><th>Person</th><th>Action</th>{% if ws is not defined %}<th>Workspace</th>{% endif %}<th>On</th><th></th></tr></thead><tbody>
+<div class="table-scroll"><table class="items panel audit"><thead><tr><th>When</th><th>Person</th><th>Action</th>{% if ws is not defined %}<th>Workspace</th>{% endif %}<th>On</th></tr></thead><tbody>
 {% for r in rows %}<tr><td><small title="{{ r.at | ts }}">{{ r.at | rel }}</small></td><td>{{ r.who }}<div class="muted"><small>{{ {'studio': 'Studio', 'api': 'API', 'mcp': 'MCP', 'odata': 'Excel (OData)', 'keycloak': 'Sign-in'}.get(r.via, r.via) }}</small></div></td>
-  <td>{{ r.action }}{% if r.n > 1 %} <small class="muted">{{ r.n }} times</small>{% endif %}</td>
+  <td>{{ r.action }}{% if r.n > 1 %} <small class="muted">{{ r.n }} times</small>{% endif %}
+    {% if not r.ok %}<div class="audit-why"><span class="status failure">refused</span>{% if r.detail.error %} <small class="muted">{{ r.detail.error }}</small>{% endif %}</div>{% endif %}</td>
   {% if ws is not defined %}<td><small>{% if r.project_id in names %}<a href="/w/{{ r.project_id }}">{{ names[r.project_id] }}</a>{% elif r.project_id %}<span class="muted" title="Workspace {{ r.project_id }} (deleted, or not known)">…{{ r.project_id[-8:] }}</span>{% endif %}</small></td>{% endif %}
-  <td><small>{{ r.target }}{% for k, v in r.detail.items() if k != 'error' %}<div class="muted">{{ k.replace('_', ' ') }}: {{ v }}</div>{% endfor %}</small></td>
-  <td>{% if not r.ok %}<span class="status failure">refused</span>{% if r.detail.error %}<div class="muted"><small>{{ r.detail.error }}</small></div>{% endif %}{% endif %}</td></tr>
+  <td><small>{{ r.target }}{% for k, v in r.detail.items() if k != 'error' %}<div class="muted">{{ k.replace('_', ' ') }}: {{ v }}</div>{% endfor %}</small></td></tr>
 {% endfor %}</tbody></table></div>
 <p>{% if f.page %}<a href="{{ base }}?{{ keep }}{{ '&' if keep }}page={{ f.page - 1 }}">Newer</a>{% endif %} {% if more %}<a href="{{ base }}?{{ keep }}{{ '&' if keep }}page={{ f.page + 1 }}">Older</a>{% endif %}</p>
 {% else %}<div class="empty">Nothing{% if keep %} matches{% else %} yet{% endif %}.</div>{% endif %}

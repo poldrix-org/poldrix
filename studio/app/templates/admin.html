@@ -18,8 +18,14 @@ password and set up 2FA at the first sign-in.{% endif %}</div>
   URL <code>{{ scim_token.endpoint }}</code>, and this as the bearer (secret) token. {{ scim_token.note }}</div>
 {% endif %}
 {% if directory %}
-<div class="card" style="max-width:860px" id="directory">
-  <h2 style="margin-top:0">Directory</h2>
+{% set attention = directory.error or scim_token or directory.clashes or directory.todos %}
+<div class="card dir-card" id="directory">
+  <div class="dir-line"><span><b>{{ 'Test directory' if directory.source == 'sim' else 'Directory' }}</b>
+    {% if directory.error %}<span class="error">the last round failed: {{ directory.error }}</span>
+    {% elif directory.last_ok %}{% if directory.counts %}{{ directory.counts.people }} {{ 'person' if directory.counts.people == 1 else 'people' }}, {{ directory.counts.groups }} group{{ 's' if directory.counts.groups != 1 }} · {% endif %}applied {{ directory.last_ok | ts }}
+    {% else %}not applied yet{% endif %}</span>
+    <form method="post" action="/admin/directory/sync" class="inline"><button class="small secondary">Apply now</button></form></div>
+  <details{{ ' open' if attention }}><summary>Directory{% if directory.scim %} and SCIM{% endif %} settings</summary>
   <p>{% if directory.source == 'sim' %}The <b>test directory</b> (the simulator) is this platform's directory: its people,
     groups and roles are made on its own page and pushed here.{% else %}Your directory pushes its people and groups here by SCIM.{% endif %}
     People get their account when the directory sends them, and sign in through it (then Poldrix's own second factor). The directory decides
@@ -32,7 +38,6 @@ password and set up 2FA at the first sign-in.{% endif %}</div>
     {{ directory.last_ok | ts }}{% if directory.counts %}: {{ directory.counts.people }} people in the directory ({{ directory.counts.enabled }} enabled),
     {{ directory.counts.groups }} groups, {{ directory.counts.admins }} platform admins, {{ directory.counts.creators }} creators{% endif %}.{% else %}Not applied yet.{% endif %}
     {% if directory.scim %}{% if directory.scim.last_request %} The last SCIM request: {{ directory.scim.last_request | ts }}.{% else %} No SCIM request yet.{% endif %}{% endif %}</p>
-  <form method="post" action="/admin/directory/sync" class="inline"><button class="small secondary">Apply the directory now</button></form>
   {% if directory.scim %}
   <h3>SCIM</h3>
   <p>Endpoint: <code>{{ directory.scim.endpoint }}</code>. Tokens that work now:
@@ -45,6 +50,7 @@ password and set up 2FA at the first sign-in.{% endif %}</div>
   {% if directory.clashes %}<h3>Not made</h3><ul>{% for c in directory.clashes %}<li><b>{{ c.username }}</b>: {{ c.why }}</li>{% endfor %}</ul>{% endif %}
   {% if directory.todos %}<h3>To do</h3><ul>{% for t in directory.todos %}<li>{{ t.text }} <small class="muted">{{ t.at | ts }}</small>
     <form method="post" action="/admin/directory/todos/done" class="inline"><input type="hidden" name="key" value="{{ t.key }}"><button class="small secondary">Done</button></form></li>{% endfor %}</ul>{% endif %}
+</details>
 </div>
 {% else %}
 <div class="card" style="max-width:720px">

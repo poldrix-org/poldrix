@@ -1,0 +1,15 @@
+{# "Needs you" (needs.py): with the page, then with every live part (hx-swap-oob). Closing hides these problems for this person only. #}
+<section id="status-needs" class="st-needs{{ ' bad' if needs.bad }}{{ ' card' if needs.shown }}" aria-label="Needs you"{% if oob %} hx-swap-oob="true"{% endif %}>
+{% if needs.shown %}
+  <div class="st-needs-head"><h2>Needs you ({{ needs.shown | length }})</h2>
+    <form hx-post="/admin/status/needs/hide" hx-target="#status-needs" hx-swap="outerHTML">{% for k in needs['keys'] %}<input type="hidden" name="key" value="{{ k }}">{% endfor %}
+      <button type="submit" id="st-needs-close" class="small secondary" title="Hides these for you. The box is back when a new problem comes, or one of these gets worse.">Close</button></form></div>
+  <ul>{% for i in needs.shown %}<li><span class="status {{ 'failure' if i.level == 'bad' else 'started' }}">{{ 'problem' if i.level == 'bad' else 'check' }}</span>
+    <div><b>{{ i.title }}{% if i.key == 'backup' and i.detail and i.since and live.now - i.since > 3600 %} for {{ (live.now - i.since) | lasted }}{% endif %}</b>
+      <small class="muted">{% if i.runs %}{% for r in i.runs %}{{ r.title }}{% if r.workspace %} in {{ r.workspace }}{% endif %}, {{ r.last | rel }}{% if r.n > 1 %} ({{ r.n }} times){% endif %}{{ '; ' if not loop.last }}{% endfor %}{% if i.more %}; and {{ i.more }} more pipeline{{ 's' if i.more != 1 }}{% endif %}.
+        {% else %}{{ i.detail }}{% if i.watched %}{% if not i.detail %} For {{ (live.now - i.since) | lasted }}.{% endif %} {% if i.told %}Emailed {{ i.told | rel }}.{% else %}Nobody was emailed.{% endif %}{% endif %}{% endif %}</small></div>
+    {% if i.link %}<a href="{{ i.link }}"{% if i.link.startswith('https:') %} target="_blank" rel="noopener"{% endif %}>{{ i.label }}</a>{% endif %}</li>{% endfor %}</ul>
+{% elif not needs.hidden and not needs.unknown %}<p class="st-allgood"><span class="status success">all good</span> Every service is up and healthy{% if live.host %}, disks and memory have room, the last backup is recent{% endif %}.</p>
+{% endif %}
+{% if needs.hidden %}<form class="st-needs-hidden" hx-post="/admin/status/needs/show" hx-target="#status-needs" hx-swap="outerHTML"><small class="muted">{{ needs.hidden }} problem{{ 's' if needs.hidden != 1 }} hidden,</small> <button type="submit" id="st-needs-show" class="as-link">show</button></form>{% endif %}
+</section>

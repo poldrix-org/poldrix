@@ -1,10 +1,10 @@
 """Platform admin: status, platform alerts, the hub, a workspace's storage and report usage, the catalog."""
 import asyncio
 import time
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import JSONResponse, HTMLResponse
 from .. import (
-    aiconfig, datagov, audit, jobs, reportusage, overview, privatedata, storageuse, maintenance, marks, db, quality, scorecards,
+    aiconfig, datagov, audit, jobs, reportusage, overview, privatedata, storageuse, maintenance, marks, db, needs, quality, scorecards,
     items as itm, services as svc, tablesecurity)
 from ..auth import User, current_user
 from ..services import ApiError
@@ -22,7 +22,8 @@ from .. import status as platform_status  # noqa: E402
 @router.get("/admin/status", response_class=HTMLResponse)
 async def status_page(request: Request, user: User = Depends(current_user)):
     platform_status.require_admin(user)
-    return await page(request, "status.html", user, live=await platform_status.live())
+    live = await platform_status.live()
+    return await page(request, "status.html", user, live=live, needs=await needs.box(user, live))
 
 
 @router.get("/admin/status/alerts", response_class=HTMLResponse)
@@ -54,7 +55,28 @@ async def status_alerts_test(user: User = Depends(current_user)):
 @router.get("/admin/status/live", response_class=HTMLResponse)
 async def status_live(request: Request, user: User = Depends(current_user)):
     platform_status.require_admin(user)
-    return _part(request, "_status_live.html", user, live=await platform_status.live())
+    live = await platform_status.live()
+    return _part(request, "_status_live.html", user, live=live, needs=await needs.box(user, live), oob=True)
+
+
+async def _needs_part(request: Request, user: User):
+    live = await platform_status.live()
+    return _part(request, "_status_needs.html", user, live=live, needs=await needs.box(user, live))
+
+
+@router.post("/admin/status/needs/hide", response_class=HTMLResponse)
+async def status_needs_hide(request: Request, key: list[str] = Form([]), user: User = Depends(current_user)):
+    """Close the "Needs you" box: the problems it showed, for this person."""
+    platform_status.require_admin(user)
+    needs.hide(user.sub, key)
+    return await _needs_part(request, user)
+
+
+@router.post("/admin/status/needs/show", response_class=HTMLResponse)
+async def status_needs_show(request: Request, user: User = Depends(current_user)):
+    platform_status.require_admin(user)
+    needs.show(user.sub)
+    return await _needs_part(request, user)
 
 
 @router.get("/admin/status/activity", response_class=HTMLResponse)

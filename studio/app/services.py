@@ -628,6 +628,7 @@ def weight(rows) -> int:
 import contextvars as _cv
 RUN: _cv.ContextVar = _cv.ContextVar("sql_run", default=None)      # (person's sub, run id) or None
 _RUNNING: dict[tuple[str, str], set] = {}
+SOURCE: _cv.ContextVar = _cv.ContextVar("sql_source", default="poldrix-studio")      # who asks, for query insights (upkeep: insights.UPKEEP)
 _TYPES: _cv.ContextVar = _cv.ContextVar("sql_types", default=None)    # a list to fill with the result's column types
 
 
@@ -646,7 +647,7 @@ def stop_run(sub: str, run_id: str) -> int:
 def _run_sql(token, query, catalog, schema, limit):
     conn = trino.dbapi.connect(host=config.TRINO_HOST, port=443, http_scheme="https",
                                auth=trino.auth.JWTAuthentication(token),
-                               catalog=catalog, schema=schema, source="poldrix-studio")
+                               catalog=catalog, schema=schema, source=SOURCE.get())
     cur = conn.cursor()
     rows, size = [], 0
     run = RUN.get()

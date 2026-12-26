@@ -1,4 +1,5 @@
 """Platform admin: people, groups, workspaces, and the API page."""
+import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import datagov, audit, groups, people, db, recycle, services as svc, rest, status as platform_status, tablesecurity
@@ -192,20 +193,52 @@ async def admin_group_remove(gid: str, email: str = Form(...), group: str = Form
     return flash_redirect(_back(gid), f"{r['removed']} is out of {r['group']}: its rules no longer hold for them, from the next query.")
 
 
+async def _name_admins(info: dict[str, dict]):
+    """Who to call: each workspace's admins by name (admin_names), and whether only service accounts administer it (admin_service)."""
+    try:
+        ops = await svc._ops()
+        users = {u["id"]: u for u in (await svc.lk(ops, "GET", "/user", params={"pageSize": 1000}))["users"]}
+    except Exception:                                    # noqa: BLE001 — the page says how many instead
+        return
+    service = lambda m: (u := users.get(m)) is not None and (u.get("user-type", "human") != "human" or (u.get("name") or "").startswith("service-account-"))  # noqa: E731
+    unknown = {m for d in info.values() for m in d.get("admin_ids") or [] if m not in users}
+    gate = asyncio.Semaphore(8)
+
+    async def ask(m):                                    # (not signed in yet: a directory's people are in Keycloak before)
+        async with gate:
+            return m, await people.label(m.split("~", 1)[-1])
+    asked = dict(await asyncio.gather(*(ask(m) for m in sorted(unknown)[:50])))
+
+    async def one(pid, d):
+        if d.get("admin_ids") is None:
+            return
+        persons = [m for m in d["admin_ids"] if not service(m)]
+        d["admin_names"] = sorted((users[m].get("name") or users[m].get("email") or m) if m in users else (asked.get(m) or ("an unknown account",))[0] for m in persons)
+        d["admin_service"] = not persons and bool(d["admin_ids"])
+        if not d["admin_ids"]:                           # (roles() leaves the platform's own accounts out: is one of them its admin?)
+            async with gate:
+                try:
+                    a = (await svc.lk(ops, "GET", "/permissions/project/assignments", pid))["assignments"]
+                    d["admin_service"] = any(x.get("type") == "project_admin" and "user" in x for x in a)
+                except Exception:                        # noqa: BLE001
+                    pass
+    await asyncio.gather(*(one(pid, d) for pid, d in info.items()))
+
+
 @router.get("/admin/workspaces", response_class=HTMLResponse)
 async def admin_workspaces(request: Request, user: User = Depends(current_user)):
-    """Every workspace: owner, members, contents, table sizes, last run (view only)."""
+    """Every workspace, those whose last run failed first: admins, members, contents, table sizes, last run (view only)."""
     _admin(user)
     # every one, as the platform: a platform admin who isn't a member sees it too (that's what Join as admin is for)
     gone = recycle.workspaces()
     wss = [w for w in (await svc.lk(await svc._ops(), "GET", "/project-list"))["projects"] if w["project-id"] not in gone]
     info = await _workspace_info(user, wss)
-    names = {p["sub"]: p.get("email") or p.get("username") or p["sub"] for p in await people.people()}
-    owners = {r["project_id"]: (names.get(r["sub"], "a person who left"), r["created_at"]) for r in db.q("select * from workspace_owners")}
+    await _name_admins(info)
     sizes = {r["project_id"]: (r["b"], r["n"]) for r in db.q(
         "select l.project_id, sum(t.bytes) b, count(*) n from table_maintenance t join lakehouses l on l.catalog = t.catalog group by l.project_id")}
     from .. import wslimits
-    return await page(request, "admin_workspaces.html", user, workspaces=wss, info=info, owners=owners, sizes=sizes,
+    return await page(request, "admin_workspaces.html", user, info=info, sizes=sizes,
+                      workspaces=sorted(wss, key=lambda w: (((info[w["project-id"]].get("last") or {}).get("status") != "failed"), w["project-name"].lower())),
                       limits=wslimits.all_(), every=(wslimits.all_().get("*") or {}).get("runs"), slots=wslimits.SLOTS,
                       message=request.query_params.get("done", "") in ("joined", "deleted", "limit") and request.query_params.get("done"))
 

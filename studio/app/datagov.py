@@ -147,6 +147,11 @@ async def workspace_names(pid: str | None = None) -> dict[str, str]:
     return _ws_names["v"]
 
 
+def names_known() -> bool:
+    """Was workspace_names() read a moment ago? Then a workspace that isn't in it is gone; otherwise nobody can say."""
+    return time.time() - _ws_names["at"] < 120
+
+
 # ── domains ───────────────────────────────────────────────────────────────
 def domains() -> list[dict]:
     rows = db.q("select * from domains order by name collate nocase")

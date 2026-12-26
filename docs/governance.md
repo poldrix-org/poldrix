@@ -186,7 +186,8 @@ columns can't be shared with another workspace, and a result that reads them (by
 platform: downloaded from Studio, exported from Superset (charts, SQL Lab), read by an AI agent over MCP, or by a data agent (its queries' rows go to
 the model). A query whose reads can't be told counts as reading every private column of the
 workspace; SHOW and DESCRIBE statements (names, no rows) pass, SHOW STATS (a column's lowest and highest values) doesn't.
-Warn lets it through and writes it to the audit log. Detection and one-click masking are on the workspace's private data scan.
+Warn lets it through and writes it to the audit log. The platform's policy page (Configuration › Platform policy) says how
+many tables hold unmasked private columns now, which they are, and what each choice would do to them. Detection and one-click masking are on the workspace's private data scan.
 
 ### Data contracts and schema changes
 

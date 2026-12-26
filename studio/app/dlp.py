@@ -87,6 +87,44 @@ def unmasked(catalog: str, schema: str, table: str, product: bool = False, sub: 
     return {c: k for c, k in cols.items() if c not in masked}
 
 
+def exposed() -> list[dict]:
+    """The tables of every live workspace with private columns that no mask of the table covers (as unmasked(), in one query):
+    [{pid, catalog, schema, table, kinds, shared: with how many workspaces now, level: its domain's own policy}]."""
+    from . import privatedata, recycle
+    gone = recycle.workspaces()
+    out: dict[tuple, dict] = {}
+    masks: dict[tuple, set[str]] = {}
+    for r in db.q("select p.catalog, p.schema_name, p.table_name, p.column_name, p.kind, l.project_id, t.definition from private_columns p "
+                  "join lakehouses l on l.catalog = p.catalog left join table_security t on t.catalog = p.catalog and t.schema_name = p.schema_name "
+                  "and t.table_name = p.table_name where p.dismissed_by = '' order by 1, 2, 3"):
+        if r["project_id"] in gone:
+            continue
+        k = (r["catalog"], r["schema_name"], r["table_name"])
+        if k not in masks:
+            try:
+                cols = json.loads(r["definition"] or "{}").get("columns") or []
+                masks[k] = {str(c.get("column", "")).lower() for c in cols if c.get("mask")}
+            except (ValueError, AttributeError):
+                masks[k] = set()
+        if r["column_name"].lower() not in masks[k]:
+            x = out.setdefault(k, {"pid": r["project_id"], "catalog": k[0], "schema": k[1], "table": k[2], "kinds": [], "shared": 0, "level": "off"})
+            label = privatedata.KINDS.get(r["kind"], r["kind"])
+            if label not in x["kinds"]:
+                x["kinds"].append(label)
+    for r in db.q("select catalog, schema_name, table_name, count(distinct to_pid) n from table_shares group by 1, 2, 3"):
+        if (k := (r["catalog"], r["schema_name"], r["table_name"])) in out:
+            out[k]["shared"] = r["n"]
+    levels = {r["scope"]: r["level"] for r in db.q("select scope, level from dlp_policy where scope like 'domain:%' and level != 'off'")}
+    if levels:                                             # (a table's own domain, else its workspace's: datagov.table_domain)
+        of_ws = {r["project_id"]: r["domain_id"] for r in db.q("select project_id, domain_id from workspace_domains")}
+        own = {(r["project_id"], r["ref"]): r["domain_id"] for r in db.q("select project_id, ref, domain_id from asset_info where domain_id is not null")}
+        from . import datagov
+        for x in out.values():
+            did = own.get((x["pid"], datagov.table_ref(x["catalog"], x["schema"], x["table"])), of_ws.get(x["pid"]))
+            x["level"] = levels.get(f"domain:{did}", "off")
+    return list(out.values())
+
+
 def _say(cols: dict[str, str]) -> str:
     from . import privatedata
     return ", ".join(f"{c} ({privatedata.KINDS.get(k, k)})" for c, k in sorted(cols.items())[:6])

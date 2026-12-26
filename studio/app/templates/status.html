@@ -8,6 +8,7 @@
     <label class="check"><input type="checkbox" id="status-live-toggle" checked> Live</label>
     <small class="muted" aria-live="polite" id="status-note">host and services every 5 s · activity every 30 s · storage every 5 min</small>
   </div></div>
+{% include "_status_needs.html" %}
 <div class="st-layout">
   <div class="st-main">{% include "_status_live.html" %}</div>
   <aside class="st-side">

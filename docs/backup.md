@@ -22,7 +22,7 @@ copy fails stores nothing and counts as failed. Each installation keeps its snap
 repository (`poldrix-backup list` shows it), and thins out only those: a restore drill or a new server backing up to the same target never thins the other's. They run hourly or daily
 (`BACKUP_SCHEDULE`) and are thinned out by `BACKUP_KEEP` (default: 24 hourly, 14 daily, 8 weekly, 12 monthly). A failed
 run mails `BACKUP_ALERT_EMAIL` once, and again when it works. A backup older than 2.5 hours (daily: 28 hours) shows on
-**Status › Status** and is mailed by the freshness check, which runs every 30 minutes.
+**Status › Status** (no backup at all: a check on the first day, a problem after that) and is mailed by the freshness check, which runs every 30 minutes.
 
 **Keep the encryption password outside the server**: without it nothing can be restored.
 

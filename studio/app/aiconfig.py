@@ -225,6 +225,18 @@ def apply_recommended(available: dict[int, list[str]] | None = None) -> int:
     return n
 
 
+def recommendation(feature: str) -> dict | None:
+    """The recommended model of a use, why, and whether that's what it gets now (as_is)."""
+    r = RECOMMENDED.get(feature)
+    if not r:
+        return None
+    if feature == "search" and not choice(feature):        # (nothing picked: that model on the default connection, when it's Ollama)
+        gets = r["model"] if (default_model() or {}).get("provider") == "ollama" else ""
+    else:
+        gets = (model_for(feature) or {}).get("model") or ""
+    return {**r, "gets": gets, "as_is": gets.removesuffix(":latest") == r["model"].removesuffix(":latest")}
+
+
 def model_for(feature: str, with_key: bool = False) -> dict | None:
     """The model a feature uses: the one an admin picked for it (a connection, or another model on that connection's
     server), else the default. A picked connection that's off or gone falls back to the default."""

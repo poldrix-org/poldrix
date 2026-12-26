@@ -1,0 +1,441 @@
+"""The platform admin's pages (Status, Runs, Capacity, Query insights, Audit, People, Groups, Workspaces, Gateway, AI, private data)
+with a small platform behind them: what they say, for whom, and what they leave out."""
+import asyncio
+import datetime as dt
+import json
+import re
+import time
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from app import db
+from app.auth import User
+
+NAMES = {"w-sales": "Sales", "w-log": "Logistics", "w-fin": "Finance"}
+MINE = {"w-sales"}
+NIGHT = 86400
+
+
+@pytest.fixture
+def web(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import (datagov, dlp, gateway, groups, main, needs, people, pipelines as pl, platformalerts as pa, realtime as rt, recycle,
+                     runs as rq, services as svc, status as st, tablesecurity, testtraces)
+    from app.auth import current_user
+    db.init()
+    me = User(sid="s", sub="adm", username="ada", name="Ada Admin", token="t")
+    monkeypatch.setattr(User, "kind", property(lambda u: "admin" if u.sub.startswith("adm") else "creator"), raising=False)
+    monkeypatch.setattr(st, "require_admin", lambda u: None if u.kind == "admin" else (_ for _ in ()).throw(svc.Forbidden("Platform admins only.")))
+    for m in ("web.common", "web.admin", "web.admin_ai", "web.platform", "web.governance"):
+        mod = __import__(f"app.{m}", fromlist=["x"])
+        if hasattr(mod, "_admin"):
+            monkeypatch.setattr(mod, "_admin", lambda u: st.require_admin(u))
+    projects = [{"project-id": k, "project-name": v} for k, v in NAMES.items()]
+
+    async def lk(user, method, path, project=None, **k):
+        if path == "/project-list":
+            return {"projects": projects}
+        if path == "/user":
+            return {"users": [{"id": "oidc~u1", "name": "Mia Berg", "email": "mia@example.org", "user-type": "human"},
+                              {"id": "oidc~bot", "name": "service-account-loader", "user-type": "application"}]}
+        if path == "/permissions/project/assignments":
+            who = {"w-sales": ["oidc~u1"], "w-log": ["oidc~bot"], "w-fin": []}[project]
+            return {"assignments": [{"user": u, "type": t} for u in who for t in ("project_admin", "data_admin")]}
+        return {}
+
+    async def ops():
+        return me
+
+    async def mine(user, *a, **k):
+        return [p for p in projects if p["project-id"] in MINE]
+
+    async def none(*a, **k):
+        return []
+
+    async def host(path):
+        if path == "/v1/host":
+            return web_host
+        if path == "/v1/containers":
+            return {"containers": []}
+        return {}
+    web_host = {"t": 1, "hostname": "host01", "uptime": 90000, "load": [0.5, 0.4, 0.3], "cpu": {"pct": 12.5, "iowait": 1.0, "cores": [10.0, 15.0], "n": 2},
+                "mem": {"total": 16 << 30, "available": 6 << 30, "used": 10 << 30, "cached": 0, "swap_total": 0, "swap_used": 0}, "disks": [], "net": [],
+                "fs": [{"paths": ["/"], "total": 193 << 30, "used": 150 << 30, "free": 43 << 30, "pct": 78.0, "inodes_pct": 4.0}], "backup": None,
+                "history": {k: [1.0, 2.0, 3.0] for k in ("t", "cpu", "iowait", "mem", "load", "read", "write", "rx", "tx")}}
+    monkeypatch.setattr(svc, "lk", lk)
+    monkeypatch.setattr(svc, "_ops", ops)
+    monkeypatch.setattr(svc, "workspaces", mine)
+    monkeypatch.setattr(svc, "my_workspaces", mine)
+    monkeypatch.setattr(svc, "write_opa_data", lambda: None)
+    monkeypatch.setattr(people, "people", none)
+    monkeypatch.setattr(groups, "sync", none)
+    monkeypatch.setattr(st, "collector", host)
+    monkeypatch.setattr(st, "groups", lambda *a, **k: [])        # (no services here: test_status.py)
+    monkeypatch.setitem(datagov._ws_names, "at", 0)
+    from app import aiconfig, audit, capacity, dataroles, insights, itemshares, jobs, maintenance, privatedata, sharing, approvals, connections, streamjobs, wslimits, mailer, tenant
+    for m in (pl, rq, rt, connections, approvals, jobs, recycle, maintenance, datagov, gateway, audit, dlp, privatedata, sharing, tablesecurity, insights, capacity, testtraces,
+              groups, pa, needs, people, streamjobs, wslimits, mailer, tenant, aiconfig, dataroles, itemshares):
+        if hasattr(m, "init"):
+            m.init()
+    dataroles._roles_cache.clear()
+    st._cache.clear()
+    tables = ("runs", "pipelines", "jobs", "platform_alerts", "platform_admins", "needs_hidden", "lakehouses", "lake_maintenance", "trino_queries", "cap_runs", "cap_samples",
+              "cap_storage", "gateway", "connections", "connection_shares", "private_columns", "table_security", "table_shares", "dlp_policy", "audit", "schedule_ticks",
+              "recycle", "test_people", "test_workspaces", "people_groups", "people_group_members", "workspace_owners")
+
+    def clean():
+        for t in tables:
+            db.x(f"delete from {t}")
+    clean()
+    main.app.dependency_overrides[current_user] = lambda: web_user["u"]
+    web_user = {"u": me}
+
+    async def signed_in(request):
+        return web_user["u"]
+    monkeypatch.setattr(main.auth, "current_user", signed_in)
+    c = TestClient(main.app)                                    # (without its lifespan: no background work)
+    c.as_ = lambda sub: web_user.update(u=User(sid="s", sub=sub, username=sub, name=sub, token="t"))
+    c.host = web_host
+    c.projects = projects
+    yield c
+    main.app.dependency_overrides.clear()
+    clean()
+    st._cache.clear()
+
+
+def lakehouse(name, pid):
+    db.x("insert or replace into lakehouses values (?,?,?,?,?,?)", name, pid, "w", name, "x", 0)
+
+
+def run(rid, pipeline, pid, status, ended):
+    db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, started, ended) values (?,?,?,?,?,?,?,?)", rid, pipeline, pid, status, "{}", ended - 60, ended - 50, ended)
+
+
+def pipeline(name, pid, schedule=""):
+    return db.x("insert into pipelines (project_id,name,steps,schedule,created_by,created_at) values (?,?,?,?,?,?)", pid, name, "[]", schedule, "me", 1.0)
+
+
+def alert(key, level, since, notified=None):
+    db.x("insert or replace into platform_alerts (key, level, text, first_seen, last_seen, notified_at) values (?,?,?,?,?,?)", key, level, key, since, time.time(), notified)
+
+
+def needs_box(html):
+    return html[html.index('id="status-needs"'):html.index("</section>", html.index('id="status-needs"'))]
+
+
+def keys(html):
+    return re.findall(r'name="key" value="([^"]+)"', needs_box(html))
+
+
+# ── Status: Needs you ───────────────────────────────────────────────────────────────────────────────────────────────
+def bad_night(catalog, pid, days_ago, status="failed"):
+    from app import schedules
+    tz = ZoneInfo(schedules.TZ)
+    at = dt.datetime.combine(dt.datetime.now(tz).date() - dt.timedelta(days=days_ago), dt.time(2, 30), tz)
+    db.x("insert into jobs (project_id, kind, title, url, status, message, who, started, finished) values (?,?,?,?,?,?,?,?,?)", pid, "maintenance", f"Nightly maintenance ({catalog})",
+         f"/w/{pid}/lh/{catalog}?pane=maintenance", status, "events.readings: a file is missing", "schedule", at.timestamp(), at.timestamp() + 60)
+    return at.date().isoformat()
+
+
+def test_needs_you_puts_everything_that_waits_for_someone_first(web):
+    now = time.time()
+    alert("backup", "warn", now - 21 * NIGHT - 60)
+    lakehouse("log_bronze", "w-log")
+    bad_night("log_bronze", "w-log", 2)
+    db.x("insert into lake_maintenance (catalog, last_night) values ('log_bronze', ?)", bad_night("log_bronze", "w-log", 1))
+    p = pipeline("pl_bronze_erp", "w-sales")
+    run("aaaaaaaa-1", p, "w-sales", "FAILURE", now - 18 * 3600)
+    html = web.get("/admin/status").text
+    box = needs_box(html)
+    assert "Needs you (4)" in box and html.index('id="status-needs"') < html.index('class="st-layout"')
+    assert "No backup recorded for 21" in box and "Nobody was emailed" in box and "backup.md#setting-them-up" in box
+    assert "bad:backup" in keys(html)                                            # (a day without one: a problem, no longer a check)
+    assert "Alerts reach nobody" in box and "SMTP_HOST" in box
+    assert "Maintenance of log_bronze failed 2 nights in a row" in box and "/w/w-log/lh" not in box     # (they aren't in that workspace: no link into it)
+    assert "1 pipeline run failed in the last 24 hours" in box and "pl_bronze_erp in Sales" in box and f"/w/w-sales/pipelines/{p}/runs/aaaaaaaa-1" in box
+    live = web.get("/admin/status/live").text
+    assert 'hx-swap-oob="true"' in needs_box(live) and "st-problems" not in live and 'hx-swap-oob' not in box
+
+
+def test_needs_you_is_closed_by_a_person_for_themselves_and_returns_with_news(web):
+    from app import needs
+    now = time.time()
+    alert("backup", "warn", now - 3600)
+    html = web.get("/admin/status").text
+    shown = keys(html)
+    assert set(shown) == {"warn:backup", "bad:mail"}
+    closed = web.post("/admin/status/needs/hide", data={"key": shown}).text
+    assert "Needs you" not in closed.split(">", 1)[1] and "2 problems hidden," in closed and ">show</button>" in closed
+    assert "all good" not in closed                                                             # (closed isn't solved)
+    assert "2 problems hidden," in web.get("/admin/status/live").text
+    web.as_("adm-2")
+    assert "Needs you (2)" in web.get("/admin/status").text                                     # (only for who closed it)
+    web.as_("adm")
+    p = pipeline("nightly", "w-sales")
+    run("bbbbbbbb-1", p, "w-sales", "FAILURE", now - 60)                                         # a new problem: shown by itself
+    from app import status as st
+    st._cache.clear()
+    html = web.get("/admin/status").text
+    assert "Needs you (1)" in html and keys(html) == [f"warn:run:{p}"] and "2 problems hidden," in html
+    alert("backup", "warn", now - 2 * NIGHT)                                                    # worse: a check became a problem
+    assert "bad:backup" in keys(web.get("/admin/status").text)
+    needs.hide("adm", ["bad:backup"], now - 7200)
+    alert("backup", "bad", now - 90000)
+    assert "bad:backup" not in keys(web.get("/admin/status").text)
+    db.x("update platform_alerts set first_seen=? where key='backup'", now - 100)                # went away and came back since
+    assert "warn:backup" in keys(web.get("/admin/status").text)
+    back = web.post("/admin/status/needs/show").text
+    assert "Needs you (3)" in back and "hidden," not in back
+
+
+def test_a_problem_that_came_back_isnt_hidden():
+    from app import needs
+    i = needs.item("svc:query:trino", "bad", "x", since=10_000)
+    row = lambda level, at: {i["key"]: {"key": i["key"], "level": level, "at": at}}              # noqa: E731
+    assert needs.hidden(i, row("bad", 10_100)) and needs.hidden(i, row("bad", 9_900))            # (the watch dated it just after)
+    assert not needs.hidden(i, row("bad", 5_000)) and not needs.hidden(i, row("warn", 10_100)) and not needs.hidden(i, {})
+    assert needs.hidden({**i, "level": "warn"}, row("bad", 10_100))                               # (it got better)
+
+
+def test_needs_you_leaves_out_what_righted_itself(web):
+    from app import needs
+    now = time.time()
+    p, q, gone = pipeline("ok again", "w-sales"), pipeline("still broken", "w-log"), 987654
+    run("r1", p, "w-sales", "FAILURE", now - 7200); run("r2", p, "w-sales", "SUCCESS", now - 3600)
+    run("r0", q, "w-log", "FAILURE", now - 40 * 3600); run("r3", q, "w-log", "FAILURE", now - 7200); run("r4", q, "w-log", "FAILURE", now - 600)
+    run("r5", gone, "w-log", "FAILURE", now - 600)
+    got = needs.failed_runs(now, NAMES, {"w-sales"})
+    assert [(x["title"], x["n"], x["link"]) for x in got] == [("still broken", 2, "/admin/runs")]
+    assert abs(got[0]["since"] - (now - 40 * 3600)) < 1                                            # (since it began to fail, not since a day ago)
+    lakehouse("lh_a", "w-sales"); lakehouse("lh_b", "w-sales")
+    d = bad_night("lh_a", "w-sales", 3)
+    db.x("insert into lake_maintenance (catalog, last_night) values ('lh_a', ?)", (dt.date.fromisoformat(d) + dt.timedelta(days=2)).isoformat())   # (quiet nights since)
+    bad_night("lh_b", "w-sales", 2)
+    db.x("insert into lake_maintenance (catalog, last_night) values ('lh_b', ?)", bad_night("lh_b", "w-sales", 1, "success"))
+    noon = dt.datetime.now(ZoneInfo("UTC")).replace(hour=12).timestamp()
+    assert needs.maintenance(noon, {"w-sales"}) == []
+
+
+def test_needs_you_is_for_platform_admins(web):
+    web.as_("someone")
+    for path in ("/admin/status/needs/hide", "/admin/status/needs/show"):
+        assert web.post(path, data={"key": "bad:backup"}).status_code == 403
+    assert db.q("select * from needs_hidden") == []
+
+
+def test_all_good_when_nothing_waits(web, monkeypatch):
+    from app import mailer
+    web.host["backup"] = time.time() - 600
+    monkeypatch.setattr(mailer, "enabled", lambda: True)
+    db.x("insert into platform_admins (sub, email, name, seen) values ('adm', 'ada@corp.example.org', 'Ada', ?)", time.time())
+    box = needs_box(web.get("/admin/status").text)
+    assert "all good" in box and "Needs you (" not in box
+
+
+def test_the_alerts_card_starts_with_what_is_open_and_folds_the_names(web):
+    now = time.time()
+    alert("backup", "warn", now - 3600)
+    for i in range(3):
+        db.x("insert into platform_admins (sub, email, name, seen) values (?,?,?,?)", f"a{i}", f"a{i}@corp.example.org", f"Admin {i}", now)
+    html = web.get("/admin/status/alerts").text
+    assert html.index("<b>check</b>") < html.index("Email isn't set up") < html.index("Would go to 3 platform admins")
+    assert "Admin 1" in html[html.index("<details>"):]
+
+
+# ── Runs ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_schedules_show_how_their_last_run_went_failures_first(web):
+    from app import pipelines as pl, runs as rq
+    now = time.time()
+    ids = {}
+    for name, status in (("a_fine", "SUCCESS"), ("b_broken", "FAILURE"), ("c_refused", None), ("d_off", None)):
+        ids[name] = pipeline(name, "w-sales", "0 6 * * *")
+    pl.switch_schedule("w-sales", ids["d_off"], 1, False)
+    for spec in pl.all_specs():
+        name = spec["name"]
+        if name == "d_off":
+            continue
+        note = {"a_fine": "2026-01-01 06:00: started run aaaa1111", "b_broken": "2026-01-01 06:00: started run bbbb2222", "c_refused": "2026-01-01 06:00: not started: no identity"}[name]
+        rq._note(spec["id"], rq.schedule_key(spec["schedules"][0]), now, note)
+    run("aaaa1111-x", ids["a_fine"], "w-sales", "SUCCESS", now - 60)
+    run("bbbb2222-x", ids["b_broken"], "w-sales", "FAILURE", now - 60)
+    run("bbbb2222-y", ids["a_fine"], "w-sales", "FAILURE", now - 60)                                  # (another pipeline's run with the same start)
+    html = web.get("/admin/runs").text
+    assert "2 failed · 3 on · 1 off" in html and "1 schedule switched off" in html
+    assert html.index("b_broken") < html.index("a_fine") and html.index("c_refused") < html.index("a_fine") < html.index("d_off")
+    assert f"/w/w-sales/pipelines/{ids['b_broken']}/runs/bbbb2222-x" in html and "started run" not in html and "not started: no identity" in html
+    assert html.index("<h2>Schedules") < html.index("<h2>Running and waiting") < html.index("<h2>Limits")
+
+
+# ── Capacity ────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_capacity_names_every_live_workspace_and_only_deleted_ones_are_deleted(web, monkeypatch):
+    from app import datagov, services as svc
+    now = time.time()
+    for i, (pid, failed) in enumerate((("w-sales", 2), ("w-log", 3), ("w-gone", 1))):
+        for k in range(failed):
+            db.x("insert into cap_runs values (?,?,?,?,?,?,0)", f"{i}-{k}", pid, i, "p", now - 100, 5)
+    html = web.get("/admin/capacity?range=7d").text
+    assert '<a href="/w/w-sales">Sales</a>' in html and "Logistics" in html and 'href="/w/w-log"' not in html and "1 deleted workspace" in html
+    assert 'href="/monitor?view=runs&status=failed&range=7d&ws=w-sales">2 failed</a>' in html and "3 failed" in html and "ws=w-log" not in html
+    # the platform's list can't be read: nobody is called deleted
+    monkeypatch.setitem(datagov._ws_names, "at", 0); monkeypatch.setitem(datagov._ws_names, "v", {})
+
+    async def away(*a, **k):
+        raise svc.ApiError("away")
+    monkeypatch.setattr(svc, "lk", away)
+    html = web.get("/admin/capacity?range=7d").text
+    assert "can't be read right now" in html and "deleted workspace" not in html and "Workspace …w-log" in html
+
+
+def test_the_disk_says_whats_free_and_how_fast_it_fills(web):
+    from app import capacity as cap
+    g = 1 << 30
+    rows = [{"at": 0, "mem": 102 * g}, {"at": 7 * NIGHT, "mem": 150 * g}]
+    r = cap.growth(rows, 193 * g, 43 * g)
+    assert (r["free"], r["grew"], r["over"], r["short"]) == (43 * g, 48 * g, "7 days", True)
+    assert cap.growth(rows, 193 * g)["free"] == 43 * g and not cap.growth(rows, 400 * g)["short"]
+    assert cap.growth([rows[1], {"at": 7 * NIGHT + 7200, "mem": 140 * g}], 193 * g)["over"] == "2 hours"
+    assert cap.growth([], 1) is None and cap.growth(rows, None) is None and cap.growth(rows[:1], 193 * g)["grew"] is None
+    now = time.time()
+    cap.note("disk", None, 102 * g, now - 6 * NIGHT); cap.note("disk", None, 150 * g, now)
+    html = web.get("/admin/capacity?range=7d").text
+    assert "43.0 GiB free" in html and "Grew 48.0 GiB" in html and "more than is free" in html
+
+
+# ── Workspaces ──────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_workspaces_say_whom_to_call(web, monkeypatch):
+    from app import monitor as mon
+
+    async def runs(user, names, *a, **k):
+        return [{"pid": "w-log", "status": "failed", "start": time.time() - 60}, {"pid": "w-fin", "status": "success", "start": time.time()}]
+    monkeypatch.setattr(mon, "runs", runs)
+    db.x("insert into workspace_owners values ('w-sales', 'someone-gone', 1)")
+    html = web.get("/admin/workspaces").text
+    assert "Made by" not in html and "Mia Berg" in html and "only a service account" in html and ">no admin</span>" in html
+    assert html.index("Logistics</a>") < html.index("Finance</a>") < html.index("Sales</a>")          # (a failed last run first, then by name)
+
+
+# ── Gateway ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_the_gateway_says_which_connections_use_a_server(web, monkeypatch):
+    from app import gateway as g
+    monkeypatch.setattr(g, "_resolve", lambda h: [__import__("ipaddress").ip_address("10.0.0.7")] if h == "alias.home" else [])
+    now = time.time()
+    for host, port, addrs in (("db.home", 5432, ["10.0.0.7"]), ("10.0.9.0/28", 1433, ["10.0.9.0/28"]), ("node.home", 8332, ["10.0.0.9"]), ("old.home", 22, ["10.0.0.4"])):
+        db.x("insert into gateway (host, port, note, addrs, added_by, added_at) values (?,?,?,?,?,?)", host, port, "", json.dumps(addrs), "ada", now)
+    for pid, name, host, port in (("w-sales", "erp", "DB.home", 5432), ("w-log", "by_address", "10.0.0.7", 5432), ("w-log", "by_alias", "alias.home", 5432), ("w-fin", "in_range", "10.0.9.3", 1433),
+                                  ("w-fin", "other_port", "node.home", 80), ("w-bin", "gone", "old.home", 22)):
+        db.x("insert into connections (project_id, name, kind, host, port) values (?,?,?,?,?)", pid, name, "postgres", host, port)
+    db.x("insert into recycle (project_id, kind, ref, name, payload, at) values ('w-bin', 'workspace', 'w-bin', 'Old', '{}', ?)", now)
+    for to in ("w-log", "w-bin"):
+        db.x("insert into connection_shares values ('w-sales', 'erp', ?, 'x', 1)", to)
+    u = g.used_by(g.entries())
+    assert {c["name"] for c in u[("db.home", 5432)]} == {"erp", "by_address", "by_alias"} and [c["name"] for c in u[("10.0.9.0/28", 1433)]] == ["in_range"]
+    assert u[("node.home", 8332)] == [] and u[("old.home", 22)][0]["gone"] and next(c for c in u[("db.home", 5432)] if c["name"] == "erp")["shared"] == ["w-log"]
+    assert {c["name"] for c in g.used_by(g.entries(), resolve=False)[("db.home", 5432)]} == {"erp", "by_address"}
+    html = web.get("/admin/gateway").text
+    assert html.count(">no connection</span>") == 2 and "only in a deleted workspace" in html and '<a href="/w/w-sales/connections">erp</a>' in html
+    assert "/w/w-fin/connections" not in html and "in_range" in html and "unused" not in html
+
+
+# ── Private data ────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_the_private_data_policy_says_what_each_choice_would_do(web):
+    from app import dlp
+    html = web.get("/admin/governance").text
+    assert "No table holds private data that isn't masked" in html and "the 0 tables" not in html
+    lakehouse("sales_lh", "w-sales"); lakehouse("old_lh", "w-bin")
+    db.x("insert into recycle (project_id, kind, ref, name, payload, at) values ('w-bin', 'workspace', 'w-bin', 'Old', '{}', 1)")
+    for c, t, col, dis in (("sales_lh", "people", "email", ""), ("sales_lh", "people", "phone", ""), ("sales_lh", "masked", "email", ""), ("sales_lh", "fine", "email", "ann"), ("old_lh", "people", "email", ""), ("sales_lh", "calls", "phone", "")):
+        db.x("insert into private_columns values (?,?,?,?,?,?,?,?)", c, "crm", t, col, col, 0.9, dis, 0)
+    for t in ("masked", "people"):
+        db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition) values (?,?,?,?,?)", "w-sales", "sales_lh", "crm", t, json.dumps({"columns": [{"column": "Email", "mask": "redact"}]}))
+    db.x("insert into table_shares (project_id, catalog, schema_name, table_name, to_pid) values ('w-sales', 'sales_lh', 'crm', 'people', 'w-fin')")
+    x = {e["table"]: e for e in dlp.exposed()}
+    assert set(x) == {"people", "calls"} and x["people"]["shared"] == 1 and len(x["people"]["kinds"]) == 1
+    assert {t for t in x} == {t for t in ("people", "masked", "fine", "calls") if dlp.unmasked("sales_lh", "crm", t)}
+    html = web.get("/admin/governance").text
+    assert "2 tables hold private data that isn't masked." in html and "With Off, nobody is told" in html and "/governance/t/w-sales/sales_lh/crm/people" in html
+    assert "can't be shared, downloaded or read by AI agents until they're masked; 1 is shared already, which stays" in html.replace("&#39;", "'")
+    dlp.set_level("platform", "warn", "ada")
+    assert "nobody is told" not in web.get("/admin/governance").text
+
+
+# ── AI ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_the_ai_page_says_where_a_choice_differs_from_the_advice(web, monkeypatch):
+    from app import aiconfig as ai
+    good = ai.RECOMMENDED["sql"]["model"]
+    models = {"1": {"id": 1, "provider": "ollama", "model": good, "enabled": True}, "2": {"id": 2, "provider": "anthropic", "model": "big", "enabled": True}}
+    monkeypatch.setattr(ai, "default_model", lambda with_key=False: models["1"])
+    monkeypatch.setattr(ai, "model", lambda i, k=False: models.get(str(i)))
+    picked = {"apps": {"conn": 2, "model": ""}}
+    monkeypatch.setattr(ai, "choice", lambda f: picked.get(f, {}))
+    assert ai.recommendation("sql")["as_is"] and ai.recommendation("search")["as_is"]
+    r = ai.recommendation("apps")
+    assert not r["as_is"] and r["gets"] == "big" and ai.recommendation("nonsense") is None
+    monkeypatch.setattr(ai, "default_model", lambda with_key=False: None)
+    assert ai.recommendation("sql")["gets"] == "" and not ai.recommendation("sql")["as_is"]
+
+
+def test_ai_has_one_row_of_parts(web):
+    for path, on, panels in (("/admin/ai", "models", {"models", "evals", "access"}), ("/admin/ai-apps", "guides", {"guides", "packages"})):
+        html = web.get(path).text
+        row = html[html.index('aria-label="AI and runtime"'):]
+        row = row[:row.index("</div>")]
+        assert re.findall(r'data-part="(\w+)"', row) == ["models", "evals", "access", "guides", "packages"] and re.findall(r'aria-current="page">([^<]+)', row)
+        assert re.search(r'data-part="(\w+)" href="[^"]+" aria-current', row)[1] == on
+        assert set(re.findall(r'data-part-panel="(\w+)"', html)) == panels
+
+
+# ── People and groups ───────────────────────────────────────────────────────────────────────────────────────────────
+def test_the_directory_is_one_line_until_it_needs_someone(web, monkeypatch):
+    from app import directory
+    from app.directory import manage
+    state = {"source": "sim", "name": "the test directory", "last_ok": time.time(), "error": None, "counts": {"people": 8, "enabled": 7, "groups": 3, "admins": 1, "creators": 2},
+             "clashes": [], "todos": [], "groups": [], "scim": {"endpoint": "https://t/scim/v2", "tokens": [], "last_request": None}}
+    monkeypatch.setattr(directory, "CONNECTED", True)
+    monkeypatch.setattr(manage, "status", lambda: state)
+    card = lambda: (h := web.get("/admin/people").text)[h.index('id="directory"'):h.index("<table")]                # noqa: E731
+    assert "8 people, 3 groups" in card() and "Apply now" in card() and "<details>" in card()
+    state["todos"] = [{"key": "k", "text": "Remove an account", "at": 1}]
+    assert "<details open>" in card()
+    state.update(todos=[], error="no answer")
+    assert "the last round failed: no answer" in card() and "<details open>" in card()
+
+
+def test_groups_are_one_line_each(web):
+    db.x("insert into people_groups (id, name) values ('g1', 'Care')")
+    for i in range(5):
+        db.x("insert into people_group_members (group_id, sub, email, name) values ('g1', ?, ?, ?)", f"m{i}", f"m{i}@x.example.org", f"Person {i}")
+    html = web.get("/admin/groups").text
+    line = html[html.index('<tr id="g-g1">'):html.index('<tr class="group-more"')]
+    assert "Care" in line and "Person 2" in line and "Person 3" not in line and "and 2 more" in line and "no rule" in line
+    more = html[html.index('id="g-g1-more" hidden'):]
+    assert "/admin/groups/g1/rename" in more and "/admin/groups/g1/delete" in more and "Person 4" in more
+
+
+# ── Audit ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_every_audited_route_has_a_plain_name():
+    from app import audit, main
+
+    def routes(rs, before=""):
+        for r in rs:
+            if getattr(r, "methods", None):
+                yield from ((m, before + r.path) for m in r.methods if m not in ("GET", "HEAD", "OPTIONS"))
+            elif hasattr(r, "original_router"):
+                yield from routes(r.original_router.routes, before + getattr(r, "prefix", ""))
+            elif hasattr(r, "routes"):
+                yield from routes(r.routes, before + getattr(r, "path", ""))
+    found = [x for x in routes(main.app.routes) if not audit.SKIP.search(" ".join(x))]
+    missing = [x for x in found if audit.name_of(*x).startswith(x[0] + " ")]
+    assert len(found) > 300 and not missing, missing
+
+
+def test_older_entries_get_their_name_and_a_refusal_its_reason_under_it(web):
+    from app import audit
+    now = time.time()
+    db.x("insert into audit (at, who, sub, via, action, project_id, target, ok, detail) values (?,?,?,?,?,?,?,?,?)", now, "ann", "u1", "studio", "POST /governance/t/{pid}/{catalog}/{schema}/{table}/contract",
+         "w-sales", "orders", 0, json.dumps({"error": "a reason <here>"}))
+    html = web.get("/admin/audit").text
+    row = html[html.index("Changed a table's contract".replace("'", "&#39;")):]
+    assert "POST /governance" not in html and row.index("refused") < row.index("a reason &lt;here&gt;") < row.index("</td>")
+    assert "<th></th>" not in html
+    assert len(audit.entries(q="table's contract")) == 1

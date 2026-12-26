@@ -613,7 +613,8 @@ backups() {
     now) sudo poldrix-backup run && say "stored: $(sudo cat /var/backups/poldrix/last-ok)" ;;
     list) sudo poldrix-backup list ;;
     fetch) sudo poldrix-backup fetch "$@" ;;
-    *) die "./poldrix backups setup | now | list | fetch [<snapshot>|latest] <dir>" ;;
+    verify-drill) sudo python3 scripts/dr_verify_drill.py "$@" ;;
+    *) die "./poldrix backups setup | now | list | fetch [<snapshot>|latest] <dir> | verify-drill [--snapshot <id>] [--from-dir <dir>] [--out <receipt.json>]" ;;
   esac
 }
 

@@ -42,7 +42,7 @@ create index if not exists ix_quality_results on quality_results(check_id, id);
 MIGRATIONS = {
     "quality_checks": [("dimension", "text"), ("weight", "integer"), ("name", "text"), ("template_id", "integer")],
     "quality_results": [("in_scope", "integer"), ("passed", "integer"), ("pct", "real"), ("snapshot", "text"), ("slices", "text"),
-                        ("sample", "text"), ("extra", "text")],
+                        ("sample", "text"), ("extra", "text"), ("broken", "integer")],      # (broken: the check couldn't run)
 }
 OLD_TEXT = re.compile(r"^(none|[\d,]+) of ([\d,]+) rows")
 _running: dict[int, asyncio.Lock] = {}
@@ -59,6 +59,8 @@ def init():
             for name, typ in cols:
                 if name not in have:
                     c.execute(f"alter table {table} add column {name} {typ}")
+                    if name == "broken" and "pct" in have:              # (results from before it: nothing counted, nothing measured)
+                        c.execute("update quality_results set broken=1 where ok=0 and pct is null and value is null and in_scope is null")
         c.execute("delete from quality_results where at < ?", (time.time() - KEEP_DAYS * 86400,))
         # older results: their total was only in the sentence ("12 of 3,400 rows (0.35%)"): the % from it, for the trend
         for r in c.execute("select id, text from quality_results where pct is null and in_scope is null and (text like 'none of %' or text like '% of % rows%')").fetchall():
@@ -208,24 +210,27 @@ def with_results(tid: int, n: int = 30) -> list[dict]:
     """A table's checks with their last results, newest first (each with its %, target and sentence)."""
     out = _checks(tid)
     for c in out:
-        c["text"] = describe(c)
+        c["text"], c["title"], c["own_sql"] = describe(c), qr.title(c), qr.own_sql(c)
         c["target"] = qr.target(c)
         c["history"] = [_result(h) for h in db.q(
-            "select id, run, at, ok, value, text, via, who, in_scope, passed, pct, slices, extra, snapshot, sample is not null as sample "
+            "select id, run, at, ok, value, text, via, who, in_scope, passed, pct, slices, extra, snapshot, broken, sample is not null as sample "
             "from quality_results where check_id=? order by id desc limit ?", c["id"], n)]
         c["last"] = c["history"][0] if c["history"] else None
         c["pct"] = c["last"]["pct"] if c["last"] else None
+        c["broken"] = qr.why_broken(c["last"]["text"]) if c["last"] and c["last"]["broken"] else ""     # (why it can't run)
         c["trend"] = [h["pct"] for h in reversed(c["history"]) if h["pct"] is not None]
     return out
 
 
 def state(checks: list[dict]) -> str:
+    """"failing" (the data breaks a serious check), "broken" (a check can't run: it says nothing of the data), "warning", "ok", "new" (not checked yet)."""
     if not checks:
         return ""
-    last = [(c["severity"], c["last"]["ok"]) for c in checks if c["last"]]
-    if not last:
+    ran = [c for c in checks if c["last"]]
+    if not ran:
         return "new"
-    return "failing" if any(not ok and s == "fail" for s, ok in last) else "warning" if any(not ok for _, ok in last) else "ok"
+    bad = [c["severity"] for c in ran if not c["last"]["ok"] and not c["last"].get("broken")]
+    return "failing" if "fail" in bad else "broken" if any(c["last"].get("broken") for c in ran) else "warning" if bad else "ok"
 
 
 def score(checks: list[dict]) -> dict:
@@ -238,7 +243,7 @@ def score(checks: list[dict]) -> dict:
     dims: dict[str, list] = {}
     for c in with_pct:
         dims.setdefault(c["dimension"], []).append(c)
-    return {"checks": len(checks), "ran": len(ran), "passing": passing,
+    return {"checks": len(checks), "ran": len(ran), "passing": passing, "broken": sum(1 for c in ran if c["last"].get("broken")),      # (couldn't run)
             "score": round(sum(c["last"]["pct"] * c["weight"] for c in with_pct) / w, 2) if w else None,
             "dimensions": {d: round(sum(c["last"]["pct"] * c["weight"] for c in cs) / sum(c["weight"] for c in cs), 2)
                            for d, cs in sorted(dims.items(), key=lambda x: list(qr.DIMENSIONS).index(x[0]))}}
@@ -251,7 +256,7 @@ def list_for(pid: str, catalog: str = "") -> list[dict]:
     for r in rows:
         cs = with_results(r["id"])
         out.append({**r, "checks": cs, "state": state(cs), "score": score(cs), "name": f"{r['catalog']}.{r['schema_name']}.{r['table_name']}"})
-    return sorted(out, key=lambda t: ({"failing": 0, "warning": 1, "new": 2, "ok": 3, "": 4}[t["state"]], t["name"]))
+    return sorted(out, key=lambda t: ({"failing": 0, "broken": 1, "warning": 2, "new": 3, "ok": 4, "": 5}[t["state"]], t["name"]))
 
 
 def portable(c: dict) -> dict:
@@ -360,6 +365,33 @@ def remove(pid: str, catalog: str, schema: str, table: str, check: int):
         return _forget(q["id"])
     db.x("delete from quality_results where check_id=?", check)
     db.x("delete from quality_checks where id=?", check)
+
+
+async def repair(user, pid: str, cid: int, changes: dict) -> dict:
+    """What a check has written in it (qualityrules.own_sql), corrected, e.g. after a schema was renamed: only this check is looked
+    at again (another one of the table may be broken too), and it keeps its history."""
+    if not (await nbstore.access(user, pid))[1]:
+        raise Forbidden("You're a viewer in this workspace; ask an admin or contributor.")
+    c = check(cid)
+    if not c or c["project_id"] != pid:
+        raise ApiError("That check isn't there any more.")
+    if c.get("template_id"):
+        raise ApiError("A template's check: change the template on Data Governance › Data quality.")
+    params = json.loads(json.dumps(c["params"]))
+    for k, _ in qr.own_sql(c):
+        if text := str(changes.get(k) or "").strip():
+            if k == "other_table":
+                params["other"]["table"] = text
+            else:
+                params[k] = text
+    if params == c["params"]:
+        raise ApiError("Nothing changed: correct what the check reads first.")
+    want = clean({**portable(c), "params": params})
+    await validate(user, pid, c["catalog"], c["schema_name"], c["table_name"], [want])
+    if any(x["id"] != cid and _key(x) == _key(want) for x in _checks(c["table_id"])):
+        raise ApiError("The same check is there already: remove this one instead.")
+    db.x("update quality_checks set params=? where id=?", json.dumps(want["params"]), cid)
+    return check(cid)
 
 
 # ── checking ──────────────────────────────────────────────────────────────
@@ -640,7 +672,7 @@ def _newest(c: dict, types: dict) -> str:
 
 
 def _hours(h: float) -> str:
-    return f"{h * 60:.0f} minutes" if h < 2 else f"{h:.1f} hours" if h < 48 else f"{h / 24:.1f} days"
+    return qr.age(h)
 
 
 async def _measure(user, t: dict, checks: list[dict]) -> list[dict]:
@@ -731,12 +763,12 @@ async def run(pid: str, tid: int, user=None, via: str = "manual", who: str = "")
             for x, f in zip(checks, found):
                 if not c.execute("select 1 from quality_checks where id=?", (x["id"],)).fetchone():
                     continue                             # (removed meanwhile)
-                c.execute("insert into quality_results (table_id, check_id, run, at, ok, value, text, via, who, in_scope, passed, pct, snapshot, slices, sample, extra) "
-                          "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                c.execute("insert into quality_results (table_id, check_id, run, at, ok, value, text, via, who, in_scope, passed, pct, snapshot, slices, sample, extra, broken) "
+                          "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                           (tid, x["id"], rid, now, 1 if f["ok"] else 0, f.get("value"), f["text"][:500], via, who, f.get("in_scope"), f.get("passed"),
                            f.get("pct"), snap if x["kind"] in qr.TABLE_KINDS + ("reference",) else None,
                            json.dumps(f["slices"]) if f.get("slices") else None, json.dumps(f["sample"]) if f.get("sample") else None,
-                           json.dumps(f["extra"]) if f.get("extra") else None))
+                           json.dumps(f["extra"]) if f.get("extra") else None, 1 if f["ok"] is None else 0))
                 c.execute("delete from quality_results where check_id=? and id not in (select id from quality_results where check_id=? order by id desc limit ?)",
                           (x["id"], x["id"], KEEP_EACH))
             failing = any(not f["ok"] and x["severity"] == "fail" for x, f in zip(checks, found))
@@ -753,10 +785,9 @@ async def run(pid: str, tid: int, user=None, via: str = "manual", who: str = "")
             job = asyncio.create_task(_tell(t, failing, [x for x in results if not x["ok"] and x["severity"] == "fail"]))
             _tasks.add(job)
             job.add_done_callback(_tasks.discard)
-        bad = [x for x in results if not x["ok"]]
         cs = with_results(tid, 1)
         return {"table": f"{t['catalog']}.{t['schema_name']}.{t['table_name']}", "failing": failing,
-                "state": "failing" if failing else "warning" if bad else "ok", "score": score(cs), "checks": results}
+                "state": state(cs), "score": score(cs), "checks": results}
 
 
 async def quarantine(user, pid: str, catalog: str, target: str) -> dict:

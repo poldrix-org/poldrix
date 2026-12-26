@@ -180,7 +180,7 @@ def test_a_tables_headline_is_n_of_m_and_a_weighted_score():
     def c(pct, ok, weight=2, dim="validity"):
         return {"weight": weight, "dimension": dim, "last": {"ok": ok, "pct": pct}}
     s = q.score([c(100.0, True, 3, "completeness"), c(90.0, False, 1), c(None, True), {"weight": 2, "dimension": "validity", "last": None}])
-    assert s == {"checks": 4, "ran": 3, "passing": 2, "score": 97.5, "dimensions": {"completeness": 100.0, "validity": 90.0}}
+    assert s == {"checks": 4, "ran": 3, "passing": 2, "broken": 0, "score": 97.5, "dimensions": {"completeness": 100.0, "validity": 90.0}}
     assert q.score([])["score"] is None
 
 
@@ -235,7 +235,7 @@ def test_an_alert_when_it_starts_failing_and_when_its_fine_again(w):
     w["answers"] = {"count_if": [[10, 10, 10]], "coalesce(sum(n)": [[10, 8]]}
     assert run(go())["state"] == "warning" and len(w["told"]) == 4 and "fine again" in w["told"][2][1]
     w["gone"] = True
-    assert run(go())["failing"] and q.state(q.find("p", "lh", "s", "t")["checks"]) == "failing" and len(w["told"]) == 6
+    assert run(go())["failing"] and q.state(q.find("p", "lh", "s", "t")["checks"]) == "broken" and len(w["told"]) == 6
     with pytest.raises(ApiError, match="no quality checks"):
         run(q.run_lakehouse("p", "lh", "s.other", U))
     assert len(run(q.run_lakehouse("p", "lh", "", U))) == 1

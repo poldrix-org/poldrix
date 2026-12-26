@@ -3,12 +3,13 @@ import asyncio
 import logging
 import time
 
-from . import alerts, db, nbstore, pipelines as pl, quality, realtime as rt, streamrules
+from . import alerts, db, nbstore, pipelines as pl, quality, qualityincidents, qualityrules as qr, realtime as rt, schedules, streamrules
 
 log = logging.getLogger("studio.overview")
 KINDS = {"alert": "SQL alert", "stream": "Streaming alert", "quality": "Data quality"}
 STATES = {"firing": "firing", "watching": "watching", "warning": "warning", "error": "can't watch", "off": "off"}
 ORDER = ("firing", "error", "warning", "watching", "off")
+STILL = 8 * 86400                    # checks without a schedule of their own (a pipeline's, or by hand) still look when they ran within this
 
 
 async def mine(user) -> list[dict]:
@@ -18,38 +19,94 @@ async def mine(user) -> list[dict]:
     return [{"pid": w["project-id"], "name": w["project-name"], "write": a[1]} for w, a in zip(wss, acc) if a[0]]
 
 
-def alerts_of(w: dict) -> list[dict]:
-    """A workspace's alerts: {kind, name, url, what, state, on, last, last_text}."""
+def alerts_of(w: dict, visible: set[str] = frozenset()) -> list[dict]:
+    """A workspace's alerts: {kind, name, url, what, state, on, last, last_text}; and for the page: lines (what's wrong, in plain
+    words), under (what it watches, short), since (when that began), with (who is on it, None when nothing's wrong) and incident
+    ({id, url}). One that doesn't look any more is "off", with what it last found. visible: the workspaces the person is in (an
+    incident of another workspace's table isn't named)."""
     pid, out = w["pid"], []
-    base = {"pid": pid, "workspace": w["name"], "write": w["write"]}
+    base = {"pid": pid, "workspace": w["name"], "write": w["write"], "since": None, "with": None, "incident": None}
+    firing_now = {r["pipeline_id"] for r in db.q("select distinct s.pipeline_id from alert_state s join pipelines p on p.id=s.pipeline_id where p.project_id=? and s.firing=1", pid)}
     for p in pl.list_for(pid):
         if not pl.is_alert(p):
             continue
         s = p["steps"][0]
         ev = alerts.events(p["id"], 1)
-        firing = bool(db.q("select 1 from alert_state where pipeline_id=? and firing=1", p["id"]))
-        on = bool(p.get("schedule") or (p["settings"].get("schedules")) or (p["settings"].get("triggers")))
-        out.append({**base, "kind": "alert", "name": p["name"], "url": f"/w/{pid}/pipelines/{p['id']}", "what": f"on {s.get('lakehouse', '')}: " + " ".join(s.get("sql", "").split())[:120],
-                    "state": "firing" if firing else "watching" if on else "off", "on": on, "last": ev[0]["at"] if ev else None, "last_text": f"{ev[0]['count']} row{'' if ev[0]['count'] == 1 else 's'}" if ev else ""})
+        firing = p["id"] in firing_now
+        scheduled = pl.schedules_of(p)
+        on = any(schedules.is_on(e) for e in scheduled) or bool(p["settings"].get("triggers"))
+        rows = f"{ev[0]['count']} row{'' if ev[0]['count'] == 1 else 's'}" if ev else ""
+        a = {**base, "kind": "alert", "name": p["name"], "url": f"/w/{pid}/pipelines/{p['id']}", "what": f"on {s.get('lakehouse', '')}: " + " ".join(s.get("sql", "").split())[:120],
+             "state": "off" if not on else "firing" if firing else "watching", "on": on, "last": ev[0]["at"] if ev else None, "last_text": rows,
+             "lines": [], "under": f"SQL on {s.get('lakehouse', '')}", "off": "" if on else "schedule off" if scheduled else "no schedule"}
+        if a["state"] == "firing":
+            a.update(lines=[f"{rows} found" if rows else "Its query finds rows"], since=a["last"], **{"with": "nobody yet"})
+        elif not on and firing and ev:
+            a["found"] = f"{rows} found"
+        out.append(a)
     for r in streamrules.list_for(pid):
         ev = streamrules.events(r["id"], 1)
         recent = bool(ev) and time.time() - ev[0]["at"] < 3600
-        out.append({**base, "kind": "stream", "name": r["name"], "url": f"/w/{pid}/rules/{r['id']}", "what": f"on {r['stream']}: {streamrules.describe(r['definition'])}", "id": r["id"],
-                    "state": "off" if not r["enabled"] else "error" if r["error"] else "firing" if recent else "watching", "on": bool(r["enabled"]), "last": ev[0]["at"] if ev else None,
-                    "last_text": (f"{ev[0]['key']} {ev[0]['what']}".strip() if ev else "") or r["error"]})
+        a = {**base, "kind": "stream", "name": r["name"], "url": f"/w/{pid}/rules/{r['id']}", "what": f"on {r['stream']}: {streamrules.describe(r['definition'])}", "id": r["id"],
+             "state": "off" if not r["enabled"] else "error" if r["error"] else "firing" if recent else "watching", "on": bool(r["enabled"]), "last": ev[0]["at"] if ev else None,
+             "last_text": (f"{ev[0]['key']} {ev[0]['what']}".strip() if ev else "") or r["error"], "lines": [], "off": ""}
+        a["under"] = a["what"]
+        if a["state"] in ("error", "firing"):
+            a.update(lines=[r["error"] if a["state"] == "error" else a["last_text"] or "It fired"], since=a["last"] if a["state"] == "firing" else None, **{"with": "nobody yet"})
+        out.append(a)
+    incidents = qualityincidents.open_by_table(pid)
     for t in quality.list_for(pid):
         bad = [c for c in t["checks"] if c["last"] and not c["last"]["ok"]]
-        out.append({**base, "kind": "quality", "name": t["name"], "url": f"/w/{pid}/lh/{t['catalog']}?schema={t['schema_name']}&table={t['table_name']}#quality", "what": f"{len(t['checks'])} check{'' if len(t['checks']) == 1 else 's'}",
-                    "state": {"failing": "firing", "warning": "warning"}.get(t["state"], "watching" if t["schedule"] else "off"), "on": bool(t["schedule"]),
-                    "last": max((c["last"]["at"] for c in bad), default=None), "last_text": "; ".join(f"{c['text']}: {c['last']['text']}" for c in bad)[:200]})
+        looks = bool(t["schedule"]) or (t["checked"] or 0) > time.time() - STILL
+        state = {"failing": "firing", "broken": "error", "warning": "warning"}.get(t["state"]) if looks else None
+        a = {**base, "kind": "quality", "name": t["name"], "url": f"/w/{pid}/lh/{t['catalog']}?schema={t['schema_name']}&table={t['table_name']}#quality",
+             "what": f"{len(t['checks'])} check{'' if len(t['checks']) == 1 else 's'}",
+             "state": state or ("watching" if looks else "off"), "on": bool(t["schedule"]),
+             "last": max((c["last"]["at"] for c in bad), default=None), "last_text": "; ".join(f"{c['text']}: {c['last']['text']}" for c in bad)[:200], "looked": t["checked"], "off": ""}
+        a["under"] = a["what"]
+        a["lines"] = findings(bad) if state else []
+        if state:
+            i = incidents.get(t["id"])
+            began = [_began(c["history"]) for c in bad]
+            a["since"] = i["opened_at"] if i else min(began) if all(began) else None
+            seen = i and (i["project_id"] == pid or i["project_id"] in visible)
+            a["with"] = (i["owner_name"] or "nobody yet") if seen else "the team of a table it's written from" if i else "nobody yet"
+            a["incident"] = {"id": i["id"], "url": f"/w/{i['project_id']}/quality/incidents/{i['id']}", "accepted_until": i["accepted_until"]} if seen else None
+        elif not looks:
+            a["off"] = "not checked lately" if t["checked"] else "not checked yet"
+            if bad:
+                a["found"], a["last"] = f"{len(bad)} check{'' if len(bad) == 1 else 's'} failed", t["checked"]
+        out.append(a)
     return out
 
 
+def findings(bad: list[dict], most: int = 4) -> list[str]:
+    """Failing checks (quality.with_results) as plain lines: a line each, those that can't run together by why."""
+    out = [qr.finding(c, c["last"]) for c in bad if not c["broken"]]
+    why: dict[str, int] = {}
+    for c in bad:
+        if c["broken"]:
+            why[c["broken"]] = why.get(c["broken"], 0) + 1
+    out = out[:most] + ([f"and {len(out) - most} more"] if len(out) > most else [])
+    return out + [f"{n} check{'' if n == 1 else 's'} can't run: {w}" for w, n in why.items()]
+
+
+def _began(history: list[dict]) -> float | None:
+    """When a check that fails now began to (its history, newest first); None when it's failed for as long as was read."""
+    at = None
+    for h in history:
+        if h["ok"]:
+            return at
+        at = h["at"]
+    return None if len(history) >= 30 else at
+
+
 async def all_alerts(user, ws: str = "", kind: str = "", state: str = "") -> list[dict]:
-    out = []
-    for w in await mine(user):
+    out, wss = [], await mine(user)
+    visible = {w["pid"] for w in wss}
+    for w in wss:
         if not ws or w["pid"] == ws:
-            out += alerts_of(w)
+            out += alerts_of(w, visible)
     out = [a for a in out if (not kind or a["kind"] == kind) and (not state or a["state"] == state)]
     return sorted(out, key=lambda a: (ORDER.index(a["state"]), -(a["last"] or 0), a["name"].lower()))
 

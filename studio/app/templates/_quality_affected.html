@@ -1,0 +1,26 @@
+{% set base = "/w/" ~ i.project_id ~ "/quality/incidents/" ~ i.id %}
+<section class="card" id="dq-affected"><h2>Who is affected</h2>
+{% if msg %}<p class="notice {{ 'error' if msg_bad else 'ok' }}">{{ msg }}</p>{% endif %}
+{% if a['items'] %}<div class="table-scroll"><table class="dq-affected"><tbody>
+{% for x in a['items'] %}<tr><td><a href="{{ x.url }}"><b>{{ x.name | breakable }}</b></a></td><td><small>{{ kinds[x.kind] }}</small></td>
+  <td><small>{{ x.how }}{% if x.at %}, last <span title="{{ x.at | ts }}">{{ x.at | rel }}</span>{% endif %}</small></td></tr>
+{% endfor %}</tbody></table></div>
+{% elif not a.hidden and a.reports %}<p class="muted">Nothing that Studio knows of reads this table: no table, lake view, report, semantic model, data agent or data product.</p>{% endif %}
+{% if a.hidden %}<p class="muted"><small>{{ 'And' if a['items'] }} {{ a.hidden }} {{ 'more in a workspace' if a.hidden == 1 else 'more in workspaces' }} you aren't in.</small></p>{% endif %}
+{% if not a.reports %}<p class="muted"><small>Reports couldn't be looked up just now: Superset didn't answer.</small></p>{% endif %}
+{% if may and a['items'] and i.state != 'closed' %}
+{% if who %}
+<form hx-post="{{ base }}/tell" hx-target="#dq-affected" hx-swap="outerHTML" hx-disabled-elt="find button" class="dq-tell">
+  {% if who.tell %}<p><b>Send a mail to</b></p>
+  {% for t in who.tell %}<label class="check"><input type="checkbox" name="sub" value="{{ t.sub }}" checked> {{ t.name }} <small class="muted">for {{ t['items'] | map(attribute='name') | join(', ') }}</small></label>{% endfor %}
+  <label>Add a line <small class="muted">(optional)</small><input name="note" maxlength="500" placeholder="The supplier's feed stopped on Monday; we expect it back tomorrow"></label>
+  <p class="muted"><small>It names their items and the checks that fail, no data.</small></p>
+  {% else %}<p>Nobody to tell: none of these has another owner with an address.</p>{% endif %}
+  {% if who.nobody %}<p class="muted"><small>Without an owner to mail: {{ who.nobody | map(attribute='name') | join(', ') }}.</small></p>{% endif %}
+  {% if who.tell %}<button type="submit" class="small">Send</button> {% endif %}<button type="button" class="small secondary" hx-get="{{ base }}/affected" hx-target="#dq-affected" hx-swap="outerHTML">Cancel</button>
+</form>
+{% elif mail %}<button type="button" class="small secondary" hx-get="{{ base }}/affected?tell=1" hx-target="#dq-affected" hx-swap="outerHTML">Tell their owners…</button>
+{% else %}<button type="button" class="small secondary" disabled>Tell their owners…</button> <small class="muted">Email isn't set up on this platform.</small>{% endif %}
+{% if i.told_at %}<small class="muted"> Told <span title="{{ i.told_at | ts }}">{{ i.told_at | rel }}</span> by {{ i.told_by }}.</small>{% endif %}
+{% endif %}
+</section>

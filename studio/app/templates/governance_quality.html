@@ -16,7 +16,7 @@
     <tr><td class="name"><a href="/governance/domains/{{ d.id }}#quality">{{ d.name }}</a></td>
       <td class="n"><b class="dq-pct {{ score_class(d.score) }}">{{ pct_text(d.score) if d.tables else '—' }}</b></td>
       <td>{{ score_trend(d.trend, 140, 26) }}</td>
-      <td class="n">{{ d.tables_passing }} of {{ d.tables }}</td><td class="n">{{ d.passing }} of {{ d.checks }}</td>
+      <td class="n">{{ d.tables_passing }} of {{ d.tables }}</td><td class="n">{{ d.passing }} of {{ d.checks - d.broken }}{% if d.broken %} <small class="muted">{{ d.broken }} can't run</small>{% endif %}</td>
       <td>{% for k, v in d.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}">{{ dims[k] }} <b>{{ pct_text(v) }}</b></span> {% endfor %}</td></tr>
   {% else %}<tr><td colspan="6" class="muted">No domains you can see.</td></tr>{% endfor %}</tbody>
 </table></div>

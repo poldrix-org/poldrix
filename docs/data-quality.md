@@ -93,6 +93,9 @@ group (`aggregate`).
 
 - **A table** shows "n of m checks pass" and a **quality score**: its checks' %, weighted (high 3, medium 2, low 1).
   Rows of different checks are never pooled.
+- **A check that can't run** (its query reads a schema that was renamed) says nothing of the data: it's shown as "can't
+  run" with the reason, left out of the "checks pass" count, and corrected in place with **Repair it** on the table's
+  Quality tab, which checks the query, keeps the check's history and looks again. A serious one still alerts.
 - **Workspaces, domains and data products** average their tables' scores (each table once), with the tables that are
   clean, the checks passing, the score per dimension, the lowest tables and a 30-day trend.
 - A data product's warranty can promise a minimum score ([data-products.md](data-products.md)).
@@ -117,6 +120,10 @@ Incidents are built so they can't pile up:
   when the date passes or a check's % gets worse than when it was accepted.
 - **Who**: the table's owner, else its steward, else the workspace's admins. They get a mail when it opens (or comes
   back) and one daily digest of what's still open, not a mail per run. Incidents are also in the governance to-do.
+
+- **Who is affected**: the incident's page lists what reads the table (data products, reports, semantic models, data
+  agents, lake views and tables written from it), of the workspaces you're in; the rest is only counted. **Tell their
+  owners** shows who would get a mail and sends it once you confirm.
 
 **Why it fails** (`explain_quality_failure`) says since which run a check fails, where the failures concentrate (by
 slice), what writes the table and how its sources' checks do, and what reads it downstream.

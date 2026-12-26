@@ -1032,8 +1032,8 @@ async def health(pid: str, today: dt.date | None = None) -> dict:
             add("uncertified", f"shared with another domain since {chase[ref]}, for longer than {CHASE_SPAN} days: certify it")
         if private.get(name) and name not in secured:
             add("private", "private data not masked")
-        if q_state.get(name) == "failing" and (name in q_open or name not in q_accepted):
-            add("quality", "quality checks fail")
+        if q_state.get(name) in ("failing", "broken") and (name in q_open or name not in q_accepted):
+            add("quality", "quality checks fail" if q_state[name] == "failing" else "quality checks can't run")
         for f in copied.get(name, []):
             add("copied", copyflags.text(f))
         if issues:

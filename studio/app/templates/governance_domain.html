@@ -89,7 +89,7 @@
 <p id="quality" class="muted"><small>({{ dq.tables }} table{{ 's' if dq.tables != 1 }} with checks; <a href="/governance/quality">rule templates</a>)</small></p>
 {{ rollup_head(dq) }}
 {% if dq.worst %}<table class="items"><thead><tr><th>Lowest scores</th><th class="n">Score</th><th class="n">Checks pass</th></tr></thead><tbody>
-{% for t in dq.worst[:5] %}<tr><td><a href="/w/{{ t.project_id }}/lh/{{ t.catalog }}?schema={{ t.schema | urlencode }}&table={{ t.table | urlencode }}#quality">{{ t.name }}</a></td><td class="n"><span class="{{ score_class(t.score) }}">{{ pct_text(t.score) }}</span></td><td class="n">{{ t.passing }} of {{ t.checks }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% for t in dq.worst[:5] %}<tr><td><a href="/w/{{ t.project_id }}/lh/{{ t.catalog }}?schema={{ t.schema | urlencode }}&table={{ t.table | urlencode }}#quality">{{ t.name }}</a></td><td class="n"><span class="{{ score_class(t.score) }}">{{ pct_text(t.score) }}</span></td><td class="n">{{ t.passing }} of {{ t.checks - t.broken }}</td></tr>{% endfor %}</tbody></table>{% endif %}
 {% endif %}
 </section>
 {% endif %}

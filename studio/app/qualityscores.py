@@ -31,10 +31,11 @@ def rollup(tables: list[dict]) -> dict:
     return {"tables": len(tables), "scored": len(scored),
             "tables_passing": sum(1 for t in tables if t["score"]["ran"] and t["score"]["passing"] == t["score"]["ran"]),
             "checks": sum(t["score"]["checks"] for t in tables), "passing": sum(t["score"]["passing"] for t in tables),
+            "broken": sum(t["score"]["broken"] for t in tables),
             "score": round(sum(t["score"]["score"] for t in scored) / len(scored), 2) if scored else None,
             "dimensions": {d: round(sum(v) / len(v), 2) for d, v in sorted(dims.items(), key=lambda x: list(qr.DIMENSIONS).index(x[0]))},
             "worst": [{"name": t["name"], "project_id": t["project_id"], "catalog": t["catalog"], "schema": t["schema_name"], "table": t["table_name"],
-                       "score": t["score"]["score"], "passing": t["score"]["passing"], "checks": t["score"]["checks"], "state": t["state"]}
+                       "score": t["score"]["score"], "passing": t["score"]["passing"], "checks": t["score"]["checks"], "broken": t["score"]["broken"], "state": t["state"]}
                       for t in sorted(scored, key=lambda t: t["score"]["score"])[:10]],
             "trend": trend([t["id"] for t in tables])}
 
@@ -138,7 +139,7 @@ def confidence_summary(pids: str | list[str], tables: list[str] | None = None) -
     open_here = sum(1 for t in scoped if t["name"] in open_tables)
     freshness_ok = all(fresh_res) if fresh_res else None
     reconciliation_ok = all(recon_res) if recon_res else None
-    has_fail = open_here > 0 or any(t["state"] == "failing" for t in scoped) or freshness_ok is False or reconciliation_ok is False or bool(drift_alerts)
+    has_fail = open_here > 0 or any(t["state"] in ("failing", "broken") for t in scoped) or freshness_ok is False or reconciliation_ok is False or bool(drift_alerts)
     has_warn = any(t["state"] == "warning" for t in scoped)
     if has_fail:
         status, label = "broken", "Data issue — check before presenting"

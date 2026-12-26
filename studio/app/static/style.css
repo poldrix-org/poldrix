@@ -1814,3 +1814,16 @@ label.agent-trow:hover { background: var(--panel-2); }
 label.agent-trow[hidden] { display: none; }
 label.agent-trow input[type=checkbox] { width: auto; min-height: 0; margin: 0; flex-shrink: 0; }
 .agent-tname { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ── govern ── */
+.run-count { font-size: 13px; margin: 0 0 8px; } .run-pages { display: flex; gap: 14px; align-items: baseline; }
+/* alerts: the message has the room, the rest stays short */
+#alerts td.name { width: 27%; } #alerts .alert-what { width: 34%; min-width: 240px; } #alerts .alert-what div { font-size: 13.5px; line-height: 1.45; }
+/* a check that can't run (not failing data), and a query of one's own behind Details */
+.dq-broken { margin-top: 4px; font-size: 12.5px; } .dq-broken a { white-space: nowrap; }
+details.dq-sql { border: 0; background: none; box-shadow: none; padding: 0; margin: 2px 0 0; } details.dq-sql > summary { padding: 0; color: var(--accent); cursor: pointer; }
+details.dq-sql pre { margin: 6px 0; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; } details.dq-sql form { max-width: 520px; margin: 6px 0; }
+details.dq-sql textarea { width: 100%; font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+/* who an incident touches, and telling their owners */
+table.dq-affected { width: 100%; border-collapse: collapse; } table.dq-affected td { padding: 9px 12px; border-bottom: 1px solid var(--border); } table.dq-affected td:nth-child(2) { width: 14%; } table.dq-affected td:nth-child(3) { width: 30%; }
+table.dq-affected a { color: var(--text); } #dq-affected { margin-top: 16px; } #dq-affected h2 { margin-top: 0; } #dq-affected > button { margin-top: 12px; } .dq-tell { margin-top: 12px; max-width: 640px; } .dq-tell label.check { display: block; font-weight: 500; margin: 4px 0; } .dq-tell p { margin: 6px 0; }

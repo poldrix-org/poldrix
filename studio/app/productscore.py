@@ -163,7 +163,7 @@ def card(p: dict, now: float | None = None) -> dict:
     from . import qualityscores
     v = pr.latest(p["id"])
     q = qualityscores.product({**p, "tables": v["tables"]}) if v else None
-    return {"warranty": warranty(p["id"], now), "quality": {k: q[k] for k in ("score", "dimensions", "tables", "tables_passing", "checks", "passing", "trend")} if q else None,
+    return {"warranty": warranty(p["id"], now), "quality": {k: q[k] for k in ("score", "dimensions", "tables", "tables_passing", "checks", "passing", "broken", "trend")} if q else None,
             "subscribers": len(subs), "subscribers_by_version": by_version, "usage": u,
             "unused": unused, "extensions": ext, "not_ready": _not_ready(p, v), "versions": [{"version": x["mm"], "state": x["state"], "retire_on": x["retire_on"]} for x in productlife.lines(p["id"])]}
 

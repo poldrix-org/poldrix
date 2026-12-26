@@ -48,16 +48,23 @@ create table if not exists quality_incident_digest (sub text primary key, day te
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
+        have = {r[1] for r in c.execute("pragma table_info(quality_incidents)")}
+        for name, typ in (("told_at", "real"), ("told_by", "text")):       # (when the owners of what it touches were told: qualityaffected.py)
+            if name not in have:
+                c.execute(f"alter table quality_incidents add column {name} {typ}")
 
 
 # ── reading ───────────────────────────────────────────────────────────────
 def _checks_of(iid: int) -> list[dict]:
-    from . import quality
+    from . import quality, qualityrules as qr
     out = []
     for r in db.q("select ic.*, t.catalog, t.schema_name, t.table_name from quality_incident_checks ic left join quality_tables t on t.id=ic.table_id "
                   "where incident_id=? order by ic.failing desc, ic.first_at", iid):
         c = quality.check(r["check_id"])
-        out.append({**r, "text_check": quality.describe(c) if c else "a check that was removed",
+        last = db.q("select text, broken from quality_results where check_id=? order by id desc limit 1", r["check_id"]) if c else []
+        out.append({**r, "text_check": quality.describe(c) if c else "a check that was removed", "title": qr.title(c) if c else "a check that was removed",
+                    "sql": [v for _, v in qr.own_sql(c)] if c and qr.title(c) != quality.describe(c) else [],
+                    "broken": qr.why_broken(last[0]["text"]) if last and last[0]["broken"] and r["failing"] else "",
                     "table": f"{r['catalog']}.{r['schema_name']}.{r['table_name']}" if r["catalog"] else ""})
     return out
 
@@ -75,7 +82,7 @@ def get(iid: int) -> dict | None:
 
 def title(i: dict) -> str:
     n = sum(1 for c in i["checks"] if c["failing"] and c["role"] == "cause")
-    first = next((c["text_check"] for c in i["checks"] if c["role"] == "cause"), "")
+    first = next((c["title"] for c in i["checks"] if c["role"] == "cause"), "")
     t = f"{i['table_name']}: {first}" if n <= 1 else f"{i['table_name']}: {n} checks fail"
     return t
 
@@ -86,6 +93,14 @@ def open_for_table(tid: int) -> list[dict]:
     ids += [r["incident_id"] for r in db.q("select distinct ic.incident_id from quality_incident_checks ic join quality_incidents i on i.id=ic.incident_id "
                                            "where ic.table_id=? and ic.role='affected' and i.state in ('open','accepted')", tid)]
     return [get(i) for i in dict.fromkeys(ids)]
+
+
+def open_by_table(pid: str) -> dict[int, dict]:
+    """{table id: the incident it's in now (its own, else the one upstream it's affected by), open or accepted} of a workspace's tables, in one question."""
+    out = {r["for_table"]: r for r in db.q(
+        "select distinct ic.table_id as for_table, i.* from quality_incident_checks ic join quality_incidents i on i.id=ic.incident_id "
+        "join quality_tables t on t.id=ic.table_id where t.project_id=? and ic.role='affected' and i.state in ('open','accepted') order by i.id", pid)}
+    return out | {r["table_id"]: r for r in db.q("select * from quality_incidents where project_id=? and state in ('open','accepted')", pid)}
 
 
 def for_workspace(pid: str, closed_days: int = 30) -> list[dict]:

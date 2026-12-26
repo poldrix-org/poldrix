@@ -2490,7 +2490,9 @@ async def storage_report(workspace: str) -> dict:
 
 @tool()
 async def scan_new_pii(lakehouse: str, schema: str, table: str, auto_mask: bool = False) -> dict:
-    """Scan newly landed or drifted columns and semi-structured JSON payloads for PII (SSN, IBAN, email, phone, card, BSN, IP) and optionally apply 1-click column masking via table security rules (CORE-09)."""
+    """Scan a table now for private data, in its columns and inside JSON payloads (SSN, IBAN, email, phone, card, BSN, IP): what it holds, what came with new
+    columns, and which columns no mask hides yet. auto_mask=True (workspace admins) masks those, next to the rules the table has; a JSON column is hidden
+    whole. It scans when called, not on each load (tables are also scanned nightly)."""
     pid = await _lh(lakehouse, write=True)
     return await privatedata.scan_new_columns(me(), pid, lakehouse, schema, table, auto_mask=auto_mask)
 

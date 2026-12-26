@@ -80,8 +80,9 @@ async def _security_tab(request, user, pid, catalog, schema, table, message="", 
     types = {c["name"]: c["type"] for c in columns}
     for c in private:                                   # (the mask that fits what was found, first; only masks its type takes)
         typ = types.get(c["column_name"], "varchar")
-        c["masks"] = [(k, v) for k, v in tablesecurity.MASKS.items() if tablesecurity.fits(k, typ)]
-        c["suggest"] = tablesecurity.suggested(c["kind"], typ)
+        inside = bool(c["json_paths"])
+        c["masks"] = [(k, v) for k, v in tablesecurity.MASKS.items() if tablesecurity.fits(k, typ) and (not inside or k in tablesecurity.WHOLE_MASKS)]
+        c["suggest"] = tablesecurity.suggested(c["kind"], typ, inside)
     groups_ = []
     if admin:                                           # (a group: those of its people who view this workspace; how many that is, here)
         viewers = {m["id"] for m in people_ if m["id"] in roles and roles[m["id"]] not in tablesecurity.WRITERS}

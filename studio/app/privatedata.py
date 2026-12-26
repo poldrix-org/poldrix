@@ -210,8 +210,10 @@ async def scan(user, catalog: str, schema: str, table: str, changed=None) -> lis
             sample = [r[i] for r in rows]
             kind, share = looks_like(c["name"], c["type"], sample)
             json_hits: list[dict] = []
-            if not kind and re.match(r"^(varchar|char|json)\b", c["type"], re.I):
-                kind, share, json_hits = looks_like_json(sample)
+            if not share and re.match(r"^(varchar|char|json)\b", c["type"], re.I):       # (nothing, or by its name only)
+                in_json = looks_like_json(sample)
+                if in_json[0]:
+                    kind, share, json_hits = in_json
             if kind:
                 found.append({"column": c["name"], "kind": kind, "share": share, "json_paths": json_hits})
     with db.conn() as c:
@@ -232,36 +234,35 @@ async def scan(user, catalog: str, schema: str, table: str, changed=None) -> lis
 
 
 async def scan_new_columns(user, pid: str, catalog: str, schema: str, table: str, *, auto_mask: bool = False) -> dict:
-    """Detect newly landed or drifted columns on ingestion, scan them (incl. JSON payloads) for PII,
-    and optionally apply 1-click column masking via tablesecurity before downstream marts expose them."""
-    init()
-    all_cols = await svc.describe(user, catalog, schema, table)
-    cur_names = sorted(c["name"] for c in all_cols)
+    """Scan a table now (incl. JSON payloads) and say what it holds, what's in columns that came since the last scan, and what
+    no mask hides yet. auto_mask (a workspace admin): give each of those the mask the Security tab suggests, next to the rules
+    the table has; not the columns somebody said aren't private."""
+    from . import tablesecurity
+    schema, table = schema.strip().lower(), table.strip().lower()
+    if auto_mask:
+        await svc.require(user, pid, "read_grants", "set row and column security")
     prev_row = db.q("select columns_json from private_schema_seen where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
-    prev_names = set(json.loads(prev_row[0]["columns_json"])) if prev_row else set()
-    new_cols = sorted(set(cur_names) - prev_names)
-    findings = await scan(user, catalog, schema, table)
-    new_findings = [f for f in findings if f["column"] in new_cols] if prev_row else findings
-    masked: list[str] = []
-    if auto_mask and new_findings:
-        from . import audit, tablesecurity
-        cur_rules = tablesecurity.get(pid, catalog, schema, table)
-        existing_cols = {c["column"]: c for c in (cur_rules.get("columns") or [])}
-        for f in new_findings:
-            if f["column"] not in existing_cols:
-                mask_kind = "email" if f["kind"] == "email" else "last4" if f["kind"] in ("card", "iban", "ssn", "bsn", "phone") else "redact"
-                existing_cols[f["column"]] = {"column": f["column"], "mask": mask_kind}
-                masked.append(f["column"])
-        if masked:
-            await tablesecurity.save(user, pid, catalog, schema, table, cur_rules.get("rows") or [], list(existing_cols.values()))
-            audit.record(user.username, getattr(user, "sub", ""), "studio", "Auto-masked newly discovered PII columns",
-                         pid=pid, target=f"{catalog}.{schema}.{table}", detail={"columns": ",".join(masked)})
+    await scan(user, catalog, schema, table)
+    types = {c["name"]: c["type"] for c in await svc.describe(user, catalog, schema, table)}
+    new_cols = sorted(set(types) - set(json.loads(prev_row[0]["columns_json"]))) if prev_row else sorted(types)
+    findings = [{"column": c["column_name"], "kind": c["kind"], "share": c["share"], "json_paths": c["json_paths"]} for c in columns_of(catalog, schema, table)]
+    rules = (tablesecurity.get(pid, catalog, schema, table) or {}).get("definition") or {}
+    has = {c["column"] for c in rules.get("columns") or []}
+    todo = [f for f in findings if f["column"] not in has]
+    masked: list[dict] = []
+    if auto_mask and todo:
+        from . import audit
+        masked = [{"column": f["column"], "mask": tablesecurity.suggested(f["kind"], types.get(f["column"], ""), bool(f["json_paths"]))} for f in todo]
+        await tablesecurity.save(user, pid, catalog, schema, table, {"rows": rules.get("rows") or [], "columns": [*(rules.get("columns") or []), *masked]})
+        audit.record(user.username, getattr(user, "sub", ""), "studio", "Auto-masked newly discovered PII columns",
+                     pid=pid, target=f"{catalog}.{schema}.{table}", detail={"columns": ",".join(m["column"] for m in masked)[:300]})
     return {
         "table": f"{catalog}.{schema}.{table}",
         "new_columns": new_cols,
         "findings": findings,
-        "new_findings": new_findings,
+        "new_findings": [f for f in findings if f["column"] in new_cols],
         "masked": masked,
+        "unmasked": [] if masked else [f["column"] for f in todo],
     }
 
 

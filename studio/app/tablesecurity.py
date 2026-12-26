@@ -27,6 +27,7 @@ from .services import ApiError, _q
 log = logging.getLogger("studio.tablesecurity")
 MASKS = {"null": "empty", "redact": "*** (text)", "last4": "the last four characters (text)", "email": "the first letter and the domain (e-mail addresses)",
          "ipnet": "the network only (IP addresses)", "year": "the year only (dates)"}
+WHOLE_MASKS = ("null", "redact")                             # (those that show nothing of the value)
 TEXT_MASKS, DATE_MASKS = ("redact", "last4", "email", "ipnet"), ("year",)
 # the mask that fits a kind of private data (privatedata.KINDS) best: what the Security tab suggests for a column it found
 SUGGEST = {"email": "email", "ip": "ipnet", "phone": "last4", "card": "last4", "iban": "last4", "birth": "year"}
@@ -38,9 +39,10 @@ def fits(mask: str, typ: str) -> bool:
     return mask in MASKS and (mask not in TEXT_MASKS or bool(text)) and (mask not in DATE_MASKS or bool(date))
 
 
-def suggested(kind: str, typ: str) -> str:
-    """The mask the Security tab offers first for a column found to hold this kind of private data."""
-    m = SUGGEST.get(kind, "redact")
+def suggested(kind: str, typ: str, inside: bool = False) -> str:
+    """The mask the Security tab offers first for a column found to hold this kind of private data. inside: it's somewhere in
+    the column's JSON, so only a mask that hides the whole value does (an e-mail mask would show all after the first @)."""
+    m = "redact" if inside else SUGGEST.get(kind, "redact")
     return m if fits(m, typ) else ("redact" if fits("redact", typ) else "null")
 WRITERS = ("admin", "member", "contributor")
 GROUP = "group:"

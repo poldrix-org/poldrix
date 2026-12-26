@@ -1867,7 +1867,7 @@ form fieldset + div.grid { margin-top: 14px; }
 /* A phone: a list's rows as cards, the name and state on the first line, the rest under it (table-cards.js picks the tables and
    says which cell is which). A table with fields to fill in keeps scrolling sideways. */
 @media (max-width: 700px) {
-  .content table.items.cards-phone { display: block; overflow: visible; }
+  .content table.items.cards-phone { display: block; overflow: visible; min-width: 0; }
   .cards-phone > thead { display: none; }
   .cards-phone > tbody { display: block; }
   .cards-phone > tbody > tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 12px 14px; border-bottom: 1px solid var(--border); }

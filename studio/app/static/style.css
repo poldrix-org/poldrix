@@ -545,6 +545,7 @@ code.sql-snippet { font-size: 12px; white-space: normal; word-break: break-word;
 .rate.warn { color: var(--warn); }
 .monitor-runs td:nth-child(n+4):nth-child(-n+8) { white-space: nowrap; }
 .monitor-runs td.name { min-width: 220px; }
+.monitor-runs td:nth-child(7):nth-child(7) { white-space: normal; overflow-wrap: anywhere; min-width: 110px; }
 .auto-refresh { flex-direction: column; align-items: flex-end; gap: 2px; }
 .auto-refresh label.check { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 550; white-space: nowrap; }
 .auto-refresh label.check input { margin: 0; }
@@ -1665,6 +1666,8 @@ table.items td.name > a { max-width: calc(100% - 28px); vertical-align: middle; 
 .dq-warn, .dq-big.dq-warn b { color: var(--warn); }
 .dq-none { color: var(--muted); }
 .dq-dim.dq-ok { border-color: var(--ok-line); } .dq-dim.dq-bad { border-color: var(--danger-line); } .dq-dim.dq-warn { border-color: var(--warn-line); }
+.dq-spark { max-width: 100%; }
+.bp-guide code { overflow-wrap: anywhere; }
 .dq-spark polyline { stroke: var(--accent); stroke-width: 1.6; }
 .dq-spark .dq-spark-target { stroke: var(--border-strong); stroke-dasharray: 3 3; stroke-width: 1; }
 .dq-spark circle.dq-ok { fill: var(--ok); } .dq-spark circle.dq-bad { fill: var(--danger); }

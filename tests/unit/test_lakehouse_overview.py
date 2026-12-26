@@ -21,7 +21,7 @@ def checked():
 
 def test_the_last_results_in_words(checked):
     b = quality.briefs("p", "lh")
-    assert b["gold", "bad"]["text"] == "1 of 3 checks fails" and b["gold", "bad"]["state"] == "failing" and b["gold", "bad"]["data_to"] == 7
+    assert b["gold", "bad"]["text"] == "1 of 3 checks fail" and b["gold", "bad"]["state"] == "failing" and b["gold", "bad"]["data_to"] == 7
     assert (b["gold", "good"]["text"], b["gold", "new"]["text"]) == ("All 2 checks pass", "Not checked yet")
     assert list(quality.briefs("p", "lh", "gold", "good")) == [("gold", "good")] and quality.briefs("other", "lh") == {}
 
@@ -35,7 +35,7 @@ def test_the_overview_lists_failing_tables_first_then_certified(checked):
     assert [r["name"] for r in o["rows"]] == ["bad", "zed", "good", "new"] and (o["failing"], o["views"], o["measured"]) == (1, 1, 9)
     assert o["rows"][0]["rows"] == 1234 and o["rows"][1]["rows"] is None                        # (not measured: not made up)
     html = lakehouse.tpl.env.get_template("_lh_overview.html").render(P="p", catalog="lh", o=o)
-    assert "4 tables" in html and "1 of 3 checks fails" in html and "1 product view" in html
+    assert "4 tables" in html and "1 of 3 checks fail" in html and "1 product view" in html
 
 
 def test_checks_worst_first():

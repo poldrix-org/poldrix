@@ -269,7 +269,7 @@ def briefs(pid: str, catalog: str, schema: str = "", table: str = "") -> dict[tu
         n, m = b["failing"] or b["broken"] or b["warning"], b["checks"]
         b["state"] = "failing" if b["failing"] else "broken" if b["broken"] else "warning" if b["warning"] else "ok" if b["ran"] else "new"
         b["text"] = "Not checked yet" if not b["ran"] else f"All {m} checks pass" if not n and m > 1 else "Its check passes" if not n else \
-            f"{n} of {m} check{'' if m == 1 else 's'} " + (("fails" if n == 1 else "fail") if b["failing"] else "can't run" if b["broken"] else ("warns" if n == 1 else "warn"))
+            f"{n} of {m} check{'' if m == 1 else 's'} " + ("fail" if b["failing"] else "can't run" if b["broken"] else "warn") + ("s" if m == 1 and not (b["broken"] and not b["failing"]) else "")
     return out
 
 

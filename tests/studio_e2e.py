@@ -73,8 +73,15 @@ def check(label, ok, detail=""):
 
 
 def text(r):
+    m = re.search(r'new CustomEvent\("toast",\s*\{detail:\s*(\{.*?\})\}\)', r.text)
+    toast = ""
+    if m:
+        try:
+            toast = " [toast: " + str(json.loads(m.group(1)).get("text", "")) + "]"
+        except Exception:
+            pass
     body = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I)
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[-400:]
+    return (re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)) + toast)[-400:]
 
 
 def kc_admin():
@@ -149,8 +156,32 @@ class Ctx:
         self.cleanups = []          # dev mode: undo section side effects at the very end
 
     # ── people ──
+    def _sim_headers(self):
+        tok = env.get("DIRECTORY_SIM_ADMIN_TOKEN", "").strip()
+        return {"Authorization": f"Bearer {tok}"} if tok else None
+
+    def _ensure_sim_user(self, username, recreate):
+        sh = self._sim_headers()
+        if env.get("DIRECTORY_SOURCE", "").strip() != "sim" or not sh:
+            return None
+        sim_url = f"https://directory.{D}"
+        first, last = display_name(username).split(" ", 1)
+        if recreate:
+            requests.delete(f"{sim_url}/api/people/{username}", headers=sh, timeout=30)
+        people = requests.get(f"{sim_url}/api/people", headers=sh, timeout=30)
+        if people.ok:
+            for p in people.json():
+                if p.get("username") == username:
+                    return p["id"]
+        r = requests.post(f"{sim_url}/api/people", headers=sh, timeout=30, json={
+            "username": username, "email": f"{username}@example.invalid",
+            "given": first, "family": last, "password": self.password})
+        r.raise_for_status()
+        return r.json()["id"]
+
     def ensure_user(self, username, recreate):
-        uid = self._ensure_user(username, recreate)
+        sim_id = self._ensure_sim_user(username, recreate)
+        uid = self._ensure_user(username, recreate and not sim_id)
         # an automated test account: no second factor asked (group poldrix-test, docs/onboarding.md)
         h = kc_admin()
         tg = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-test", "exact": "true"}, headers=h).json()
@@ -160,7 +191,7 @@ class Ctx:
             fids = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/federated-identity", headers=h).json()
             if not any(f.get("identityProvider") == "directory" for f in (fids if isinstance(fids, list) else [])):
                 requests.post(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/federated-identity/directory", headers=h,
-                              json={"identityProvider": "directory", "userId": username, "userName": username})
+                              json={"identityProvider": "directory", "userId": sim_id or username, "userName": username})
             ag = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()
             if ag:
                 requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{ag[0]['id']}", headers=h)
@@ -190,10 +221,20 @@ class Ctx:
 
     def login(self, s, url, username):
         r = s.get(url)
-        m = re.search(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"', r.text)
-        if m:
-            r = s.post(html.unescape(m.group(1)), data={"username": username,
-                                                         "password": self.password, "credentialId": ""})
+        for _ in range(3):
+            m = re.search(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"', r.text)
+            if m:
+                r = s.post(html.unescape(m.group(1)), data={"username": username,
+                                                             "password": self.password, "credentialId": ""})
+                continue
+            m = re.search(r'<form[^>]*method="post"[^>]*action="(/authorize[^"]*)"[^>]*>(.*?)</form>', r.text, re.S | re.I)
+            if m and 'name="username"' in m.group(2):
+                data = {html.unescape(k): html.unescape(v)
+                        for k, v in re.findall(r'<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"', m.group(2))}
+                data["username"], data["password"] = username, self.password
+                r = s.post(urllib.parse.urljoin(r.url, html.unescape(m.group(1))), data=data)
+                continue
+            break
         return r
 
     def studio_token(self, username):
@@ -936,7 +977,7 @@ def live_report(c: Ctx):
     r = c.s.post(f"{W}/report/{dash}/refresh", headers=O, data={"seconds": "2"})
     check("refreshes every 2 s", 'value="2" selected' in r.text)
     r = c.s.post(f"{W}/report/{dash}/charts", headers=O, data={"table": "~eventhouse.public.rw_secrets", "viz": "table", "dim": "name", "agg": "COUNT"})
-    check("only the eventhouse's own", "There's no rw_secrets" in html.unescape(r.text), text(r)[-300:])
+    check("only the eventhouse's own", "no rw_secrets in this workspace" in html.unescape(r.text), text(r)[-300:])
     names = [d["database_name"] for d in c.s.get(f"{REP}/api/v1/database/", params={"q": "(page_size:100)"}).json()["result"]]
     check("no other workspace's eventhouse", f"Eventhouse {c.pid}" in names and not [n for n in names if n.startswith("Eventhouse") and c.pid not in n], str(names))
     ds = c.s.get(f"{REP}/api/v1/database/", params={"q": "(page_size:100)"}).json()["result"]
@@ -7722,6 +7763,10 @@ def teardown(c: Ctx, ok: bool):
     for uid in c.kc_ids.values():
         requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}", headers=h)
         requests.delete(f"{MGMT}/user/oidc~{uid}", headers=ops())   # else Studio's member picker keeps it
+    sh = c._sim_headers()
+    if env.get("DIRECTORY_SOURCE", "").strip() == "sim" and sh:
+        for name in (c.user, c.user2):
+            requests.delete(f"https://directory.{D}/api/people/{name}", headers=sh, timeout=30)
     hub, hh = f"https://{NB}/hub/api", {"Authorization": f"token {env['POLDRIX_TEST_HUB_TOKEN']}"}
     for name in (c.user, c.user2):          # through the hub API, so its state stays consistent
         requests.delete(f"{hub}/users/{name}/server", headers=hh)

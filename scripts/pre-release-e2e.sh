@@ -36,8 +36,10 @@ trap cleanup EXIT
 
 if [ -n "$TUNNEL_HOST" ]; then
   KC_PORT="${E2E_KC_TUNNEL_PORT:-18080}"
-  echo "── opening Keycloak admin SSH tunnel via ${TUNNEL_HOST} (127.0.0.1:${KC_PORT})"
-  ssh -N -L "127.0.0.1:${KC_PORT}:127.0.0.1:8080" "$TUNNEL_HOST" &
+  KC_IP=$(ssh "$TUNNEL_HOST" "docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' poldrix-keycloak-1 2>/dev/null" || true)
+  KC_TARGET="${KC_IP:-127.0.0.1}:8080"
+  echo "── opening Keycloak admin SSH tunnel via ${TUNNEL_HOST} (127.0.0.1:${KC_PORT} -> ${KC_TARGET})"
+  ssh -N -L "127.0.0.1:${KC_PORT}:${KC_TARGET}" "$TUNNEL_HOST" &
   TUNNEL_PID=$!
   sleep 2
   export E2E_KC_ADMIN_URL="http://127.0.0.1:${KC_PORT}"

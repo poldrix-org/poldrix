@@ -51,7 +51,8 @@ history: the old snapshots stay with the dropped table, restorable. Old names ar
 - **Mirrors pick tables:** a mirror takes an optional table list (all tables of the schema when empty), so a team
   mirrors only its slice of the source.
 
-Where: Share / Stop on the Connections page, MCP `share_connection` / `unshare_connection`, `list_connections` with
+Where: Share / Stop on the Connections page (it also shows which pipelines, copy jobs and mirrors use each connection, and
+their last run; one that's in use can't be deleted), MCP `share_connection` / `unshare_connection`, `list_connections` with
 `used_by` and the connections shared in; a mirror's `tables` list in the Studio form, the step editor and `create_mirror`.
 
 ### Taking care of the source system

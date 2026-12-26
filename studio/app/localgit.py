@@ -8,6 +8,7 @@ A text that looks like it holds a password, key or token isn't kept until somebo
 What's deleted for good (recycle bin) is taken out of the history as well; a workspace's history goes with it."""
 import asyncio
 import collections
+import json
 import logging
 import re
 import time
@@ -129,7 +130,12 @@ def _mark(pid: str, who: str, sub: str, t: float, early: bool = False):
     d["last"] = t
     if early:
         d["first"] = min(d["first"], t)
-    d["people"][sub] = ((who or "").split("@")[0][:80] or "Studio", email(sub))
+    from . import observatory
+    try:
+        name = observatory.full_name(sub)                    # (as people know them; else their sign-in name)
+    except Exception:                                        # noqa: BLE001
+        name = ""
+    d["people"][sub] = ((name or who or "").split("@")[0].strip()[:80] or "Studio", email(sub))
 
 
 def ready(d: dict, now: float, done_at: float) -> bool:
@@ -151,14 +157,79 @@ async def _items(pid: str) -> tuple[dict[str, bytes], set[str]]:
     return files, df.left_out(notes)
 
 
-def message_of(put, gone, before) -> str:
+def _named(names, most: int = 3) -> str:
+    names = sorted(names)
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
+def _by_table(what: str, old, new) -> str:
+    """How a section kept by table differs: "Quality checks added to a, b; removed from c"."""
+    a, b = (x if isinstance(x, dict) else dict.fromkeys(x or [], True) for x in (old, new))
+    parts = [f"{word} {_named(k.partition('.')[2] or k for k in ks)}" for word, ks in
+             (("added to", [k for k in b if k not in a]), ("removed from", [k for k in a if k not in b]), ("changed for", [k for k in b if k in a and a[k] != b[k]])) if ks]
+    return f"{what} {'; '.join(parts)}" if parts else ""
+
+
+def _come_and_gone(what: str, old, new, changed=()) -> list[str]:
+    """What came and went by name: ["column a added", "columns b, c removed"]."""
+    a, b = list(old or []), list(new or [])
+    return [f"{what}{'s' if len(ks) > 1 else ''} {_named(ks)} {word}" for word, ks in
+            (("added", [k for k in b if k not in a]), ("removed", [k for k in a if k not in b]), ("changed", list(changed))) if ks]
+
+
+def what_changed(path: str, old: bytes, new: bytes) -> str:
+    """What a change to an item's text comes down to, in words, from its two texts ("" when that isn't told: its kind, or
+    a text that doesn't read). Names only, never a value: this goes into the history's messages."""
+    top, _ = df.split(path)
+    try:
+        if top == "tables":
+            a, b = (df.ddl_columns(x.decode()) for x in (old, new))
+            rows = _come_and_gone("column", a, b, [c for c in b if c in a and a[c] != b[c]])
+        elif top == "lakehouses":
+            a, b = json.loads(old), json.loads(new)
+            rows = [_by_table(what, a.get(k), b.get(k)) for what, k in
+                    (("row and column rules", "security"), ("quality checks", "quality"), ("descriptions", "descriptions"))]
+            for what, k in (("schema", "schemas"), ("table shortcut", "table_shortcuts"), ("files shortcut", "files_shortcuts")):
+                rows += _come_and_gone(what, a.get(k), b.get(k))
+        elif top == "pipelines":
+            a, b = json.loads(old), json.loads(new)
+            x, y = ({str(st.get("name") or f"{st.get('kind')} {i}"): st for i, st in enumerate(d.get("steps") or [], 1)} for d in (a, b))
+            rows = _come_and_gone("step", x, y, [k for k in y if k in x and x[k] != y[k]])
+            rows += [f"{word} changed" for k, word in (("schedules", "schedule"), ("parameters", "parameters"), ("parallel", "steps at once")) if a.get(k) != b.get(k)]
+        else:
+            return ""
+        return _cap("; ".join(r for r in rows if r))
+    except (ValueError, AttributeError, TypeError, KeyError, IndexError):            # (not as Studio writes it)
+        return ""
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def message_of(put, gone, before, said: dict[str, str] | None = None) -> str:
+    """A commit's message. said: what changed in words, by path (what_changed): "<what> (lakehouse sales)"."""
     names = []
     for word, paths in (("Add", [p for p in put if p not in before]), ("Change", [p for p in put if p in before]), ("Delete", list(gone))):
         for p in sorted(paths):
             top, name = df.split(p)
-            names.append(f"{word} {df.KINDS[top][1].lower()} {name}" if top else f"{word} {p}")
+            if word == "Change" and top and (said or {}).get(p):
+                names.append(f"{said[p]} ({df.KINDS[top][1].lower()} {name})")
+            else:
+                names.append(f"{word} {df.KINDS[top][1].lower()} {name}" if top else f"{word} {p}")
     names = [n for n in names if not n.endswith(" workspace.json")] or ["Change the workspace's lakehouses or eventstreams"]
     return (names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more") + ("\n\n" + "\n".join(f"- {n}" for n in names[:200]) if len(names) > 1 else "")
+
+
+async def _said(repo: str, put: dict, before: dict) -> dict[str, str]:
+    out = {}
+    for p in [p for p in sorted(put) if p in before and df.split(p)[0] in ("lakehouses", "pipelines", "tables")][:50]:
+        try:
+            if text := what_changed(p, await gc.git(repo, "cat-file", "blob", before[p][0]), put[p]):
+                out[p] = " ".join(text.split())[:200]
+        except GitError:                                     # (the message says less, the commit is made)
+            continue
+    return out
 
 
 async def snapshot(pid: str, people: list[tuple[str, str]] = (), message: str = "", always: bool = False) -> str | None:
@@ -190,7 +261,7 @@ async def snapshot(pid: str, people: list[tuple[str, str]] = (), message: str = 
     if not put and not gone and not always:
         return None
     people = list(people) or [gc.ROBOT]
-    text = message or (message_of(put, gone, before) if was else "Start of this workspace's history")
+    text = message or (message_of(put, gone, before, await _said(repo, put, before)) if was else "Start of this workspace's history")
     if len(people) > 1:
         text += "\n" + "".join(f"\nCo-authored-by: {gc.ident(*p)}" for p in people[:-1])
     made = await gc.commit(repo, MAIN, was, text, people[-1], put, gone)
@@ -307,12 +378,17 @@ async def one(pid: str, sha: str) -> dict:
     return _rows((await gc.git(repo, "log", "-z", FORMAT, "-n1", full)).decode(errors="replace"), named)[0]
 
 
+_ABOUT = re.compile(r"^(.+) \(((?:lakehouse|pipeline|table) [^()]+)\)$")
+
+
 def _rows(out: str, named: dict) -> list[dict]:
     rows = []
     for x in out.split("\0"):
         f = x.split("\x1f")
         if len(f) == 5:
             rows.append({"sha": f[0], "who": f[1], "at": float(f[2]), "subject": f[3], "people": [p.split("<")[0].strip() for p in f[4].split(",") if p.strip()], "version": named.get(f[0], "")})
+            m = _ABOUT.match(f[3])                           # (message_of: what changed, and in what)
+            rows[-1]["title"], rows[-1]["about"] = (m[1], _cap(m[2])) if m else (f[3], "")
     return rows
 
 

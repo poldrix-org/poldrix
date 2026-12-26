@@ -250,3 +250,17 @@ def test_runs_keep_only_the_listed_tables():
     src = (Path(cdc.__file__).parent / "__init__.py").read_text()
     assert 'tables: str = ""' in src and "src.only = _mirror_only(step)" in src
     assert src.count("picked(self.tables") == 0 and (Path(cdc.__file__).read_text().count("self.tables = picked(self.tables") == 4)
+
+
+def test_what_uses_a_connection_here():
+    import json
+    from app import connections as cn, db, runs
+    runs.init()
+    db.x("delete from pipelines where project_id='use-p'")
+    step = {"kind": "copy", "connection": "erp", "lakehouse": "lh", "target": "a.b", "sql": "select 1"}
+    for name, steps in (("copies", [step]), ("mirrors", [{**step, "kind": "mirror"}]), ("neither", [{**step, "connection": "other"}])):
+        db.x("insert into pipelines (project_id, name, steps, schedule) values ('use-p', ?, ?, '')", name, json.dumps(steps))
+    here = cn.used_in("use-p")["erp"]["here"]
+    assert sorted((x["name"], x["kind"]) for x in here) == [("copies", "pipeline"), ("mirrors", "mirror")]
+    assert cn.used_words([{"kind": "mirror"}, {"kind": "copy job"}, {"kind": "copy job"}]) == "2 copy jobs, 1 mirror"
+    db.x("delete from pipelines where project_id='use-p'")

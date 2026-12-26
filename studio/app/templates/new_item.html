@@ -91,7 +91,7 @@
       {{ schedule_picker("*/5 * * * *", allow_none=true, label="Apply new files") }}
       <button type="submit">Create the open mirror</button>
     </form></details>{% endif %}
-    {% if not connections %}<p>Or mirror a database: add a <a href="/w/{{ P }}/connections">connection</a> to it first.</p>
+    {% if not connections %}<p>Or mirror a database: add a <a href="/w/{{ P }}/connections#new">connection</a> to it first.</p>
     {% elif not endpoints %}<p>Create a <a href="/w/{{ P }}/new/lakehouse">lakehouse</a> first.</p>
     {% else %}
     <form method="post" action="/w/{{ P }}/mirrors">

@@ -91,12 +91,18 @@ async def connections_page(request: Request, pid: str, user: User = Depends(curr
     used: dict = {}
     for g in cn.shares_of(pid):                       # (who uses each of its connections: the owner sees it, and stops it)
         used.setdefault(g["name"], []).append({**g, "label": names.get(g["to_pid"], g["to_pid"])})
+    uses = cn.used_in(pid, [g["to_pid"] for gs in used.values() for g in gs])
+    seen = {w["project-id"] for w in await svc.my_workspaces(user)}           # (names of pipelines: only of workspaces this person is in)
+    for name, gs in used.items():
+        for g in gs:
+            there = uses.get(name, {}).get("there", {}).get(g["to_pid"], [])
+            g["runs_n"], g["runs"] = len(there), there if g["to_pid"] in seen else []
     others = []
     if can_manage:                                    # (the workspaces it may be shared with: the ones this admin is in)
         others = sorted([w for w in await svc.workspaces(user) if w["project-id"] != pid], key=lambda w: w["project-name"].lower())
     return await page(request, "connections.html", user, ws=ws, can_write=can_write, can_manage=can_manage,
                       connections=cn.list_for(pid), limits_of=sourceguard.of, limits_said=sourceguard.said, kinds=cn.KINDS, for_functions=set(cn.for_functions(pid)), query_kinds=cn.QUERY_KINDS,
-                      shared_in=await cn.owner_names(cn.shared_in(pid)), used_by=used, others=others, shareable=cn.SHAREABLE,
+                      shared_in=await cn.owner_names(cn.shared_in(pid)), used_by=used, uses=uses, used_words=cn.used_words, others=others, shareable=cn.SHAREABLE,
                       unverified_warning=cn.UNVERIFIED_WARNING)
 
 

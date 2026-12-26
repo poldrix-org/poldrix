@@ -12,7 +12,7 @@
 {% if error %}<p class="notice error" role="alert" tabindex="-1" id="copyjob-error">{{ error }}</p>
 <script>document.getElementById("copyjob-error").focus();</script>{% endif %}
 {% if not connections %}
-<p>A copy job reads a database. <a href="/w/{{ P }}/connections">Add a connection</a> to a Postgres, MySQL/MariaDB or SQL Server database first.</p>
+<p>A copy job reads a database. <a href="/w/{{ P }}/connections#new">Add a connection</a> to a Postgres, MySQL/MariaDB or SQL Server database first.</p>
 {% elif not endpoints %}
 <p><a href="/w/{{ P }}/new/lakehouse">Create a lakehouse</a> to copy into first.</p>
 {% else %}

@@ -624,3 +624,22 @@ def test_looking_doesnt_make_an_author(w):
     assert "w" not in lg._dirty
     audit.record("ann", "sub-1", "studio", "Saved a pipeline", "w")
     assert list(lg._dirty["w"]["people"]) == ["sub-1"]
+
+
+def test_a_change_says_what_changed_and_where():
+    import json
+    from app import localgit
+    j = lambda **k: json.dumps(k).encode()                                                                    # noqa: E731
+    said = lambda path, a, b: localgit.what_changed(path, a, b)                                               # noqa: E731
+    lh = "lakehouses/sales.json"
+    assert said(lh, j(security=["gold.old"], quality={"gold.t": [1]}), j(security=["gold.a", "gold.b"], quality={"gold.t": [2]})) == \
+        "Row and column rules added to a, b; removed from old; quality checks changed for t"
+    assert said(lh, j(schemas=["dbo"]), j(schemas=["dbo", "a", "b", "c", "d"])) == "Schemas a, b, c and 1 more added"
+    assert said("pipelines/load.json", j(steps=[{"name": "a", "sql": "1"}], schedules=[]), j(steps=[{"name": "a", "sql": "2"}, {"name": "b"}], schedules=["x"])) == \
+        "Step b added; step a changed; schedule changed"
+    assert said("queries/q.sql", b"a", b"b") == "" == said(lh, b"not json", b"{}")
+    msg = localgit.message_of({lh: b""}, [], {lh: ("x", 1)}, {lh: "Schema a added"})
+    assert msg == "Schema a added (lakehouse sales)"
+    row = localgit._ABOUT.match(msg)
+    assert (row[1], row[2]) == ("Schema a added", "lakehouse sales")
+    assert localgit.message_of({lh: b""}, [], {lh: ("x", 1)}) == "Change lakehouse sales"

@@ -1700,6 +1700,8 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .conn-table .conn-share-stop:hover { color: var(--danger); background: var(--danger-soft); }
 .conn-table .conn-share-form { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin-top: 7px; }
 .conn-table .conn-share-form select { flex: 1 1 140px; min-width: 130px; max-width: 220px; width: auto; min-height: 30px; padding: 4px 8px; font-size: 12.5px; }
+.conn-table .conn-limits { margin-bottom: 6px; } .conn-table .conn-limits summary { cursor: pointer; }
+.conn-table .conn-limits form { display: grid; gap: 6px; margin: 8px 0; max-width: 220px; font-size: 12.5px; }
 .conn-table .conn-share-form button.small { min-height: 30px; flex: 0 0 auto; }
 
 /* Catalog: numbers, sizes, times and owners stay on one line; the workspace gets room for its name */

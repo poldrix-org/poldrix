@@ -382,7 +382,8 @@ async def on_connection(user, pid: str, m: dict, function: str = "") -> dict:
         return {"error": "A statement's values are a list of plain values (text, numbers, true/false, None)."}
     outcome, out = "error", None
     try:
-        c = cn.get(pid, name, with_secret=True)
+        from . import sourceguard
+        c = await sourceguard.marked(cn.get(pid, name, with_secret=True), user, pid, f"function:{function}")
         out = await asyncio.wait_for(asyncio.to_thread(cn.query_sync, c, placeholders(sql) if params else sql, params or None, MAX_ROWS + 1),
                                      cn.QUERY_SECONDS + 20)
         outcome = "ok"

@@ -6668,7 +6668,8 @@ async def list_connections(workspace: str) -> dict:
     used: dict = {}
     for g in cn.shares_of(pid_):
         used.setdefault(g["name"], []).append({"workspace": names.get(g["to_pid"], g["to_pid"]), "since": g["shared_at"], "by": g["shared_by"]})
-    own = [{**c, "used_by": used.get(c["name"], [])} for c in cn.list_for(pid_)]
+    from . import sourceguard
+    own = [{**c, "used_by": used.get(c["name"], []), **({"limits": sourceguard.of(c)} if c["kind"] in cn.QUERY_KINDS else {})} for c in cn.list_for(pid_)]
     shared = [{"name": c["name"], "kind": c["kind"], "host": c["host"], "port": c["port"], "database": c["database"],
                "shared_by": names.get(c["shared_by"], c["shared_by"])} for c in cn.shared_in(pid_)]
     return {"connections": own, "shared_with_this_workspace": shared, "kinds": list(cn.KINDS)}
@@ -6696,7 +6697,8 @@ async def create_connection(workspace: str, name: str, kind: str, host: str, dat
     Copy steps, copy jobs and mirrors (share_connection), without seeing it.
     Postgres and MySQL use TLS and check the server's certificate (a public certificate authority's, for `host`);
     tls_unverified=true skips that check for a test server: the login and data can then be read on the way. Say so to the
-    person and use it only when they ask for it; the audit log records it."""
+    person and use it only when they ask for it; the audit log records it.
+    A new database connection starts with limits (4 queries at once, 15 minutes and 10 million rows each): set_connection_limits."""
     w = await _writer(workspace)
     await cn.save(w["project-id"], kind, name.strip(), host.strip(), port, database.strip(), username.strip(),
                   password, me(), http=http, tls_unverified=tls_unverified)
@@ -6704,6 +6706,20 @@ async def create_connection(workspace: str, name: str, kind: str, host: str, dat
     if tls_unverified and kind in ("postgres", "mysql"):
         out["warning"] = cn.UNVERIFIED_WARNING
     return out
+
+
+@tool()
+async def set_connection_limits(workspace: str, connection: str, at_once: int = 0, seconds: int = 0, rows: int = 0,
+                                closed_from: str = "", closed_to: str = "", closed_days: str = "weekdays") -> dict:
+    """As a workspace admin: how much Poldrix may ask of a database connection, over people, functions and runs together, so
+    analytics never slows the system behind it. at_once: queries at the same time (the next waits); seconds and rows: per
+    query (a copy that would read more rows fails); closed_from / closed_to ("08:00", "18:00", the platform's time zone;
+    closed_days weekdays or every): hours nothing is asked of it. All are replaced: 0 or "" means no limit, so read the ones
+    it has first (list_connections). Every query carries a comment naming the person, item, workspace and run, limits or not."""
+    from . import sourceguard
+    w = await _ws(workspace)
+    return await sourceguard.save(me(), w["project-id"], connection.strip(), {
+        "at_once": at_once, "seconds": seconds, "rows": rows, "closed": {"from": closed_from, "to": closed_to, "days": closed_days}})
 
 
 @tool()

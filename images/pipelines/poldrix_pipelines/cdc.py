@@ -126,7 +126,7 @@ class Postgres:
         from poldrix_pipelines import dbtls
         self.conn, self.schema, self.slot, self.log = conn, schema, slot, log
         self.c = psycopg.connect(host=conn["host"], port=conn["port"], dbname=conn["database"], user=conn["username"], password=conn["password"], connect_timeout=15, autocommit=True,
-                                 **dbtls.pg(conn))
+                                 application_name=(conn.get("label") or "poldrix")[:63], **dbtls.pg(conn))
         self.relations: dict = {}
 
     def close(self):
@@ -318,7 +318,7 @@ class MySQL:
         from poldrix_pipelines import dbtls
         self.conn, self.schema, self.slot, self.log, self.state = conn, schema, slot, log, {}
         self.args = dict(host=conn["host"], port=int(conn["port"]), user=conn["username"], password=conn["password"], connect_timeout=15)
-        self.c = dbtls.mysql_connect(conn, database=conn["database"], autocommit=True, **self.args)
+        self.c = dbtls.mysql_connect(conn, database=conn["database"], autocommit=True, program_name=(conn.get("label") or "poldrix")[:128], **self.args)
 
     def close(self):
         self.c.close()

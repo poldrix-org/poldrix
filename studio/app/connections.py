@@ -58,6 +58,8 @@ HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
+    from . import sourceguard
+    sourceguard.init()                     # (slots: how many queries at once)
     tls_upgrade()
 
 
@@ -407,7 +409,7 @@ async def _may_repoint(user, pid, name, kind, host, port, database, username, op
     if not rows:
         return
     o = rows[0]
-    plain = lambda opts: {k: v for k, v in (json.loads(opts) if opts else {}).items() if k != "functions"}   # noqa: E731
+    plain = lambda opts: {k: v for k, v in (json.loads(opts) if opts else {}).items() if k not in ("functions", "limits")}   # noqa: E731
     same = (o["kind"], o["host"], int(o["port"] or 0), o["database"] or "", o["username"] or "", plain(o["options"])) == \
         (kind, host, int(port or 0), database or "", username or "", plain(options))
     if same or not (shares_of(pid, name) or name in for_functions(pid)):
@@ -510,6 +512,11 @@ async def save(pid, kind, name, host, port, database, username, password, user: 
             raise ApiError(f"Couldn't connect: {test_failure(kind, e)}")
     if kind in QUERY_KINDS and name in for_functions(pid):          # (saved again: a function may still use it)
         options = json.dumps({**(json.loads(options) if options else {}), "functions": True})
+    if kind in QUERY_KINDS and not internal:                        # (saved again: its limits stay; a new one starts with some)
+        from . import sourceguard
+        had = db.q("select options from connections where project_id=? and name=?", pid, name)
+        if limits := sourceguard.of(had[0]) if had else sourceguard.NEW:
+            options = json.dumps({**(json.loads(options) if options else {}), "limits": limits})
     secret = crypto.seal(password)
     db.x("insert or replace into connections values (?,?,?,?,?,?,?,?,?,?,?)", pid, name, kind, host, port,
          database, username, secret, options, user.username, time.time())
@@ -855,13 +862,21 @@ def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
         raise ApiError("One statement (up to 200,000 characters).")
     if params is not None and not isinstance(params, (list, dict)):
         raise ApiError("params: a list (positional %s) or an object (named %(name)s).")
-    max_rows = max(1, min(int(max_rows or 10_000), MAX_QUERY_ROWS))
+    from . import sourceguard
+    limits = sourceguard.of(c)
+    max_rows = max(1, min(int(max_rows or 10_000), MAX_QUERY_ROWS, limits.get("rows") or MAX_QUERY_ROWS))
+    seconds = min(QUERY_SECONDS, limits.get("seconds") or QUERY_SECONDS)
+    with sourceguard.turn(c, seconds):
+        return _query(c, sourceguard.tagged(sql, c.get("label") or sourceguard.label("", "studio", c.get("project_id"))), params, max_rows, seconds)
+
+
+def _query(c: dict, sql: str, params, max_rows: int, seconds: int) -> dict:
     addr = check_host(c["host"], c["port"])
     if c["kind"] == "postgres":
         import psycopg
         try:
             d = psycopg.connect(host=c["host"], hostaddr=addr, port=c["port"], dbname=c["database"], user=c["username"], password=c["password"],
-                                connect_timeout=8, autocommit=True, options=f"-c statement_timeout={QUERY_SECONDS * 1000}", **pg_tls(c))
+                                connect_timeout=8, autocommit=True, options=f"-c statement_timeout={seconds * 1000}", **pg_tls(c))
         except psycopg.Error as e:
             raise ApiError(f"Couldn't connect: {str(e).strip().splitlines()[0][:300]}") from None
         try:
@@ -882,13 +897,13 @@ def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
         import pymysql.cursors
         try:
             d = mysql_connect(c, host=addr or c["host"], port=c["port"], database=c["database"], user=c["username"], password=c["password"],
-                              connect_timeout=8, read_timeout=QUERY_SECONDS + 5, write_timeout=QUERY_SECONDS, autocommit=True,
+                              connect_timeout=8, read_timeout=seconds + 5, write_timeout=seconds, autocommit=True,
                               cursorclass=pymysql.cursors.SSCursor)
         except pymysql.Error as e:
             raise ApiError(f"Couldn't connect: {str(e)[:300]}") from None
         try:
             cur = d.cursor()
-            for limit in (f"SET SESSION max_statement_time = {QUERY_SECONDS}", f"SET SESSION MAX_EXECUTION_TIME = {QUERY_SECONDS * 1000}"):
+            for limit in (f"SET SESSION max_statement_time = {seconds}", f"SET SESSION MAX_EXECUTION_TIME = {seconds * 1000}"):
                 try:                                        # (MariaDB's, then MySQL's: the server stops it, not just us)
                     cur.execute(limit)
                     break
@@ -907,7 +922,7 @@ def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
         import pymssql
         try:
             d = pymssql.connect(server=addr or c["host"], port=str(c["port"]), database=c["database"], user=c["username"], password=c["password"],
-                                login_timeout=8, timeout=QUERY_SECONDS, encryption="require", autocommit=True)
+                                login_timeout=8, timeout=seconds, encryption="require", autocommit=True)
         except pymssql.Error as e:
             raise ApiError(mssql_error(e)) from None
         try:
@@ -933,7 +948,8 @@ async def query(user, pid: str, name: str, sql: str, params=None, max_rows: int 
     if not (await nbstore.access(user, pid))[1]:
         raise Forbidden("Contributors and up use connections from code; viewers don't.")
     refuse_sqldb_own(name)
-    c = get(pid, name, with_secret=True)
+    from . import sourceguard
+    c = await sourceguard.marked(get(pid, name, with_secret=True), user, pid, f"query:{via}")
     if _pool is None:
         _pool, _slots = concurrent.futures.ThreadPoolExecutor(4, thread_name_prefix="conn-query"), asyncio.Semaphore(4)
     outcome, out = "error", None

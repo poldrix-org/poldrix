@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import (
     datagov, audit, shortcuts, connections as cn, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, recycle,
-    services as svc)
+    services as svc, sourceguard)
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _file_new, _workspace, _writer, flash_redirect, page
@@ -95,7 +95,7 @@ async def connections_page(request: Request, pid: str, user: User = Depends(curr
     if can_manage:                                    # (the workspaces it may be shared with: the ones this admin is in)
         others = sorted([w for w in await svc.workspaces(user) if w["project-id"] != pid], key=lambda w: w["project-name"].lower())
     return await page(request, "connections.html", user, ws=ws, can_write=can_write, can_manage=can_manage,
-                      connections=cn.list_for(pid), kinds=cn.KINDS, for_functions=set(cn.for_functions(pid)), query_kinds=cn.QUERY_KINDS,
+                      connections=cn.list_for(pid), limits_of=sourceguard.of, limits_said=sourceguard.said, kinds=cn.KINDS, for_functions=set(cn.for_functions(pid)), query_kinds=cn.QUERY_KINDS,
                       shared_in=await cn.owner_names(cn.shared_in(pid)), used_by=used, others=others, shareable=cn.SHAREABLE,
                       unverified_warning=cn.UNVERIFIED_WARNING)
 
@@ -128,6 +128,19 @@ async def connection_tls(pid: str, name: str, check: str = Form(""), user: User 
         return flash_redirect(f"/w/{pid}/connections", str(e), "error")
     return flash_redirect(f"/w/{pid}/connections", f"{name}: the server's certificate is checked." if check == "1"
                           else f"{name}: {cn.UNVERIFIED_WARNING}", "ok" if check == "1" else "error")
+
+
+@router.post("/w/{pid}/connections/{name}/limits")
+async def connection_limits(pid: str, name: str, at_once: str = Form(""), seconds: str = Form(""), rows: str = Form(""),
+                            closed_from: str = Form(""), closed_to: str = Form(""), closed_days: str = Form("weekdays"), user: User = Depends(current_user)):
+    """Workspace admins: how much Poldrix may ask of a connection's database (sourceguard.py)."""
+    await _workspace(user, pid)
+    try:
+        x = await sourceguard.save(user, pid, name, {"at_once": at_once.strip(), "seconds": seconds.strip(), "rows": rows.strip(),
+                                                     "closed": {"from": closed_from.strip(), "to": closed_to.strip(), "days": closed_days}})
+    except ApiError as e:
+        return flash_redirect(f"/w/{pid}/connections", str(e), "error")
+    return flash_redirect(f"/w/{pid}/connections", f"{name}: {sourceguard.said(x['limits']) or 'no limits'}.")
 
 
 @router.post("/w/{pid}/connections/{name}/functions")

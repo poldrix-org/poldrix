@@ -12,6 +12,7 @@ Its log goes to Studio in batches, then how it ended (run.py). Studio queues, sc
 (studio/app/runs.py).
 """
 
+import contextlib
 import json
 import posixpath
 import os
@@ -1719,7 +1720,7 @@ def _db_connect(conn, multi=False):
     if conn["kind"] == "postgres":
         import psycopg
         return psycopg.connect(host=conn["host"], port=conn["port"], dbname=conn["database"],
-                               user=conn["username"], password=conn["password"], connect_timeout=15, **dbtls.pg(conn))
+                               user=conn["username"], password=conn["password"], connect_timeout=15, **_pg_limits(conn), **dbtls.pg(conn))
     if conn["kind"] == "mssql":
         return _mssql(conn)
     from pymysql.constants import CLIENT
@@ -1738,8 +1739,9 @@ def _run_sql_on_db(context, token, step, label):
     statements = ([step.sql.strip()] if step.mode == "batch" else split_sql(step.sql)) if step.sql.strip() else []
     params = json.loads(step.parameters) if step.parameters else {}
     try:
-        out = dbscript.run(conn["kind"], lambda: _db_connect(conn, multi=step.mode == "batch"), statements,
-                           step.target, params, log=lambda m: context.log.info(f"{label}: on {step.connection}: {_redact(m)}"),
+        with _turn(conn):
+            out = dbscript.run(conn["kind"], lambda: _db_connect(conn, multi=step.mode == "batch"), statements,
+                           step.target, params, tag=lambda q: _tagged(conn, q), log=lambda m: context.log.info(f"{label}: on {step.connection}: {_redact(m)}"),
                            error_text=_mssql_error if conn["kind"] == "mssql" else (lambda e: str(e).strip()[:1000] or type(e).__name__), passthrough=(StepTimeout,))
     except dbscript.ScriptError as e:
         raise Failure(f"{label}: {_redact(str(e))[:1000]} (nothing of this step was committed)") from None
@@ -2060,7 +2062,45 @@ def _connection(context, token, name):
     if c.get("password"):                         # (masked wherever the run logs: an API key in a URL's query, an error that quotes it)
         _SECRETS.add(c["password"])
         _SECRETS.update(x for x in c["password"].splitlines() if len(x) >= 16)    # (a private key's lines too)
+
+    def ask(op, body):                           # (its turn, when the connection has limits: Studio's sourceguard.py)
+        r = _to_studio("POST", f"{STUDIO}/connections/{urllib.parse.quote(name)}/turn/{op}", params={"run_id": context.run_id}, json=body,
+                       headers={**_bearer(_fresh(context, token)), "X-Poldrix-Connection-Key": _CONNECTION_KEY}, timeout=30)
+        if r.status_code != 200:
+            raise Failure(f"connection {name!r}: {r.status_code} {r.text[:200]}")
+        return r.json()
+    from poldrix_pipelines import sourceturn
+    c["turn"] = sourceturn.Turn(name, c.get("limits"), ask, context.log.info, Failure)
     return c
+
+
+def _tagged(conn, sql):
+    """The statement, saying who asks (a comment the source's own query list shows)."""
+    return f"/* {conn['label']} */ {sql}" if conn.get("label") else sql
+
+
+def _turn(conn):
+    return conn["turn"].take() if conn.get("turn") else contextlib.nullcontext()
+
+
+def _seconds(conn) -> int:
+    return int((conn.get("limits") or {}).get("seconds") or 0)
+
+
+def _pg_limits(conn) -> dict:
+    """The time limit, and the label as the session's name: a copy reads through a cursor, so while it's busy the server
+    lists its FETCH, not the labelled statement."""
+    return {**({"options": f"-c statement_timeout={_seconds(conn) * 1000}"} if _seconds(conn) else {}),
+            **({"application_name": conn["label"][:63]} if conn.get("label") else {})}
+
+
+def _mysql_limits(conn, cur):
+    for limit in (f"SET SESSION max_statement_time = {_seconds(conn)}", f"SET SESSION MAX_EXECUTION_TIME = {_seconds(conn) * 1000}") if _seconds(conn) else ():
+        try:                                     # (MariaDB's, then MySQL's)
+            cur.execute(limit)
+            return
+        except Exception:                        # noqa: BLE001 — (the other one's name for it)
+            continue
 
 
 def _db_columns(conn, sql) -> list[str]:
@@ -2071,6 +2111,21 @@ def _db_columns(conn, sql) -> list[str]:
 
 
 def _db_batches(conn, sql, batch_rows=100_000, params=None, columns=False):
+    """_db_read within the connection's limits: when it's its turn, and no more rows or seconds than allowed (then it fails:
+    a copy is never cut short without saying so)."""
+    limits, n, began = conn.get("limits") or {}, 0, time.monotonic()
+    with _turn(conn):
+        for t in _db_read(conn, sql, batch_rows, params, columns):
+            if not columns:
+                n += t.num_rows
+                if limits.get("rows") and n > limits["rows"]:
+                    raise Failure(f"the query reads more than {limits['rows']:,} rows, the limit of this connection: copy only what's new, or ask its workspace's admins")
+                if _seconds(conn) and time.monotonic() - began > _seconds(conn):
+                    raise Failure(f"reading took longer than {_seconds(conn):,} seconds, the limit of this connection: copy only what's new, or ask its workspace's admins")
+            yield t
+
+
+def _db_read(conn, sql, batch_rows=100_000, params=None, columns=False):
     """Yield pyarrow tables of `batch_rows` from a query on a database connection (columns: only its
     column names), in the types the database declares for them (poldrix_pipelines.dbtypes), not guessed from the rows."""
     import pyarrow as pa
@@ -2087,7 +2142,7 @@ def _db_batches(conn, sql, batch_rows=100_000, params=None, columns=False):
     if conn["kind"] == "postgres":
         import psycopg
         c = psycopg.connect(host=conn["host"], port=conn["port"], dbname=conn["database"],
-                            user=conn["username"], password=conn["password"], connect_timeout=15, **dbtls.pg(conn))
+                            user=conn["username"], password=conn["password"], connect_timeout=15, **_pg_limits(conn), **dbtls.pg(conn))
         cur = c.cursor(name="poldrix_copy")          # server-side cursor: streams
     elif conn["kind"] == "mssql":
         c = _mssql(conn)
@@ -2098,6 +2153,8 @@ def _db_batches(conn, sql, batch_rows=100_000, params=None, columns=False):
                                 user=conn["username"], password=conn["password"], connect_timeout=15,
                                 cursorclass=pymysql.cursors.SSCursor)
         cur = c.cursor()
+        _mysql_limits(conn, cur)
+    sql = _tagged(conn, sql)
     try:
         cur.execute(sql, params) if params else cur.execute(sql)
         cols = None
@@ -2128,7 +2185,7 @@ def _mssql(conn):
     import pymssql
     try:
         return pymssql.connect(server=conn["host"], port=str(conn["port"]), database=conn["database"], user=conn["username"], password=conn["password"],
-                               login_timeout=15, encryption="require")
+                               login_timeout=15, timeout=_seconds(conn), encryption="require", appname=(conn.get("label") or "poldrix")[:128])
     except pymssql.Error as e:
         raise Failure(f"{conn['host']}: {_mssql_error(e)}") from e
 
@@ -2148,7 +2205,7 @@ def _mssql_types(conn, sql) -> dict[str, str]:
     c = _mssql(conn)
     try:
         cur = c.cursor()
-        cur.execute("SELECT name, system_type_name, error_message FROM sys.dm_exec_describe_first_result_set(%s, NULL, 0) ORDER BY column_ordinal", (sql.strip().rstrip(";"),))
+        cur.execute(_tagged(conn, "SELECT name, system_type_name, error_message FROM sys.dm_exec_describe_first_result_set(%s, NULL, 0) ORDER BY column_ordinal"), (sql.strip().rstrip(";"),))
         rows = cur.fetchall()
     finally:
         c.close()

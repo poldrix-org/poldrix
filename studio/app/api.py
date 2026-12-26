@@ -483,7 +483,36 @@ async def connection_for_run(name: str, request: Request, run_id: str):
     from . import sqldb
     if sqldb.by_connection(owner["project_id"], name):
         out["changes_via"] = "studio"                 # (a SQL database: Studio keeps its slot)
+    from . import datagov, sourceguard
+    names = await datagov.workspace_names()           # (what its queries say about themselves, and the limits they keep to)
+    out["label"] = sourceguard.label(pl.run_people(run_id)[0], f"pipeline:{p.get('name') or owner['pipeline_id']}", names.get(owner["project_id"], owner["project_id"]), run_id[:8])
+    out["limits"] = sourceguard.of(out)
     return out
+
+
+@router.post("/connections/{name}/turn/{op}")
+async def connection_turn(name: str, op: str, body: dict, request: Request, run_id: str):
+    """A run asks for its turn on a connection with limits (sourceguard.py), keeps it while it reads, and gives it back:
+    the same checks as the connection itself. take: {"slot"}, or {"wait": true} when they're all taken, or {"closed": "18:00"}."""
+    from . import sourceguard
+    if op not in ("take", "keep", "free"):
+        raise HTTPException(404, "take, keep or free")
+    holder = f"run:{run_id}"
+    if op != "take":                                  # (only this run's own: the slot's id is the run process's)
+        if not pl.connection_key_ok(run_id, request.headers.get("x-poldrix-connection-key", "")):    # (no token: a long read outlives it)
+            raise HTTPException(403, "only the pipeline run itself may")
+        if op == "keep":
+            return {"kept": sourceguard.keep(str(body.get("slot") or ""), holder)}
+        sourceguard.free(str(body.get("slot") or ""), holder)
+        return {"freed": True}
+    c = await connection_for_run(name, request, run_id)
+    limits = c["limits"]
+    if until := sourceguard.closed(limits):
+        return {"closed": until}
+    if not limits.get("at_once"):
+        return {"slot": ""}
+    slot = sourceguard.take(c["project_id"], c["name"], limits["at_once"], holder)
+    return {"slot": slot} if slot else {"wait": True}
 
 
 @router.post("/connections/{name}/changes/{op}")

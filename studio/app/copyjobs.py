@@ -208,6 +208,9 @@ def _tables_sync(c: dict) -> list[dict]:
               "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) "
               "WHERE i.indisprimary AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') "
               "ORDER BY 1, 2, array_position(i.indkey::int2[], a.attnum)")
+    from . import sourceguard                         # (says who asks; a list of tables is no load to limit)
+    tq, cq, kq = (sourceguard.tagged(q, sourceguard.label("", "list-tables", c.get("project_id"))) for q in (tq, cq, kq))
+    if kind == "postgres":
         import psycopg
         with psycopg.connect(host=c["host"], hostaddr=addr, port=c["port"], dbname=c["database"], user=c["username"],
                              password=c["password"], connect_timeout=8, options="-c statement_timeout=30000", **cn.pg_tls(c)) as d:

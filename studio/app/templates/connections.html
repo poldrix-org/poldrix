@@ -29,7 +29,17 @@
         <select name="to" aria-label="Workspace to share {{ c.name }} with" required><option value="">Another workspace…</option>{% for w in others if w['project-id'] not in taken %}<option value="{{ w['project-id'] }}">{{ w['project-name'] }}</option>{% endfor %}</select>
         <button class="small secondary" title="It can use {{ c.name }} in Copy steps, copy jobs and mirrors; it never sees the secret">Share</button></form>{% endif %}
     {% else %}<span class="muted conn-this-ws">this workspace</span>{% endif %}</td>
-    <td><div class="row-actions conn-actions">{% if c.kind in query_kinds %}{% set fx = c.name in for_functions %}
+    <td>{% if c.kind in query_kinds and not c.name.startswith('sqldb-') %}{% set lim = limits_of(c) %}{% set q = lim.get('closed') or {} %}<details class="conn-limits"><summary><small>{{ limits_said(lim) or 'no limits' }}</small></summary>
+      {% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/limits">
+        <label>Queries at once <input name="at_once" type="number" min="1" max="100" value="{{ lim.at_once or '' }}" placeholder="no limit"></label>
+        <label>Seconds per query <input name="seconds" type="number" min="1" max="86400" value="{{ lim.seconds or '' }}" placeholder="no limit"></label>
+        <label>Rows per query <input name="rows" type="number" min="1" value="{{ lim.rows or '' }}" placeholder="no limit"></label>
+        <label>Closed from <input name="closed_from" type="time" value="{{ q.from or '' }}"></label>
+        <label>until <input name="closed_to" type="time" value="{{ q.to or '' }}"></label>
+        <label>On <select name="closed_days"><option value="weekdays">weekdays</option><option value="every"{% if q.days == 'every' %} selected{% endif %}>every day</option></select></label>
+        <button class="small secondary">Save limits</button></form>
+      {% else %}<small class="muted">Workspace admins set these.</small>{% endif %}</details>{% endif %}
+      <div class="row-actions conn-actions">{% if c.kind in query_kinds %}{% set fx = c.name in for_functions %}
       {% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/functions" class="inline"{% if not fx %} data-confirm="Let this workspace's functions use {{ c.name }}? They run statements on it with its login, for whoever calls them (an app's viewers too): what that login may do, they may do." data-confirm-yes="Let them" data-confirm-no="Not now"{% endif %}>
         <input type="hidden" name="on" value="{{ '' if fx else '1' }}"><button class="small secondary" title="@udf.connection(argName, alias=&quot;{{ c.name }}&quot;) in user data functions">{{ 'Functions use it · stop' if fx else 'Let functions use it' }}</button></form>
       {% elif fx %}<span class="badge" title="@udf.connection(argName, alias=&quot;{{ c.name }}&quot;)">functions use it</span>{% endif %}{% endif %}

@@ -184,6 +184,13 @@
 [
 "POST"
 ],
+"/api/v1/connections/{name}/turn/{op}",
+"connection_turn"
+],
+[
+[
+"POST"
+],
 "/api/v1/connections/{name}/changes/{op}",
 "connection_changes"
 ],
@@ -1311,6 +1318,13 @@
 ],
 "/w/{pid}/connections/{name}/tls",
 "connection_tls"
+],
+[
+[
+"POST"
+],
+"/w/{pid}/connections/{name}/limits",
+"connection_limits"
 ],
 [
 [

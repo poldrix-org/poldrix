@@ -54,6 +54,23 @@ history: the old snapshots stay with the dropped table, restorable. Old names ar
 Where: Share / Stop on the Connections page, MCP `share_connection` / `unshare_connection`, `list_connections` with
 `used_by` and the connections shared in; a mirror's `tables` list in the Studio form, the step editor and `create_mirror`.
 
+### Taking care of the source system
+
+The database behind a connection usually runs a business process. Two things keep analytics from getting in its way:
+
+- **Every query says who asks.** Its text starts with a comment, `/* poldrix user=ann item=pipeline:pl_bronze_erp ws=Sales
+  run=1a2b3c4d */`, so whoever looks after the database sees in its own query list where a slow one comes from. Runs
+  say the same in their session's name (Postgres `application_name`, SQL Server's program name), because a Postgres copy
+  shows there as `FETCH` while it reads. So does a mirror that follows the change log (MySQL `program_name`).
+- **Limits per connection** (workspace admins; Connections page, or MCP `set_connection_limits`): queries at once, over
+  people, functions and all runs together (the next one waits); seconds and rows per query; and closed hours in the platform's
+  time zone, when nothing is asked of it. A copy that would read more than the limit fails and says so: it's never cut
+  short. Queries from code return at most that many rows, and say there were more.
+
+A new database connection starts with 4 queries at once, 15 minutes and 10 million rows per query: raise them for a large
+first load. Connections made before 2027.01 have no limits until someone sets them. Limits count for the workspaces a
+connection is shared with too. Following a change log isn't limited, as it doesn't query the tables; the first full copy is.
+
 ## Data products before table shares
 
 Data products ([data-products.md](data-products.md)) carry several tables, a semantic model, versions, a warranty and

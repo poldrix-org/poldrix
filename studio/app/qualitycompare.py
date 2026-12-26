@@ -85,6 +85,8 @@ async def _source(pid: str, c: dict, sql: str) -> tuple[list[str], list, str]:
     conn = connections.get(pid, c["params"]["other"]["connection"], with_secret=True)
     if not conn:
         raise ApiError(f"The connection {c['params']['other']['connection']} isn't there any more.")
+    from . import sourceguard
+    conn = await sourceguard.marked(conn, "", pid, "quality-check")
     got = await asyncio.to_thread(connections.query_sync, conn, sql, None, CAP)
     if got.get("truncated"):
         raise ApiError(f"The source returned more than {CAP:,} rows: compare totals per group (a totals check) instead, or filter the query.")

@@ -67,10 +67,10 @@ def _results(cur, cap: int):
 
 
 def run(kind: str, connect, statements: list[str], procedure: str = "", params: dict | None = None,
-        log=lambda msg: None, error_text=str, cap: int = MAX_ROWS, passthrough: tuple = ()) -> dict:
+        log=lambda msg: None, error_text=str, cap: int = MAX_ROWS, passthrough: tuple = (), tag=lambda q: q) -> dict:
     """Run the statements, then the procedure, on a new connection (connect()), in one transaction.
     Returns rows (the last result with columns, as dicts), row, value, count, columns, changed, statements, more.
-    passthrough: exceptions that go up as they are (the step's time limit), not as a statement's error."""
+    tag: what each statement is sent as (a comment saying who asks). passthrough: exceptions that go up as they are (the step's time limit), not as a statement's error."""
     calls = [(s, None) for s in statements]
     if procedure:
         calls.append(procedure_call(kind, procedure, params or {}))
@@ -86,9 +86,9 @@ def run(kind: str, connect, statements: list[str], procedure: str = "", params: 
             log(f"[{k}/{len(calls)}] {stmt[:200]}" if len(calls) > 1 else stmt[:200])
             try:
                 if args is None:
-                    cur.execute(stmt)
+                    cur.execute(tag(stmt))
                 else:
-                    cur.execute(stmt, tuple(args))
+                    cur.execute(tag(stmt), tuple(args))
                 got, n = _results(cur, cap)
             except passthrough:
                 raise

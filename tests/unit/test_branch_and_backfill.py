@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import audit, db, lakefiles, pipelines, services as svc, tablebranch as tb
+from app import audit, db, jobs, lakefiles, pipelines, services as svc, tablebranch as tb
 from app.auth import User
 from app.services import ApiError
 
@@ -16,6 +16,7 @@ run = asyncio.run
 def tb_env(monkeypatch):
     db.init()
     audit.init()
+    jobs.init()
     pipelines.init()
     tb.init()
     for t in ("iceberg_branches", "backfill_runs", "pipelines", "audit"):
@@ -24,7 +25,7 @@ def tb_env(monkeypatch):
     ops = {"created": [], "dropped": [], "merged": []}
     monkeypatch.setattr(tb, "_create_iceberg_branch", lambda tok, c, s, t, sid, br: ops["created"].append((c, s, t, sid, br)))
     monkeypatch.setattr(tb, "_drop_iceberg_branch", lambda tok, c, s, t, br: ops["dropped"].append((c, s, t, br)))
-    monkeypatch.setattr(tb, "_fast_forward_branch", lambda tok, c, s, t, br: (ops["merged"].append(br) or 2002))
+    monkeypatch.setattr(tb, "_fast_forward_branch", lambda tok, c, s, t, br, main, head: (ops["merged"].append((br, main, head)) or head))
     return ops
 
 
@@ -69,21 +70,59 @@ def test_zero_copy_branch_lifecycle_diff_and_breaking_merge_guard(tb_env, monkey
         run(tb.merge_branch(U, "lh", "gold", "orders", "feat/pricing-v2"))
 
     merged = run(tb.merge_branch(U, "lh", "gold", "orders", "feat/pricing-v2", allow_breaking=True))
-    assert merged["merged_snapshot_id"] == "2002" and tb_env["merged"] == ["feat/pricing-v2"]
+    assert merged["merged_snapshot_id"] == "2002" and tb_env["merged"] == [("feat/pricing-v2", 1001, 2002)]
 
     dropped = run(tb.drop_branch(U, "lh", "gold", "orders", "feat/pricing-v2"))
     assert dropped["dropped"] == "feat/pricing-v2" and tb.list_branches("lh", "gold", "orders") == []
 
 
-def test_idempotency_checker_and_partition_planner():
-    assert tb.check_idempotency("MERGE INTO lh.gold.t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a")["pattern"] == "merge"
-    assert tb.check_idempotency("DELETE FROM lh.gold.t WHERE dt >= DATE '{{start}}' AND dt < DATE '{{end}}'; INSERT INTO lh.gold.t SELECT * FROM s")["pattern"] == "delete_then_insert"
-    assert tb.check_idempotency("INSERT OVERWRITE TABLE lh.gold.t SELECT * FROM s")["pattern"] == "insert_overwrite"
-    assert tb.check_idempotency("CREATE OR REPLACE TABLE lh.gold.t AS SELECT 1")["pattern"] == "create_or_replace"
+T = "lh.gold.t"
+WINDOW = "dt >= DATE '{{start}}' AND dt < DATE '{{end}}'"
 
-    bad = tb.check_idempotency("INSERT INTO lh.gold.t SELECT * FROM s WHERE dt = '{{start}}'")
-    assert bad["idempotent"] is False and bad["pattern"] == "append_only_insert"
 
+@pytest.mark.parametrize("sql, pattern", [
+    ("MERGE INTO lh.gold.t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a", "merge"),
+    (f"DELETE FROM lh.gold.t WHERE {WINDOW}; INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}", "delete_then_insert"),
+    (f"DELETE FROM gold.t WHERE ({WINDOW}) AND region = 'a;b'; INSERT INTO gold.t SELECT * FROM s WHERE {WINDOW} -- done; really", "delete_then_insert"),
+    ("DELETE FROM lh.gold.t WHERE dt = DATE '{{start}}'; INSERT INTO lh.gold.t SELECT * FROM s WHERE DATE '{{start}}' = date(at)", "delete_then_insert"),
+])
+def test_what_can_be_replayed_is_accepted(sql, pattern):
+    got = tb.check_idempotency(sql, T, 30)
+    assert got["idempotent"] is True and got["pattern"] == pattern, got
+
+
+@pytest.mark.parametrize("sql, why", [
+    ("CREATE OR REPLACE TABLE lh.gold.t AS SELECT * FROM s WHERE dt = '{{start}}'", "only the last one's rows"),
+    ("INSERT OVERWRITE TABLE lh.gold.t SELECT * FROM s", "no INSERT OVERWRITE"),
+    ("INSERT INTO lh.gold.t SELECT * FROM s WHERE dt = '{{start}}'", "not idempotent"),
+    ("MERGE INTO lh.gold.t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a; INSERT INTO lh.gold.log SELECT 1", "writes lh.gold.log"),
+    ("MERGE INTO lh.gold.t USING s ON 1 = 0 WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)", "on a key"),
+    ("MERGE INTO lh.gold.t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET n = t.n + s.n", "counts it twice"),
+    (f"DELETE FROM lh.gold.other WHERE {WINDOW}; INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}", "writes lh.gold.other"),
+    (f"DELETE FROM lh.gold.t WHERE 1 = 0; INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}", "just the window"),
+    (f"DELETE FROM lh.gold.t; INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}", "just the window"),
+    (f"DELETE FROM lh.gold.t WHERE {WINDOW} OR true; INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}", "just the window"),
+    (f"DELETE FROM lh.gold.t WHERE dt >= DATE '{{{{start}}}}'; INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}", "just the window"),
+    (f"DELETE FROM lh.gold.t WHERE dt BETWEEN DATE '{{{{start}}}}' AND DATE '{{{{end}}}}'; INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}", "just the window"),
+    (f"DELETE FROM lh.gold.t WHERE {WINDOW}; INSERT INTO lh.gold.t SELECT * FROM s", "read just the window"),
+    (f"INSERT INTO lh.gold.t SELECT * FROM s WHERE {WINDOW}; DELETE FROM lh.gold.t WHERE {WINDOW}", "not idempotent"),
+    ("TRUNCATE TABLE lh.gold.t", "Could not verify"),
+])
+def test_what_would_lose_or_repeat_rows_is_refused(sql, why):
+    got = tb.check_idempotency(sql, T, 30)
+    assert got["idempotent"] is False and why in got["reason"], got
+
+
+def test_idempotency_depends_on_the_windows():
+    replace = "CREATE OR REPLACE TABLE lh.gold.t AS SELECT 1 AS a"
+    assert tb.check_idempotency(replace, T, 1)["idempotent"] is True
+    assert tb.check_idempotency(replace, T, 2)["never"] is True               # (force=True doesn't help either)
+    one_day = "DELETE FROM lh.gold.t WHERE dt = '{{start}}'; INSERT INTO lh.gold.t SELECT * FROM s WHERE dt = '{{start}}'"
+    assert tb.check_idempotency(one_day, T, 5, "day")["idempotent"] is True
+    assert tb.check_idempotency(one_day, T, 5, "week")["idempotent"] is False  # (only the week's first day)
+
+
+def test_partition_planner():
     days = tb.plan_partitions("2026-01-01", "2026-01-03", "day")
     assert len(days) == 3 and days[0] == {"partition": "2026-01-01", "start": "2026-01-01", "end": "2026-01-02"}
     weeks = tb.plan_partitions("2026-01-01", "2026-01-14", "week")
@@ -135,7 +174,7 @@ def test_backfill_pauses_and_restores_schedules_and_mcp_tools(tb_env, monkeypatc
         "DELETE FROM lh.gold.orders WHERE dt='{{start}}'; INSERT INTO lh.gold.orders SELECT * FROM s WHERE dt='{{start}}'",
         "2026-01-01", "2026-01-02", pause_pipeline_id=pl_id,
     ))
-    assert live["status"] == "ok" and live["partitions_done"] == 2 and live["paused_schedules"] == [0]
+    assert live["status"] == "ok" and live["partitions_done"] == 2 and live["paused_schedules"] == 1
     assert all(s is False for s in schedule_states_during_run)
     after_s = json.loads(db.q("select settings from pipelines where id=?", pl_id)[0]["settings"])["schedules"]
     assert after_s[0]["on"] is True and after_s[1]["on"] is False
@@ -143,7 +182,7 @@ def test_backfill_pauses_and_restores_schedules_and_mcp_tools(tb_env, monkeypatc
     # Even if a partition fails mid-backfill, schedules are ALWAYS restored!
     failed = run(tb.run_backfill(
         U, "w-de", "lh", "gold", "orders",
-        "DELETE FROM lh.gold.orders WHERE dt='{{start}}'; INSERT INTO lh.gold.orders SELECT 'FAIL_DAY2' WHERE '{{start}}'='{{start}}'",
+        "DELETE FROM lh.gold.orders WHERE dt='{{start}}'; INSERT INTO lh.gold.orders SELECT 'FAIL_DAY2' FROM s WHERE dt='{{start}}'",
         "2026-01-01", "2026-01-02", pause_pipeline_id=pl_id,
     ))
     assert failed["status"] == "failed" and failed["partitions_done"] == 1
@@ -161,3 +200,117 @@ def test_backfill_pauses_and_restores_schedules_and_mcp_tools(tb_env, monkeypatc
     monkeypatch.setattr(ms, "_ws", _ws)
     assert len(run(ms.list_backfill_runs("DE"))["runs"]) == 3
     assert run(ms.list_table_branches("lh")) == {"branches": []}
+
+
+def _pipeline(schedules):
+    return db.x("insert into pipelines (project_id, name, steps, schedule, settings, created_by, created_at) values (?,?,?,?,?,?,?)",
+                "w-de", f"P{db.now()}", "[]", schedules[0]["cron"], json.dumps({"schedules": schedules}), "de", 1.0)
+
+
+def _schedules(pl_id):
+    return json.loads(db.q("select settings from pipelines where id=?", pl_id)[0]["settings"])["schedules"]
+
+
+REPLAY = "DELETE FROM lh.gold.orders WHERE dt='{{start}}'; INSERT INTO lh.gold.orders SELECT * FROM s WHERE dt='{{start}}'"
+
+
+def test_a_long_backfill_goes_on_as_a_job_and_restores_schedules_by_what_they_say(tb_env, monkeypatch):
+    jobs.init()
+    pl_id = _pipeline([{"cron": "0 2 * * *"}, {"cron": "0 4 * * *", "on": False}])
+
+    async def scenario():
+        go = asyncio.Event()
+
+        async def slow(user, sql, catalog=None, **kw):
+            await go.wait()
+            return [], []
+        monkeypatch.setattr(svc, "run_sql", slow)
+        got = await tb.run_backfill(U, "w-de", "lh", "gold", "orders", REPLAY, "2026-01-01", "2026-01-02", pause_pipeline_id=pl_id, wait_seconds=0.05)
+        assert got["status"] == "running" and jobs.get(got["job"])["status"] == "running"
+        assert [e.get("on", True) for e in _schedules(pl_id)] == [False, False]
+        with pytest.raises(ApiError, match="still running"):
+            await tb.run_backfill(U, "w-de", "lh", "gold", "orders", REPLAY, "2026-01-01", "2026-01-02")
+        with pytest.raises(ApiError, match="switched off already"):
+            await tb.run_backfill(U, "w-de", "lh", "gold", "t2", REPLAY.replace("orders", "t2"), "2026-01-01", "2026-01-02", pause_pipeline_id=pl_id)
+        # someone adds a schedule in front meanwhile: the places shift
+        db.x("update pipelines set settings=? where id=?", json.dumps({"schedules": [{"cron": "0 1 * * *", "on": False}, *_schedules(pl_id)]}), pl_id)
+        go.set()
+        for _ in range(100):
+            if jobs.get(got["job"])["status"] != "running":
+                break
+            await asyncio.sleep(0.01)
+        return got
+    got = run(scenario())
+    assert jobs.get(got["job"])["status"] == "success"
+    assert tb.list_backfills("w-de")[0]["status"] == "ok"
+    assert {e["cron"]: e.get("on", True) for e in _schedules(pl_id)} == {"0 1 * * *": False, "0 2 * * *": True, "0 4 * * *": False}
+
+
+def test_a_restart_during_a_backfill_switches_the_schedules_on_again(tb_env):
+    pl_id = _pipeline([{"cron": "0 2 * * *", "on": False}, {"cron": "0 4 * * *", "on": False}])
+    db.x("insert into backfill_runs (project_id, table_ref, status, paused_schedules, pipeline_id) values (?,?,?,?,?)",
+         "w-de", "lh.gold.orders", "running", json.dumps([{"cron": "0 2 * * *"}]), pl_id)
+    assert tb.repair() == 1 and tb.repair() == 0
+    assert [e.get("on", True) for e in _schedules(pl_id)] == [True, False]
+    assert tb.list_backfills("w-de")[0]["status"] == "interrupted"
+
+
+def test_a_backfill_names_a_pipeline_of_its_own_workspace(tb_env):
+    with pytest.raises(ApiError, match="isn't in this workspace"):
+        run(tb.run_backfill(U, "w-de", "lh", "gold", "orders", REPLAY, "2026-01-01", "2026-01-02", pause_pipeline_id=999999))
+    assert tb.list_backfills("w-de") == []
+
+
+# ── the merge, on a real Iceberg table ──
+@pytest.fixture
+def iceberg(tmp_path):
+    import pyarrow as pa
+    from pyiceberg.catalog.sql import SqlCatalog
+    cat = SqlCatalog("t", uri=f"sqlite:///{tmp_path}/c.db", warehouse=f"file://{tmp_path}")
+    cat.create_namespace("s")
+    rows = lambda *ids: pa.table({"id": pa.array(ids, pa.int64())})                    # noqa: E731
+    t = cat.create_table("s.t", schema=rows(1).schema)
+    t.append(rows(1, 2))
+    t.manage_snapshots().create_branch(snapshot_id=t.current_snapshot().snapshot_id, branch_name="feat").commit()
+    return cat, rows
+
+
+def _heads(t, branch="feat"):
+    return t.metadata.refs["main"].snapshot_id, t.metadata.refs[branch].snapshot_id
+
+
+def _ids(cat):
+    return sorted(cat.load_table("s.t").scan().to_arrow()["id"].to_pylist())
+
+
+def test_merge_moves_main_forward_and_never_discards_its_rows(iceberg):
+    cat, rows = iceberg
+    t = cat.load_table("s.t")
+    with pytest.raises(ApiError, match="nothing to merge"):
+        tb._fast_forward(t, "feat", *_heads(t))
+    t.append(rows(3), branch="feat")
+    t = cat.load_table("s.t")
+    tb._fast_forward(t, "feat", *_heads(t))
+    assert _ids(cat) == [1, 2, 3]
+
+    # rows land in main, and others on the branch: refused, and main keeps its own
+    t = cat.load_table("s.t")
+    t.append(rows(4), branch="feat")
+    t.append(rows(5, 6))
+    t = cat.load_table("s.t")
+    with pytest.raises(ApiError, match="would discard them"):
+        tb._fast_forward(t, "feat", *_heads(t))
+    assert _ids(cat) == [1, 2, 3, 5, 6]
+
+
+def test_merge_is_refused_when_main_is_written_during_it_or_since_the_comparison(iceberg):
+    cat, rows = iceberg
+    cat.load_table("s.t").append(rows(3), branch="feat")
+    seen = cat.load_table("s.t")                          # (loaded before the write below: its commit must fail)
+    heads = _heads(seen)
+    cat.load_table("s.t").append(rows(9))
+    with pytest.raises(ApiError, match="changed since"):
+        tb._fast_forward(seen, "feat", *heads)
+    with pytest.raises(ApiError, match="changed since"):
+        tb._fast_forward(cat.load_table("s.t"), "feat", *heads)
+    assert _ids(cat) == [1, 2, 9]

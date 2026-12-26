@@ -2519,9 +2519,9 @@ async def diff_table_branch(lakehouse: str, schema: str, table: str, branch: str
     return await tablebranch.diff_branch(me(), lakehouse, schema, table, branch)
 
 
-@tool()
+@tool(destructive=True)
 async def merge_table_branch(lakehouse: str, schema: str, table: str, branch: str, allow_breaking: bool = False) -> dict:
-    """Fast-forward main to a zero-copy Iceberg branch after verifying schema compatibility (refuses breaking schema changes unless allow_breaking=True)."""
+    """Fast-forward main to a zero-copy Iceberg branch. Refused when main has changes the branch doesn't (they would be lost: make a new branch from the current state), and for breaking schema changes unless allow_breaking=True. Show the person diff_table_branch first."""
     from . import tablebranch
     await _lh(lakehouse, write=True)
     return await tablebranch.merge_branch(me(), lakehouse, schema, table, branch, allow_breaking=allow_breaking)
@@ -2536,12 +2536,15 @@ async def drop_table_branch(lakehouse: str, schema: str, table: str, branch: str
 
 
 @tool()
-async def run_table_backfill(lakehouse: str, schema: str, table: str, sql_template: str, start_date: str, end_date: str, step: str = "day", pause_pipeline_id: int = 0, dry_run: bool = False, force: bool = False) -> dict:
-    """Partition-aware, idempotency-checked backfill runner (CORE-07): verifies MERGE/REPLACE/DELETE+INSERT semantics (refusing bare INSERT unless force=True), pauses overlapping pipeline schedules during replay, and executes {{start}}/{{end}}/{{partition}} windows."""
+async def run_table_backfill(lakehouse: str, schema: str, table: str, sql_template: str, start_date: str, end_date: str, step: str = "day", pause_pipeline_id: int = 0, dry_run: bool = False, force: bool = False, wait_seconds: int = 30) -> dict:
+    """Replay a table window by window (day, week, month): the template runs once per window with {{start}}, {{end}} (the day after it: use <) and
+    {{partition}}. Each statement must write this table only, by MERGE on a key, or by DELETE then INSERT of just the window; others are refused unless
+    force=True (CREATE OR REPLACE over more than one window always: it would keep only the last). pause_pipeline_id: that pipeline's schedules are off
+    meanwhile. A background job: what isn't done within wait_seconds (up to 50) answers status "running" with a job id for get_job. dry_run first."""
     from . import tablebranch
     pid = await _lh(lakehouse, write=True)
     return await tablebranch.run_backfill(me(), pid, lakehouse, schema, table, sql_template, start_date, end_date,
-                                          step=step, pause_pipeline_id=pause_pipeline_id or None, dry_run=dry_run, force=force)
+                                          step=step, pause_pipeline_id=pause_pipeline_id or None, dry_run=dry_run, force=force, wait_seconds=wait_seconds)
 
 
 @tool(read_only=True)

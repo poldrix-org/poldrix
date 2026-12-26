@@ -129,6 +129,10 @@ async def lifespan(app):
     kafkakeys.init()
     maintenance.init()
     history.init()
+    from .. import tablebranch
+    tablebranch.init()
+    if n := tablebranch.repair():
+        print(f"studio: {n} backfill(s) cut off by the restart; their pipelines' schedules are on again", flush=True)
     results.init()
     marks.init()
     datagov.init()

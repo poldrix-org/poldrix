@@ -39,7 +39,7 @@
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k" && !e.defaultPrevented) { e.preventDefault(); open(); }
   });
-  document.getElementById("finder-open").addEventListener("click", open);
+  document.querySelectorAll("#finder-open, [data-finder-open]").forEach((b) => b.addEventListener("click", open));      // (the top bar's, and a phone's)
   box.addEventListener("input", () => { enter = null; clearTimeout(timer); timer = setTimeout(ask, 120); });
   box.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); pick(at + 1); }

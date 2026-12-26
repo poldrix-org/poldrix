@@ -13,9 +13,12 @@
 </head>
 <body>
 {% if drill %}<div class="drill-banner" role="status">Restore drill copy: not production. It sends no mail and runs no schedules; changes here are thrown away with the drill.</div>{% endif %}
+<a class="skip-link btn" href="#content">Skip to content</a>
 <div class="app">
   <aside class="nav" id="nav-more">
     <a href="/" class="brand"><img src="/static/poldrix.svg?v={{ static_v }}" alt="" width="22" height="22"> Poldrix <span>Studio</span></a>
+    {% if user %}<button type="button" class="finder-open nav-phone secondary" data-finder-open aria-haspopup="dialog" aria-label="Search">{{ icon('catalog', 'sm flat') }}</button>
+    <a href="/account" class="nav-phone nav-me" title="Your account" aria-label="Your account, {{ user.name or user.username }}"><span class="avatar" aria-hidden="true">{{ (user.name or user.username)[:1] | upper }}</span></a>{% endif %}
     <button type="button" class="nav-toggle secondary small" aria-expanded="false" aria-controls="nav-more"
       onclick="const n=this.closest('.nav'); const o=n.classList.toggle('nav-open'); this.setAttribute('aria-expanded', o)">☰ Menu</button>
     {% set here = request.url.path %}
@@ -41,6 +44,7 @@
     <a class="nav-item {{ 'active' if here.startswith('/admin') and not config_tab }}" href="/admin/status">{{ icon('status', 'sm flat') }} Status</a>
     <a class="nav-item {{ 'active' if config_tab }}" href="/admin/people">{{ icon('settings', 'sm flat') }} Configuration</a>{% endif %}
     <a class="nav-item {{ 'active' if here == '/tools' }}" href="/tools">{{ icon('server', 'sm flat') }} Tools</a>
+    {% if user %}<form method="post" action="/logout" class="nav-phone nav-signout"><button type="submit" class="as-link">Sign out</button></form>{% endif %}
   </aside>
   <div class="nav-resize" role="separator" aria-orientation="vertical" aria-controls="nav-more" aria-label="Width of the navigation" tabindex="0"
        aria-valuemin="180" aria-valuemax="480" title="Drag to make the navigation wider or narrower (arrow keys too); double-click for the usual width"></div>
@@ -51,7 +55,7 @@
       {% if user %}<button type="button" id="finder-open" class="finder-open secondary" aria-haspopup="dialog" aria-label="Search">{{ icon('catalog', 'sm flat') }} <span>Search</span> <kbd>Ctrl K</kbd></button>{% endif %}
       {% if user %}<div class="user"><a href="/account" class="me" title="Your account"><span class="avatar">{{ (user.name or user.username)[:1] | upper }}</span>{{ user.name or user.username }}</a> · <form method="post" action="/logout" class="signout"><button type="submit" class="as-link">Sign out</button></form></div>{% endif %}
     </header>
-    <div class="content {% block contentclass %}{% endblock %}">
+    <main class="content {% block contentclass %}{% endblock %}" id="content" tabindex="-1">
       {% if ws_tab is defined %}{% set WP = "/w/" ~ ws['project-id'] %}<nav class="tabs ws-tabs" aria-label="{{ ws['project-name'] }}">{% for k, l, u in [('items', 'Items', ''), ('quality', 'Quality', '/quality'), ('history', 'History', '/history'), ('usage', 'Usage', '/storage'), ('settings', 'Settings', '/settings')] %}<a href="{{ WP }}{{ u }}" class="{{ 'active' if ws_tab == k }}"{% if ws_tab == k %} aria-current="page"{% endif %}>{{ l }}</a>{% endfor %}</nav>
       {% if ws_tab == 'usage' and ws_write %}<div class="chips"><a class="chip {{ 'active' if ws_part == 'storage' }}" href="{{ WP }}/storage">Storage</a><a class="chip {{ 'active' if ws_part == 'report-usage' }}" href="{{ WP }}/report-usage">Reports</a></div>{% endif %}{% endif %}
       {% if here.startswith('/admin') and account_kind == 'admin' %}{% set is_cfg = here.startswith(('/admin/people', '/admin/groups', '/admin/workspaces', '/admin/brands', '/admin/gateway', '/admin/ai', '/admin/tenant', '/admin/governance')) %}<nav class="tabs ws-tabs" aria-label="{{ 'Configuration' if is_cfg else 'Status' }}">{% set tabs_status = [('/admin/status', 'Status', ('/admin/status',)), ('/admin/runs', 'Runs', ('/admin/runs',)), ('/admin/capacity', 'Capacity', ('/admin/capacity',)), ('/admin/queries', 'Query insights', ('/admin/queries',)), ('/admin/audit', 'Audit log', ('/admin/audit',))] %}{% set tabs_config = [('/admin/people', 'People & Groups', ('/admin/people', '/admin/groups')), ('/admin/workspaces', 'Workspaces', ('/admin/workspaces',)), ('/admin/brands', 'Brands & Theme', ('/admin/brands',)), ('/admin/gateway', 'Gateway', ('/admin/gateway',)), ('/admin/ai', 'AI & Runtime', ('/admin/ai', '/admin/ai-apps')), ('/admin/tenant', 'Platform policy', ('/admin/tenant', '/admin/governance'))] %}{% for url, label, prefixes in (tabs_config if is_cfg else tabs_status) %}{% set on = here.startswith(prefixes) %}<a href="{{ url }}" class="{{ 'active' if on }}"{% if on %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
@@ -59,12 +63,13 @@
       {% elif here.startswith('/admin/ai') %}<div class="chips sub-chips" aria-label="AI and runtime"><a class="chip {{ 'active' if not here.startswith('/admin/ai-apps') }}" href="/admin/ai">Models &amp; access</a><a class="chip {{ 'active' if here.startswith('/admin/ai-apps') }}" href="/admin/ai-apps">Apps &amp; packages</a></div>
       {% elif here.startswith(('/admin/tenant', '/admin/governance')) %}<div class="chips sub-chips" aria-label="Platform policy"><a class="chip {{ 'active' if here.startswith('/admin/tenant') }}" href="/admin/tenant">Features &amp; embeds</a><a class="chip {{ 'active' if here.startswith('/admin/governance') }}" href="/admin/governance">Private data (DLP)</a></div>{% endif %}{% endif %}
       {% block content %}{% endblock %}
-    </div>
+    </main>
   </div>
 </div>
 {% if tour_run %}<aside id="tour-dock" class="tour-dock" hx-get="/tours/run/{{ tour_run.id }}/panel" hx-trigger="load" aria-label="Guided tour"></aside>
 <script src="/static/tour.js?v={{ static_v }}" defer></script>{% endif %}
 <script src="/static/nav-resize.js?v={{ static_v }}" defer></script>
+<script src="/static/table-cards.js?v={{ static_v }}" defer></script>
 <script src="/static/list-filter.js?v={{ static_v }}" defer></script>
 <script src="/static/people-pick.js?v={{ static_v }}" defer></script>
 <script src="/static/no-autofill.js?v={{ static_v }}" defer></script>

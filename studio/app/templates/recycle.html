@@ -15,7 +15,7 @@
     {% if can_purge %}<form method="post" action="/w/{{ P }}/recycle/{{ r.id }}/purge" class="inline" data-confirm="Delete {{ r.name }} for good? This can't be undone."><button class="small danger" aria-label="Delete {{ r.name }} for good">Delete for good</button></form>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 <p class="muted"><small>A restored pipeline has its schedules and triggers back. An eventstream's events are kept only as long as its retention. Links to a restored item work again.</small></p>
-{% elif not tables %}<div class="empty">Nothing here.</div>{% endif %}
+{% elif not tables %}<div class="empty"><div class="empty-title">Nothing was deleted in the last {{ days }} days</div>When someone deletes an item from this workspace, or a table is dropped, it shows here with a button to restore it.</div>{% endif %}
 {% if tables %}
 <h2>Dropped tables</h2>
 <p class="muted">However they were dropped: in Studio, SQL or a notebook. Their space is freed when they're gone for good; until then, a schema that had them can't be dropped.</p>

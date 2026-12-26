@@ -182,7 +182,8 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
 - **A best-practice score** per workspace and domain (workspace Settings › Domain › *Best-practice score*; a domain's
   page; MCP `best_practice_score`): shared tables ready, copies without a reason, products certified, forwarding names
   past 30 days, landing pipelines with a quality step, product tables with a contract, lakehouse and schema names by
-  layer, item name prefixes. Each check is the share of what passes; the score is their mean. *checked*
+  layer, item name prefixes. Each check is the share of what passes; the score is their mean. The page
+  lists what to fix first, the worst check on top, by name. *checked*
 - **This guide** is in Studio too (Data Governance › *Best practices*, `/best-practices`).
 
 ## Data quality

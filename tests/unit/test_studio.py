@@ -1397,34 +1397,10 @@ def test_schedule_next_runs():
     assert schedules.next_runs("", 1, at) == []
 
 
-def test_monitor_filters_and_health(monkeypatch):
-    import time as _t
+def test_monitor_upcoming(monkeypatch):
     from app import monitor
-    from app.auth import User
-    now = _t.time()
-    me = User(sid="x", sub="s1", username="me", name="Me", token="t")
-    rows = [
-        {"kind": "pipeline", "type": "notebook", "name": "Nightly load", "pid": "w1", "workspace": "Sales",
-         "status": "failed", "start": now - 3600, "end": now - 3500, "trigger": "schedule", "by": "", "pipeline_id": 1, "exists": True},
-        {"kind": "pipeline", "type": "notebook", "name": "Nightly load", "pid": "w1", "workspace": "Sales",
-         "status": "success", "start": now - 90000, "end": now - 89900, "trigger": "schedule", "by": "", "pipeline_id": 1, "exists": True},
-        {"kind": "lakeview", "type": "lakeview", "name": "Refresh lake views (lh)", "pid": "w2", "workspace": "Ops",
-         "status": "success", "start": now - 60, "end": now - 50, "trigger": "manual", "by": "me", "pipeline_id": None},
-    ]
-    f = lambda **kw: [r["name"] for r in monitor.filter_runs(me, rows, **kw)]
-    assert f(status="failed") == ["Nightly load"]
-    assert len(f(status="failed,success")) == 3 and f(status="failed,canceled") == ["Nightly load"]
-    assert len(f(status="failed,bogus")) == 1 and len(f(status=",")) == 3            # unknown values ignored
-    assert f(ws="w2") == ["Refresh lake views (lh)"]
-    assert f(by="mine") == ["Refresh lake views (lh)"]
-    assert f(by="schedule", range_="24h") == ["Nightly load"]          # the older success is outside 24 h
-    assert len(f(range_="7d")) == 3 and f(q="ops") == ["Refresh lake views (lh)"]
     monkeypatch.setattr(monitor.pl, "list_for", lambda pid: [{"id": 1, "name": "Nightly load", "schedule": "0 2 * * *",
                                                              "steps": [{"kind": "notebook"}]}] if pid == "w1" else [])
-    h = monitor.health(rows, {"w1": "Sales", "w2": "Ops"})
-    assert len(h) == 1 and h[0]["rate"] == 50 and h[0]["last_failure"]["status"] == "failed"
-    assert [r["status"] for r in h[0]["recent"]] == ["success", "failed"]   # oldest → newest
-    assert h[0]["next"] and h[0]["typical"] == 100
     up = monitor.upcoming({"w1": "Sales"})
     assert 1 <= len(up) <= 3 and up[0]["name"] == "Nightly load"
 

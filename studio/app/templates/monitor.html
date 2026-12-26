@@ -51,14 +51,15 @@
 {% if view == 'runs' %}
 {% set sel = (f.status or '').split(',') | select | list %}
 <div class="chips status-chips" role="group" aria-label="Status (pick one or more)">
-  <a class="chip {{ 'active' if not sel }}" href="/monitor?{{ qs(f, view='runs', status='') }}">All {{ counts.values() | sum }}</a>
+  <a class="chip {{ 'active' if not sel }}" href="/monitor?{{ qs(f, view='runs', status='') }}">All {{ '{:,}'.format(all_runs) }}</a>
   {% for k, label in statuses.items() %}
   {% set on = k in sel %}
   {% set next = (sel | reject('equalto', k) | list) if on else (sel + [k]) %}
   <a class="chip toggle st-{{ k }} {{ 'active' if on }}" role="button" aria-pressed="{{ 'true' if on else 'false' }}"
-     title="{{ 'Hide' if on else 'Also show' }} {{ label | lower }} runs" href="/monitor?{{ qs(f, view='runs', status=next | join(',')) }}">{% if on %}✓ {% endif %}{{ label }} {{ counts[k] }}</a>
+     title="{{ 'Hide' if on else 'Also show' }} {{ label | lower }} runs" href="/monitor?{{ qs(f, view='runs', status=next | join(',')) }}">{% if on %}✓ {% endif %}{{ label }} {{ '{:,}'.format(counts[k]) }}</a>
   {% endfor %}
 </div>
+<p class="muted run-count">Newest first, {{ size }} at a time. The counts cover all {{ {'24h': '24 hours', '30d': '30 days'}.get(f.range, '7 days') }}.</p>
 <table class="items panel monitor-runs">
   <thead><tr><th>Name</th><th>Type</th><th>Workspace</th><th>Status</th><th>Started</th><th>Duration</th><th>Started by</th><th></th></tr></thead>
   <tbody>{% for r in runs %}
@@ -96,7 +97,8 @@
         {% endif %}{% endif %}</td></tr>
   {% else %}<tr><td colspan="8" class="muted">No runs match.{% if f.status or f.type or f.by or f.q %} <a href="/monitor?view=runs&ws={{ f.ws }}">Clear the filters</a>{% endif %}</td></tr>{% endfor %}</tbody>
 </table>
-{% if total > runs | length %}<p class="muted"><small>Showing the latest {{ runs | length }} of {{ total }}: narrow the filters to see older ones.</small></p>{% endif %}
+{% if total > size %}<p class="run-pages"><small class="muted">{{ '{:,}'.format(p * size + 1) }} to {{ '{:,}'.format(p * size + runs | length) }} of {{ '{:,}'.format(total) }}</small>
+  {% if p %}<a href="/monitor?{{ qs(f, view='runs', p=p - 1) }}">Newer</a>{% endif %} {% if (p + 1) * size < total %}<a href="/monitor?{{ qs(f, view='runs', p=p + 1) }}">Older</a>{% endif %}</p>{% endif %}
 
 {% elif view == 'health' %}
 <table class="items panel monitor-health">

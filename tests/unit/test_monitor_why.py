@@ -16,7 +16,7 @@ def _render(runs):
     runs = [{"status": "success", "name": "ok", "type": "pipeline", "kind": "pipeline", "pid": "p", "workspace": "W", "start": t,
              "end": t, "trigger": "manual", "by": "ann", "exists": True, "url": "", "run_id": "r0", "pipeline_id": 1, **r} for r in runs]
     return tpl.get_template("monitor.html").render(
-        request=_req("/monitor"), user=None, nav_workspaces=[], view="runs", runs=runs, total=len(runs),
+        request=_req("/monitor"), user=None, nav_workspaces=[], view="runs", runs=runs, total=len(runs), all_runs=len(runs), p=0, size=mon.PAGE,
         f={"status": "", "ws": "", "type": "", "range": "7d", "by": "", "q": ""}, workspaces={"p": "W"}, ranges=mon.RANGES,
         types=mon.TYPES, statuses=mon.STATUSES, counts={s: 0 for s in mon.STATUSES}, writable=set(), resumable=set(), back="/monitor")
 

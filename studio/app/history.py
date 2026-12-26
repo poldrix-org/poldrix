@@ -7,7 +7,9 @@ itself be undone. It is refused when someone wrote to the table since the page w
 keep today's definition. How far back it goes is the lakehouse's retention (maintenance.py).
 """
 import asyncio
+import json
 import logging
+import re
 import time
 
 from . import config, db, lakefiles, services as svc
@@ -16,10 +18,14 @@ from .services import ApiError, _q
 log = logging.getLogger("studio.history")
 MAX = 200
 WORDS = {"append": "Rows added", "overwrite": "Rows changed", "delete": "Rows deleted", "replace": "Compacted"}
+TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 SCHEMA = """
 create table if not exists table_restores (id integer primary key autoincrement, catalog text, schema_name text, table_name text,
   from_id text, to_id text, who text, at real);
+create table if not exists period_locks (id integer primary key autoincrement, catalog text, schema_name text, table_name text,
+  tag text, snapshot_id text, note text, locked_by text, locked_at real, retention_days integer default 3650, schema_sig text default '[]',
+  unique (catalog, schema_name, table_name, tag));
 """
 
 
@@ -30,6 +36,7 @@ def init():
 
 def forget_lakehouse(catalog: str):
     db.x("delete from table_restores where catalog=?", catalog)
+    db.x("delete from period_locks where catalog=?", catalog)
 
 
 def snapshot_id(value) -> int:
@@ -68,7 +75,13 @@ async def listing(user, catalog: str, schema: str, table: str) -> dict:
     have = {s["id"] for s in states}
     for r in restores:
         r["undo"] = r["from_id"] in have and r["from_id"] != current
-    return {"current": current, "states": states, "restores": restores}
+    locks = list_period_locks(catalog, schema, table)
+    tags_by_sid: dict[str, list[str]] = {}
+    for lk in locks:
+        tags_by_sid.setdefault(lk["snapshot_id"], []).append(lk["tag"])
+    for s in states:
+        s["tags"] = tags_by_sid.get(s["id"], [])
+    return {"current": current, "states": states, "restores": restores, "locks": locks}
 
 
 async def preview(user, catalog: str, schema: str, table: str, sid, limit: int = 100):
@@ -124,3 +137,216 @@ def warnings(catalog: str, schema: str, table: str) -> str:
     if lakeviews.get(catalog, schema, table):
         return "This is a materialized lake view: its next refresh replaces whatever you restore."
     return ""
+
+
+# ── Period-Locked Financial Snapshots & "Why Did History Move?" Variance Diff (CORE-06) ──
+def validate_tag(tag: str) -> str:
+    t = str(tag or "").strip()
+    if not TAG_RE.match(t) or t.lower() == "main":
+        raise ApiError("Period lock tag: 1-64 letters, digits, '.', '_' or '-' (e.g. 2026-Q3-CLOSE); cannot be 'main'.")
+    return t
+
+
+def _create_iceberg_tag(token: str, catalog: str, schema: str, table: str, sid: int, tag: str, retention_days: int):
+    from pyiceberg.catalog import load_catalog
+    cat = load_catalog(catalog, type="rest", uri=f"{config.LAKEKEEPER}/catalog", warehouse=lakefiles.warehouse_spec(catalog), token=token,
+                       **{"header.X-Iceberg-Access-Delegation": "vended-credentials"})
+    t = cat.load_table((schema, table))
+    if t.metadata.snapshot_by_id(sid) is None:
+        raise ApiError("That snapshot is gone (it expired).")
+    t.manage_snapshots().create_tag(snapshot_id=sid, tag_name=tag, max_ref_age_ms=int(retention_days) * 86400 * 1000).commit()
+
+
+def _remove_iceberg_tag(token: str, catalog: str, schema: str, table: str, tag: str):
+    from pyiceberg.catalog import load_catalog
+    cat = load_catalog(catalog, type="rest", uri=f"{config.LAKEKEEPER}/catalog", warehouse=lakefiles.warehouse_spec(catalog), token=token,
+                       **{"header.X-Iceberg-Access-Delegation": "vended-credentials"})
+    t = cat.load_table((schema, table))
+    t.manage_snapshots().remove_tag(tag_name=tag).commit()
+
+
+def list_period_locks(catalog: str, schema: str = "", table: str = "") -> list[dict]:
+    if schema and table:
+        rows = db.q("select * from period_locks where catalog=? and schema_name=? and table_name=? order by locked_at desc", catalog, schema, table)
+    else:
+        rows = db.q("select * from period_locks where catalog=? order by locked_at desc", catalog)
+    return [{**r, "schema_sig": json.loads(r.get("schema_sig") or "[]")} for r in rows]
+
+
+def get_period_lock(catalog: str, schema: str, table: str, tag: str) -> dict | None:
+    r = db.q("select * from period_locks where catalog=? and schema_name=? and table_name=? and tag=?", catalog, schema, table, tag)
+    return {**r[0], "schema_sig": json.loads(r[0].get("schema_sig") or "[]")} if r else None
+
+
+async def lock_period(user, catalog: str, schema: str, table: str, tag: str, snapshot=None, note: str = "",
+                      retention_days: int = 3650) -> dict:
+    """Create an immutable Iceberg named snapshot tag (Period Lock) for financial close / audit reproducibility."""
+    tag = validate_tag(tag)
+    if get_period_lock(catalog, schema, table, tag):
+        raise ApiError(f"Period lock {tag!r} already exists on {catalog}.{schema}.{table} (locks are immutable; unlock with a reason first).")
+    days = max(1, min(int(retention_days or 3650), 36500))
+    if snapshot is None or str(snapshot).strip() == "":
+        _, cur = await svc.run_sql(user, f"SELECT snapshot_id FROM {_q(catalog, schema, f'{table}$refs')} WHERE name = 'main'")
+        if not cur or cur[0][0] is None:
+            raise ApiError("Table has no current snapshot to lock.")
+        sid = snapshot_id(cur[0][0])
+    else:
+        sid = snapshot_id(snapshot)
+    try:
+        cols = await svc.describe(user, catalog, schema, table)
+        schema_sig = [{"name": c["name"], "type": c["type"]} for c in cols]
+    except Exception:                                     # noqa: BLE001
+        schema_sig = []
+    try:
+        await asyncio.to_thread(_create_iceberg_tag, getattr(user, "token", ""), catalog, schema, table, sid, tag, days)
+    except ApiError:
+        raise
+    except Exception as e:                                # noqa: BLE001
+        raise ApiError(f"Couldn't create Iceberg tag {tag!r}: {str(e)[:300]}") from e
+    now = time.time()
+    db.x("insert into period_locks (catalog, schema_name, table_name, tag, snapshot_id, note, locked_by, locked_at, retention_days, schema_sig) "
+         "values (?,?,?,?,?,?,?,?,?,?)",
+         catalog, schema, table, tag, str(sid), str(note or "").strip()[:500], user.username, now, days, json.dumps(schema_sig))
+    from . import audit
+    audit.record(user.username, getattr(user, "sub", ""), "studio", "Locked a period snapshot",
+                 pid=lakefiles.project_of(catalog) or "", target=f"{catalog}.{schema}.{table}@{tag}",
+                 detail={"snapshot_id": str(sid), "note": str(note or "")[:200], "retention_days": days})
+    return get_period_lock(catalog, schema, table, tag)
+
+
+async def unlock_period(user, catalog: str, schema: str, table: str, tag: str, reason: str) -> dict:
+    """Explicitly unlock a period tag with an audited reason."""
+    tag = validate_tag(tag)
+    if not str(reason or "").strip():
+        raise ApiError("Unlocking a closed period requires a reason.")
+    lk = get_period_lock(catalog, schema, table, tag)
+    if not lk:
+        raise ApiError(f"No period lock {tag!r} on {catalog}.{schema}.{table}.")
+    try:
+        await asyncio.to_thread(_remove_iceberg_tag, getattr(user, "token", ""), catalog, schema, table, tag)
+    except Exception as e:                                # noqa: BLE001
+        log.warning("removing iceberg tag %s: %s", tag, e)
+    db.x("delete from period_locks where id=?", lk["id"])
+    from . import audit
+    audit.record(user.username, getattr(user, "sub", ""), "studio", "Unlocked a period snapshot",
+                 pid=lakefiles.project_of(catalog) or "", target=f"{catalog}.{schema}.{table}@{tag}",
+                 detail={"snapshot_id": lk["snapshot_id"], "reason": str(reason).strip()[:300]})
+    return {"unlocked": tag, "snapshot_id": lk["snapshot_id"]}
+
+
+def _col_ident(name: str) -> str:
+    n = str(name or "").strip()
+    if not n or len(n) > 128 or any(ch in n for ch in '";\n\r'):
+        raise ApiError(f"Invalid column name: {n!r}")
+    return '"' + n.replace('"', '""') + '"'
+
+
+def build_variance_sql(catalog: str, schema: str, table: str, lock_sid: int, key_columns: list[str],
+                       measure_column: str, *, group_by: str = "", compare_sid: int | None = None, limit: int = 50) -> str:
+    """Build a Trino FULL OUTER JOIN SQL query comparing a locked snapshot against current (or compare_sid)
+    to decompose variance into added/backdated rows, deleted rows, attribute remaps, and value restatements."""
+    if not key_columns:
+        raise ApiError("At least one key column is required to compute a variance diff.")
+    ref = _q(catalog, schema, table)
+    left_src = f"{ref} FOR VERSION AS OF {snapshot_id(lock_sid)}"
+    right_src = f"{ref} FOR VERSION AS OF {snapshot_id(compare_sid)}" if compare_sid is not None else ref
+    ks = [_col_ident(k) for k in key_columns]
+    m = _col_ident(measure_column)
+    g = _col_ident(group_by) if group_by else None
+    key_expr = " || '|' || ".join(f"coalesce(cast({k} AS varchar), '')" for k in ks)
+    join_on = " AND ".join(f"l.{k} IS NOT DISTINCT FROM r.{k}" for k in ks)
+    g_sel_l = f", cast({g} AS varchar) AS __g" if g else ", '' AS __g"
+    g_sel_r = f", cast({g} AS varchar) AS __g" if g else ", '' AS __g"
+    return (
+        f"WITH locked AS (SELECT {', '.join(ks)}, {key_expr} AS __k, cast({m} AS double) AS __m{g_sel_l} FROM {left_src}), "
+        f"cur AS (SELECT {', '.join(ks)}, {key_expr} AS __k, cast({m} AS double) AS __m{g_sel_r} FROM {right_src}) "
+        f"SELECT coalesce(r.__k, l.__k) AS key_id, "
+        f"CASE WHEN l.__k IS NULL THEN 'added' "
+        f"WHEN r.__k IS NULL THEN 'deleted' "
+        f"WHEN coalesce(l.__m, 0.0) <> coalesce(r.__m, 0.0) AND l.__g <> r.__g THEN 'remapped_and_changed' "
+        f"WHEN l.__g <> r.__g THEN 'remapped' "
+        f"WHEN coalesce(l.__m, 0.0) <> coalesce(r.__m, 0.0) THEN 'value_changed' "
+        f"ELSE 'unchanged' END AS category, "
+        f"l.__m AS locked_val, r.__m AS current_val, coalesce(r.__m, 0.0) - coalesce(l.__m, 0.0) AS delta, "
+        f"l.__g AS locked_group, r.__g AS current_group "
+        f"FROM locked l FULL OUTER JOIN cur r ON {join_on} "
+        f"WHERE l.__k IS NULL OR r.__k IS NULL OR l.__g <> r.__g OR coalesce(l.__m, 0.0) <> coalesce(r.__m, 0.0) "
+        f"ORDER BY abs(coalesce(r.__m, 0.0) - coalesce(l.__m, 0.0)) DESC LIMIT {max(1, min(int(limit), 500))}"
+    )
+
+
+def classify_variance(diff_rows: list[tuple], locked_total: float, current_total: float,
+                      locked_schema: list[dict] | None = None, current_schema: list[dict] | None = None) -> dict:
+    """Aggregate variance rows into FP&A categories: added/backdated, deleted, attribute remaps, value restatements, schema diff."""
+    buckets = {k: {"count": 0, "delta": 0.0, "samples": []}
+               for k in ("added", "deleted", "remapped", "value_changed", "remapped_and_changed")}
+    for r in diff_rows:
+        key_id, cat, lv, cv, delta, lg, cg = r[0], str(r[1]), r[2], r[3], float(r[4] or 0.0), r[5], r[6]
+        if cat not in buckets:
+            continue
+        b = buckets[cat]
+        b["count"] += 1
+        b["delta"] = round(b["delta"] + delta, 4)
+        if len(b["samples"]) < 10:
+            b["samples"].append({"key": str(key_id), "locked": lv, "current": cv, "delta": round(delta, 4),
+                                 **({"from_group": lg, "to_group": cg} if lg != cg else {})})
+    l_cols = {c["name"]: c["type"] for c in (locked_schema or [])}
+    c_cols = {c["name"]: c["type"] for c in (current_schema or [])}
+    schema_diff = {
+        "added": sorted(set(c_cols) - set(l_cols)),
+        "removed": sorted(set(l_cols) - set(c_cols)),
+        "retyped": [{"column": k, "was": l_cols[k], "now": c_cols[k]} for k in sorted(set(l_cols) & set(c_cols)) if l_cols[k] != c_cols[k]],
+    }
+    net = round(float(current_total) - float(locked_total), 4)
+    pct = round((net / locked_total) * 100.0, 2) if locked_total else None
+    parts = []
+    if buckets["added"]["count"]:
+        parts.append(f"{buckets['added']['delta']:+,.2f} from {buckets['added']['count']} added/backdated row{'s' if buckets['added']['count'] != 1 else ''}")
+    if buckets["deleted"]["count"]:
+        parts.append(f"{buckets['deleted']['delta']:+,.2f} from {buckets['deleted']['count']} deleted row{'s' if buckets['deleted']['count'] != 1 else ''}")
+    chg_n = buckets["value_changed"]["count"] + buckets["remapped_and_changed"]["count"]
+    chg_d = round(buckets["value_changed"]["delta"] + buckets["remapped_and_changed"]["delta"], 4)
+    if chg_n:
+        parts.append(f"{chg_d:+,.2f} from {chg_n} value restatement{'s' if chg_n != 1 else ''}")
+    if buckets["remapped"]["count"]:
+        parts.append(f"{buckets['remapped']['count']} attribute remap{'s' if buckets['remapped']['count'] != 1 else ''} (zero net total impact)")
+    if any(schema_diff.values()):
+        parts.append("schema changed since lock")
+    summary = (f"Net movement {net:+,.2f}" + (f" ({pct:+.2f}%)" if pct is not None else "") +
+               (": " + ", ".join(parts) + "." if parts else ": no differences detected."))
+    return {
+        "locked_total": round(float(locked_total), 4),
+        "current_total": round(float(current_total), 4),
+        "net_delta": net,
+        "pct_change": pct,
+        "categories": buckets,
+        "schema_diff": schema_diff,
+        "summary": summary,
+    }
+
+
+async def variance_diff(user, catalog: str, schema: str, table: str, tag: str, key_columns: list[str],
+                        measure_column: str, *, group_by: str = "", compare_to: str | None = None, limit: int = 50) -> dict:
+    """Compare a Period Lock snapshot against current main (or another tag/snapshot) and explain why history moved."""
+    lk = get_period_lock(catalog, schema, table, validate_tag(tag))
+    if not lk:
+        raise ApiError(f"Period lock {tag!r} not found on {catalog}.{schema}.{table}.")
+    compare_sid = None
+    if compare_to:
+        other_lk = get_period_lock(catalog, schema, table, compare_to)
+        compare_sid = int(other_lk["snapshot_id"]) if other_lk else snapshot_id(compare_to)
+    ref = _q(catalog, schema, table)
+    m = _col_ident(measure_column)
+    lock_sid = int(lk["snapshot_id"])
+    right_src = f"{ref} FOR VERSION AS OF {compare_sid}" if compare_sid is not None else ref
+    _, tot_l = await svc.run_sql(user, f"SELECT coalesce(sum(cast({m} AS double)), 0.0) FROM {ref} FOR VERSION AS OF {lock_sid}", catalog=catalog, limit=1)
+    _, tot_r = await svc.run_sql(user, f"SELECT coalesce(sum(cast({m} AS double)), 0.0) FROM {right_src}", catalog=catalog, limit=1)
+    sql = build_variance_sql(catalog, schema, table, lock_sid, key_columns, measure_column, group_by=group_by, compare_sid=compare_sid, limit=limit)
+    _, diff_rows = await svc.run_sql(user, sql, catalog=catalog, limit=limit)
+    try:
+        cur_schema = [{"name": c["name"], "type": c["type"]} for c in await svc.describe(user, catalog, schema, table)]
+    except Exception:                                     # noqa: BLE001
+        cur_schema = []
+    res = classify_variance(diff_rows, float(tot_l[0][0] or 0.0), float(tot_r[0][0] or 0.0), lk.get("schema_sig"), cur_schema)
+    return {"table": f"{catalog}.{schema}.{table}", "lock_tag": lk["tag"], "lock_snapshot_id": lk["snapshot_id"],
+            "compare_to": compare_to or "main", "measure": measure_column, "keys": key_columns, "group_by": group_by, **res}

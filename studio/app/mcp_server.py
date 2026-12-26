@@ -2489,6 +2489,39 @@ async def storage_report(workspace: str) -> dict:
 
 
 @tool(read_only=True)
+async def list_period_locks(lakehouse: str, schema: str = "", table: str = "") -> dict:
+    """List Period-Locked Iceberg snapshot tags (e.g. 2026-Q3-CLOSE) on a lakehouse or specific table."""
+    from . import history
+    await _lh(lakehouse)
+    return {"locks": history.list_period_locks(lakehouse, schema, table)}
+
+
+@tool()
+async def lock_period_snapshot(lakehouse: str, schema: str, table: str, tag: str, snapshot_id: str = "", note: str = "", retention_days: int = 3650) -> dict:
+    """Create an immutable Period Lock (Apache Iceberg named snapshot tag, e.g. '2026-Q3-CLOSE') on a table's current or named snapshot so closed accounting periods never silently shift."""
+    from . import history
+    await _lh(lakehouse, write=True)
+    return await history.lock_period(me(), lakehouse, schema, table, tag, snapshot=snapshot_id or None, note=note, retention_days=retention_days)
+
+
+@tool(destructive=True)
+async def unlock_period_snapshot(lakehouse: str, schema: str, table: str, tag: str, reason: str) -> dict:
+    """Unlock (remove) a Period Lock tag on a table, recording an audited reason."""
+    from . import history
+    await _lh(lakehouse, write=True)
+    return await history.unlock_period(me(), lakehouse, schema, table, tag, reason)
+
+
+@tool(read_only=True)
+async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: str, key_columns: list[str], measure_column: str, group_by: str = "", compare_to: str = "", limit: int = 50) -> dict:
+    """'Why Did History Move?' variance diff: compare a Period Lock tag against current main (or another tag/snapshot), decomposing movement into added/backdated rows, deleted rows, attribute/territory remaps, value restatements, and schema changes."""
+    from . import history
+    await _lh(lakehouse)
+    return await history.variance_diff(me(), lakehouse, schema, table, tag, key_columns, measure_column,
+                                       group_by=group_by, compare_to=compare_to or None, limit=limit)
+
+
+@tool(read_only=True)
 async def column_impact(target: str, max_depth: int = 10) -> dict:
     """Upstream schema blast-radius analysis (CORE-05): given 'lakehouse.schema.table.column' (or 'lakehouse.schema.table'),
     traces downstream column lineage across materialized lake views, OpenLineage writes, semantic model measures/dimensions/relationships,

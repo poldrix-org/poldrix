@@ -7,7 +7,7 @@
     <input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}"><input type="hidden" name="snapshot" value="{{ r.from_id }}"><input type="hidden" name="expected" value="{{ h.current }}">
     <button type="submit" class="small secondary">Undo</button></form>{% endif %}</p>{% endfor %}
 <table class="items panel"><thead><tr><th>When</th><th>What</th><th>Rows then</th><th></th></tr></thead><tbody>{% for s in h.states %}
-  <tr><td><span title="{{ s.id }}">{{ s.at | ts }}</span> <small class="muted">{{ s.at | rel }}</small>{% if s.current %} <span class="badge">current</span>{% endif %}</td>
+  <tr><td><span title="{{ s.id }}">{{ s.at | ts }}</span> <small class="muted">{{ s.at | rel }}</small>{% if s.current %} <span class="badge">current</span>{% endif %}{% for tg in s.tags or [] %} <span class="badge success" title="Period lock">🔒 {{ tg }}</span>{% endfor %}</td>
     <td><small>{{ s.what }}{% if s.added %} <span class="muted">+{{ '{:,}'.format(s.added) }}</span>{% endif %}{% if s.deleted %} <span class="muted">−{{ '{:,}'.format(s.deleted) }}</span>{% endif %}</small></td>
     <td><small>{{ '{:,}'.format(s.total) if s.total is not none else '' }}</small></td>
     <td class="item-actions"><button type="button" class="small secondary" hx-get="{{ base }}/preview?{{ q }}&snapshot={{ s.id }}" hx-target="#history-preview">Look</button>

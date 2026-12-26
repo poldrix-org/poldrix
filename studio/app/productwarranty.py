@@ -45,6 +45,8 @@ STATES = {"kept": "Warranty kept", "degraded": "Degraded", "unmeasured": "Stated
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
+        if "changed" not in {r[1] for r in c.execute("pragma table_info(product_status)")}:      # (its stalest table's last change, promised or not)
+            c.execute("alter table product_status add column changed real")
 
 
 # ── the promise ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -263,7 +265,7 @@ def _clock(t: float, tz: str) -> str:
 def status(product_id: int) -> dict:
     r = db.q("select * from product_status where product_id=?", product_id)
     if not r:
-        return {"state": "", "problems": [], "since": None, "checked": None, "owner_left": False}
+        return {"state": "", "problems": [], "since": None, "checked": None, "owner_left": False, "changed": None}
     s = dict(r[0])
     s["problems"] = json.loads(s["problems"] or "[]")
     s["owner_left"] = bool(s["owner_left"])
@@ -275,14 +277,15 @@ def shown(p: dict) -> dict:
     s = status(p["id"])
     v = pr.latest(p["id"])
     if v is None:
-        return {**s, "state": "", "label": ""}
+        return {**s, "state": "", "label": "", "columns_only": False}
     st = s["state"] or "unmeasured"
     pm = promise(v["warranty"])
-    if st == "kept" and not (pm["fresh"] or pm["checks"] or pm["min_score"]):
-        label = "Interface kept; freshness and checks not promised"
+    only = not (pm["fresh"] or pm["checks"] or pm["min_score"])      # (its columns and their types: always promised)
+    if st == "kept" and only:
+        label = "Columns kept, nothing else promised"
     else:
         label = STATES.get(st, st)
-    return {**s, "state": st, "label": label}
+    return {**s, "state": st, "label": label, "columns_only": only}
 
 
 async def owner_left(p: dict) -> bool:
@@ -318,8 +321,9 @@ async def measure(p: dict, now: float | None = None) -> dict:
     left = await owner_left(p)
     before = status(p["id"])
     since = before["since"] if before["state"] == j["state"] else min([x["since"] for x in j["problems"]] or [now])
-    db.x("insert or replace into product_status values (?,?,?,?,?,?,?)", p["id"], j["state"], json.dumps(j["problems"]), since, now,
-         1 if left else 0, before.get("mailed") or "")
+    ages = [(tables.get(t["table"]) or {}).get("changed") for t in vs[0]["tables"]]
+    db.x("insert or replace into product_status (product_id, state, problems, since, checked, owner_left, mailed, changed) values (?,?,?,?,?,?,?,?)",
+         p["id"], j["state"], json.dumps(j["problems"]), since, now, 1 if left else 0, before.get("mailed") or "", min(ages) if ages and all(ages) else None)
     from . import productscore
     productscore.logged(p["id"], j["state"], j["problems"], now)
     if before["state"] and before["state"] != j["state"] and {before["state"], j["state"]} == {"kept", "degraded"}:

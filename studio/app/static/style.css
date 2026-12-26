@@ -1836,3 +1836,6 @@ details.catalog-more { border: 0; background: none; box-shadow: none; padding: 0
 .cat-views, details.dm-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .cat-views > summary, details.dm-more > summary { padding: 0; cursor: pointer; color: var(--accent); font-weight: 400; } .cat-views ul.plain { margin: 4px 0 0 14px; }
 /* the demand map: counts first, names and expressions on asking */
 #dm-tables td { vertical-align: top; } #dm-tables td:nth-child(1), #dm-tables td:nth-child(2) { width: 24%; } details.dm-more code { overflow-wrap: anywhere; } .dm-cards .card { min-width: 0; overflow-wrap: anywhere; } .dm-cards code { white-space: normal; }
+.prod-seen { display: inline-block; } .prod-seen::first-letter { text-transform: uppercase; }
+/* a goal that isn't met with a month or less to go */
+.goal-soon { color: var(--warn); font-weight: 600; }

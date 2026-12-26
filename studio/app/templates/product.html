@@ -39,17 +39,18 @@
 <section role="tabpanel" id="tab-about" aria-label="About">
 <section class="panel prod-version" aria-label="Version {{ v.version }}">
   <div class="prod-cols">
-    <div id="warranty"><h3>Warranty <span class="badge prod-w-{{ ws_.state }}">{{ ws_.label }}</span></h3>
+    <div id="warranty"><h3>Warranty <span class="badge{% if not (ws_.columns_only and ws_.state == 'kept') %} prod-w-{{ ws_.state }}{% endif %}">{{ ws_.label }}</span></h3>
       {% if ws_.problems %}<ul class="prod-problems">{% for x in ws_.problems %}<li>{{ x.text }}</li>{% endfor %}</ul>
         <small class="muted">Degraded since {{ ws_.since | ts }}.</small>{% endif %}
       <dl class="kv">
-        <div>Fresh</div><div>{{ v.warranty.fresh_by or '—' }}</div>
-        <div>Quality checks</div><div>{% for c in v.warranty.checks %}{{ wnames.get(c, c) }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</div>
+        {% set seen %}{% if ws_.changed %}<span title="{{ 'Of its tables, the one that changed longest ago: ' if v.tables | length > 1 }}{{ ws_.changed | ts }}">changed {{ ws_.changed | rel }}</span>{% endif %}{% endset %}
+        <div>Fresh</div><div>{% if v.warranty.fresh_by %}{{ v.warranty.fresh_by }}{% if ws_.changed %} <small class="muted">{{ seen }}</small>{% endif %}{% elif ws_.changed %}<span class="prod-seen">{{ seen }}</span> <small class="muted">not promised</small>{% else %}<span class="muted">Not promised, and not measured yet</span>{% endif %}</div>
+        <div>Quality checks</div><div>{% for c in v.warranty.checks %}{{ wnames.get(c, c) }}{{ ', ' if not loop.last }}{% else %}{% set nt = v.tables | length %}{% if quality and quality.checks %}{{ quality.passing }} of {{ quality.checks - quality.broken }} pass on its {{ nt ~ ' tables' if nt != 1 else 'table' }}{% if quality.broken %}, {{ quality.broken }} can't run{% endif %}{% else %}None on its {{ nt ~ ' tables' if nt != 1 else 'table' }}{% endif %} <small class="muted">not promised</small>{% endfor %}</div>
         {% if v.warranty.min_score %}<div>Quality score</div><div>at least {{ '%g' | format(v.warranty.min_score) }}%</div>{% endif %}
         <div>Support</div><div>{{ v.warranty.support or p.owner_name }}{% if v.warranty.response %} · {{ v.warranty.response }}{% endif %}</div>
       </dl>
       <form method="post" action="/products/{{ p.id }}/measure" class="inline"><small class="muted">{% if ws_.checked %}Measured {{ ws_.checked | rel }}.{% endif %}</small>
-        <button type="submit" class="small secondary">Measure now</button></form></div>
+        <button type="submit" class="small secondary">Measure now</button>{% if pw.edit and ws_.columns_only %} <a href="#draft">Promise a freshness</a>{% endif %}</form></div>
     <div><h3>Acceptable use</h3>
       <p class="prod-terms">{{ v.terms }}</p>
       {% if v.tags %}<div class="prod-tags">{% for t in v.tags %}<span class="badge">{{ tags[t] }}</span>{% endfor %}</div>{% endif %}</div>

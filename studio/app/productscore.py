@@ -47,6 +47,16 @@ def warranty(product_id: int, now: float | None = None) -> dict:
     return {"kept_pct": round(100 * kept / len(rows), 1) if rows else None, "measurements": len(rows), "breaks": breaks, "interface_breaks": iface}
 
 
+def in_list(now: float | None = None) -> dict[int, dict]:
+    """For the list of products, {product id: {"kept_pct", "measurements", "used_by": workspaces with an active subscription}}, in two questions for all."""
+    since = (now or time.time()) - DAYS * 86400
+    out = {r["product_id"]: {"kept_pct": round(100 * r["kept"] / r["n"], 1), "measurements": r["n"], "used_by": 0} for r in db.q(
+        "select product_id, count(*) as n, sum(state='kept') as kept from product_status_log where at >= ? group by product_id", since)}
+    for r in db.q("select product_id, count(distinct to_pid) as n from product_subs where status='active' group by product_id"):
+        out.setdefault(r["product_id"], {"kept_pct": None, "measurements": 0, "used_by": 0})["used_by"] = r["n"]
+    return out
+
+
 _COUNTED = "upper(ltrim(sql)) not like 'CREATE%' and upper(ltrim(sql)) not like 'DROP%' and upper(ltrim(sql)) not like 'SHOW%'"   # (reads, not Studio making views)
 
 

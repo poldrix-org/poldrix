@@ -116,7 +116,7 @@ def test_the_catalog_links_only_the_persons_own_workspaces():
     mine, theirs = rows
     assert 'href="/w/mine/lh/sales?' in mine and 'href="/w/mine"' in mine and "/governance/t/mine/" in mine
     assert "/w/theirs" not in theirs and "/governance/t/theirs" not in theirs and "not your workspace" in theirs
-    assert "gold.orders" in theirs and "checks pass" in theirs and "contract broken" in theirs
+    assert "gold.<wbr>orders" in theirs and "checks pass" in theirs and "contract broken" in theirs
 
 
 def test_the_monitor_links_only_the_persons_own_workspaces():
@@ -128,7 +128,7 @@ def test_the_monitor_links_only_the_persons_own_workspaces():
     runs = [{**base, "name": "Ours", "pid": "mine", "workspace": "Sales", "url": "/w/mine/lh/sales?pane=maintenance"},
             {**base, "name": "Theirs", "pid": "theirs", "workspace": "Finance", "url": "/w/theirs/lh/fin?pane=maintenance"}]
     html = _tpl().get_template("monitor.html").render(
-        request=_req("/monitor"), user=None, nav_workspaces=[], view="runs", runs=runs, total=2, mine={"mine"},
+        request=_req("/monitor"), user=None, nav_workspaces=[], view="runs", runs=runs, total=2, all_runs=2, p=0, size=100, mine={"mine"},
         f={"status": "", "ws": "", "type": "", "range": "7d", "by": "", "q": ""}, workspaces={"mine": "Sales", "theirs": "Finance"},
         ranges=mon.RANGES, types=mon.TYPES, statuses=mon.STATUSES, counts={s: 0 for s in mon.STATUSES}, writable=set(), resumable=set(),
         back="/monitor").split('class="items panel monitor-runs"')[1].split("</table>")[0]

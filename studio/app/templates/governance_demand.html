@@ -22,11 +22,11 @@
 {% if m %}
 <h2 id="candidates">Candidate products <small class="muted">({{ m.candidates | length }})</small></h2>
 {% if m.candidates %}
-<div class="cards">{% for c in m.candidates %}
+<div class="cards dm-cards">{% for c in m.candidates %}
   <div class="card">
     <h3 style="margin-top:0">{{ c.name }}</h3>
     <div><small class="muted">Owned by {{ c.owners | join(', ') }} · read by {{ c.consumers | join(', ') }}</small></div>
-    <ul class="plain">{% for t in c.tables %}<li>{{ icon('table', 'sm') }} {{ t }}{% if c.columns[t] and t not in c.all_columns %} <small class="muted">{{ c.columns[t] | length }} column{{ 's' if c.columns[t] | length != 1 }} used</small>{% endif %}</li>{% endfor %}</ul>
+    <ul class="plain">{% for t in c.tables %}<li>{{ icon('table', 'sm') }} {{ t | breakable }}{% if c.columns[t] and t not in c.all_columns %} <small class="muted">{{ c.columns[t] | length }} column{{ 's' if c.columns[t] | length != 1 }} used</small>{% endif %}</li>{% endfor %}</ul>
     {% if c.relationships %}<div><small>Joined on</small><ul class="plain">{% for r in c.relationships %}<li><small><code>{{ r.from.split('.', 1)[1] }} = {{ r.to.split('.', 1)[1] }}</code> <span class="muted">{{ r.workspaces | join(', ') }}</span></small></li>{% endfor %}</ul></div>{% endif %}
     {% if c.measures %}<div><small>Measures they compute</small><ul class="plain">{% for x in c.measures %}<li><small><code>{{ x.expression }}</code> <span class="muted">{{ x.workspaces | join(', ') }}</span></small></li>{% endfor %}</ul></div>{% endif %}
     {% if c.draft %}<a role="button" class="small" href="{{ c.draft }}">Draft a product</a>
@@ -37,19 +37,25 @@
 
 <h2 id="tables">Tables other workspaces read <small class="muted">({{ m.tables | length }})</small></h2>
 {% if m.tables %}
-<div class="table-scroll"><table class="items panel">
+<div class="table-scroll"><table class="items panel" id="dm-tables">
   <caption class="sr-only">Tables other workspaces read</caption>
-  <thead><tr><th>Table</th><th>Read by</th><th class="n">People</th><th class="n">Queries</th><th>Columns used</th><th>Joins</th><th>Measures</th></tr></thead>
+  <thead><tr><th>Table</th><th>Read by</th><th class="num">People</th><th class="num">Queries</th><th>Columns used</th><th>Joins</th><th>Measures</th></tr></thead>
   <tbody>{% for t in m.tables %}
-    <tr><td class="name">{{ icon('table', 'sm') }} {{ t.table.split('.', 1)[1] }} <small class="muted">{{ t.lakehouse }}</small>
-        {% for how, wss in t.reach.items() %}<div><small class="muted">{{ {'share': 'shared with', 'shortcut': 'shortcut in', 'product': 'product in'}.get(how, how) }} {{ wss | join(', ') }}</small></div>{% endfor %}</td>
-      <td>{% for c in t.consumers %}<div>{{ c.workspace }}{% if c['items'] %} <small class="muted">{% for k, v in c['items'].items() %}{{ v | length }} {{ k }}{{ 's' if v | length != 1 }}{{ ', ' if not loop.last }}{% endfor %}</small>{% endif %}{% if c.last %} <small class="muted">· last {{ c.last | rel }}</small>{% endif %}</div>{% else %}<span class="muted">nobody yet</span>{% endfor %}</td>
-      <td class="n">{{ t.people }}</td>
-      <td class="n" title="{{ t.runs }} runs">{{ t.queries }}</td>
-      <td>{% for c in t.consumers if c.columns or c.all_columns %}<div><small><b>{{ c.workspace }}</b>: {{ 'all (*)' if c.all_columns }}{{ ', ' if c.all_columns and c.columns }}{{ c.columns | join(', ') }}</small></div>{% endfor %}
-        {% if t.columns_unused %}<div><small class="muted">Not used: {{ t.columns_unused | join(', ') }}</small></div>{% endif %}</td>
-      <td>{% for j in t.joins %}<div><small><code>{{ j.on }}</code> <span class="muted">{{ j.workspaces | join(', ') }}</span></small></div>{% else %}<span class="muted">—</span>{% endfor %}</td>
-      <td>{% for x in t.measures %}<div><small><code>{{ x.expression }}</code> <span class="muted">{{ x.workspaces | join(', ') }}</span></small></div>{% else %}<span class="muted">—</span>{% endfor %}</td></tr>
+    <tr><td class="name">{{ icon('table', 'sm') }} {{ t.table.split('.', 1)[1] | breakable }} <small class="muted">{{ t.lakehouse }}</small>
+        {% for how, wss in t.reach.items() %}<div><small class="muted" title="{{ wss | join(', ') }}">{{ {'share': 'shared with', 'shortcut': 'shortcut in', 'product': 'product in'}.get(how, how) }} {{ wss | length }} workspace{{ 's' if wss | length != 1 }}</small></div>{% endfor %}</td>
+      {% set by = t.consumers | map(attribute='workspace') | list %}
+      <td>{% if by %}<b>{{ by | length }} workspace{{ 's' if by | length != 1 }}</b>
+        <div><small class="muted">{{ by[:4] | join(', ') }}{% if by | length > 4 %} and {{ by | length - 4 }} more{% endif %}</small></div>
+        <details class="dm-more"><summary><small>What they have</small></summary>{% for c in t.consumers %}<div><small>{{ c.workspace }}{% for k, v in c['items'].items() %}{{ ': ' if loop.first else ', ' }}{{ v | length }} {{ k }}{{ 's' if v | length != 1 }}{% endfor %}{% if c.last %} <span class="muted">· last {{ c.last | rel }}</span>{% endif %}</small></div>{% endfor %}</details>
+        {% else %}<span class="muted">nobody yet</span>{% endif %}</td>
+      <td class="num">{{ t.people }}</td>
+      <td class="num" title="{{ t.runs }} runs">{{ t.queries }}</td>
+      {% set cols = t.consumers | map(attribute='columns') | sum(start=[]) | unique | list %}{% set star = t.consumers | selectattr('all_columns') | list %}
+      <td>{% if cols or star %}<details class="dm-more"><summary>{{ 'all columns' if star else (cols | length) ~ ' column' ~ ('s' if cols | length != 1 else '') }}</summary>
+        {% for c in t.consumers if c.columns or c.all_columns %}<div><small><b>{{ c.workspace }}</b>: {{ 'all (*)' if c.all_columns }}{{ ', ' if c.all_columns and c.columns }}{{ c.columns | join(', ') }}</small></div>{% endfor %}
+        {% if t.columns_unused %}<div><small class="muted">Not used: {{ t.columns_unused | join(', ') }}</small></div>{% endif %}</details>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{% if t.joins %}<details class="dm-more"><summary>{{ t.joins | length }} join{{ 's' if t.joins | length != 1 }}</summary>{% for j in t.joins %}<div><small><code>{{ j.on }}</code> <span class="muted">{{ j.workspaces | join(', ') }}</span></small></div>{% endfor %}</details>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{% if t.measures %}<details class="dm-more"><summary>{{ t.measures | length }} measure{{ 's' if t.measures | length != 1 }}</summary>{% for x in t.measures %}<div><small><code>{{ x.expression }}</code> <span class="muted">{{ x.workspaces | join(', ') }}</span></small></div>{% endfor %}</details>{% else %}<span class="muted">—</span>{% endif %}</td></tr>
   {% endfor %}</tbody></table></div>
 {% else %}<p class="muted">No other workspace reads these tables.</p>{% endif %}
 

@@ -1,6 +1,7 @@
 """Platform admin: status, platform alerts, the hub, a workspace's storage and report usage, the catalog."""
 import asyncio
 import time
+import re
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, HTMLResponse
 from .. import (
@@ -160,6 +161,40 @@ async def report_usage(request: Request, pid: str, user: User = Depends(current_
     return await page(request, "report_usage.html", user, ws=ws, rows=rows, error=error, admin=admin, days=reportusage.DAYS)
 
 
+LAYER = re.compile(r"(?:^|_)(gold|silver|bronze)(?:_|$)")
+
+
+def _trust(t: dict) -> tuple[int, int]:
+    """Certified first, then promoted, then the rest; of each gold, silver, what says no layer, then bronze (its schema says, else its lakehouse)."""
+    state = t["mark"]["state"] if t["mark"] and marks.endorsed(t["mark"]) else ""
+    m = LAYER.search(t["schema"].lower()) or LAYER.search(str(t["lakehouse"]).lower())
+    return {"certified": 0, "promoted": 1}.get(state, 2), 0 if t.get("product") else {"gold": 0, "silver": 1, "bronze": 3}.get(m[1] if m else "", 2)
+
+
+def _product_lines(tables: list[dict]) -> list[dict]:
+    """The views of a data product (product_<slug>, one per table and version, in each lakehouse that subscribes) as one line of
+    the product's; the rest as it is."""
+    from .. import products
+    if not any(t["schema"].startswith("product_") for t in tables):
+        return tables
+    by_schema = {products.view_schema(p): p for p in products.all_products()}
+    lines: dict[int, dict] = {}
+    out = []
+    for t in tables:
+        p = by_schema.get(t["schema"]) if t["kind"] == "view" else None
+        if p is None:
+            out.append(t)
+            continue
+        line = lines.get(p["id"])
+        if line is None:
+            line = lines[p["id"]] = {**t, "name": "", "schema": "", "product": p, "views": [], "mark": marks.get(p["project_id"], f"product:{p['id']}"), "domain": datagov.domain_of(p["project_id"]),
+                                     "info": {**datagov.EMPTY, "description": p["description"] or "", "owner_name": p["owner_name"] or ""},
+                                     "quality": "", "private": [], "limited": False, "uncertified": False}
+            out.append(line)
+        line["views"].append(t)
+    return out
+
+
 @router.get("/catalog", response_class=HTMLResponse)
 async def catalog_page(request: Request, q: str = "", mark: str = "", tag: str = "", quality_: str = Query("", alias="quality"), limited: str = "", private: str = "",
                        domain: str = "", owner: str = "", described: str = "", user: User = Depends(current_user)):
@@ -189,7 +224,7 @@ async def catalog_page(request: Request, q: str = "", mark: str = "", tag: str =
         n = f"{t['endpoint']}.{t['schema']}.{t['name']}"
         t["quality"], t["limited"] = states[t["pid"]].get(n, ""), n in secured[t["pid"]]
         t["uncertified"] = f"table:{n}" in relied[t["pid"]] and not marks.endorsed(t["mark"])
-    if quality_ in ("failing", "warning", "ok", "none"):
+    if quality_ in ("failing", "broken", "warning", "ok", "none"):
         tables = [t for t in tables if (t["quality"] or "none") == quality_]
     private_of = {pid: privatedata.tables_with(pid) for pid in by_ws}
     for t in tables:
@@ -230,7 +265,8 @@ async def catalog_page(request: Request, q: str = "", mark: str = "", tag: str =
         tables = found
     else:
         near = []
-    tables.sort(key=lambda t: (t["workspace"].lower(), t["lakehouse"], t["schema"], t["name"]))
+    tables = _product_lines(tables)
+    tables.sort(key=lambda t: ((0, 0) if q else _trust(t), t["workspace"].lower(), t["lakehouse"], t["schema"], t["name"]))
     tables += near
     facts = maintenance.facts(t["endpoint"] for t in tables)
     from .. import contracts

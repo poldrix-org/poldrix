@@ -1705,9 +1705,6 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .conn-table tr:has(.conn-limits[open]) > td { vertical-align: top; }
 .conn-table .conn-share-form button.small { min-height: 30px; flex: 0 0 auto; }
 
-/* Catalog: numbers, sizes, times and owners stay on one line; the workspace gets room for its name */
-.cat-table td:nth-child(2), .cat-table td:nth-child(3), .cat-table td:nth-child(n+5) { white-space: nowrap; }
-.cat-table td:nth-child(4) { min-width: 11em; }
 
 /* ── 2027.1 UI Simplification & Consolidation ───────────────────────────────────────────────────────────── */
 /* + New item: Start here tier + expandable All item types */
@@ -1833,3 +1830,9 @@ table.dq-affected a { color: var(--text); } #dq-affected { margin-top: 16px; } #
 .gov-group details { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .gov-group details > summary { padding: 0; cursor: pointer; font-weight: 400; } .gov-group ul.plain { margin: 8px 0 2px 18px; } .gov-group ul.plain li { padding: 2px 0; }
 .gov-group .gov-act { text-align: right; white-space: nowrap; } .gov-act form { display: inline; margin: 0; } .gov-name td { background: var(--panel-2); } .gov-name form { margin: 4px 0; align-items: flex-end; }
 @media (max-width: 700px) { .gov-group .gov-act { white-space: normal; text-align: left; } .gov-act button { margin: 0 0 6px; } }
+/* the catalog: where a table is in one column; the filters' chip without a box around it */
+.cat-table td:nth-child(2) { width: 11%; } .cat-table td:nth-child(3) { width: 22%; min-width: 160px; } .cat-table td:nth-child(n+4) { white-space: nowrap; } .cat-table th.num, .cat-table td.num { width: 1%; } .cat-table td:last-child { width: 1%; }
+details.catalog-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; }
+.cat-views, details.dm-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .cat-views > summary, details.dm-more > summary { padding: 0; cursor: pointer; color: var(--accent); font-weight: 400; } .cat-views ul.plain { margin: 4px 0 0 14px; }
+/* the demand map: counts first, names and expressions on asking */
+#dm-tables td { vertical-align: top; } #dm-tables td:nth-child(1), #dm-tables td:nth-child(2) { width: 24%; } details.dm-more code { overflow-wrap: anywhere; } .dm-cards .card { min-width: 0; overflow-wrap: anywhere; } .dm-cards code { white-space: normal; }

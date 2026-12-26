@@ -561,6 +561,35 @@ async def put_output(run_id: str, step: int, name: str, request: Request):
                          request.stream())                          # size: limits.BodyLimit
 
 
+@router.get("/pipelines/runs/{run_id}/environments/{name}/{key}")
+async def get_environment_copy(run_id: str, name: str, key: str, request: Request):
+    """A named environment as an earlier run installed it (environments.py), for the run process itself."""
+    from starlette.background import BackgroundTask
+    from starlette.responses import StreamingResponse
+    from . import environments
+    owner = _run_itself(run_id, request)
+    got = await environments.archive(owner["project_id"], name, key)
+    if got is None:
+        raise HTTPException(404, "not stored")
+    chunks, close = got
+    return StreamingResponse(chunks, media_type="application/gzip", background=BackgroundTask(close))
+
+
+@router.put("/pipelines/runs/{run_id}/environments/{name}/{key}", status_code=204)
+async def put_environment_copy(run_id: str, name: str, key: str, request: Request):
+    from . import environments
+    owner = _run_itself(run_id, request)
+    await environments.keep_archive(owner["project_id"], name, key, request.stream())       # size: limits.BodyLimit
+
+
+@router.get("/workspaces/{pid}/run-facts")
+async def run_facts(pid: str, notebook: str = "", sha: str = "", ai: str = "", user: User = Depends(bearer_user)):
+    """What an MLflow run records about its notebook, Git and the AI functions' model (environments.run_facts)."""
+    from . import environments
+    await _workspace(user, pid)
+    return environments.run_facts(pid, notebook[:200], sha[:64], ai == "1")
+
+
 LOG_GRACE = 60          # seconds after its end a run's last log lines and Spark advice are still taken (a cancel's last flush)
 
 

@@ -182,7 +182,8 @@ Lakehouse names are global, because each is also a Trino catalog ([decision 0001
 
 **MLflow** is served at `/mlflow` behind Studio's sign-in, with one MLflow workspace per Studio workspace (`ws-<id>`):
 Studio's proxy sets the `X-MLFLOW-WORKSPACE` header only for workspaces the caller belongs to (viewers: read calls),
-so experiments, runs, models and artifacts stay inside their workspace.
+so experiments, runs, models and artifacts stay inside their workspace. What runs record by themselves, and the Python
+environments they use: [ml-runs.md](ml-runs.md).
 
 **Governance** is kept by Studio itself: [governance.md](governance.md) and [data-products.md](data-products.md).
 **Data quality** ([data-quality.md](data-quality.md)): `quality.py` keeps a table's checks, runs them (on a

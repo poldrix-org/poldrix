@@ -426,7 +426,7 @@ MAX_DEPTH = 5                           # pipelines running pipelines
 INNER_KINDS = ("notebook", "sql", "script", "copy", "web", "lookup", "set", "wait", "fail", "refresh", "email", "pipeline", "function", "quality", "delete", "eventhouse",
                "dataflow", "semantic")   # inside a For each
 INNER_KEYS = ("kind", "name", "notebook", "lakehouse", "sql", "script", "source_url", "target", "mode", "connection",
-              "parameters", "retries", "retry_wait", "timeout", "method", "headers", "body", "variable", "value", "keys", "to", "subject", "watermark", "deleted", "leading_zeros", "idempotent")
+              "parameters", "retries", "retry_wait", "timeout", "method", "headers", "body", "variable", "value", "keys", "to", "subject", "watermark", "deleted", "leading_zeros", "idempotent", "environment")
 CONDITIONS = ("success", "failure", "completion", "true", "false")
 
 
@@ -841,6 +841,9 @@ async def check_files(pid: str, steps: list[dict]):
 def _check_file(i: int, s: dict, have: set[str]):
     if s.get("kind") not in ("notebook", "script"):
         return
+    env = s.get("environment")
+    if env and f"env-{env}.txt" not in have:
+        raise StepError(i, f"Step {i}: there's no environment called {env} in this workspace.")
     key = s["kind"]
     v = str(s.get(key) or "").strip()
     if not v or "{{" in v:
@@ -1147,6 +1150,13 @@ def _check_web(pid, s, steps):
 def _check_notebook(pid, s, steps):
     if not s.get("notebook"):
         raise ApiError("Pick a notebook for each notebook step.")
+    _check_environment(pid, s, steps)
+
+
+def _check_environment(pid, s, steps):
+    from . import environments
+    if s.get("environment"):
+        environments.named(s["environment"])
 
 
 def _check_sql(pid, s, steps):
@@ -1414,7 +1424,7 @@ _STEP_CHECKS = {
     "web": ((_check_web,), ()),
     "notebook": ((_check_notebook,), ()),
     "sql": ((_check_sql,), ()),
-    "script": ((_check_script_name, _check_script_lakehouse), ()),
+    "script": ((_check_script_name, _check_script_lakehouse, _check_environment), ()),
     "alert": ((_check_alert,), ()),
     "mirror": ((), (_check_mirror,)),
     "copy": ((), (_check_copy_from_connection, _check_copy_options, _check_copy_from_files, _check_copy_mode)),
@@ -1651,7 +1661,7 @@ def all_specs():
 # an alert's actions on save).
 STEP_KEYS = ("kind", "notebook", "lakehouse", "sql", "script", "source_url", "target", "mode", "connection", "parameters",
              "retries", "retry_wait", "timeout", "method", "headers", "body", "name", "variable", "value", "after", "condition",
-             "items", "on_error", "inner", "keys", "to", "subject", "actions", "cases", "tries", "at_once", "watermark", "deleted", "leading_zeros", "tables", "idempotent")
+             "items", "on_error", "inner", "keys", "to", "subject", "actions", "cases", "tries", "at_once", "watermark", "deleted", "leading_zeros", "tables", "idempotent", "environment")
 
 
 # ── launching ───────────────────────────────────────────────────────────
@@ -1659,7 +1669,7 @@ LAUNCH_KEYS = ("notebook", "lakehouse", "sql", "script", "source_url", "target",
                "method", "headers", "body", "variable", "value", "condition", "items", "on_error", "keys", "to", "subject", "actions", "cases", "tries", "at_once", "watermark", "deleted")
 
 
-LAUNCH_IF_SET = ("leading_zeros", "tables")      # (sent only when set, like idempotent: a runner older than the setting doesn't know it)
+LAUNCH_IF_SET = ("leading_zeros", "tables", "environment")      # (sent only when set, like idempotent: a runner older than the setting doesn't know it)
 
 
 def _launch_step(s: dict, name: str) -> dict:

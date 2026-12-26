@@ -115,6 +115,8 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
   time, `scan(row_filter=...)`); big arrays are freed before writing. A heavy job that needs more asks for it (the
   pipeline's memory) rather than every run getting more. The run page shows the run's memory peak and the cell that
   reached it. *guidance*
+- **A model that must keep its versions gets a named environment** (Environment page, `set_environment(name=…)`): locked
+  at its first use, so another project's upgrade can't change it. Runs record their data, code and packages by themselves.
 - **Pin library versions in the workspace's `requirements.txt`, and state units** where a library's default may change
   (`index.as_unit("ns")` for timestamps): an upgrade then can't change results silently. *guidance*
 - **Check results against what must hold:** parts add up to their total, a known total or a known historical value comes

@@ -28,7 +28,7 @@
   "settings": p.settings if p else new_settings, "memory": memory,
   "schedules": pl_schedules(p) if p else [],
   "notifyTest": "/w/" ~ ws['project-id'] ~ "/pipelines/notify-test", "id": p.id if p else 0,
-  "notebooks": notebooks, "scripts": scripts, "lakehouses": endpoints,
+  "notebooks": notebooks, "scripts": scripts, "environments": environments, "lakehouses": endpoints,
   "connections": conn_list, "base": "/w/" ~ ws['project-id'],
   "tz": schedule_tz, "others": others, "mail": mail, "functions": functions, "streams": streams, "dataflows": dataflow_list, "models": model_list,
   "labels": kind_labels } | tojson }}</script>

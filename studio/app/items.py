@@ -164,10 +164,13 @@ async def workspace_items(user: User, pid: str, ws_name: str = "") -> list[dict]
         if r["warehouse_name"] and r["warehouse_name"] not in seen:
             out.append({"type": "lakehouse", "name": r["warehouse_name"], "ref": None, "url": None,
                         "detail": "you can't read it: a workspace member can, or an admin can add you", "modified": None})
+    envs = [f for f in files if f["name"] == "requirements.txt" or re.fullmatch(r"env-[a-z][a-z0-9-]*\.txt", f["name"])]
+    if envs:                                                      # (one item: the page has the workspace's own and the named ones)
+        n = sum(f["name"] != "requirements.txt" for f in envs)
+        out.append({"type": "environment", "name": "Environment", "url": f"/w/{pid}/environment", "ref": "environment:",
+                    "detail": " · ".join([*(["requirements.txt"] if n < len(envs) else []), *([f"{n} named"] if n else [])]),
+                    "modified": max(_dt(f["last_modified"]) for f in envs)})
     for f in files:
-        if f["name"] == "requirements.txt":
-            out.append({"type": "environment", "name": "Environment", "url": f"/w/{pid}/environment", "ref": "environment:",
-                        "detail": "requirements.txt", "modified": _dt(f["last_modified"])})
         if f["name"].endswith(".ipynb"):
             out.append({"type": "notebook", "name": f["name"][:-6], "ref": f"notebook:{f['name']}",
                         "url": f"/w/{pid}/nb/{f['name']}", "detail": "",

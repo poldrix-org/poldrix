@@ -35,6 +35,7 @@ def main():
     _with_parent()
     job = json.loads(sys.stdin.read())
     cp._CONNECTION_KEY, cp._WS_ENV = job["key"], job["env"]
+    cp._ENVS.update(job.get("envs") or {})
     cp._SECRETS.update(job["secrets"])
     context = types.SimpleNamespace(log=_Log(send), run_id=job["run_id"], run=types.SimpleNamespace(tags=job["tags"]))
     config = types.SimpleNamespace(pipeline_id=job["pipeline_id"], workspace_id=job["workspace_id"])

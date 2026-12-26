@@ -316,6 +316,9 @@
   const field = (l, input, hint) => el("label", {class: "pe-f"}, el("span", {}, l, hint ? el("small", {}, hint) : null), input);
   const card = (title, ...kids) => el("section", {class: "pe-card"}, title ? el("h4", {}, title) : null, kids);
   const note = (t) => el("p", {class: "pe-note"}, t);
+  const envField = (s) => (D.environments.length || s.environment) && field("Python environment",
+    choose(s.environment || "", [["", s.kind === "notebook" ? "The notebook's own choice" : "The workspace's"], ...D.environments.map(n => [n, n])],
+      (v) => { if (v) s.environment = v; else delete s.environment; render(); }));
   const open = (href, t) => el("a", {href, target: "_blank", rel: "noopener", class: "pe-open"}, t + " ↗");
   const lhHref = (lh) => `${D.base}/lh/${encodeURIComponent(lh)}`;
   const btn = (t, on, cls) => el("button", {type: "button", class: "small " + (cls || "secondary"), onclick: on}, t);
@@ -770,11 +773,11 @@
           .then(found => { if (s.notebook === asked && box.isConnected) draw(found); });
       } else draw([]);
       return [el("div", {class: "pe-bar"}, field("Notebook", el("span", {class: "pe-with"},
-          choose(s.notebook, D.notebooks.map(n => [n, n.replace(/\.ipynb$/, "")]), (v) => { s.notebook = v; render(); }), s.notebook ? open(`${D.base}/nb/${encodeURIComponent(s.notebook)}`, "Open") : null)),
+          choose(s.notebook, D.notebooks.map(n => [n, n.replace(/\.ipynb$/, "")]), (v) => { s.notebook = v; render(); }), s.notebook ? open(`${D.base}/nb/${encodeURIComponent(s.notebook)}`, "Open") : null)), envField(s) || null,
           note("Runs the saved notebook; the executed copy is kept with the run.")),
         card("Parameters", box), gives(stepName(s, i), [["exit_value", "from notebookutils.notebook.exit(…)"]])];
     },
-    script: (s) => [el("div", {class: "pe-bar"}, field("Script", pickKey(s, "script", D.scripts)), note("A Python file from the workspace, run as the workspace identity."))],
+    script: (s) => [el("div", {class: "pe-bar"}, field("Script", pickKey(s, "script", D.scripts)), envField(s) || null, note("A Python file from the workspace, run as the workspace identity."))],
     foreach: (s, i) => {
       const lists = steps.slice(0, i - 1).map((x, k) => [x, stepName(x, k + 1)]).filter(([x]) => x.kind === "lookup");
       return [el("label", {class: "pe-cond"}, el("span", {}, "For each item in"), text("items", s, {mono: true, tpl: "expr", label: "List", placeholder: "steps.regions.rows"})),

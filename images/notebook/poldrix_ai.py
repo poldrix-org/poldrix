@@ -27,6 +27,12 @@ def run(function: str, texts, **options) -> list:
     import poldrix
     texts = [None if t is None or type(t).__name__ in ("NAType", "NaTType") or (isinstance(t, float) and t != t) else str(t) for t in texts]
     todo = list(dict.fromkeys(t for t in texts if t is not None and t.strip()))
+    if todo:
+        try:
+            import poldrix_runrecord
+            poldrix_runrecord.ai_used(function, options)
+        except ImportError:
+            pass
     if len(todo) > MAX_TEXTS:
         raise ValueError(f"{len(todo)} different texts; at most {MAX_TEXTS} per call (take a part, e.g. .head({MAX_TEXTS}))")
     done, failed, shown = {}, [], time.time()

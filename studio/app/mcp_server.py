@@ -4102,32 +4102,59 @@ async def restore_notebook_version(workspace: str, notebook: str, version_id: in
 
 @tool(read_only=True)
 async def get_environment(workspace: str) -> dict:
-    """The workspace environment: requirements.txt pip-installed for its pipeline runs (and by
-    poldrix.environment() in notebooks)."""
+    """A workspace's Python environments: "requirements", its own (requirements.txt, installed for pipeline runs and by
+    poldrix.environment() in notebooks), and "named": the ones a notebook or step can pick instead, each with its requirements
+    and, once used, the exact versions it's locked to."""
+    from . import environments
     w = await _ws(workspace)
     try:
         text = (await nbstore.read(w["project-id"], "requirements.txt"))[0].decode()
     except FileNotFoundError:
         text = ""
-    return {"requirements": text}
+    return {"requirements": text, "named": await environments.listing(w["project-id"])}
 
 
 @tool()
-async def set_environment(workspace: str, requirements: str) -> dict:
-    """Replace the workspace's requirements.txt (package requirements, one per line; index URLs allowed)."""
+async def set_environment(workspace: str, requirements: str = "", name: str = "", newer_versions: bool = False) -> dict:
+    """Replace the workspace's requirements.txt (package requirements, one per line; index URLs allowed), or, with `name`, make or
+    change a named environment ("churn-lgbm"): for work whose versions mustn't move with the others'. List everything it
+    needs: the workspace's own packages aren't added. A notebook picks it with poldrix.environment(name="churn-lgbm") in its
+    first cell, a pipeline's notebook or script step with "environment". Its first use locks the exact versions and they stay
+    until the requirements change; newer_versions=true (requirements left out) has the next use resolve them again."""
+    from . import environments
     w = await _writer(workspace)
-    lines = [ln.strip() for ln in requirements.splitlines()]
-    for ln in lines:
-        if ln.startswith("-") and not ln.startswith(("--index-url", "--extra-index-url")):
-            raise ToolError(f"only package requirements (and index URLs): {ln!r}")
-    await nbstore.write(w["project-id"], "requirements.txt", ("\n".join(lines).strip() + "\n").encode())
-    return {"requirements": "\n".join(lines).strip()}
+    pid = w["project-id"]
+    try:
+        if not name:
+            if newer_versions:
+                raise ApiError("newer_versions is for a named environment: give its name.")
+            text = environments.clean(requirements)
+            await nbstore.write(pid, "requirements.txt", text.encode())
+            return {"requirements": text.strip()}
+        if newer_versions and not requirements.strip():
+            requirements = next((e["requirements"] for e in await environments.listing(pid) if e["name"] == name.strip()), "")
+        return await environments.save(pid, name, requirements, by=me().username, relock=newer_versions)
+    except ApiError as e:
+        raise ToolError(str(e)) from None
+
+
+@tool(destructive=True)
+async def delete_environment(workspace: str, name: str) -> dict:
+    """Delete a named environment (to the recycle bin). Refused while a pipeline step uses it."""
+    from . import environments
+    w = await _writer(workspace)
+    try:
+        await environments.remove(me(), w["project-id"], name)
+    except ApiError as e:
+        raise ToolError(str(e)) from None
+    return {"deleted": name}
 
 
 # ── pipelines and runs ──────────────────────────────────────────────────
 STEP_HELP = """Steps (run in order, as the workspace identity):
 - {"kind": "notebook", "notebook": "<name>.ipynb", "parameters": {"run_date": "2026-11-23"}}  (parameters optional:
-  they replace the values in the notebook's cell tagged "parameters", papermill)
+  they replace the values in the notebook's cell tagged "parameters", papermill; "environment": "<name>" on a notebook or
+  script step: a named Python environment, set_environment; default: the one the notebook names, else requirements.txt)
 - {"kind": "sql", "lakehouse": "<lh>", "sql": "<a Trino statement, or several separated by ;>"}  (EXEC <saved query>(value, …) runs a stored procedure: see save_query)
 - {"kind": "sql", "connection": "<a postgres, mysql or mssql connection>", "sql": "<statement(s) in its own SQL>", "mode": "" | "batch",
    "target": "<schema.procedure>", "parameters": {"name": "value"}}  (Fabric's Script / Stored procedure activity on an outside database: it WRITES
@@ -7539,9 +7566,18 @@ async def ml_model_version(workspace: str, model: str, action: str, version: int
     raise ToolError('action: "delete", "alias" or "remove_alias"')
 
 
+def _maybe_json(v: str):
+    try:
+        return json.loads(v) if v[:1] in "[{" else v
+    except ValueError:
+        return v
+
+
 @tool(read_only=True)
 async def list_ml_runs(workspace: str, experiment: str, max_results: int = 20) -> dict:
-    """Runs of an experiment with their metrics and params, newest first."""
+    """Runs of an experiment with their metrics and params, newest first. "record": what each run noted by itself about where it
+    came from: tables with their snapshots, the notebook's version, Git commit, environment, packages (the full list is the
+    run's file poldrix/packages.txt), prompts and AI model. "not known" means it couldn't be found out."""
     w = await _ws(workspace)
     exp = next((e for e in await ml.experiments(w["project-id"])
                 if e["experiment_id"] == experiment or e["name"] == experiment), None)
@@ -7556,7 +7592,9 @@ async def list_ml_runs(workspace: str, experiment: str, max_results: int = 20) -
         runs.append({"run_id": r["info"]["run_id"], "name": r["info"].get("run_name"),
                      "status": r["info"].get("status"),
                      "metrics": {m["key"]: m["value"] for m in data.get("metrics", [])},
-                     "params": {p["key"]: p["value"] for p in data.get("params", [])[:30]}})
+                     "params": {p["key"]: p["value"] for p in data.get("params", [])[:30]},
+                     "record": {t["key"].removeprefix("poldrix."): _maybe_json(t["value"]) for t in data.get("tags", [])
+                                if t["key"].startswith("poldrix.")}})
     return {"experiment": exp["name"], "runs": runs}
 
 

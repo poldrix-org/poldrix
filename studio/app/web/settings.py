@@ -3,7 +3,7 @@ import re
 from fastapi import APIRouter, Depends, Form, Request, File, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from .. import (
-    datagov, monitoring, wsevents, eventkeys, kafkakeys, bundle, folders, jobs, marks, people, db, items as itm, nbstore,
+    datagov, environments, monitoring, wsevents, eventkeys, kafkakeys, bundle, folders, jobs, marks, people, db, items as itm, nbstore,
     pipelines as pl, realtime as rt, recycle, services as svc, directory, groups)
 from ..directory import manage as dir_manage
 from ..auth import User, current_user
@@ -25,23 +25,36 @@ async def environment_page(request: Request, pid: str, saved: int = 0, user: Use
         spark = (await nbstore.read(pid, "spark-defaults.conf"))[0].decode()
     except FileNotFoundError:
         spark = ""
-    return await page(request, "environment.html", user, ws=ws, text=text, spark=spark, can_write=can_write, saved=saved)
+    return await page(request, "environment.html", user, ws=ws, text=text, spark=spark, can_write=can_write, saved=saved,
+                      envs=await environments.listing(pid))
 
 
 @router.post("/w/{pid}/environment")
 async def environment_save(pid: str, text: str = Form(""), spark: str = Form(None), user: User = Depends(current_user)):
     await _writer(user, pid)
-    lines = [l.strip() for l in text.splitlines()]
-    for l in lines:
-        if l and not l.startswith("#") and (l.startswith("-") and not l.startswith(("--index-url", "--extra-index-url"))):
-            raise ApiError(f"Only package requirements (and index URLs) are allowed: {l!r}")
+    text = environments.clean(text)
     conf = None if spark is None else pl.spark_defaults(spark)          # (checked first: nothing is saved when it's refused)
-    await nbstore.write(pid, "requirements.txt", ("\n".join(lines).strip() + "\n").encode())
+    await nbstore.write(pid, "requirements.txt", text.encode())
     if conf is not None:
         had = any(f["name"] == "spark-defaults.conf" for f in await nbstore.list_files(pid))
         if conf.strip() or had:                        # (emptied: an empty file, which means none)
             await nbstore.write(pid, "spark-defaults.conf", conf.encode())
     return RedirectResponse(f"/w/{pid}/environment?saved=1", status_code=303)
+
+
+@router.post("/w/{pid}/environment/named")
+async def environment_named(pid: str, name: str = Form(...), text: str = Form(""), do: str = Form("save"), user: User = Depends(current_user)):
+    """Save a named environment, resolve its versions again (do=relock), or delete it (do=delete)."""
+    await _writer(user, pid)
+    try:
+        if do == "delete":
+            await environments.remove(user, pid, name)
+            return flash_redirect(f"/w/{pid}/environment", f"{name} deleted.")
+        await environments.save(pid, name, text, by=user.username, relock=do == "relock")
+    except ApiError as e:
+        return flash_redirect(f"/w/{pid}/environment", str(e), "error")
+    return flash_redirect(f"/w/{pid}/environment#env-{name.strip()}", f"{name.strip()} saved. The next run or notebook that uses it installs and locks its versions."
+                          if do != "relock" else f"{name.strip()}: the next run or notebook that uses it looks for newer versions, and locks those.")
 
 
 @router.get("/w/{pid}/settings", response_class=HTMLResponse)

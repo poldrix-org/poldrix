@@ -1,6 +1,7 @@
 """Pipelines (each run a container of its own, run as the workspace identity)."""
 import asyncio
 import json
+import re
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from html import escape
@@ -34,7 +35,8 @@ async def _editor(request, user, pid, p=None):
     notebooks = [f["name"] for f in files if f["name"].endswith(".ipynb")]
     scripts = [f["name"] for f in files if f["name"].endswith(".py")]
     endpoints = [lh["sql_endpoint"] for lh in await svc.lakehouses(user, pid) if lh["sql_endpoint"]]
-    return await page(request, "pipeline_edit.html", user, ws=ws, p=p, notebooks=notebooks, endpoints=endpoints,
+    environments = [f["name"][4:-4] for f in files if re.fullmatch(r"env-[a-z][a-z0-9-]*\.txt", f["name"])]
+    return await page(request, "pipeline_edit.html", user, ws=ws, p=p, environments=environments, notebooks=notebooks, endpoints=endpoints,
                       scripts=scripts,
                       others=[{"id": x["id"], "name": x["name"], "parameters": x["settings"]["parameters"],
                                "runnable": not any(s["kind"] in ("alert", "report") for s in x["steps"])} for x in pl.list_for(pid) if not p or x["id"] != p["id"]]

@@ -157,3 +157,5 @@ async def delete_workspace(pid: str):
     from . import nbversions
     await objstore.delete_prefix(_key(pid))
     await nbversions.forget(pid)
+    from . import environments
+    await environments.forget_workspace(pid)

@@ -17,4 +17,22 @@
   <textarea name="spark" rows="6" spellcheck="false" placeholder="spark.sql.shuffle.partitions 8&#10;spark.driver.memory 2g&#10;spark.jars.packages org.apache.spark:spark-avro_2.13:4.0.1" {{ 'readonly' if not can_write }}>{{ spark }}</textarea></label>
   {% if can_write %}<div class="toolbar"><button type="submit">Save</button></div>{% endif %}
 </form>
+<h2>Named environments</h2>
+<p class="muted">For work that needs its own versions, so one model's packages don't move another's. Pick one on a pipeline's notebook or script
+  step, or in the notebook itself. The first use locks the exact versions; everybody gets those until the packages below change.</p>
+{% for e in envs %}<details class="card" id="env-{{ e.name }}" style="margin:0 0 10px;padding:10px 14px"><summary><b>{{ e.name }}</b>
+  <small class="muted">{% if e.locked %}{{ e.packages | length }} package{{ '' if e.packages | length == 1 else 's' }}, locked{% else %}locked at its first use{% endif %}</small></summary>
+  <p><small>In a notebook, first: <code>poldrix.environment(name="{{ e.name }}")</code></small></p>
+  <form method="post" action="/w/{{ ws['project-id'] }}/environment/named" class="editor"><input type="hidden" name="name" value="{{ e.name }}">
+    <label>Packages <textarea name="text" rows="5" spellcheck="false" {{ 'readonly' if not can_write }}>{{ e.requirements }}</textarea></label>
+    {% if can_write %}<div class="toolbar"><button type="submit" name="do" value="save">Save</button>
+      {% if e.locked %}<button type="submit" name="do" value="relock" class="secondary">Look for newer versions</button>{% endif %}
+      <button type="submit" name="do" value="delete" class="danger" formnovalidate>Delete</button></div>{% endif %}</form>
+  {% if e.locked %}<details><summary><small>The exact versions</small></summary><pre class="code"><code>{{ e.packages | join('\n') }}</code></pre></details>{% endif %}
+</details>{% else %}<p class="muted">None yet.</p>{% endfor %}
+{% if can_write %}<form method="post" action="/w/{{ ws['project-id'] }}/environment/named" class="editor">
+  <label>New environment <input name="name" required pattern="[a-z][a-z0-9-]{0,39}" placeholder="churn-lgbm"></label>
+  <label>Packages <small class="muted">(one per line; everything it needs, as the workspace's own list isn't added)</small>
+    <textarea name="text" rows="4" required spellcheck="false" placeholder="lightgbm&#10;pandas>=2.2"></textarea></label>
+  <div class="toolbar"><button type="submit">Add</button></div></form>{% endif %}
 {% endblock %}

@@ -59,6 +59,7 @@ mlflow = poldrix.mlflow("exp", workspace="WS")   # MLflow module, experiment "ex
 mlflow = poldrix.mlflow(workspace="WS")      # tracking only (e.g. models:/<name>/latest)
 mlflow = poldrix.mlflow("exp")               # the notebook's own workspace: leave workspace out in notebooks that move between stages
 poldrix.environment("WS")                    # pip-install the workspace requirements.txt (interactive kernels)
+poldrix.environment(name="churn-lgbm")       # a named environment, exactly its locked versions (first cell; also what its pipeline runs use)
 ```
 
 In notebooks also: `display(df)` (pandas, Spark or polars; Table, Summary and Chart of the first 1,000 rows;
@@ -440,8 +441,9 @@ description is in the MCP server's tool list (and `/api/rest/openapi.json`).
 - `write_workspace_file` — Create or replace a workspace file, e.g. a Python script for a pipeline script step (runs as the workspace identity with POLDRIX_* env and the Poldrix helper importable).
 - `delete_workspace_file` — Delete a notebook or other workspace file.
 - `list_notebook_versions` / `restore_notebook_version` — a notebook's earlier saves (newest 50 and named ones); restoring is a new save.
-- `get_environment` — The workspace environment: requirements.txt pip-installed for its pipeline runs (and by poldrix.environment() in notebooks).
-- `set_environment` — Replace the workspace's requirements.txt (package requirements, one per line; index URLs allowed).
+- `get_environment` — The workspace's Python environments: requirements.txt, and the named ones with their locked versions.
+- `set_environment(workspace, requirements, name, newer_versions)` — Replace requirements.txt, or make / change a named environment: its first use locks exact versions, which stay until the requirements change (`newer_versions=true` resolves again). Pick it with `poldrix.environment(name="…")` in a notebook's first cell or `"environment"` on a notebook / script step.
+- `delete_environment(workspace, name)` — Refused while a pipeline step uses it.
 - `list_pipelines` — Pipelines of a workspace (including alerts and mirrors, which are one-step pipelines).
 - `get_pipeline` — A pipeline (by id or name) with its steps and recent runs.
 - `create_pipeline` — Create a pipeline. schedule: optional 5-field cron in the platform's time zone (`PIPELINES_TIMEZONE`; UTC unless the installation sets another), e.g. "0 6 * * *". Its description lists every step kind with its fields (copy from a URL, a database, a REST API or SFTP; notebook, sql, script, function, mirror, alert, web, lookup, if, foreach, until, switch, approval, quality, refresh (lake views), sql on a database connection (statements and a stored procedure with parameters, written there in one transaction), dataflow, semantic (publish a semantic model again where it was published), …).

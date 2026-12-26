@@ -13,6 +13,7 @@ Its log goes to Studio in batches, then how it ended (run.py). Studio queues, sc
 """
 
 import contextlib
+import hashlib
 import json
 import posixpath
 import os
@@ -114,6 +115,7 @@ class StepConfig(Config):
     retries: int = 0               # any step: tries again this many times when it fails
     retry_wait: int = 30           # seconds between tries
     timeout: int = 0               # minutes a try may take (0: no limit)
+    environment: str = ""          # notebook, script: a named environment of the workspace ("": the notebook's own choice, else requirements.txt)
 
 
 class PipelineConfig(Config):
@@ -143,17 +145,16 @@ def run_pipeline(context, nonce: str):
     raw_steps = cred["steps"]
     config = PipelineConfig(pipeline_id=cred["pipeline_id"], workspace_id=cred["workspace_id"],
                             nonce="", steps=[StepConfig(**st) for st in raw_steps])
-    global _CONNECTION_KEY, _WS_ENV   # in memory only: never in os.environ (the sandbox copies it)
+    global _CONNECTION_KEY, _WS_ENV, _STEP_ENV   # in memory only: never in os.environ (the sandbox copies it)
     _CONNECTION_KEY = cred.get("connection_key", "")
-    _WS_ENV = ""
+    _WS_ENV, _STEP_ENV = "", ("", "")
+    _ENVS.clear()
     os.environ["POLDRIX_TOKEN"] = token              # Poldrix helpers in notebooks use it
     os.environ["POLDRIX_LINEAGE_SOURCE"] = f"pipeline:{config.pipeline_id}"   # lineage: what wrote a table
     context.log.info(f"running as workspace identity {cred['identity']}")
     if context.run.tags.get("poldrix/params"):
         context.log.info(f"parameters: {context.run.tags['poldrix/params']}")
-    if any(s.kind in ("notebook", "script") for s in config.steps) or any(
-            x["kind"] in ("notebook", "script") for s in config.steps if s.inner for x in json.loads(s.inner)):
-        _environment(context, config, token)
+    _environments(context, config, token, config.steps)
 
     ctx = _context(context, config, cred)
     if (cred.get("resume") or {}).get("items"):
@@ -292,7 +293,7 @@ class _Run:
         self.token = _fresh(self.context, self.token)
         self.context.log.info(f"{self.label(i)}: state running")
         self.running[i] = _Worker({"i": i + 1, "raw": self.raw_steps[i], "ctx": self.ctx, "label": self.label(i), "token": self.token,
-                                   "key": _CONNECTION_KEY, "env": _WS_ENV, "secrets": sorted(_SECRETS), "run_id": self.context.run_id,
+                                   "key": _CONNECTION_KEY, "env": _WS_ENV, "envs": _ENVS, "secrets": sorted(_SECRETS), "run_id": self.context.run_id,
                                    "tags": dict(self.context.run.tags), "pipeline_id": self.config.pipeline_id,
                                    "workspace_id": self.config.workspace_id,
                                    "pausable": self.config.steps[i].kind == "approval" and not self.prefix and not self.at})
@@ -854,7 +855,7 @@ def _side_by_side(context, config, token, i, step, inner, pairs, ctx, label, at_
                 k, item = todo.pop(0)
                 context.log.info(f"{label}: item {k}/{total} {_shown(item)}")
                 running[k] = _Worker({"i": i, "item": [k, item], "inner": inner, "ctx": ctx, "label": label, "token": token, "key": _CONNECTION_KEY,
-                                      "env": _WS_ENV, "secrets": sorted(_SECRETS), "run_id": context.run_id,
+                                      "env": _WS_ENV, "envs": _ENVS, "secrets": sorted(_SECRETS), "run_id": context.run_id,
                                       "tags": dict(context.run.tags), "pipeline_id": config.pipeline_id, "workspace_id": config.workspace_id})
             with selectors.DefaultSelector() as sel:
                 for k, w in running.items():
@@ -1033,8 +1034,7 @@ def _run_child(context, config, token, i, step, label, ctx) -> dict:
         raise Failure(f"{label}: {str(msg)[:300]}")
     child = r.json()
     steps = [StepConfig(**s) for s in child["steps"]]
-    if not _WS_ENV and any(s.kind in ("notebook", "script") or any(x["kind"] in ("notebook", "script") for x in json.loads(s.inner or "[]")) for s in steps):
-        _environment(context, config, token)
+    _environments(context, config, token, steps)
     mine = {k: ctx[k] for k in ("run_date", "run_time", "run_datetime", "workspace", "run_id", "_item", "library") if k in ctx}
     inner = {**mine, "trigger": "pipeline", "trigger_file": "", "trigger_files": [], "trigger_event": {}, "trigger_events": [], **child["params"], "pipeline": child["name"],
              "steps": {}, "vars": {}, "_depth": depth}
@@ -1419,6 +1419,8 @@ def _run_web(context, step, label, guard=None):
 
 SECRET_ENV = re.compile(r"PASSWORD|SECRET|NONCE|_KEY$|^PG", re.I)
 _WS_ENV = ""                                   # where this run's Environment was installed (by runner)
+_ENVS: dict = {}                               # its named environments that are ready: {name: where}
+_STEP_ENV = ("", "")                           # the one of the step going on: (name, where)
 SANDBOX_GID = 1501                             # group poldrix-sbx (images/pipelines/Dockerfile)
 
 
@@ -1456,8 +1458,10 @@ def _sandbox(work: str, extra: dict | None = None) -> str:
     env.update(HOME="/home/runner", USER="runner", LOGNAME="runner", __cwd__=work,
                PYTHONSAFEPATH="1")          # the shared work directory isn't an import location
     env.update(extra or {})
-    if _WS_ENV:                                # the workspace Environment: for user code only
-        env["PYTHONPATH"] = _WS_ENV + os.pathsep + env.get("PYTHONPATH", "")
+    if _STEP_ENV[0]:
+        env["POLDRIX_ENVIRONMENT"] = _STEP_ENV[0]
+    if _STEP_ENV[1] or _WS_ENV:                # the step's named environment, or the workspace's: for user code only
+        env["PYTHONPATH"] = (_STEP_ENV[1] or _WS_ENV) + os.pathsep + env.get("PYTHONPATH", "")
     path = os.path.join(work, "sandbox-env.json")
     with open(path, "w") as f:
         json.dump(env, f)
@@ -1480,13 +1484,15 @@ def _run_notebook(context, config, token, i, step, label, item=None):
         src, out = os.path.join(d, "in.ipynb"), os.path.join(mine, "out.ipynb")
         os.chmod(mine, 0o700)
         open(src, "wb").write(r.content)
-        context.log.info(f"{label}: executing {step.notebook}")
+        _use_environment(context, config, token, step, r.content)
+        context.log.info(f"{label}: executing {step.notebook}" + (f" in environment {_STEP_ENV[0]}" if _STEP_ENV[0] else ""))
         error, exit_value = None, None
         os.environ["POLDRIX_LINEAGE_SOURCE"] = f"pipeline:{config.pipeline_id}:{step.notebook}"[:300]
         exit_file = os.path.join(d, "exit-value")     # notebookutils.notebook.exit() writes its value here
         advice = os.path.join(d, "advice.jsonl")       # the Spark advisor's measures, a line per cell (poldrix_advisor)
         _sandbox(d, {**_default_lakehouse_env(r.content), "POLDRIX_WORKSPACE_ID": config.workspace_id,
                      "POLDRIX_NOTEBOOK_NAME": step.notebook, "POLDRIX_RUN_ID": context.run_id,
+                     "POLDRIX_NOTEBOOK_SHA": hashlib.sha256(r.content).hexdigest(),
                      "POLDRIX_EXIT_FILE": exit_file, "POLDRIX_ADVICE_FILE": advice})
         os.environ["POLDRIX_SANDBOX_DIR"] = d
         try:
@@ -1792,6 +1798,9 @@ def _run_statement(context, token, step, sql, label):
     return len(rows)
 
 
+ENV_COPY_MAX = 2 << 30                          # bytes, packed (Studio's limits.py has the same)
+
+
 def _environment(context, config, token):
     """Fabric 'Environment': the workspace's requirements.txt, installed for this run."""
     import subprocess
@@ -1820,6 +1829,118 @@ def _environment(context, config, token):
         raise Failure("requirements.txt failed to install:\n" + (p.stderr or p.stdout)[-3000:])
     _WS_ENV = target
     context.log.info("workspace environment ready")
+
+
+def _environments(context, config, token, steps):
+    """Make ready what the notebook and script steps need before the first starts: the named environments they pick (the
+    step's setting, or poldrix.environment(name=…) in the notebook), and requirements.txt when a step has no choice of its own."""
+    import poldrix_envs
+    todo = []
+    for s in steps:
+        for x in [{"kind": s.kind, "notebook": s.notebook, "script": s.script, "environment": s.environment}, *(json.loads(s.inner) if s.inner else [])]:
+            if x.get("kind") in ("notebook", "script"):
+                todo.append(x)
+    if not todo:
+        return
+    r = _to_studio("GET", f"{STUDIO}/workspaces/{config.workspace_id}/files", headers=_bearer(token), timeout=60)
+    r.raise_for_status()
+    named = any(re.fullmatch(r"env-[a-z][a-z0-9-]*\.txt", f["name"]) for f in r.json()["files"])
+    picks = set()
+    for x in todo:
+        pick, file = x.get("environment") or "", x.get(x["kind"]) or ""
+        if not pick and named and file and "{{" not in file:
+            f = _to_studio("GET", f"{STUDIO}/workspaces/{config.workspace_id}/files/{urllib.parse.quote(file)}", headers=_bearer(token), timeout=60)
+            pick = poldrix_envs.asked_for(f.content, x["kind"] == "notebook") if f.status_code == 200 else ""
+        picks.add(pick)
+    if "" in picks and not _WS_ENV:
+        _environment(context, config, token)
+    for name in sorted(picks - {""}):
+        _named_environment(context, config, token, name)
+
+
+def _use_environment(context, config, token, step, content: bytes):
+    """The environment of the step that starts now."""
+    global _STEP_ENV
+    import poldrix_envs
+    name = step.environment or poldrix_envs.asked_for(content, step.kind == "notebook")
+    _STEP_ENV = (name, _named_environment(context, config, token, name)) if name else ("", "")
+
+
+def _named_environment(context, config, token, name: str) -> str:
+    """Where a named environment is installed for this run: unpacked from the copy an earlier run stored, else installed from its
+    lock, else resolved from its requirements (then locked), and stored for the next run. As the sandbox user, like _environment."""
+    global _STEP_ENV
+    import subprocess
+    import poldrix_envs as envs
+    if name in _ENVS:
+        return _ENVS[name]
+    _STEP_ENV = ("", "")
+    base = f"{STUDIO}/workspaces/{config.workspace_id}/files"
+    txt, lockfile = envs.files(name)
+    r = _to_studio("GET", f"{base}/{urllib.parse.quote(txt)}", headers=_bearer(token), timeout=60)
+    if r.status_code == 404:
+        raise Failure(f"this workspace has no environment called {name!r} (deleted or renamed?)")
+    r.raise_for_status()
+    req = r.text
+    r = _to_studio("GET", f"{base}/{lockfile}", headers=_bearer(token), timeout=60)
+    lock = r.text if r.status_code == 200 else ""
+    had = envs.usable(req, lock)
+    work = tempfile.mkdtemp(prefix="env-")
+    target, envfile = os.path.join(work, "site"), _sandbox(work)
+
+    def run(*cmd, timeout=1800):
+        return subprocess.run(["sudo", "-n", "-u", "runner", "/opt/poldrix/sandbox-run", envfile, *cmd], capture_output=True, text=True, timeout=timeout)
+
+    def stored(key):
+        return f"{STUDIO}/pipelines/runs/{context.run_id}/environments/{name}/{key}"
+    keyed = {**_bearer(token), "X-Poldrix-Connection-Key": _CONNECTION_KEY}
+    if had:
+        with _to_studio("GET", stored(envs.key(lock)), headers=keyed, timeout=600, stream=True) as r:
+            if r.status_code == 200:
+                copy = os.path.join(work, "copy.tar.gz")
+                with open(copy, "wb") as f:
+                    for part in r.iter_content(1 << 20):
+                        f.write(part)
+                os.chmod(copy, 0o640)
+                p = run("sh", "-c", 'mkdir -p "$2" && tar -xzf "$1" -C "$2"', "sh", copy, target)
+                os.unlink(copy)
+                if p.returncode == 0:
+                    context.log.info(f"environment {name}: ready (its stored copy)")
+                    _ENVS[name] = target
+                    return target
+                context.log.warning(f"environment {name}: its stored copy can't be used, installing it again: {p.stderr[-300:]}")
+                target = os.path.join(work, "site2")
+    context.log.info(f"environment {name}: installing " + ("its locked versions" if had else "and locking the versions"))
+    file = os.path.join(work, "requirements.txt")
+    with open(file, "w") as f:
+        f.write(lock if had else req)
+    os.chmod(file, 0o640)
+    p = run(*envs.pip_install(sys.executable, target, file, had))
+    if p.returncode != 0:
+        raise Failure(f"environment {name} couldn't be installed:\n" + (p.stderr or p.stdout)[-3000:])
+    if not had:
+        p = run(*envs.pip_freeze(sys.executable, target), timeout=120)
+        if p.returncode != 0:
+            raise Failure(f"environment {name}: its versions couldn't be read:\n" + p.stderr[-1000:])
+        lock = envs.lock_text(req, p.stdout)
+        r = _to_studio("PUT", f"{base}/{lockfile}", headers=_bearer(token), data=lock.encode(), timeout=60)
+        if r.status_code >= 300:
+            context.log.warning(f"environment {name}: its versions couldn't be locked ({r.status_code} {r.text[:200]}): the next run may get others")
+    _ENVS[name] = target
+    try:                                         # (for the next run; without it, that one installs again)
+        out = os.path.join(work, "new.tar.gz")
+        p = run("tar", "-C", target, "--exclude=__pycache__", "-I", "gzip -1", "-cf", out, ".")
+        fd = os.open(out, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if p.returncode != 0 or size > ENV_COPY_MAX:
+                context.log.info(f"environment {name}: too large to keep ready ({size >> 20:,} MB): each run installs it")
+            else:
+                r = requests.put(stored(envs.key(lock)), headers=keyed, data=f, timeout=900)
+                context.log.info(f"environment {name}: ready, " + ("kept for later runs" if r.status_code < 300 else f"but not kept ({r.status_code})"))
+    except (OSError, requests.RequestException, subprocess.TimeoutExpired) as e:
+        context.log.warning(f"environment {name}: ready, but not kept for later runs: {e}")
+    return target
 
 
 def _run_alert(context, config, token, step, label):
@@ -1890,6 +2011,7 @@ def _run_script(context, config, token, step, label):
                      headers=_bearer(token), timeout=60)
     if r.status_code != 200:
         raise Failure(f"{label}: can't read script {step.script!r}: {r.status_code}")
+    _use_environment(context, config, token, step, r.content)
     with tempfile.TemporaryDirectory() as d:
         base = os.path.basename(step.script) if step.lakehouse else "script.py"      # (a Spark job: its own name, in tracebacks and argv[0])
         path = os.path.join(d, base if re.fullmatch(r"[\w.\- ]{1,200}\.py", base) else "script.py")

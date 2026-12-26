@@ -5,7 +5,7 @@ Studio's memory. Studio also runs with a container memory limit (compose.yaml).
 Limits by path (bytes); anything else gets DEFAULT:
 * lakehouse Files uploads and MLflow artifacts: 500 MB (+ multipart overhead)
 * workspace import bundles: 100 MB
-* workspace files (notebooks, scripts) and run outputs: 100 MB
+* workspace files (notebooks, scripts) and run outputs: 100 MB; a run's installed environment, kept ready: 2 GB
 * SCIM pushes, events and a few small forms: 1 MB
 """
 import re
@@ -22,6 +22,7 @@ LIMITS = [
     (re.compile(r"^/w/[^/]+/import$"), 110 * MB),
     (re.compile(r"^/api/v1/workspaces/[^/]+/files/"), 100 * MB),
     (re.compile(r"^/api/v1/pipelines/runs/[^/]+/outputs/"), 100 * MB),
+    (re.compile(r"^/api/v1/pipelines/runs/[^/]+/environments/"), 2048 * MB),      # (an installed environment, kept ready)
 ]
 
 

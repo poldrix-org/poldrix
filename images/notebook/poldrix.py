@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -140,12 +141,15 @@ def _workspace_spark_conf(project_id: str) -> dict:
     return out
 
 
-def environment(workspace: str | None = None):
-    """Install a workspace's requirements.txt into this kernel (Fabric: attach an Environment).
+def environment(workspace: str | None = None, name: str | None = None):
+    """Install a workspace's requirements.txt into this kernel (Fabric: attach an Environment), or one of its named
+    environments: poldrix.environment(name="churn-lgbm"), with exactly the versions it's locked to.
 
-    Pipelines do this automatically for their workspace."""
+    Pipelines do this by themselves: the workspace's requirements.txt, or the environment the step or this line names."""
     import subprocess
     import sys
+    if name:
+        return _named_environment(workspace, name)
     wss = _get(f"{STUDIO_URL}/api/v1/workspaces")
     wss = wss.get("workspaces", wss) if isinstance(wss, dict) else wss
     match = [w for w in wss if workspace is None or workspace in (w.get("name"), w.get("id"), *w.get("aliases", []))]
@@ -157,11 +161,75 @@ def environment(workspace: str | None = None):
         print("this workspace has no requirements.txt")
         return
     r.raise_for_status()
-    import tempfile
     with tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False) as f:
         f.write(r.content)
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-r", f.name], check=True)
     print("installed:", ", ".join(l.strip() for l in r.text.splitlines() if l.strip() and not l.startswith("#")))
+
+
+def _named_environment(workspace: str | None, name: str):
+    """Put a named environment first on this kernel's path. Kept in the home folder: installed once per set of versions."""
+    import importlib
+    import shutil
+    import subprocess
+    from pathlib import Path
+    import poldrix_envs as envs
+    if os.environ.get("POLDRIX_ENVIRONMENT") == name:          # (a run that made it ready before this code; or called twice)
+        print(f"environment {name}: ready")
+        return
+    if workspace is None:
+        w = current_workspace()
+        if not w:
+            raise LookupError("which workspace? This notebook isn't in a workspace folder: pass workspace=")
+        wid = w["id"]
+    else:
+        wid = next(iter(_workspace_ids(workspace)), None)
+        if wid is None:
+            raise LookupError(f"no workspace {workspace!r} among yours")
+    txt, lockfile = envs.files(name)
+    try:
+        req = workspace_file(txt, wid).decode()
+    except FileNotFoundError:
+        raise LookupError(f"this workspace has no environment called {name!r} (Studio: Environment)") from None
+    try:
+        lock = workspace_file(lockfile, wid).decode()
+    except FileNotFoundError:
+        lock = ""
+    root = Path.home() / ".cache" / "poldrix-environments" / wid / name
+    root.mkdir(parents=True, exist_ok=True)
+    had = envs.usable(req, lock)
+    site = root / envs.key(lock) if had else None
+    if site is None or not site.is_dir():
+        print(f"environment {name}: installing " + ("its locked versions" if had else "and locking the versions") + " …", flush=True)
+        work = Path(tempfile.mkdtemp(prefix=".new-", dir=root))
+        try:
+            (work / "req.txt").write_text(lock if had else req)
+            p = subprocess.run(envs.pip_install(sys.executable, str(work / "site"), str(work / "req.txt"), had), capture_output=True, text=True)
+            if p.returncode:
+                raise RuntimeError(f"environment {name} couldn't be installed:\n" + (p.stderr or p.stdout)[-3000:])
+            if not had:
+                frozen = subprocess.run(envs.pip_freeze(sys.executable, str(work / "site")), capture_output=True, text=True, check=True).stdout
+                lock = envs.lock_text(req, frozen)
+                r = requests.put(f"{STUDIO_URL}/api/v1/workspaces/{wid}/files/{lockfile}", data=lock.encode(),
+                                 headers={"Authorization": f"Bearer {token()}"}, timeout=60)
+                if r.status_code >= 300:
+                    print(f"(the versions weren't locked for the others: {r.status_code}; a contributor's notebook or a pipeline run does that)")
+                site = root / envs.key(lock)
+            if not site.is_dir():
+                os.replace(work / "site", site)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        for old in root.iterdir():                             # (earlier versions' copies)
+            if old != site and not old.name.startswith(".new-"):
+                shutil.rmtree(old, ignore_errors=True)
+    here = {p.name.removesuffix(".py") for p in site.iterdir()}
+    stale = sorted(m for m, mod in list(sys.modules.items()) if m in here and not str(getattr(mod, "__file__", "") or "").startswith(str(site)))
+    sys.path.insert(0, str(site))
+    importlib.invalidate_caches()
+    os.environ["PYTHONPATH"] = str(site) + os.pathsep + os.environ.get("PYTHONPATH", "")    # (what this kernel starts too)
+    os.environ["POLDRIX_ENVIRONMENT"] = name
+    print(f"environment {name}: ready" + (f". Restart the kernel and run this first: {', '.join(stale[:5])} "
+                                          "already loaded from elsewhere" if stale else ""))
 
 
 _mlflow_refresher = None
@@ -211,6 +279,11 @@ def mlflow(experiment: str | None = None, workspace: str | None = None):
     if experiment:
         _mlflow.set_experiment(experiment)
     _mlflow_compat(_mlflow)
+    try:                                    # every run records its data, code, packages and prompts
+        import poldrix_runrecord
+        poldrix_runrecord.install(_mlflow)
+    except Exception as e:                  # noqa: BLE001 — (tracking works without)
+        print(f"(runs won't record their data and code: {e})")
     return _mlflow
 
 
@@ -940,6 +1013,12 @@ def _read(ns: str, name: str):
         return
     if (ns, name) not in _reads:
         _reads.append((ns, name))
+    if ns == "poldrix":
+        try:
+            import poldrix_runrecord
+            poldrix_runrecord.table_read(name)
+        except Exception:                  # noqa: BLE001 — (for a run's record only: a read never fails over it)
+            pass
 
 
 def _sql_read(query_id: str | None):

@@ -136,8 +136,9 @@ Platform-admin tools (gateway, tenant settings, admin APIs, AI evals, run limits
 - **Naming people**: tools take an e-mail address; when the person gives a name, find the address with `list_people(search=…)`
   (ask when several match).
 - **Writes need contributor or above.** Viewer errors say so; don't retry, tell the person.
-- **Destructive tools** (`delete_*`, `drop_table`, `remove_member`, `revoke_invitation`): confirm with the person
-  first. `delete_workspace` / `delete_lakehouse` also demand `confirm_name`. Deleted things wait 7 days
+- **Deleting tools** (`delete_*`, `drop_table`, `purge_product`, `remove_member`, `revoke_invitation`; also a DROP or DELETE
+  in `run_sql`): confirm with the person first. (MCP's `destructiveHint` is wider: it marks every tool that could replace or
+  delete something.) `delete_workspace` / `delete_lakehouse` also demand `confirm_name`. Deleted things wait 7 days
   (`list_recycle_bin`, `restore_from_recycle_bin`, `restore_dropped_table`).
 - **Long work returns a run id.** `run_pipeline` / `run_notebook` take `wait_seconds` (≤ 50: MCP clients time out
   after ~60 s); while `done` is false, call `get_run(wait_seconds=45)` again. Big copies take minutes.

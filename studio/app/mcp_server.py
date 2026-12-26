@@ -113,7 +113,21 @@ BEST_PRACTICE_TOOLS = {"create_pipeline", "write_notebook", "save_dataflow", "sa
                        "run_sql", "share_table", "share_tables"}
 
 
-def tool(read_only=False, destructive=False, idempotent=False, open_world=False, doc_extra=""):
+# What a tool does at worst, whatever its arguments: MCP's hints for clients (readOnlyHint, destructiveHint). Not a permission:
+# every tool checks the person's access itself.
+#   reads     changes nothing a person made
+#   adds      makes something new, or sets something the same call sets back (a name, a place, an on/off, a limit)
+#   destroys  can delete or replace data or work, take away access, or run whatever SQL or code it's given or finds saved
+DOES = ("reads", "adds", "destroys")
+# These read, but run code or send data to a model: kept in the audit log all the same.
+AUDITED_READS = {"test_app", "predict_with_model", "suggest_quality_checks"}
+
+
+def tool(does: str, *, idempotent=False, open_world=False, doc_extra=""):
+    if does not in DOES:
+        raise ValueError(f"a tool says what it does, one of {DOES}: not {does!r}")
+    read_only = does == "reads"
+
     def deco(fn):
         if doc_extra:
             fn.__doc__ = (fn.__doc__ or "") + "\n" + doc_extra
@@ -152,10 +166,10 @@ def tool(read_only=False, destructive=False, idempotent=False, open_world=False,
                 error = str(e)[:300] or type(e).__name__
                 raise
             finally:
-                audit.tool(me(), fn.__name__, read_only, kw, error)
+                audit.tool(me(), fn.__name__, read_only and fn.__name__ not in AUDITED_READS, kw, error)
                 from . import observatory                   # (every call, reads too: Status → Observatory)
                 observatory.tool_called(me(), fn.__name__, kw, not error, time.time() - t0)
-        mcp.tool(annotations=ToolAnnotations(readOnlyHint=read_only, destructiveHint=destructive,
+        mcp.tool(annotations=ToolAnnotations(readOnlyHint=read_only, destructiveHint=does == "destroys",
                                              idempotentHint=idempotent, openWorldHint=open_world))(wrapped)
         return fn
     return deco
@@ -232,7 +246,7 @@ def _ident(s: str, what: str):
 
 
 # ── who / where ─────────────────────────────────────────────────────────
-@tool(read_only=True)
+@tool("reads")
 async def whoami() -> dict:
     """The signed-in person, the Studio URL and the item types a workspace can hold."""
     u = me()
@@ -240,7 +254,7 @@ async def whoami() -> dict:
             "item_types": {k: v[1] for k, v in itm.TYPES.items()}}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def best_practice_score(workspace: str = "", domain: str = "") -> dict:
     """How well a workspace (or every workspace of a domain) follows the best practices, 0-100, with each check's findings:
     shared tables ready, copies without a reason, products certified, forwarding names past 30 days, landing pipelines
@@ -266,7 +280,7 @@ async def best_practice_score(workspace: str = "", domain: str = "") -> dict:
             "checks": [{k: c[k] for k in ("label", "pct", "findings") if c[k] not in (None, [])} for c in got["checks"] if c["total"]]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def best_practices(section: str = "") -> dict:
     """How to build on poldrix, per component (docs/best-practices.md): workspaces and stages, lakehouses and schemas,
     landing, building tables, sharing and data products, security and rules, governance, data quality, models and
@@ -284,7 +298,7 @@ async def best_practices(section: str = "") -> dict:
     return {"sections": hits}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_people(search: str = "") -> dict:
     """The platform's people (names and e-mail addresses), for naming someone in other tools (owners, stewards, members,
     recipients take the address): everybody signed in may see them. search: part of a name or address. Leaves out service
@@ -296,7 +310,7 @@ async def list_people(search: str = "") -> dict:
     return {"people": got[:200], "more": max(0, len(got) - 200)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_workspaces() -> dict:
     """Workspaces you belong to (a role in them), with your access (writable = admin/member/contributor). A workspace you
     only reach through a table shared with you or a shortcut's source isn't listed (its name still works in other tools)."""
@@ -309,7 +323,7 @@ async def list_workspaces() -> dict:
     return {"workspaces": out}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_workspace(workspace: str) -> dict:
     """Everything in a workspace: lakehouses, notebooks, pipelines (with ids; copy jobs and Spark job definitions are pipelines too),
     queries, reports, semantic models, eventstreams, eventhouse, alerts, connections, mirrors, environment, ML experiments/models,
@@ -347,7 +361,7 @@ async def get_workspace(workspace: str) -> dict:
             "items": sorted(items, key=lambda i: (i["folder"], i["type"], i["name"].lower()))}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def find(query: str, limit: int = 30) -> dict:
     """Find anything you can open, the way Studio's Find (Ctrl+K) does: workspaces, every kind of item (notebooks,
     pipelines, reports, apps, ...), tables and views, Studio's pages. By name first; a question ("where are the sales per
@@ -358,7 +372,7 @@ async def find(query: str, limit: int = 30) -> dict:
                          **({"by_meaning": True} if r.get("meaning") else {}), **({"favourite": True} if r.get("star") else {})} for r in got]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def search_catalog(query: str = "") -> dict:
     """Tables and views across every lakehouse you can see (Fabric OneLake catalog); optional
     filter: every word must be in its workspace, lakehouse, schema.table, description or owner; a question also brings the
@@ -406,7 +420,7 @@ async def search_catalog(query: str = "") -> dict:
     return {"tables": [one(r) for r in rows], "count": count}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def monitor_runs(limit: int = 20) -> dict:
     """Recent pipeline runs across your workspaces (Fabric Monitor hub)."""
     runs = await itm.monitor(me(), limit=max(1, min(limit, 100)))
@@ -439,7 +453,7 @@ async def _enable_all(pid: str, name: str) -> dict:
     return out
 
 
-@tool()
+@tool("adds")
 async def create_workspace(name: str) -> dict:
     """Create a workspace (you become its admin); enables its pipelines identity and real-time."""
     name = name.strip()
@@ -449,7 +463,7 @@ async def create_workspace(name: str) -> dict:
     return {"id": pid, "name": name, "url": f"{config.PUBLIC_URL}/w/{pid}", **await _enable_all(pid, name)}
 
 
-@tool()
+@tool("adds")
 async def rename_workspace(workspace: str, new_name: str) -> dict:
     """Rename a workspace (workspace admins). Its id, links and contents stay; the old name keeps
     working as an alias in tools and in notebook code (poldrix.lakehouse(..., workspace=...))."""
@@ -473,7 +487,7 @@ def _folder_id(pid: str, path: str) -> int | None:
     raise ToolError(f"no folder {path!r} (folders: {', '.join(p for _, p in folders.tree(pid)) or 'none'})")
 
 
-@tool()
+@tool("adds")
 async def create_folder(workspace: str, path: str) -> dict:
     """Create a folder in a workspace (Fabric: workspace folders; only organizes items, no
     permissions). path "Bronze" or nested "Sales / Raw" (each missing level is created, up to 10)."""
@@ -488,7 +502,7 @@ async def create_folder(workspace: str, path: str) -> dict:
     return {"folder": " / ".join(f["name"] for f in folders.path(pid, parent))}
 
 
-@tool()
+@tool("adds")
 async def move_item(workspace: str, item_type: str, name: str, folder: str = "") -> dict:
     """Move an item (item_type and name as get_workspace lists them) into a folder by path
     ("Sales / Raw"; "" = the top level). item_type "folder" moves a folder (name = its path)."""
@@ -509,7 +523,7 @@ async def move_item(workspace: str, item_type: str, name: str, folder: str = "")
     return {"moved": name, "folder": folder or ""}
 
 
-@tool()
+@tool("adds")
 async def rename_item(workspace: str, item_type: str, name: str, new_name: str) -> dict:
     """Rename a notebook, query, pipeline, alert, mirror, report, scorecard, connection, data agent or app (item_type as
     get_workspace lists it; name = its current name, or id for queries/pipelines/reports). Names: <type>_<layer>_<subject>
@@ -524,14 +538,14 @@ async def rename_item(workspace: str, item_type: str, name: str, new_name: str) 
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("adds")
 async def enable_workspace_identity(workspace: str) -> dict:
     """Enable pipelines (the workspace identity that runs them) and real-time for an older workspace."""
     w = await _writer(workspace)
     return await _enable_all(w["project-id"], w["project-name"])
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_workspace(workspace: str, confirm_name: str) -> dict:
     """Delete a workspace with everything in it: it waits in the recycle bin for 7 days (its admins:
     list_deleted_workspaces, restore_workspace). confirm_name must equal the workspace name."""
@@ -542,7 +556,7 @@ async def delete_workspace(workspace: str, confirm_name: str) -> dict:
     return {"deleted": w["project-name"], "recycle_bin_days": recycle.KEEP_DAYS}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_recycle_bin(workspace: str) -> dict:
     """What was deleted from a workspace in the last 7 days (delete_* tools, Studio, JupyterLab) and can
     be put back with restore_from_recycle_bin. dropped_tables (also dropped in SQL or a notebook) with restore_dropped_table."""
@@ -553,14 +567,14 @@ async def list_recycle_bin(workspace: str) -> dict:
                                 "gone_for_good": _when(t["expires"])} for t in await dropped.list_for(me(), w["project-id"])]}
 
 
-@tool()
+@tool("adds")
 async def restore_dropped_table(workspace: str, id: str) -> dict:
     """Put a dropped table or view back with its data and history (an id from list_recycle_bin's dropped_tables)."""
     w = await _writer(workspace)
     return {"restored": await dropped.restore(me(), w["project-id"], id)}
 
 
-@tool()
+@tool("adds")
 async def restore_from_recycle_bin(workspace: str, id: int) -> dict:
     """Put a deleted item back (an id from list_recycle_bin)."""
     w = await _writer(workspace)
@@ -571,21 +585,21 @@ def _when(t) -> str:
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_deleted_workspaces() -> dict:
     """Deleted workspaces you may restore (you were an admin there), kept for 7 days."""
     return {"workspaces": [{"id": r["project_id"], "name": r["name"], "by": r["by"], "deleted": _when(r["at"]), "gone_for_good": _when(r["expires"])}
                            for r in await recycle.mine(me())]}
 
 
-@tool()
+@tool("adds")
 async def restore_workspace(workspace_id: str) -> dict:
     """Put a deleted workspace back with everything in it (an id from list_deleted_workspaces)."""
     audit.workspace(workspace_id)
     return {"restored": await recycle.restore_workspace(me(), workspace_id)}
 
 
-@tool()
+@tool("adds")
 async def mark_item(workspace: str, ref: str, state: str = "", tags: str = "") -> dict:
     """Endorse and tag an item or table. ref: an item's `ref` as get_workspace gives it, or "table:<lakehouse>.<schema>.<table>".
     state: "promoted" (contributors), "certified" (workspace admins and the table's domain's owners and stewards) or "" (none);
@@ -650,7 +664,7 @@ def _gov_out(pid: str, parts: list[str]) -> dict:
                                 if (req := datagov.open_request(pid, ref)) else {})}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_table_governance(table: str) -> dict:
     """A table's governance information: domain, description, contact, owner, steward, endorsement (with certification's end and reason),
     and its columns with their descriptions, glossary terms, formats (how a number column is shown in Excel) and display names. table: "<lakehouse>.<schema>.<table>". Domain owners and stewards
@@ -659,7 +673,7 @@ async def get_table_governance(table: str) -> dict:
     return _gov_out(pid, parts)
 
 
-@tool()
+@tool("destroys")
 async def document_table(table: str, description: str | None = None, contact: str | None = None, columns: dict[str, str] | None = None,
                          owner: str | None = None, steward: str | None = None, terms: dict[str, str] | None = None,
                          formats: dict[str, str] | None = None, display_names: dict[str, str] | None = None) -> dict:
@@ -761,7 +775,7 @@ def _drafts_out(pid: str, ref: str) -> list[dict]:
              "model": d["model"], "asked_by": d["by_name"], "at": _when(d["at"])} for d in aidocs.open_drafts(pid, ref)]
 
 
-@tool()
+@tool("adds")
 async def draft_table_docs(table: str) -> dict:
     """Have the AI model draft what's not described yet of "lakehouse.schema.table": its description, its columns' descriptions
     and glossary terms (from names, types, a few sample values read as you, never of private columns). The drafts wait,
@@ -772,7 +786,7 @@ async def draft_table_docs(table: str) -> dict:
     return {"drafted": got["drafted"], "model": got["model"], "drafts": _drafts_out(pid, datagov.table_ref(*parts))}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_table_doc_drafts(table: str = "", workspace: str = "") -> dict:
     """AI drafts waiting for a decision: of one table ("lakehouse.schema.table"), or of every table of a workspace (counts per table)."""
     if table:
@@ -785,7 +799,7 @@ async def list_table_doc_drafts(table: str = "", workspace: str = "") -> dict:
     return {"workspace": w["project-name"], "tables": [{"table": r.split(":", 1)[1], "waiting": n} for r, n in sorted(aidocs.waiting(w["project-id"]).items())]}
 
 
-@tool()
+@tool("adds")
 async def decide_table_docs(table: str, accept: list[int] | None = None, reject: list[int] | None = None,
                             edits: dict[str, str] | None = None, terms: dict[str, str] | None = None) -> dict:
     """The owner's decision on AI drafts of "lakehouse.schema.table" (ids from list_table_doc_drafts): accept (as drafted, or
@@ -827,7 +841,7 @@ def _contract_out(parts: list[str]) -> dict:
                                for c in contracts.history(*parts, 10)]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def private_data_policy(domain: str = "") -> dict:
     """The private data policy (off, warn or block): what may happen with private columns that aren't masked when data
     leaves a workspace (shared with another workspace, downloaded as CSV/Excel). The platform's, or a domain's (its tables
@@ -844,7 +858,7 @@ async def private_data_policy(domain: str = "") -> dict:
     return {"scope": f"domain {d['name']}", "level": p["level"], "platform": dlp.level_of("platform"), "set_by": p["by"]}
 
 
-@tool()
+@tool("adds")
 async def set_private_data_policy(level: str, domain: str = "") -> dict:
     """Set the private data policy: "off", "warn" (allowed, and in the audit log) or "block" (refused until the columns
     are masked). The platform's (platform admins), or a domain's (its owners and platform admins)."""
@@ -869,7 +883,7 @@ async def set_private_data_policy(level: str, domain: str = "") -> dict:
     return {"scope": scope, "level": level}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_table_contract(table: str) -> dict:
     """A table's data contract ("lakehouse.schema.table"): the columns and types its owner promises its readers, whether
     it's kept or broken (and how), the tables built from it, and its recent schema changes (added, removed, retyped)."""
@@ -877,7 +891,7 @@ async def get_table_contract(table: str) -> dict:
     return _contract_out(parts)
 
 
-@tool()
+@tool("destroys")
 async def save_table_contract(table: str, columns: list[str] | None = None, note: str = "") -> dict:
     """Make or update a table's contract: these columns (default: all) with their types as they are now. Added columns
     never break it; a contract column removed or retyped does: Studio's SQL editor and run_sql stop such a statement until
@@ -895,7 +909,7 @@ async def save_table_contract(table: str, columns: list[str] | None = None, note
     return _contract_out(parts)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def remove_table_contract(table: str) -> dict:
     """Take a table's contract off (its owner or steward)."""
     from . import contracts
@@ -920,7 +934,7 @@ async def _product(ref: str) -> tuple[dict, dict]:
     return p, pw
 
 
-@tool(read_only=True)
+@tool("reads")
 async def search_products(query: str = "", domain: str = "", include_drafts: bool = False) -> dict:
     """Find data products: named sets of tables a domain publishes with a warranty (freshness, quality checks, support) and
     acceptable-use terms. Words match the name, description, tags, terms, and table and column names. Published products
@@ -947,7 +961,7 @@ async def search_products(query: str = "", domain: str = "", include_drafts: boo
     return {"products": out}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_product(product: str) -> dict:
     """A data product (its name or id): the published version (description, warranty with its status, acceptable-use terms
     and tags, each table's view to query and its columns; built_on: the products its views read, its upstream, which a
@@ -961,7 +975,7 @@ async def get_product(product: str) -> dict:
     return products.out(p, see_draft=pw["see_draft"])
 
 
-@tool()
+@tool("destroys")
 async def save_product_draft(product: str = "", workspace: str = "", lakehouse: str = "", name: str = "", description: str | None = None,
                              tables: list[str] | None = None, columns: dict | None = None, fresh_mode: str | None = None,
                              fresh_at: str | None = None, weekdays: bool | None = None, fresh_hours: float | None = None,
@@ -1019,7 +1033,7 @@ async def save_product_draft(product: str = "", workspace: str = "", lakehouse: 
     return products.out(p, see_draft=True)
 
 
-@tool()
+@tool("adds")
 async def submit_product(product: str) -> dict:
     """Send a data product's draft to its domain's owners and stewards for review (needs a description, tables and terms, and
     the workspace in a domain). draft.not_ready lists its tables lacking a description, an owner, a steward, or with
@@ -1037,7 +1051,7 @@ async def submit_product(product: str) -> dict:
     return products.out(products.get(p["id"]), see_draft=True)
 
 
-@tool()
+@tool("adds")
 async def review_product(product: str, publish: bool, reason: str = "") -> dict:
     """Answer a data product's review: publish=true publishes the draft as its next version (major.minor.patch, worked out from
     what changed; new versions get their own views, older ones stay), publish=false sends it back with a reason. The domain's
@@ -1071,7 +1085,7 @@ async def _writable(pid: str) -> bool:
         return False
 
 
-@tool()
+@tool("adds")
 async def subscribe_product(product: str, workspace: str, lakehouse: str, accept_terms: bool, version: str = "", note: str = "") -> dict:
     """Use a data product in one of your workspaces (where you may write): its version's views go into the lakehouse's schema
     product_<slug> (`<lakehouse>.product_<slug>.<table>__v<major>_<minor>`). accept_terms must be true: you accept the
@@ -1099,7 +1113,7 @@ async def subscribe_product(product: str, workspace: str, lakehouse: str, accept
     return productsubs.out(s, {w["project-id"]: w["project-name"]})
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_product_subscriptions(product: str = "", workspace: str = "") -> dict:
     """Subscriptions to a data product (its owner and the domain's owners see them all) or of a workspace you're in: status
     (Requested, Approved and waiting for the products it's built on, Active, Declined, Ended), version, who accepted which
@@ -1122,7 +1136,7 @@ async def list_product_subscriptions(product: str = "", workspace: str = "") -> 
                                "terms_changed": productsubs.terms_changed(x, products.get(x["product_id"]))} for x in rows]}
 
 
-@tool()
+@tool("adds")
 async def answer_product_request(product: str, workspace: str, approve: bool, reason: str = "") -> dict:
     """Approve or decline a workspace's request for your data product (its owner, or the domain's owners). Declining needs a
     reason. Approving shares the product's tables with that workspace and makes its views there; for a product built on
@@ -1145,7 +1159,7 @@ async def answer_product_request(product: str, workspace: str, approve: bool, re
     return productsubs.out(s, await datagov.workspace_names())
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def end_product_subscription(product: str, workspace: str, reason: str = "") -> dict:
     """End a workspace's subscription to a data product (or withdraw its request): its views there go, and the shares only it
     needed. The workspace itself (someone who may write there), or the product's owner or the domain's owners (with a
@@ -1169,7 +1183,7 @@ async def end_product_subscription(product: str, workspace: str, reason: str = "
     return productsubs.out(s, await datagov.workspace_names())
 
 
-@tool()
+@tool("adds")
 async def accept_product_terms(product: str, workspace: str) -> dict:
     """Accept a data product's changed acceptable-use terms for a workspace that subscribes to it (list_product_subscriptions
     shows terms_changed). Someone who may write in the subscribing workspace accepts them on its behalf: tell the person what
@@ -1189,7 +1203,7 @@ async def accept_product_terms(product: str, workspace: str) -> dict:
     return productsubs.out(s, await datagov.workspace_names())
 
 
-@tool()
+@tool("adds")
 async def certify_product(product: str, state: str = "certified", reason: str | None = None, until: str | None = None) -> dict:
     """Endorse a published data product: state "certified" (its domain's owners and stewards; reason: why it can be relied
     on; until YYYY-MM-DD, a year from today when left out), "promoted" (its owner too) or "" (none). A product without
@@ -1208,7 +1222,7 @@ async def certify_product(product: str, state: str = "certified", reason: str | 
     return products.out(products.get(p["id"]))
 
 
-@tool()
+@tool("adds")
 async def set_product_public(product: str, public: bool) -> dict:
     """Make a published data product public (anyone who accepts its terms subscribes at once, no approval) or ask first again.
     Its owner, or the domain's owners. Only a certified product goes public (certify_product). Data Governance's masks and
@@ -1226,7 +1240,7 @@ async def set_product_public(product: str, public: bool) -> dict:
     return products.out(products.get(p["id"]))
 
 
-@tool()
+@tool("adds")
 async def watch_product(product: str, workspace: str, on: bool = True) -> dict:
     """Get a mail when a data product your workspace subscribes to breaks its warranty (late data, a failing promised quality
     check, a column of its version gone or retyped), and when it keeps it again; on=false stops it. For you only."""
@@ -1240,7 +1254,7 @@ async def watch_product(product: str, workspace: str, on: bool = True) -> dict:
     return {"product": p["name"], "workspace": w["project-name"], "mail_when_it_breaks": on}
 
 
-@tool()
+@tool("destroys")
 async def set_product_owner(product: str, person: str) -> dict:
     """Hand a data product to someone else (their e-mail address or exact username): its owner, or the domain's owners
     (for when the owner left its workspace: the domain's owners act for it until then)."""
@@ -1257,7 +1271,7 @@ async def set_product_owner(product: str, person: str) -> dict:
     return products.out(products.get(p["id"]))
 
 
-@tool()
+@tool("adds")
 async def measure_product(product: str) -> dict:
     """Measure a published data product's warranty now (Studio does every 10 minutes): kept or degraded, with what's wrong
     (late tables, failing promised quality checks, versions' columns gone or retyped)."""
@@ -1267,7 +1281,7 @@ async def measure_product(product: str) -> dict:
     return products.out(products.get(p["id"]))["warranty_status"] if products.latest(p["id"]) else {"state": "not published"}
 
 
-@tool()
+@tool("destroys")
 async def deprecate_product_version(product: str, version: str, retire_on: str, notice: str = "", ends_product: bool = False) -> dict:
     """Deprecate a data product version ("major.minor"): it can't be subscribed to any more, and it's retired on retire_on
     (YYYY-MM-DD, after today). Its subscribers' workspace admins are mailed now (with notice), two weeks and two days before.
@@ -1286,7 +1300,7 @@ async def deprecate_product_version(product: str, version: str, retire_on: str, 
     return {"version": x["mm"], "state": x["state"], "retire_on": x["retire_on"]}
 
 
-@tool()
+@tool("adds")
 async def extend_product_version(product: str, version: str, retire_on: str, reason: str) -> dict:
     """Move a deprecated version's retirement date later, with a reason its subscribers are mailed (and the scorecard counts).
     Its owner, or the domain's owners."""
@@ -1314,7 +1328,7 @@ async def _sub_of(product: str, workspace: str, write: bool = True):
     return p, w, s
 
 
-@tool(read_only=True)
+@tool("reads")
 async def plan_product_move(product: str, workspace: str, version: str) -> dict:
     """What moving a workspace's subscription to another version ("major.minor") would do, changing nothing: the views
     (old → new, with the owner's changes: renamed, made from, removed), and every item in the workspace that names the old
@@ -1330,7 +1344,7 @@ async def plan_product_move(product: str, workspace: str, version: str) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("destroys")
 async def move_product_subscription(product: str, workspace: str, version: str, repoint: bool = True, plan_id: str = "",
                                     leave_broken: bool = False) -> dict:
     """Move a workspace's subscription to another live version ("major.minor"; within a major Studio does it by itself:
@@ -1360,7 +1374,7 @@ async def move_product_subscription(product: str, workspace: str, version: str, 
     return res
 
 
-@tool()
+@tool("destroys")
 async def purge_product(product: str, reason: str, confirm_name: str) -> dict:
     """Remove a data product altogether: platform admins only, for a demo reset or one published by mistake. Its active
     subscriptions end (views, model copies and the shares only they needed go; the workspaces' admins are mailed the reason),
@@ -1381,7 +1395,7 @@ async def purge_product(product: str, reason: str, confirm_name: str) -> dict:
     return out
 
 
-@tool()
+@tool("destroys")
 async def undo_product_move(product: str, workspace: str, migration: int = 0) -> dict:
     """Undo a workspace's last move of a data product subscription (migration: its id from move_product_subscription; 0:
     the last): back to the version before, with the items repointed then put back as they were (an item changed since is
@@ -1399,7 +1413,7 @@ async def undo_product_move(product: str, workspace: str, migration: int = 0) ->
     return {**productsubs.out(out["subscription"], {w["project-id"]: w["project-name"]}), "left_as_they_are": out["left_as_they_are"]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def product_scorecard(product: str = "", domain: str = "") -> dict:
     """The Data Products scorecard (last 30 days): for a product, the warranty kept (share of measurements, breaks,
     interface breaks), subscribers per version, queries through its views per workspace, what's built on it (reports,
@@ -1437,7 +1451,7 @@ async def _find_ws_any(ref: str) -> str:
     return hits[0]
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_product_draft(product: str) -> dict:
     """Delete a data product that was never published (someone who may write in its workspace)."""
     from . import products
@@ -1449,7 +1463,7 @@ async def delete_product_draft(product: str) -> dict:
     return {"deleted": p["name"]}
 
 
-@tool()
+@tool("adds")
 async def certify_table(table: str, state: str = "certified", reason: str | None = None, until: str | None = None) -> dict:
     """Endorse a table: state "certified", "promoted" or "" (none); reason and until (YYYY-MM-DD, after which it shows as run out)
     count for certified (after the end date it shows that it ran out); left out, they stay as they are. Certifying: workspace admins and the domain's owners and stewards."""
@@ -1462,7 +1476,7 @@ async def certify_table(table: str, state: str = "certified", reason: str | None
     return _gov_out(pid, parts)
 
 
-@tool()
+@tool("adds")
 async def set_table_domain(table: str, domain: str = "") -> dict:
     """Put one table in another domain than its workspace's, for a workspace that holds data of several business areas; "" puts it back
     with the workspace's domain. That domain's owners and stewards then look after this table. The workspace's admins decide."""
@@ -1483,7 +1497,7 @@ async def set_table_domain(table: str, domain: str = "") -> dict:
     return _gov_out(pid, parts)
 
 
-@tool()
+@tool("adds")
 async def request_certification(table: str, note: str = "") -> dict:
     """Ask for a table to be certified, with a note on why it's ready (its owner or steward, or a contributor). The domain's stewards
     (or workspace admins) see it in their to-do and answer with answer_certification_request."""
@@ -1495,7 +1509,7 @@ async def request_certification(table: str, note: str = "") -> dict:
     return {**_gov_out(pid, parts), "certification_requested": True}
 
 
-@tool()
+@tool("adds")
 async def answer_certification_request(table: str, certify: bool, reason: str, until: str = "") -> dict:
     """Answer a request to certify a table: certify (until YYYY-MM-DD, a year from today if left out) or decline; reason is what
     the person who asked reads (they get a mail). Workspace admins and the domain's owners and stewards."""
@@ -1507,7 +1521,7 @@ async def answer_certification_request(table: str, certify: bool, reason: str, u
     return {**_gov_out(pid, parts), "answered": req["status"], "requester_mailed": mailed}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_domains() -> dict:
     """Domains (groups of workspaces under owners and stewards), with their workspaces and how documented their tables are."""
     names = await datagov.workspace_names()
@@ -1524,7 +1538,7 @@ async def list_domains() -> dict:
     return {"domains": out}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def governance_todo() -> dict:
     """What needs you as a domain's owner or steward, or a table's owner or steward: tables without description or owner, owners who
     left, certification running out, private data not masked, failing quality checks, certification requests waiting for you
@@ -1572,7 +1586,7 @@ async def governance_todo() -> dict:
     return out
 
 
-@tool(read_only=True)
+@tool("reads")
 async def demand_map(lakehouse: str = "", workspace: str = "", domain: str = "") -> dict:
     """What other workspaces need from a lakehouse's tables (give one of lakehouse, workspace = its lakehouses, domain = its
     workspaces' lakehouses): every table they read (shared, through a shortcut, a product's views, or by full name) with its
@@ -1608,7 +1622,7 @@ async def demand_map(lakehouse: str = "", workspace: str = "", domain: str = "")
     return m
 
 
-@tool()
+@tool("adds")
 async def dismiss_copy_flag(table: str, source: str, reason: str) -> dict:
     """Dismiss a copy flag (governance_todo's copied_from): table ("lakehouse.schema.table") was written from source, another
     domain's data, and that's on purpose, e.g. an aggregate above every rule's grain. reason is required and kept (the
@@ -1627,7 +1641,7 @@ async def dismiss_copy_flag(table: str, source: str, reason: str) -> dict:
     return {"table": ".".join(parts), "source": f["source"], "dismissed_by": f["dismissed_by"], "reason": f["reason"]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def search_glossary(query: str = "", domain: str = "") -> dict:
     """Glossary terms (the business's words, their definitions and synonyms), with the columns that hold them. domain: a domain's name, or "" for all."""
     did = ""
@@ -1647,7 +1661,7 @@ async def search_glossary(query: str = "", domain: str = "") -> dict:
                        "columns": [f"{u['catalog']}.{u['schema']}.{u['table']}.{u['col']}" for u in datagov.term_uses(t["id"]) if seen(u)][:50]} for t in rows[:200]]}
 
 
-@tool()
+@tool("destroys")
 async def save_glossary_term(name: str, definition: str = "", synonyms: str = "", domain: str = "", status: str = "draft", new_name: str = "") -> dict:
     """Add or replace a glossary term (by name, within its domain): what's left out is emptied (definition, synonyms) or set to draft.
     new_name: renames it (its uses stay). domain: a domain's name ("" = shared by all: domain owners and platform admins);
@@ -1681,7 +1695,7 @@ def _domain_powers(d: dict) -> set[str]:
     return out
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_glossary_term(name: str, domain: str = "") -> dict:
     """Delete a glossary term (columns linked to it lose the link). A domain's terms: its owners and stewards; shared ones: domain owners and platform admins."""
     did = _domain_named(domain)["id"] if domain.strip() else None
@@ -1693,7 +1707,7 @@ async def delete_glossary_term(name: str, domain: str = "") -> dict:
     return {"deleted": datagov.delete_term(same[0]["id"])}
 
 
-@tool()
+@tool("destroys")
 async def save_domain(name: str, description: str = "", owner: str = "", id: int = 0) -> dict:
     """Make a governance domain (platform admins; owner: username or e-mail, default you), or change one's name and description
     (id: the domain's; its owners and platform admins)."""
@@ -1711,7 +1725,7 @@ async def save_domain(name: str, description: str = "", owner: str = "", id: int
     return {"domain": datagov.domain(did)}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_domain(domain: str) -> dict:
     """Delete a domain (platform admins): refused while workspaces, given tables or terms are in it."""
     if me().kind != "admin":
@@ -1719,7 +1733,7 @@ async def delete_domain(domain: str) -> dict:
     return {"deleted": datagov.delete_domain(_domain_named(domain)["id"])}
 
 
-@tool()
+@tool("destroys")
 async def set_domain_person(domain: str, person: str, role: str = "steward", on: bool = True) -> dict:
     """Name a domain's owner (platform admins) or steward (its owners and platform admins), or take them off (on=false).
     person: username or e-mail address."""
@@ -1740,7 +1754,7 @@ async def set_domain_person(domain: str, person: str, role: str = "steward", on:
     return {"domain": d["name"], "owners": [x["name"] for x in datagov.domain(d["id"])["owners"]], "stewards": [x["name"] for x in datagov.domain(d["id"])["stewards"]]}
 
 
-@tool()
+@tool("adds")
 async def set_workspace_domain(workspace: str, domain: str = "") -> dict:
     """Put a workspace in a domain, or take it out (domain ""). Its admins choose among the domains; taking it out of one needs
     that domain's owners (or a platform admin). Tables can have their own domain (set_table_domain)."""
@@ -1755,7 +1769,7 @@ async def set_workspace_domain(workspace: str, domain: str = "") -> dict:
     return {"workspace": w["project-name"], "domain": d["name"] if d else None}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_brands(svg: bool = False) -> dict:
     """Brands (one look for every app and report of a company or brand on the platform): colours, font, chart palette, logo,
     the brand's rules for reports and numbers, and the domains that carry it. A workspace's brand is its domain's. svg: include
@@ -1766,7 +1780,7 @@ async def list_brands(svg: bool = False) -> dict:
     return {"brands": [{**brands.public(b, svg), "domains": [names[x] for x in b["domains"] if x in names]} for b in brands.brands()]}
 
 
-@tool()
+@tool("destroys")
 async def save_brand(name: str, primary: str, palette: list[str], base: str = "", font: str = "sans serif", background: str = "",
                      secondary_background: str = "", text: str = "", logo: str = "", icon: str = "", rules: str = "", id: int = 0) -> dict:
     """Make a brand, or change one (id: the brand's; the whole brand is given each time) — platform admins. Colours #RRGGBB:
@@ -1786,7 +1800,7 @@ async def save_brand(name: str, primary: str, palette: list[str], base: str = ""
     return {"brand": brands.public(brands.brand(bid))}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_brand(brand: str) -> dict:
     """Delete a brand (platform admins): its domains' workspaces go back to the company theme (apps at once, reports in the background)."""
     from . import brands
@@ -1800,7 +1814,7 @@ async def delete_brand(brand: str) -> dict:
     return {"deleted": out["name"], "domains_unbranded": len(out["domains"])}
 
 
-@tool()
+@tool("adds")
 async def set_domain_brand(domain: str, brand: str = "") -> dict:
     """Give a domain a brand (brand "": none, back to the company theme) — the domain's owners and platform admins. Its workspaces'
     apps get the brand at once (next time they're opened), their reports in the background (apply_brand does it at once)."""
@@ -1814,7 +1828,7 @@ async def set_domain_brand(domain: str, brand: str = "") -> dict:
     return {"domain": d["name"], "brand": b["name"] if b else None, "workspaces": len(datagov.workspaces_of(d["id"]))}
 
 
-@tool()
+@tool("adds")
 async def apply_brand(workspace: str) -> dict:
     """(Re)apply the workspace's brand (its domain's) to all its reports now: the brand's chart palette as the dashboards' colour
     scheme, its theme (primary colour, font, colours) and the logo in the title area; without a brand, takes a brand's look off
@@ -1841,7 +1855,7 @@ async def _admin_ws(workspace: str, what: str) -> str | None:
     return w["project-id"]
 
 
-@tool(read_only=True)
+@tool("reads")
 async def audit_log(workspace: str = "", person: str = "", search: str = "", since: str = "", until: str = "", failed_only: bool = False,
                     limit: int = 100) -> dict:
     """Who did what in Studio, its API and MCP (90 days): changes, downloads, sign-ins, newest first. Workspace admins: their workspace;
@@ -1857,7 +1871,7 @@ def _platform_admin(what: str):
         raise ToolError(f"{what} is for platform admins")
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def reset_second_factor(person: str) -> dict:
     """When someone lost their second factor (a new laptop, a lost phone): removes their passkeys, authenticator apps and
     recovery codes and signs them out everywhere; at their next sign-in they set up a new one (their password stays).
@@ -1876,7 +1890,7 @@ async def reset_second_factor(person: str) -> dict:
     return res
 
 
-@tool(read_only=True)
+@tool("reads")
 async def admin_list_workspaces(offset: int = 0, limit: int = 100, search: str = "", domain: str = "") -> dict:
     """Admin API (Fabric: Admin - Workspaces): every workspace of the platform, whether you're in it or not, by name: its domain, owner,
     members (how many, admins), lakehouses and contents counted. Paged: limit up to 200, next_offset for the next page (null: the last).
@@ -1891,7 +1905,7 @@ async def admin_list_workspaces(offset: int = 0, limit: int = 100, search: str =
     return r
 
 
-@tool(read_only=True)
+@tool("reads")
 async def admin_list_items(workspace: str = "", type: str = "", offset: int = 0, limit: int = 100) -> dict:
     """Admin API (Fabric: Admin - Items): the items of every workspace (workspace "": all, in workspace name order; or a workspace id),
     each with its workspace, type, name and Studio link; type: one kind (whoami's item_types). Paged: limit up to 200, next_offset (null:
@@ -1908,7 +1922,7 @@ async def admin_list_items(workspace: str = "", type: str = "", offset: int = 0,
     return r
 
 
-@tool(read_only=True)
+@tool("reads")
 async def admin_scan_workspaces(workspaces: list[str], lineage: bool = True, users: bool = True, schema: bool = False) -> dict:
     """Admin API scanner (Fabric: WorkspaceInfo getInfo): metadata of 1 to 100 workspaces (ids or names; admin_list_workspaces pages
     them): items with their governance (description, owner, steward, endorsement, tags), tables (rows, bytes, governance, private
@@ -1926,7 +1940,7 @@ async def admin_scan_workspaces(workspaces: list[str], lineage: bool = True, use
     return r
 
 
-@tool(read_only=True)
+@tool("reads")
 async def query_insights(workspace: str = "", view: str = "frequent", days: int = 7, search: str = "", limit: int = 30) -> dict:
     """SQL queries on the lakehouses (Studio, notebooks, pipelines, reports; 90 days): view frequent | slow | failed | recent | people;
     seconds (wall, cpu) and bytes read. Workspace admins: their workspace; platform admins: workspace "" = everything."""
@@ -1948,7 +1962,7 @@ async def query_insights(workspace: str = "", view: str = "frequent", days: int 
     return {"totals": await asyncio.to_thread(insights.totals, pid, days, search, "", pid is not None), view: out}
 
 
-@tool()
+@tool("destroys")
 async def copy_workspace(source: str, target: str, lakehouse_suffix: str = "", lakehouse_renames: str = "",
                          overwrite: bool = False) -> dict:
     """Export a workspace and import it into another (created if `target` doesn't exist):
@@ -1979,7 +1993,7 @@ async def copy_workspace(source: str, target: str, lakehouse_suffix: str = "", l
 ROLES_HELP = "admin (everything, manage access), member (write + share), contributor (write), viewer (read)"
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_members(workspace: str) -> dict:
     """Members of a workspace (name, email, role), and for those who manage its people the open invitations (people
     invited who haven't signed in yet, so aren't members yet: revoke_invitation takes one back). Add people by their exact email."""
@@ -1997,7 +2011,7 @@ async def list_members(workspace: str) -> dict:
     return out
 
 
-@tool(idempotent=True)
+@tool("destroys", idempotent=True)
 async def set_group_role(workspace: str, group: str, role: str = "") -> dict:
     """Give everybody in a group (a name, an id or "group:<id>": list_groups; made in Poldrix or brought in from the directory)
     a role in a workspace: admin, member, contributor, viewer or reader; "" takes the group's role away. Who joins the group gets
@@ -2011,7 +2025,7 @@ async def set_group_role(workspace: str, group: str, role: str = "") -> dict:
     return await manage.set_group_role(me(), w["project-id"], g["id"], role.strip() or None)
 
 
-@tool(idempotent=True)
+@tool("destroys", idempotent=True)
 async def set_domain_group(domain: str, group: str, role: str = "steward", on: bool = True) -> dict:
     """Make everybody in a group (list_groups; made in Poldrix or brought in from the directory) a domain's owners or stewards
     (role "owner" or "steward"), or stop (on=false). Each member gets the role within a minute, recorded as given by the group;
@@ -2027,7 +2041,7 @@ async def set_domain_group(domain: str, group: str, role: str = "steward", on: b
     return await manage.set_domain_group(me(), d["id"], g["id"], role.strip().lower(), on)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def directory_status() -> dict:
     """Where people and groups come from (source: builtin = Poldrix's own accounts; scim = a
     directory pushing by SCIM; sim = the test directory), when Studio last applied it and what it found (people, groups,
@@ -2039,7 +2053,7 @@ async def directory_status() -> dict:
     return manage.status()
 
 
-@tool(read_only=True)
+@tool("reads")
 async def search_directory_groups(name: str) -> dict:
     """The directory's groups with a word in their name starting with `name` (two letters at least), to bring one in
     (bring_in_group). Platform admins."""
@@ -2074,7 +2088,7 @@ async def _bring_in(dir_group: str, name: str, domain: str) -> dict:
     return {"id": g["ref"], "name": g["name"], "dir_group": g["dir_group"], "dir_name": g["dir_name"], "domain": domain or None}
 
 
-@tool()
+@tool("adds")
 async def bring_in_group(dir_group: str, name: str = "", domain: str = "") -> dict:
     """Bring in a directory group (its id, or its exact name: search_directory_groups): a Poldrix group whose members follow the directory group's
     (nested groups too; people who have an account here), within a minute, named like it unless `name` says otherwise, in a
@@ -2084,7 +2098,7 @@ async def bring_in_group(dir_group: str, name: str = "", domain: str = "") -> di
     return await _bring_in(dir_group, name, domain)
 
 
-@tool()
+@tool("destroys")
 async def adopt_directory_group(group: str, dir_group: str, apply: bool = False, plan_id: str = "") -> dict:
     """Make a group made here (list_groups: its name or id) follow a directory group (its id, or its exact name:
     search_directory_groups), keeping the group itself: its row rules, masks, workspace roles and domain roles stay. Its
@@ -2096,7 +2110,7 @@ async def adopt_directory_group(group: str, dir_group: str, apply: bool = False,
     return await manage.adopt(me(), group, await _dir_ref(dir_group), apply, plan_id)
 
 
-@tool()
+@tool("reads")
 async def list_adoptions(status: str = "open") -> list[dict]:
     """Proposed links of groups to directory groups (adopt_directory_group) you may answer or proposed, with what each
     group gives its members and who would join or leave. status: open, approved, declined, outdated."""
@@ -2104,7 +2118,7 @@ async def list_adoptions(status: str = "open") -> list[dict]:
     return manage.adoption_requests(me(), status)
 
 
-@tool()
+@tool("destroys")
 async def answer_adoption(request: int, approve: bool, reason: str = "") -> dict:
     """Approve (the group follows the directory group at once) or decline (reason required) a proposed link of a group to a
     directory group (list_adoptions). The domain's owners and stewards, or a platform admin; never the person who proposed
@@ -2114,7 +2128,7 @@ async def answer_adoption(request: int, approve: bool, reason: str = "") -> dict
     return await manage.answer_adoption(me(), request, approve, reason)
 
 
-@tool()
+@tool("destroys")
 async def scim_token(retire: int = 0) -> dict:
     """A bearer token for the directory that pushes to this platform by SCIM (DIRECTORY_SOURCE scim or sim), shown once: put it,
     with the endpoint, in the directory's provisioning settings. The newest token before it stays valid (the directory switches
@@ -2140,7 +2154,7 @@ async def _break_glass(accounts: dict, members: dict) -> list[str]:
     return names + [accounts[s].get("username") or "" for s in subs if s in accounts]
 
 
-@tool()
+@tool("destroys")
 async def link_directory_accounts(apply: bool = False, check: str = "") -> dict:
     """Link the accounts of a platform that already runs to its newly connected directory, by username (never by e-mail alone):
     the plan first (apply=false: who'd be linked, who stays local, what to look at, and what the directory would then change),
@@ -2169,7 +2183,7 @@ async def link_directory_accounts(apply: bool = False, check: str = "") -> dict:
     return p
 
 
-@tool()
+@tool("adds")
 async def done_directory_todo(key: str) -> dict:
     """Mark a to-do of the directory's as done (its key: directory_status), once a leaver's things are handed over or a domain
     has an owner again. Platform admins."""
@@ -2189,7 +2203,7 @@ async def _member_id(member: str) -> str:
     return person["id"]
 
 
-@tool()
+@tool("adds")
 async def add_member(workspace: str, member: str, role: str) -> dict:
     """Give a person a role in a workspace. member: their exact email, or an id (oidc~...).
     Roles: admin, member, contributor, viewer, reader (no data except what data access roles give: save_data_role)."""
@@ -2201,7 +2215,7 @@ async def add_member(workspace: str, member: str, role: str) -> dict:
     return {"added": mid, "role": role}
 
 
-@tool()
+@tool("destroys")
 async def set_member_role(workspace: str, member: str, role: str) -> dict:
     """Change a member's role (replaces their other role grants)."""
     w = await _ws(workspace)
@@ -2210,7 +2224,7 @@ async def set_member_role(workspace: str, member: str, role: str) -> dict:
     return {"member": mid, "role": role}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def remove_member(workspace: str, member: str) -> dict:
     """Remove a person from a workspace."""
     w = await _ws(workspace)
@@ -2219,7 +2233,7 @@ async def remove_member(workspace: str, member: str) -> dict:
     return {"removed": mid}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def revoke_invitation(workspace: str, email: str) -> dict:
     """Take back an invitation into a workspace that hasn't been used yet (a mistyped address, say): the invitation
     goes, and so does the account it made while it was never set up. Workspace admins and members (who manage people)."""
@@ -2230,7 +2244,7 @@ async def revoke_invitation(workspace: str, email: str) -> dict:
 
 
 # ── lakehouses, tables, SQL ─────────────────────────────────────────────
-@tool()
+@tool("adds")
 async def create_lakehouse(workspace: str, name: str) -> dict:
     """Create a lakehouse (Iceberg warehouse + SQL endpoint + Files area). Names are global (unique
     across all workspaces) and lowercase (letters, digits, _), and can't be changed later: every
@@ -2241,7 +2255,7 @@ async def create_lakehouse(workspace: str, name: str) -> dict:
     return {"lakehouse": name, "sql_endpoint": name, "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/lh/{name}"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_lakehouse(lakehouse: str, confirm_name: str) -> dict:
     """Delete a lakehouse with all its tables (recycle bin: 7 days). confirm_name must equal the lakehouse name."""
     pid = await _lh(lakehouse, write=True)
@@ -2254,14 +2268,14 @@ async def delete_lakehouse(lakehouse: str, confirm_name: str) -> dict:
     return {"deleted": lakehouse}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_tables(lakehouse: str) -> dict:
     """Schemas of a lakehouse with their tables and views."""
     await _lh(lakehouse)
     return {"lakehouse": lakehouse, "schemas": await svc.explore(me(), lakehouse)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def describe_table(lakehouse: str, schema: str, table: str, preview_rows: int = 10) -> dict:
     """Columns (name, type) of a table or view, and its first rows. The rows follow the private data policy like any result
     leaving the platform: when it refuses them (unmasked private columns), the columns still come, with preview_withheld
@@ -2285,7 +2299,7 @@ async def describe_table(lakehouse: str, schema: str, table: str, preview_rows: 
     return out
 
 
-@tool(open_world=True)
+@tool("destroys", open_world=True)
 async def run_sql(sql: str, lakehouse: str = "", max_rows: int = 200) -> dict:
     """Run Trino SQL on the lakehouses (SQL endpoint), as you. `lakehouse` sets the default
     catalog (then schema.table works; otherwise use lakehouse.schema.table). Iceberg supports
@@ -2317,7 +2331,7 @@ async def run_sql(sql: str, lakehouse: str = "", max_rows: int = 200) -> dict:
     return _rows(cols, rows, max_rows)
 
 
-@tool(open_world=True)
+@tool("destroys", open_world=True)
 async def query_files(lakehouse: str, sql: str, max_rows: int = 200, save_schema: str = "", save_table: str = "", mode: str = "overwrite") -> dict:
     """SQL over the files in a lakehouse's Files/, where they are (no table needed), as you: one SELECT in DuckDB's SQL.
     Paths are 'Files/folder/*.csv' (patterns, ** for subfolders): FROM 'Files/x.parquet', read_csv('Files/x/*.csv', header = true, delim = ';'),
@@ -2334,7 +2348,7 @@ async def query_files(lakehouse: str, sql: str, max_rows: int = 200, save_schema
     return _rows(cols, rows, max_rows)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_table_security(lakehouse: str, schema: str = "", table: str = "") -> dict:
     """Row and column security: which of a lakehouse's tables are limited for viewers, and (workspace admins) how."""
     pid = await _lh(lakehouse)
@@ -2353,7 +2367,7 @@ async def get_table_security(lakehouse: str, schema: str = "", table: str = "") 
     return out
 
 
-@tool()
+@tool("destroys")
 async def save_table_security(lakehouse: str, schema: str, table: str, rows: list[dict] | None = None, columns: list[dict] | None = None) -> dict:
     """Set a table's row and column security, all of it (nothing: it isn't limited any more); workspace admins only. It limits the workspace's viewers in SQL,
     reports, data agents and semantic models; contributors and admins see everything. Spark and PyIceberg don't give viewers the table at all.
@@ -2378,7 +2392,7 @@ def _group_out(g: dict, used: dict, open_: list[dict]) -> dict:
                if any(r["group_id"] == g["id"] for r in open_) else {})}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_groups() -> dict:
     """Groups of people (Sales managers, Finance, …) that row rules and masks can name instead of people one by one: each with
     its domain (none: platform-wide), its people, the tables whose rules name it, and member changes waiting for an answer
@@ -2393,7 +2407,7 @@ async def list_groups() -> dict:
     return {"groups": [_group_out(g, groups.used_in(), groups.requests({x["id"] for x in gs})) for g in gs]}
 
 
-@tool()
+@tool("adds")
 async def create_group(name: str, domain: str = "") -> dict:
     """Make a group of people ("Sales managers") in a domain (its owners make its groups), or platform-wide with no domain
     (platform admins); then add_group_member, and name it in save_table_security ("group:Sales managers"). Audited."""
@@ -2409,7 +2423,7 @@ async def create_group(name: str, domain: str = "") -> dict:
     return {"id": g["ref"], "name": g["name"], "domain": domain or None}
 
 
-@tool(idempotent=True)
+@tool("adds", idempotent=True)
 async def set_group_domain(group: str, domain: str = "") -> dict:
     """Give a group to a domain ("" = platform-wide): its owners then make and rename it, and its members change by proposal
     (add_group_member), answered by the domain's owners and stewards. Platform admins only."""
@@ -2420,7 +2434,7 @@ async def set_group_domain(group: str, domain: str = "") -> dict:
     return {"id": g["ref"], "name": g["name"], "domain": d["name"] if d else None}
 
 
-@tool(idempotent=True)
+@tool("adds", idempotent=True)
 async def rename_group(group: str, new_name: str) -> dict:
     """Rename a group (its id or name); the rules that name it keep holding. Its domain's owners, or platform admins."""
     from . import groups
@@ -2429,7 +2443,7 @@ async def rename_group(group: str, new_name: str) -> dict:
     return {"id": g["ref"], "name": g["name"]}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_group(group: str) -> dict:
     """Delete a group (its id or name). Refused while a table's rules name it (list_groups says where): take it out of them first.
     Its domain's owners, or platform admins."""
@@ -2439,7 +2453,7 @@ async def delete_group(group: str) -> dict:
     return {"deleted": g["name"]}
 
 
-@tool(idempotent=True)
+@tool("adds", idempotent=True)
 async def add_group_member(group: str, person: str, note: str = "") -> dict:
     """Put a person (email) in a group. A domain's group: this PROPOSES it (anyone in the domain's workspaces may), and one of
     the domain's owners or stewards, not you, approves it (answer_group_request); the answer says "proposed". A
@@ -2449,7 +2463,7 @@ async def add_group_member(group: str, person: str, note: str = "") -> dict:
     return await groups.add_member(me(), group, person, note)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def remove_group_member(group: str, person: str, note: str = "") -> dict:
     """Take a person (email) out of a group: its rules no longer hold for them, from the next query (they may see fewer rows, or a
     column masked; or more, where the group's rule lets its people see more). A domain's group: proposed, as add_group_member."""
@@ -2457,7 +2471,7 @@ async def remove_group_member(group: str, person: str, note: str = "") -> dict:
     return await groups.remove_member(me(), group, person, note)
 
 
-@tool()
+@tool("destroys")
 async def answer_group_request(request: int, approve: bool, reason: str = "") -> dict:
     """Approve (made at once) or decline (reason required) a proposed member change of a domain's group (list_groups'
     waiting). The domain's owners and stewards, or a platform admin; never the person who proposed it. A person's decision:
@@ -2466,20 +2480,20 @@ async def answer_group_request(request: int, approve: bool, reason: str = "") ->
     return await groups.answer(me(), request, approve, reason)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_alerts(workspace: str = "", state: str = "") -> dict:
     """Every alert across your workspaces (or one): on SQL, streaming, data quality; state firing, error, warning, watching or off, and when it last fired."""
     pid = (await _ws(workspace))["project-id"] if workspace else ""
     return {"alerts": [{k: a[k] for k in ("kind", "name", "workspace", "what", "state", "on", "last", "last_text")} | {"url": config.PUBLIC_URL + a["url"]} for a in await overview.all_alerts(me(), pid, "", state)]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_all_eventstreams() -> dict:
     """The real-time hub: every eventstream in your workspaces, with the alerts on it and the pipelines it starts."""
     return {"eventstreams": [{k: s[k] for k in ("name", "workspace", "alerts", "pipelines")} for s in await overview.streams(me())]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def storage_report(workspace: str) -> dict:
     """How much room a workspace's lakehouses take (bytes): tables now, kept for them (earlier states), Files; the largest tables and folders, what grew in 30 days."""
     w = await _ws(workspace)
@@ -2488,7 +2502,7 @@ async def storage_report(workspace: str) -> dict:
                                                  "counted": x["now"]["day"] if x["now"] else None} for x in r["lakehouses"]], "largest_tables": r["tables"][:20], "largest_folders": r["folders"][:20]}
 
 
-@tool()
+@tool("adds")
 async def scan_new_pii(lakehouse: str, schema: str, table: str, auto_mask: bool = False) -> dict:
     """Scan a table now for private data, in its columns and inside JSON payloads (SSN, IBAN, email, phone, card, BSN, IP): what it holds, what came with new
     columns, and which columns no mask hides yet. auto_mask=True (workspace admins) masks those, next to the rules the table has; a JSON column is hidden
@@ -2497,7 +2511,7 @@ async def scan_new_pii(lakehouse: str, schema: str, table: str, auto_mask: bool 
     return await privatedata.scan_new_columns(me(), pid, lakehouse, schema, table, auto_mask=auto_mask)
 
 
-@tool()
+@tool("adds")
 async def create_table_branch(lakehouse: str, schema: str, table: str, branch: str, note: str = "") -> dict:
     """Create a zero-copy Iceberg table branch at the table's current snapshot for production-shape PR testing with zero data duplication."""
     from . import tablebranch
@@ -2505,7 +2519,7 @@ async def create_table_branch(lakehouse: str, schema: str, table: str, branch: s
     return await tablebranch.create_branch(me(), lakehouse, schema, table, branch, note)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_table_branches(lakehouse: str, schema: str = "", table: str = "") -> dict:
     """List zero-copy Iceberg table branches on a lakehouse or specific table."""
     from . import tablebranch
@@ -2513,7 +2527,7 @@ async def list_table_branches(lakehouse: str, schema: str = "", table: str = "")
     return {"branches": tablebranch.list_branches(lakehouse, schema, table)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def diff_table_branch(lakehouse: str, schema: str, table: str, branch: str) -> dict:
     """Compare row counts and schema between a zero-copy Iceberg branch and main before merging."""
     from . import tablebranch
@@ -2521,7 +2535,7 @@ async def diff_table_branch(lakehouse: str, schema: str, table: str, branch: str
     return await tablebranch.diff_branch(me(), lakehouse, schema, table, branch)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def merge_table_branch(lakehouse: str, schema: str, table: str, branch: str, allow_breaking: bool = False) -> dict:
     """Fast-forward main to a zero-copy Iceberg branch. Refused when main has changes the branch doesn't (they would be lost: make a new branch from the current state), and for breaking schema changes unless allow_breaking=True. Show the person diff_table_branch first."""
     from . import tablebranch
@@ -2529,7 +2543,7 @@ async def merge_table_branch(lakehouse: str, schema: str, table: str, branch: st
     return await tablebranch.merge_branch(me(), lakehouse, schema, table, branch, allow_breaking=allow_breaking)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def drop_table_branch(lakehouse: str, schema: str, table: str, branch: str) -> dict:
     """Drop a zero-copy Iceberg table branch."""
     from . import tablebranch
@@ -2537,7 +2551,7 @@ async def drop_table_branch(lakehouse: str, schema: str, table: str, branch: str
     return await tablebranch.drop_branch(me(), lakehouse, schema, table, branch)
 
 
-@tool()
+@tool("destroys")
 async def run_table_backfill(lakehouse: str, schema: str, table: str, sql_template: str, start_date: str, end_date: str, step: str = "day", pause_pipeline_id: int = 0, dry_run: bool = False, force: bool = False, wait_seconds: int = 30) -> dict:
     """Replay a table window by window (day, week, month): the template runs once per window with {{start}}, {{end}} (the day after it: use <) and
     {{partition}}. Each statement must write this table only, by MERGE on a key, or by DELETE then INSERT of just the window; others are refused unless
@@ -2549,7 +2563,7 @@ async def run_table_backfill(lakehouse: str, schema: str, table: str, sql_templa
                                           step=step, pause_pipeline_id=pause_pipeline_id or None, dry_run=dry_run, force=force, wait_seconds=wait_seconds)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_backfill_runs(workspace: str, limit: int = 20) -> dict:
     """List recent partition-aware table backfill runs for a workspace."""
     from . import tablebranch
@@ -2557,7 +2571,7 @@ async def list_backfill_runs(workspace: str, limit: int = 20) -> dict:
     return {"runs": tablebranch.list_backfills(w["project-id"], limit)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_period_locks(lakehouse: str, schema: str = "", table: str = "") -> dict:
     """List Period-Locked Iceberg snapshot tags (e.g. 2026-Q3-CLOSE) on a lakehouse or specific table."""
     from . import history
@@ -2565,7 +2579,7 @@ async def list_period_locks(lakehouse: str, schema: str = "", table: str = "") -
     return {"locks": history.list_period_locks(lakehouse, schema, table)}
 
 
-@tool()
+@tool("adds")
 async def lock_period_snapshot(lakehouse: str, schema: str, table: str, tag: str, snapshot_id: str = "", note: str = "", retention_days: int = 3650) -> dict:
     """Create an immutable Period Lock (Apache Iceberg named snapshot tag, e.g. '2026-Q3-CLOSE') on a table's current or named snapshot so closed accounting periods never silently shift."""
     from . import history
@@ -2573,7 +2587,7 @@ async def lock_period_snapshot(lakehouse: str, schema: str, table: str, tag: str
     return await history.lock_period(me(), lakehouse, schema, table, tag, snapshot=snapshot_id or None, note=note, retention_days=retention_days)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def unlock_period_snapshot(lakehouse: str, schema: str, table: str, tag: str, reason: str) -> dict:
     """Unlock (remove) a Period Lock tag on a table, recording an audited reason."""
     from . import history
@@ -2581,7 +2595,7 @@ async def unlock_period_snapshot(lakehouse: str, schema: str, table: str, tag: s
     return await history.unlock_period(me(), lakehouse, schema, table, tag, reason)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: str, key_columns: list[str], measure_column: str, group_by: str = "", compare_to: str = "", limit: int = 10) -> dict:
     """'Why Did History Move?' variance diff: compare a Period Lock tag against current main (or another tag/snapshot), decomposing movement into added/backdated rows, deleted rows, attribute/territory remaps, value restatements, and schema changes. key_columns must name one row each. Counts and totals are of every difference; limit: how many examples of each kind."""
     from . import history
@@ -2590,7 +2604,7 @@ async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: 
                                        group_by=group_by, compare_to=compare_to or None, limit=limit)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def column_impact(target: str, max_depth: int = 10) -> dict:
     """Upstream schema blast-radius analysis (CORE-05): given 'lakehouse.schema.table.column' (or 'lakehouse.schema.table'),
     traces downstream column lineage across materialized lake views, OpenLineage writes, semantic model measures/dimensions/relationships,
@@ -2604,7 +2618,7 @@ async def column_impact(target: str, max_depth: int = 10) -> dict:
     return columnlineage.impact(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def column_lineage(target: str, max_depth: int = 10) -> dict:
     """End-to-end column lineage (upstream origins + downstream impact) for 'lakehouse.schema.table.column' or 'lakehouse.schema.table'."""
     from . import columnlineage
@@ -2614,7 +2628,7 @@ async def column_lineage(target: str, max_depth: int = 10) -> dict:
     return columnlineage.lineage_of(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def morning_confidence_digest(workspace: str = "") -> dict:
     """Morning Confidence Digest (pre-meeting readiness): overall quality & freshness status, score, open business-meaning
     drift incidents (picklist drift, reconciliation mismatches, rules — routed to Stewards/Owners), open pipeline/freshness
@@ -2624,7 +2638,7 @@ async def morning_confidence_digest(workspace: str = "") -> dict:
     return qualityincidents.morning_digest(pids)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_quality(workspace: str, lakehouse: str = "") -> dict:
     """Data quality: the workspace's tables with checks; per table how many checks pass and its quality score (the checks'
     % correct, weighted), per dimension; per check its % correct (passed of in scope), target, what it found, and the trend."""
@@ -2674,7 +2688,7 @@ def _doc(extra: str):
     return deco
 
 
-@tool()
+@tool("destroys")
 @_doc(CHECK_DOC)
 async def save_quality_checks(lakehouse: str, schema: str, table: str, checks: list[dict], schedule: str = "", emails: str = "", webhook: str = "") -> dict:
     """Set a table's data quality checks (all of them: replaces what was there, except those from templates; an empty list removes them).
@@ -2685,7 +2699,7 @@ async def save_quality_checks(lakehouse: str, schema: str, table: str, checks: l
     return {"checks": [quality.describe(c) for c in q["checks"]], "url": f"{config.PUBLIC_URL}/w/{pid}/quality"}
 
 
-@tool(read_only=True)
+@tool("reads")
 @_doc(CHECK_DOC)
 async def preview_quality_check(lakehouse: str, schema: str, table: str, check: dict) -> dict:
     """Run one check now without saving it: its % correct, what it found, the % per slice and up to 20 failing rows (as you may
@@ -2702,7 +2716,7 @@ async def preview_quality_check(lakehouse: str, schema: str, table: str, check: 
     return out
 
 
-@tool(read_only=True)
+@tool("reads")
 async def quality_failing_rows(lakehouse: str, check_id: int, run_id: int = 0) -> dict:
     """The rows a check found failing (list_quality gives the check ids): on its own table as they were at that run (the
     last one by default), read as you, under your row and column security; for checks over other datasets, what differed.
@@ -2719,14 +2733,14 @@ async def quality_failing_rows(lakehouse: str, check_id: int, run_id: int = 0) -
     return out
 
 
-@tool()
+@tool("adds")
 async def run_quality_checks(lakehouse: str, table: str = "") -> dict:
     """Run the checks of one table ("schema.table") or of all that have checks, now: each check's % correct and the table's score."""
     pid = await _lh(lakehouse, write=True)
     return {"tables": await quality.run_lakehouse(pid, lakehouse, table, me(), "mcp", me().name or me().username)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def quality_scores(workspace: str = "", domain: str = "", product: str = "") -> dict:
     """Data quality scores above a table, for one workspace, domain or data product (give one): the score (its tables' scores
     averaged, each table once; a table's is its checks' % correct, weighted), tables clean (every check passing), checks
@@ -2748,7 +2762,7 @@ async def quality_scores(workspace: str = "", domain: str = "", product: str = "
     return {"domains": [{k: v for k, v in x.items() if k != "trend"} for x in qualityscores.domains() if datagov.may_view_domain(me(), datagov.domain(x["id"]))]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_quality_templates() -> dict:
     """Data quality rule templates: checks written once and applied to every column of a glossary term, every table of a
     domain (or those with a named column) or columns of a table; where each is applied, how many checks it made, and where it
@@ -2759,7 +2773,7 @@ async def list_quality_templates() -> dict:
                            "skipped": t["skipped"]} for t in qualitytemplates.all_templates()]}
 
 
-@tool()
+@tool("destroys")
 async def save_quality_template(name: str, check: dict, description: str = "", domain: str = "") -> dict:
     """Make or change (same name) a data quality rule template: a check without a table, as in save_quality_checks but no
     "columns"; write {column} where the column goes ("condition": "{column} >= 0"). Kinds that fit: not_null, range, pattern,
@@ -2775,7 +2789,7 @@ async def save_quality_template(name: str, check: dict, description: str = "", d
     return {"id": t["id"], "name": t["name"], "check": t["definition"]}
 
 
-@tool()
+@tool("adds")
 async def apply_quality_template(template: str, to: str, term: str = "", domain: str = "", column: str = "", table: str = "",
                                  columns: list[str] | None = None) -> dict:
     """Apply a rule template (id or name). to = "term" (every column linked to the glossary term, now and later), "domain"
@@ -2791,7 +2805,7 @@ async def apply_quality_template(template: str, to: str, term: str = "", domain:
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("destroys")
 async def remove_quality_template(template: str, use_id: int = 0) -> dict:
     """Remove a rule template with every check it made, or with use_id (list_quality_templates' applied_to) take it off one
     place only."""
@@ -2806,7 +2820,7 @@ async def remove_quality_template(template: str, use_id: int = 0) -> dict:
     return {"removed": template}
 
 
-@tool()
+@tool("reads")
 async def suggest_quality_checks(lakehouse: str, table: str, ask: str = "") -> dict:
     """AI: quality checks drafted for a table ("schema.table") from what's asked in words, or (ask empty) from its columns,
     sample values, descriptions and glossary terms. Each comes measured on the data now (% correct, what it found) or with
@@ -2822,7 +2836,7 @@ async def suggest_quality_checks(lakehouse: str, table: str, ask: str = "") -> d
                              **({"pct": s["preview"]["pct"], "found": s["preview"]["found"], "ok": s["preview"]["ok"]} if s["preview"] else {})} for s in got]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def explain_quality_failure(lakehouse: str, check_id: int) -> dict:
     """Why a quality check fails: since which run, where the failures concentrate (values of the table's grouping columns,
     read as you), what writes the table (lineage) and how its sources' checks do, and what's downstream (tables, data
@@ -2835,7 +2849,7 @@ async def explain_quality_failure(lakehouse: str, check_id: int) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_quality_incidents(workspace: str) -> dict:
     """Data quality incidents of a workspace: open, accepted (until a date) and closed in the last 30 days. At most one per
     table; a table written from one with an open incident joins it as affected; they close by themselves after two
@@ -2850,7 +2864,7 @@ async def list_quality_incidents(workspace: str) -> dict:
                           for i in qualityincidents.for_workspace(w["project-id"])]}
 
 
-@tool()
+@tool("adds")
 async def act_on_quality_incident(workspace: str, incident: int, action: str, until: str = "", note: str = "") -> dict:
     """action "accept" (known: until a date YYYY-MM-DD, with a note; it leaves the to-do and comes back if it gets worse or the
     date passes), "reopen" (an accepted one) or "take" (make it yours). For its owner, the table's steward and the
@@ -2884,7 +2898,7 @@ async def act_on_quality_incident(workspace: str, incident: int, action: str, un
     return {"id": i["id"], "state": i["state"], "owner": i["owner_name"], "accepted_until": i["accepted_until"]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def export_quality_contract(lakehouse: str, table: str) -> dict:
     """A table's ("schema.table") quality checks as an Open Data Contract Standard v3 document (YAML): library metrics and SQL
     where ODCS has words for them, and every check as Poldrix's own too (a round trip loses nothing)."""
@@ -2894,7 +2908,7 @@ async def export_quality_contract(lakehouse: str, table: str) -> dict:
     return {"yaml": qualityodcs.export(quality.find(pid, lakehouse, schema, name), lakehouse, schema, name)}
 
 
-@tool()
+@tool("adds")
 async def import_quality_contract(lakehouse: str, table: str, yaml_text: str) -> dict:
     """Add a table's checks from an ODCS v3 document's quality (the object named like the table): nullValues,
     duplicateValues, invalidValues (validValues or pattern), rowCount, SQL counts that must be 0, and Poldrix's own. Checks
@@ -2914,7 +2928,7 @@ async def import_quality_contract(lakehouse: str, table: str, yaml_text: str) ->
     return {"added": len(add), "skipped": skipped}
 
 
-@tool(idempotent=True)
+@tool("adds", idempotent=True)
 async def set_lake_view_refresh(lakehouse: str, on_change: bool) -> dict:
     """Refresh a lakehouse's materialized lake views when what they read changes (checked every 2 minutes; the views that read a
     changed table and the views that read those; as the workspace identity), or stop that. Schedules stay as they are."""
@@ -2926,7 +2940,7 @@ async def set_lake_view_refresh(lakehouse: str, on_change: bool) -> dict:
     return {"lakehouse": lakehouse, "on_change": on_change}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_lake_views(lakehouse: str) -> dict:
     """A lakehouse's materialized lake views: definition, constraints, what each reads (lineage, in
     refresh order), last refresh (status, rows, rows dropped per constraint = the data quality report)
@@ -2944,7 +2958,7 @@ async def list_lake_views(lakehouse: str) -> dict:
                             for r in lakeviews.runs_for(lakehouse, 10)]}
 
 
-@tool()
+@tool("adds")
 async def create_table(lakehouse: str, schema: str, table: str, columns: str) -> dict:
     """Create an empty Iceberg table. columns: "id bigint, name varchar, price decimal(10,2),
     created timestamp(6)". (CREATE TABLE ... AS SELECT via run_sql works too.)"""
@@ -2953,7 +2967,7 @@ async def create_table(lakehouse: str, schema: str, table: str, columns: str) ->
     return {"created": f"{lakehouse}.{schema}.{table}"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def drop_table(lakehouse: str, schema: str, table: str, is_view: bool = False) -> dict:
     """Drop a table (and its data) or a view/shortcut."""
     await _lh(lakehouse, write=True)
@@ -2961,7 +2975,7 @@ async def drop_table(lakehouse: str, schema: str, table: str, is_view: bool = Fa
     return {"dropped": f"{lakehouse}.{schema}.{table}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def plan_handover(source_lakehouse: str, tables: list[str], target_lakehouse: str, items: list[str] | None = None) -> dict:
     """What handing tables over to another team would do, changing nothing (docs/sharing.md). tables: "schema.table"
     of source_lakehouse; target_lakehouse: a lakehouse of the workspace that will own them. items: pipelines and notebooks to move
@@ -2972,7 +2986,7 @@ async def plan_handover(source_lakehouse: str, tables: list[str], target_lakehou
     return handover.shown(await handover.plan(me(), source_lakehouse, tables, target_lakehouse, items))
 
 
-@tool()
+@tool("destroys")
 async def hand_over(source_lakehouse: str, tables: list[str], target_lakehouse: str, plan_id: str, items: list[str] | None = None,
                     rewrite_consumers: bool = True) -> dict:
     """Hand tables (and the pipelines and notebooks that build them) over to another workspace, as plan_handover showed (plan_id
@@ -2986,7 +3000,7 @@ async def hand_over(source_lakehouse: str, tables: list[str], target_lakehouse: 
     return await handover.apply(me(), source_lakehouse, tables, target_lakehouse, items, plan_id, rewrite_consumers)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def plan_schema_move(lakehouse: str, moves: list[dict]) -> dict:
     """What moving tables to another schema of the same lakehouse would do, changing nothing: to put a lakehouse's layout
     right (layers are schemas: bronze_<source>, silver_<area>, gold_<subject>). moves: [{"from": "schema" (all its tables) or
@@ -2998,7 +3012,7 @@ async def plan_schema_move(lakehouse: str, moves: list[dict]) -> dict:
     return await schemamove.plan(me(), lakehouse, moves)
 
 
-@tool()
+@tool("destroys")
 async def move_to_schema(lakehouse: str, moves: list[dict], plan_id: str) -> dict:
     """Move tables to another schema, as plan_schema_move showed (plan_id from it). Tables are renamed (their history stays),
     lake views and views are made again there; descriptions, owners, rules, quality, shares, data access roles and data
@@ -3009,7 +3023,7 @@ async def move_to_schema(lakehouse: str, moves: list[dict], plan_id: str) -> dic
     return await schemamove.apply(me(), lakehouse, moves, plan_id)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_product_rules(product: str) -> dict:
     """A data product's rules (row rules and masks on its semantic model) and where each holds: holds_on lists, per table of
     the product, the filter a rule becomes there (through the model's relationships), not_reached the tables a row rule
@@ -3019,7 +3033,7 @@ async def get_product_rules(product: str) -> dict:
     return productrules.shown(p)
 
 
-@tool(idempotent=True)
+@tool("destroys", idempotent=True)
 async def save_product_rules(product: str, rows: list[dict] | None = None, columns: list[dict] | None = None) -> dict:
     """Set a data product's rules, all of them (none: its tables aren't limited by it any more): its owner, its workspace's
     admins and its domain's owners (writing in its workspace). Written once on the product's semantic model, they hold on every table of the product
@@ -3042,7 +3056,7 @@ async def save_product_rules(product: str, rows: list[dict] | None = None, colum
     return productrules.shown(p)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def explain_access(table: str) -> dict:
     """Why you see fewer rows of a table, or some of its columns masked: which rules limit you (the table's own, its
     workspace's admins; or a data product's, by rule name with the product and its owner), and so whom to ask. table:
@@ -3064,7 +3078,7 @@ async def explain_access(table: str) -> dict:
     return {"table": table, **via, "limited": True, "rows_limited": lim["rows"], "masked": lim["masked"], "why": lim.get("why", [])}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def plan_switch_to_product(product: str, workspace: str) -> dict:
     """What switching a workspace from plain table shares to a data product it subscribes to would do, changing nothing: its
     table shortcuts that read the product's tables (they'd read the subscription's views, same names), its items naming
@@ -3079,7 +3093,7 @@ async def plan_switch_to_product(product: str, workspace: str) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("destroys")
 async def switch_to_product(product: str, workspace: str, plan_id: str, lose_columns: bool = False, spark_breaks: bool = False) -> dict:
     """Switch a workspace from plain table shares to its subscription of a data product, as plan_switch_to_product showed
     (plan_id): shortcuts read the product's views (queries, reports and notebooks keep their names), items naming its
@@ -3095,7 +3109,7 @@ async def switch_to_product(product: str, workspace: str, plan_id: str, lose_col
         raise ToolError(str(e)) from None
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_handovers(workspace: str) -> dict:
     """Hand-overs from or to a workspace: when, by whom, which tables and items, and what was done."""
     from . import handover
@@ -3106,7 +3120,7 @@ async def list_handovers(workspace: str) -> dict:
             "retired_forwarding": [r for c in (x["catalog"] for x in db.q("select catalog from lakehouses where project_id=?", pid)) for r in forwarding.retired(c)]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def plan_retire_forwarding(lakehouse: str, days: int = 30, since: str = "") -> dict:
     """What retiring a lakehouse's forwarding names would do, changing nothing. A hand-over leaves each moved table's old
     name in the source lakehouse as a shortcut to it (and shares the moved table back so the name reads); this lists every
@@ -3125,7 +3139,7 @@ async def plan_retire_forwarding(lakehouse: str, days: int = 30, since: str = ""
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("destroys")
 async def retire_forwarding(lakehouse: str, plan_id: str, names: list[str] | None = None, days: int = 30, since: str = "") -> dict:
     """Retire the forwarding names plan_retire_forwarding found unused (names: only these, lakehouse.schema.table): each
     shortcut goes, and the share back of the moved table when nothing else needs it. Recorded and audited; put back with
@@ -3148,7 +3162,7 @@ def _since_ts(since: str) -> float | None:
     return (d if d.tzinfo else d.astimezone()).timestamp()
 
 
-@tool()
+@tool("destroys")
 async def repoint_forwarding(lakehouse: str, names: list[str], apply: bool = False) -> dict:
     """Rewrite the items that name forwarding names (lakehouse.schema.table, from plan_retire_forwarding's in_use) to name
     the moved tables instead: in full in every workspace you can write in, and as schema.table in the old lakehouse's own
@@ -3163,7 +3177,7 @@ async def repoint_forwarding(lakehouse: str, names: list[str], apply: bool = Fal
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("adds")
 async def put_back_forwarding(lakehouse: str, names: list[str]) -> dict:
     """Make retired forwarding names again (lakehouse.schema.table): the shortcut reading what it read, and the share back
     as it was. retired lists them: list_handovers."""
@@ -3174,7 +3188,7 @@ async def put_back_forwarding(lakehouse: str, names: list[str]) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_data_roles(lakehouse: str) -> dict:
     """A lakehouse's data access roles (Fabric: OneLake security): what the workspace's readers may read there. Readers (a workspace
     role: set_member_role "reader") see items but no data except what a role gives: schemas (all their tables), tables, Files folders.
@@ -3188,7 +3202,7 @@ async def list_data_roles(lakehouse: str) -> dict:
                                               for r in dataroles.of_lakehouse(lakehouse)]}
 
 
-@tool(idempotent=True)
+@tool("destroys", idempotent=True)
 async def save_data_role(lakehouse: str, name: str, tables: list[str] | None = None, folders: list[str] | None = None,
                          members: list[str] | None = None, id: int = 0) -> dict:
     """Create or change (id) a data access role, as a workspace admin: tables as "schema" (the whole schema, new tables too) or
@@ -3204,7 +3218,7 @@ async def save_data_role(lakehouse: str, name: str, tables: list[str] | None = N
             "url": f"{config.PUBLIC_URL}/w/{pid}/lh/{lakehouse}?pane=access"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_data_role(lakehouse: str, role: int | str) -> dict:
     """Delete a data access role (its id or name): its readers stop reading what it gave."""
     from . import dataroles
@@ -3240,7 +3254,7 @@ async def _shortcut_to(target: str, lakehouse: str, schema: str, table: str) -> 
     return "made"
 
 
-@tool()
+@tool("adds")
 async def share_table(workspace: str, lakehouse: str, schema: str, table: str, with_workspace: str, shortcut_into: str = "",
                       reason: str = "", until: str = "") -> dict:
     """Share a table read-only with another workspace (as a workspace admin): everyone there, and its pipelines, may read this one
@@ -3267,7 +3281,7 @@ async def share_table(workspace: str, lakehouse: str, schema: str, table: str, w
     return out
 
 
-@tool()
+@tool("adds")
 async def share_tables(workspace: str, lakehouse: str, with_workspace: str, tables: list[str] | None = None, schema: str = "",
                        shortcut_into: str = "", reason: str = "", until: str = "") -> dict:
     """share_table for several tables in one go: tables ["<schema>.<table>", …] or every table of a schema, with a shortcut to
@@ -3313,7 +3327,7 @@ async def share_tables(workspace: str, lakehouse: str, with_workspace: str, tabl
             **({"warning": readiness.said(not_ready), "not_ready": not_ready} if not_ready else {})}
 
 
-@tool()
+@tool("destroys")
 async def unshare_table(workspace: str, lakehouse: str, schema: str, table: str, with_workspace: str) -> dict:
     """Stop sharing a table with a workspace: its people can't read it any more (shortcuts to it there stop working)."""
     w, other = await _ws(workspace), await _ws(with_workspace)
@@ -3328,7 +3342,7 @@ async def unshare_table(workspace: str, lakehouse: str, schema: str, table: str,
     return {"stopped": f"{lakehouse}.{schema}.{table}", "with": other["project-name"]}
 
 
-@tool()
+@tool("adds")
 async def renew_share(workspace: str, lakehouse: str, schema: str, table: str, with_workspace: str, until: str = "", reason: str = "") -> dict:
     """Renew a table share (as an admin of the sharing workspace): a new end date (until, ISO date YYYY-MM-DD; 90 days from today
     when not given, at most a year ahead), and a new reason when given (else it keeps its own; across domains a share needs
@@ -3342,7 +3356,7 @@ async def renew_share(workspace: str, lakehouse: str, schema: str, table: str, w
     return {"renewed": f"{lakehouse}.{schema}.{table}", "with": other["project-name"], "until": r["until"], "reason": r["reason"], "policy": r["policy"]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_shared_tables(workspace: str) -> dict:
     """Tables this workspace shares with others, and tables others share with it (use those through create_shortcut). Each with
     its share policy: policy ("across" domains: has a reason and an end date; "within" a domain; "before": shared before the
@@ -3374,7 +3388,7 @@ async def list_shared_tables(workspace: str) -> dict:
     return {"shares": mine, "shared_with_this_workspace": theirs, **({"make_a_product": product} if product else {}), **({"ended": ended} if ended else {})}
 
 
-@tool()
+@tool("adds")
 async def grant_pipeline_trigger(workspace: str, pipeline: str | int, to_workspace: str) -> dict:
     """Let another workspace start one of this workspace's pipelines (as a workspace admin here; you must be in the other one too).
     Its Run pipeline steps, alerts and streaming alerts may then name it as "<this workspace>/<pipeline>". The run runs here, as
@@ -3387,7 +3401,7 @@ async def grant_pipeline_trigger(workspace: str, pipeline: str | int, to_workspa
     return {"pipeline": p["name"], "may_start_it": g["with"], "ref": f"{w['project-id']}/{p['id']}", "id": g["id"]}
 
 
-@tool()
+@tool("destroys")
 async def revoke_pipeline_trigger(workspace: str, pipeline: str | int, to_workspace: str) -> dict:
     """Stop another workspace starting this pipeline: its steps and alerts that start it fail from their next run on."""
     from . import pipelinegrants as pg
@@ -3403,7 +3417,7 @@ async def revoke_pipeline_trigger(workspace: str, pipeline: str | int, to_worksp
     return {"pipeline": p["name"], "stopped": pg.ws_name(g["from_pid"])}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_pipeline_triggers(workspace: str) -> dict:
     """Pipelines of this workspace that other workspaces may start, and other workspaces' pipelines this one may start (name those in a
     Run pipeline step's target or an alert's pipeline action as "<workspace>/<pipeline>", with ref or names)."""
@@ -3419,7 +3433,7 @@ async def list_pipeline_triggers(workspace: str) -> dict:
     return {"others_may_start": given, "this_workspace_may_start": theirs}
 
 
-@tool()
+@tool("adds")
 async def create_shortcut(lakehouse: str, schema: str, name: str, source: str) -> dict:
     """Table shortcut (no copy) to a table in another lakehouse: source "<lakehouse>.<schema>.<table>".
     Readable from SQL, reports and Spark notebooks (`spark.table("<schema>.<name>")`); readers
@@ -3432,7 +3446,7 @@ async def create_shortcut(lakehouse: str, schema: str, name: str, source: str) -
     return {"shortcut": f"{lakehouse}.{schema}.{name}", "source": source}
 
 
-@tool()
+@tool("adds")
 async def create_files_shortcut(lakehouse: str, path: str, source_lakehouse: str = "", source_path: str = "",
                                 connection: str = "", bucket: str = "", prefix: str = "") -> dict:
     """Files shortcut (no copy): a folder Files/<path> that shows either a folder of another
@@ -3454,7 +3468,7 @@ async def create_files_shortcut(lakehouse: str, path: str, source_lakehouse: str
             "source": f"{source_lakehouse}/Files/{source_path}" if not connection else f"s3://{bucket}/{prefix}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_shortcuts(lakehouse: str, check: bool = False) -> dict:
     """A lakehouse's shortcuts: tables (schema.name -> source table) and Files folders. check: also whether each still works as you
     read it (state ok, stale (its source's columns changed: reading it makes it again), unshared, unreadable, gone (its source),
@@ -3470,7 +3484,7 @@ async def list_shortcuts(lakehouse: str, check: bool = False) -> dict:
             "files": [{"path": "Files/" + s["path"], "source": s["source"], **state(s)} for s in files]}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def remove_shortcut(lakehouse: str, path: str, force: bool = False) -> dict:
     """Remove a shortcut (never its source's data): "Files/<folder>" for a Files shortcut, or
     "<schema>.<name>" for a table shortcut. A table shortcut that items still name (apps, notebooks, queries, pipelines,
@@ -3498,7 +3512,7 @@ async def remove_shortcut(lakehouse: str, path: str, force: bool = False) -> dic
 
 
 # ── lakehouse Files ─────────────────────────────────────────────────────
-@tool(read_only=True)
+@tool("reads")
 async def list_files(lakehouse: str, path: str = "") -> dict:
     """A folder in the lakehouse's Files area (path relative to Files/)."""
     pid = await _lh(lakehouse)
@@ -3519,7 +3533,7 @@ async def _files_at(pid, lakehouse, path, write=False):
         raise ToolError(str(e)) from None
 
 
-@tool(read_only=True)
+@tool("reads")
 async def read_file(lakehouse: str, path: str, max_bytes: int = 200_000) -> dict:
     """Read a file from Files/ (text, or base64 for binary), up to max_bytes."""
     pid = await _lh(lakehouse)
@@ -3536,7 +3550,7 @@ async def read_file(lakehouse: str, path: str, max_bytes: int = 200_000) -> dict
     return {"path": path, "size": size, "base64": base64.b64encode(part).decode(), "truncated": truncated}
 
 
-@tool()
+@tool("destroys")
 async def write_file(lakehouse: str, path: str, text: str = "", base64_content: str = "") -> dict:
     """Write a file into Files/ (text, or base64 for binary; up to ~20 MB through MCP; use
     upload_file_from_url or a pipeline Copy step for big files)."""
@@ -3757,7 +3771,7 @@ async def fetch_to_files(pid: str, lakehouse: str, dest: str, url: str, wait_sec
                     "the file appears in Files/ only when it's complete"}
 
 
-@tool(open_world=True)
+@tool("destroys", open_world=True)
 async def upload_file_from_url(lakehouse: str, url: str, path: str = "", wait_seconds: int = 30) -> dict:
     """Download a public URL into Files/ (Fabric: upload). path: target file path under Files/
     (default: the URL's file name at the root). Up to 300 MB; for whole folders of files or
@@ -3771,7 +3785,7 @@ async def upload_file_from_url(lakehouse: str, url: str, path: str = "", wait_se
     return await fetch_to_files(pid, lakehouse, dest, url, wait_seconds)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_job(job: int, wait_seconds: int = 0) -> dict:
     """A Studio background job (a download upload_file_from_url left running, maintain_tables, a Load to table, a lake
     view refresh; monitor_runs lists them as kind "job" with run_id = the job): status running, success, failed or
@@ -3791,7 +3805,7 @@ async def get_job(job: int, wait_seconds: int = 0) -> dict:
             "seconds": round((j["finished"] or time.time()) - j["started"]) if j["started"] else None}
 
 
-@tool()
+@tool("adds")
 async def make_folder(lakehouse: str, path: str) -> dict:
     """Create a folder in Files/."""
     pid = await _lh(lakehouse, write=True)
@@ -3800,7 +3814,7 @@ async def make_folder(lakehouse: str, path: str) -> dict:
     return {"created": "Files/" + path.removeprefix("Files/")}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_file(lakehouse: str, path: str) -> dict:
     """Delete a file or folder (recursively) in Files/."""
     pid = await _lh(lakehouse, write=True)
@@ -3814,7 +3828,7 @@ async def delete_file(lakehouse: str, path: str) -> dict:
     return {"deleted": "Files/" + p}
 
 
-@tool()
+@tool("destroys")
 async def load_file_to_table(lakehouse: str, path: str, schema: str, table: str, mode: str = "overwrite",
                              leading_zeros: str = "text") -> dict:
     """Fabric "Load to table": a CSV / Parquet / JSON / Excel (.xlsx: its first sheet, first row as names) file (or a folder of
@@ -3829,7 +3843,7 @@ async def load_file_to_table(lakehouse: str, path: str, schema: str, table: str,
     return {"table": f"{lakehouse}.{schema}.{table}", "rows_loaded": n}
 
 
-@tool(open_world=True)
+@tool("destroys", open_world=True)
 async def ai_transform_files(lakehouse: str, folder: str, table: str, function: str, options: dict | None = None,
                              keep_going: bool = True) -> dict:
     """An AI function on the files of a Files folder (also a shortcut's), into a table (Fabric: AI shortcut transformations).
@@ -3859,7 +3873,7 @@ async def ai_transform_files(lakehouse: str, folder: str, table: str, function: 
 
 
 # ── workspace files: notebooks, scripts, environment ────────────────────
-@tool(read_only=True)
+@tool("reads")
 async def list_workspace_files(workspace: str) -> dict:
     """Notebooks (.ipynb), scripts (.py), requirements.txt and other files stored in the workspace
     (shared by every member; JupyterLab shows them under shared/<workspace>/)."""
@@ -3916,7 +3930,7 @@ async def _cells_of(pid: str, name: str) -> list[dict]:
     return out
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_notebook_comments(workspace: str, notebook: str, resolved: bool = False) -> dict:
     """Comments on a notebook's cells (Fabric: notebook comments): threads, each on a cell (its index now, or null when the cell
     is gone; and the code it was on), with replies; open ones only unless resolved=true."""
@@ -3930,7 +3944,7 @@ async def list_notebook_comments(workspace: str, notebook: str, resolved: bool =
                                            for t in nbcomments.threads(w["project-id"], name, resolved=resolved)]}
 
 
-@tool()
+@tool("adds")
 async def comment_on_notebook(workspace: str, notebook: str, text: str, cell: int = -1, reply_to: int = 0) -> dict:
     """Comment on a cell of a notebook (cell: its index, as read_notebook gives it), or reply to a thread (reply_to: a comment's
     id, from list_notebook_comments). @username in the text mails that member of the workspace. Members comment, viewers too."""
@@ -3952,7 +3966,7 @@ async def comment_on_notebook(workspace: str, notebook: str, text: str, cell: in
     return {"id": c["id"], "thread": c["parent_id"] or c["id"], "mailed": await nbcomments.notify(pid, name, c, me())}
 
 
-@tool()
+@tool("adds")
 async def resolve_notebook_comment(workspace: str, notebook: str, comment: int, reopen: bool = False) -> dict:
     """Resolve a comment thread (its author, or a contributor or admin), or open it again (reopen=true)."""
     from . import nbcomments
@@ -3967,7 +3981,7 @@ async def resolve_notebook_comment(workspace: str, notebook: str, comment: int, 
     return {"thread": t["id"], "resolved": bool(t["resolved_at"])}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def read_notebook(workspace: str, notebook: str) -> dict:
     """A notebook's cells (index, type, source, and saved outputs/errors if any: for contributors, members and admins)."""
     w = await _ws(workspace)
@@ -3987,7 +4001,7 @@ async def read_notebook(workspace: str, notebook: str) -> dict:
             "default_lakehouse": (nb.get("metadata", {}).get("poldrix") or {}).get("lakehouse"), "cells": cells}
 
 
-@tool()
+@tool("destroys")
 async def write_notebook(workspace: str, notebook: str, cells: list[dict], lakehouse: str = "",
                          attach_lakehouse: bool = True, other_lakehouses: list[str] | None = None,
                          kernel: str = "pyspark", if_match: str = "") -> dict:
@@ -4029,7 +4043,7 @@ async def write_notebook(workspace: str, notebook: str, cells: list[dict], lakeh
             "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/nb/{name}"}
 
 
-@tool()
+@tool("destroys")
 async def edit_notebook_cell(workspace: str, notebook: str, index: int, source: str, type: str = "",
                              insert: bool = False, delete: bool = False) -> dict:
     """Change one cell: replace cell `index`'s source (and optionally type), insert a new cell at
@@ -4054,7 +4068,7 @@ async def edit_notebook_cell(workspace: str, notebook: str, index: int, source: 
     return {"notebook": name, "cells": len(cells)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def read_workspace_file(workspace: str, name: str) -> dict:
     """A text file stored in the workspace (scripts, requirements.txt, SQL)."""
     w = await _ws(workspace)
@@ -4064,7 +4078,7 @@ async def read_workspace_file(workspace: str, name: str) -> dict:
     return {"name": name, "modified": modified, "text": data.decode(errors="replace")[:500_000]}
 
 
-@tool()
+@tool("destroys")
 async def write_workspace_file(workspace: str, name: str, text: str) -> dict:
     """Create or replace a workspace file, e.g. a Python script for a pipeline script step
     (runs as the workspace identity with POLDRIX_* env and the poldrix helper importable)."""
@@ -4073,7 +4087,7 @@ async def write_workspace_file(workspace: str, name: str, text: str) -> dict:
     return {"written": name, "size": len(text.encode())}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_workspace_file(workspace: str, name: str) -> dict:
     """Delete a notebook or other workspace file (recycle bin: 7 days)."""
     w = await _writer(workspace)
@@ -4081,7 +4095,7 @@ async def delete_workspace_file(workspace: str, name: str) -> dict:
     return {"deleted": name}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_notebook_versions(workspace: str, notebook: str) -> dict:
     """A notebook's earlier saves (the newest 50, and named ones), newest first."""
     from . import nbversions
@@ -4090,7 +4104,7 @@ async def list_notebook_versions(workspace: str, notebook: str) -> dict:
                          for v in nbversions.list_for(w["project-id"], _nb_name(notebook))]}
 
 
-@tool()
+@tool("adds")
 async def restore_notebook_version(workspace: str, notebook: str, version_id: int) -> dict:
     """Make an earlier version the saved notebook (a new save: the current one stays in the versions)."""
     from . import nbversions
@@ -4100,7 +4114,7 @@ async def restore_notebook_version(workspace: str, notebook: str, version_id: in
     return {"restored": name, "version": version_id}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_environment(workspace: str) -> dict:
     """A workspace's Python environments: "requirements", its own (requirements.txt, installed for pipeline runs and by
     poldrix.environment() in notebooks), and "named": the ones a notebook or step can pick instead, each with its requirements
@@ -4114,7 +4128,7 @@ async def get_environment(workspace: str) -> dict:
     return {"requirements": text, "named": await environments.listing(w["project-id"])}
 
 
-@tool()
+@tool("destroys")
 async def set_environment(workspace: str, requirements: str = "", name: str = "", newer_versions: bool = False) -> dict:
     """Replace the workspace's requirements.txt (package requirements, one per line; index URLs allowed), or, with `name`, make or
     change a named environment ("churn-lgbm"): for work whose versions mustn't move with the others'. List everything it
@@ -4138,7 +4152,7 @@ async def set_environment(workspace: str, requirements: str = "", name: str = ""
         raise ToolError(str(e)) from None
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_environment(workspace: str, name: str) -> dict:
     """Delete a named environment (to the recycle bin). Refused while a pipeline step uses it."""
     from . import environments
@@ -4432,7 +4446,7 @@ def _pipeline_out(p: dict, writer: bool = True) -> dict:
     return out
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_pipelines(workspace: str, include_notebook_runs: bool = False) -> dict:
     """Pipelines of a workspace (including alerts and mirrors, which are one-step pipelines). The "Run: <notebook>" pipelines
     run_notebook makes aren't listed (include_notebook_runs: they are): their runs show with the notebook and in monitor_runs;
@@ -4456,7 +4470,7 @@ def _pipeline_by(pid: str, pipeline: str | int) -> dict:
     return hits[0]
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_pipeline(workspace: str, pipeline: str | int) -> dict:
     """A pipeline (by id or name) with its steps and recent runs."""
     w = await _ws(workspace)
@@ -4469,7 +4483,7 @@ def _first_cron(settings: dict | None) -> str:
     return str((lst[0] or {}).get("cron") or "") if lst else ""
 
 
-@tool(doc_extra=STEP_HELP + "\n" + SETTINGS_HELP)
+@tool("adds", doc_extra=STEP_HELP + "\n" + SETTINGS_HELP)
 async def create_pipeline(workspace: str, name: str, steps: list[dict], schedule: str = "",
                           settings: dict | None = None) -> dict:
     """Create a pipeline. schedule: optional 5-field cron in the platform's time zone (PIPELINES_TIMEZONE; UTC unless the installation sets another), e.g. "0 6 * * *"."""
@@ -4485,7 +4499,7 @@ async def create_pipeline(workspace: str, name: str, steps: list[dict], schedule
     return _pipeline_out(pl.get(w["project-id"], pid))
 
 
-@tool(doc_extra=STEP_OPS_HELP + "\n" + SETTINGS_HELP)
+@tool("destroys", doc_extra=STEP_OPS_HELP + "\n" + SETTINGS_HELP)
 async def update_pipeline(workspace: str, pipeline: str | int, steps: list[dict] | None = None, name: str = "",
                           schedule: str | None = None, settings: dict | None = None,
                           step_ops: list[dict] | None = None) -> dict:
@@ -4513,7 +4527,7 @@ async def update_pipeline(workspace: str, pipeline: str | int, steps: list[dict]
     return _pipeline_out(pl.get(w["project-id"], p["id"]))
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_pipeline(workspace: str, pipeline: str | int) -> dict:
     """Delete a pipeline (or alert, mirror, report subscription). Recycle bin: 7 days."""
     w = await _writer(workspace)
@@ -4576,7 +4590,7 @@ async def _run_info(pid: str, p: dict, run_id: str, wait_seconds: int = 0, log_l
     return out
 
 
-@tool()
+@tool("destroys")
 async def rerun_failed_run(workspace: str, pipeline: str | int, run_id: str, wait_seconds: int = 0) -> dict:
     """Continue a failed (or canceled) run from where it broke, with the pipeline as it is now: the steps
     that finished are kept with their outputs. Refused when those steps were changed since. When the failed step is a
@@ -4590,7 +4604,7 @@ async def rerun_failed_run(workspace: str, pipeline: str | int, run_id: str, wai
     return await _run_info(w["project-id"], p, new, wait_seconds)
 
 
-@tool()
+@tool("destroys")
 async def run_pipeline(workspace: str, pipeline: str | int, wait_seconds: int = 0,
                        parameters: dict | None = None) -> dict:
     """Start a pipeline run now (as the workspace identity), with values for some of its parameters
@@ -4602,7 +4616,7 @@ async def run_pipeline(workspace: str, pipeline: str | int, wait_seconds: int = 
     return await _run_info(w["project-id"], p, run_id, wait_seconds)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_run(workspace: str, pipeline: str | int, run_id: str, wait_seconds: int = 0, log_lines: int = 15) -> dict:
     """Status of a pipeline run: log tail, executed-notebook outputs, failing cells, and Approval steps it asks (answer_approval). wait_seconds
     (max 50) blocks until it finishes or the time is up. The log and outputs are for the workspace's contributors, members and admins;
@@ -4618,7 +4632,7 @@ async def get_run(workspace: str, pipeline: str | int, run_id: str, wait_seconds
     return out
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_run_notebook(workspace: str, pipeline: str | int, run_id: str, notebook: str) -> dict:
     """The executed copy of a notebook from a run: every cell with its outputs (text) and errors. For the workspace's
     contributors, members and admins (a run reads as the workspace identity, which row and column rules don't limit)."""
@@ -4643,7 +4657,7 @@ async def get_run_notebook(workspace: str, pipeline: str | int, run_id: str, not
     return {"output": name, "cells": cells}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def run_series(workspace: str, pipeline: str | int = "", notebook: str = "", limit: int = 30) -> dict:
     """Run series: a pipeline's (or every pipeline running a notebook's) last runs, oldest first, with how long each took, the rows and bytes
     its Spark work read and wrote (notebooks and Spark job definitions), the Spark advisor's hint count, and `outliers` (twice the
@@ -4663,7 +4677,7 @@ async def run_series(workspace: str, pipeline: str | int = "", notebook: str = "
     return {"of": name, "median": s["median"], "finished": s["finished"], "runs": s["runs"]}
 
 
-@tool()
+@tool("destroys")
 async def cancel_run(workspace: str, pipeline: str | int, run_id: str) -> dict:
     """Cancel a running pipeline run."""
     w = await _writer(workspace)
@@ -4674,7 +4688,7 @@ async def cancel_run(workspace: str, pipeline: str | int, run_id: str) -> dict:
     return {"canceled": run_id}
 
 
-@tool()
+@tool("destroys")
 async def run_notebook(workspace: str, notebook: str, wait_seconds: int = 45, parameters: dict | None = None) -> dict:
     """Run a workspace notebook now, headless, as the workspace identity (via a pipeline named
     "Run: <notebook>", created on first use). `parameters` ({"name": value}) replace the values in
@@ -4689,7 +4703,7 @@ async def run_notebook(workspace: str, notebook: str, wait_seconds: int = 45, pa
     return await _run_info(pid, p, run_id, wait_seconds)
 
 
-@tool()
+@tool("adds")
 async def schedule_notebook(workspace: str, notebook: str, schedule: str) -> dict:
     """Run a notebook on a cron schedule (5 fields, in the platform's time zone: PIPELINES_TIMEZONE; UTC unless the installation sets another), e.g. "0 6 * * *"."""
     w = await _writer(workspace)
@@ -4700,7 +4714,7 @@ async def schedule_notebook(workspace: str, notebook: str, schedule: str) -> dic
 
 
 # ── saved queries ───────────────────────────────────────────────────────
-@tool()
+@tool("destroys")
 async def save_query(workspace: str, name: str, sql: str = "", lakehouse: str = "", eventhouse: bool = False,
                      query_id: int = 0, parameters: list[dict] | None = None, tabs: list[dict] | None = None, steps: dict | None = None) -> dict:
     """Save a SQL query as a workspace item (on a lakehouse's SQL endpoint, or the eventhouse).
@@ -4753,7 +4767,7 @@ async def save_query(workspace: str, name: str, sql: str = "", lakehouse: str = 
             **({"tabs": [t["name"] for t in querysets.tabs(sql)]} if tabs is not None else {})}
 
 
-@tool()
+@tool("destroys")
 async def run_saved_query(workspace: str, query: str | int, max_rows: int = 200, values: dict | None = None, tab: str | int = "") -> dict:
     """Run a saved query (by id or name). A stored procedure takes values={parameter: value} (missing: its defaults);
     of several statements, the last one's result. A KQL queryset: tab (its name or number from 1) runs one of its queries;
@@ -4806,7 +4820,7 @@ async def run_saved_query(workspace: str, query: str | int, max_rows: int = 200,
             **_rows(cols, rows, _cap(max_rows)), **({"warning": warned} if warned else {})}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def export_query_result(sql: str = "", lakehouse: str = "", workspace: str = "", query: str | int = "", values: dict | None = None,
                               format: str = "csv", max_rows: int = 100_000) -> dict:
     """A query's result as a file (CSV or Excel, base64), as Studio's SQL editor's Download gives it: one statement that reads, run again
@@ -4851,7 +4865,7 @@ async def export_query_result(sql: str = "", lakehouse: str = "", workspace: str
             "columns": list(cols), "base64": base64.b64encode(data).decode(), **({"warning": warned} if warned else {})}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def excel_feed(lakehouse: str = "", schema: str = "", workspace: str = "", model: str | int = "", measures: list[str] | None = None,
                      by: list[str] | None = None) -> dict:
     """The address of an OData feed for Excel (Data › Get Data › From Other Sources › From OData Feed) and Power BI Desktop, refreshed
@@ -4891,7 +4905,7 @@ async def excel_feed(lakehouse: str = "", schema: str = "", workspace: str = "",
             "downloads_on": tenant.on("downloads"), "rows_per_feed": odata.MAX_ROWS,
             "excel": "Data › Get Data › From Other Sources › From OData Feed, paste the address, Basic, then pick the tables in the Navigator"}
 
-@tool()
+@tool("adds")
 async def copy_query(workspace: str, query: str | int, name: str = "", to_workspace: str = "", lakehouse: str = "") -> dict:
     """Copy a saved query with its context (its SQL, parameters and what it runs on) as a new saved query: in the same workspace, or
     to_workspace (one you can write in; name a lakehouse of it when the query's own lakehouse isn't there). lakehouse: run the copy on
@@ -4911,7 +4925,7 @@ async def copy_query(workspace: str, query: str | int, name: str = "", to_worksp
     return {"query_id": qid, "workspace": dst["project-name"], "url": f"{config.PUBLIC_URL}/w/{dst['project-id']}/queries/{qid}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def build_query(workspace: str, steps: dict, upto: int = -1, max_rows: int = 50, counts: bool = True) -> dict:
     """Query Studio's Visual view without the screen: a query as steps, checked step by step, as you. steps = {"source":
     {"kind": "table", "lakehouse": L, "table": "schema.table"} (or {"kind": "sql", "lakehouse": L, "sql": "SELECT …"}),
@@ -4951,7 +4965,7 @@ async def build_query(workspace: str, steps: dict, upto: int = -1, max_rows: int
     return out
 
 
-@tool()
+@tool("destroys")
 async def schedule_query(workspace: str, query: str | int, schedule: str = "", mode: str = "run", table: str = "", write: str = "overwrite") -> dict:
     """Run a saved query (on a lakehouse) on a schedule, as the workspace identity: schedule is a 5-field cron ("" takes
     the schedule away). mode "run" runs it as it is (queries and procedures that change data: INSERT, MERGE, EXEC; always
@@ -4971,7 +4985,7 @@ async def schedule_query(workspace: str, query: str | int, schedule: str = "", m
     return {"query_id": q["id"], "schedule": schedule.strip(), "pipeline_id": pipeline_id}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def sql_to_steps(workspace: str, lakehouse: str, sql: str) -> dict:
     """A SELECT as Query Studio steps (build_query, save_query(steps=…)): what the steps can say becomes steps; the rest
     stays SQL word for word (a SQL step, or the whole query as the source), with notes saying which parts."""
@@ -4983,7 +4997,7 @@ async def sql_to_steps(workspace: str, lakehouse: str, sql: str) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool(read_only=True)
+@tool("reads")
 async def profile_query(lakehouse: str, sql: str, exact: bool = False) -> dict:
     """What a query's result holds, per column: rows, how many values are empty and distinct, min and max, the most
     frequent values, and for numbers a 12-bucket histogram. Past a million rows it's worked out on a sample (sample: the
@@ -5018,7 +5032,7 @@ async def profile_query(lakehouse: str, sql: str, exact: bool = False) -> dict:
     return prof
 
 
-@tool(read_only=True)
+@tool("reads")
 async def explain_query(lakehouse: str, sql: str) -> dict:
     """How the SQL engine runs a query: the plan as a tree (each step with estimated rows and bytes), and what it reads:
     each table with the filters given to it, estimates, and its data files and stored bytes. As you."""
@@ -5048,7 +5062,7 @@ async def explain_query(lakehouse: str, sql: str) -> dict:
     return out
 
 
-@tool()
+@tool("destroys")
 async def promote_query(workspace: str, kind: str, lakehouse: str = "", sql: str = "", steps: dict | None = None, query: str | int = "",
                         name: str = "", table: str = "", replace: bool = False, schedule: str = "", pipeline_id: int = 0) -> dict:
     """Make a query (sql on a lakehouse, steps as in build_query, or a saved query by id or name) into something lasting, as
@@ -5084,7 +5098,7 @@ async def promote_query(workspace: str, kind: str, lakehouse: str = "", sql: str
     return {"done": text, "url": f"{config.PUBLIC_URL}{url}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_data_agents(workspace: str) -> dict:
     """Data agents: each answers questions about its own tables (instructions say how)."""
     from . import agents
@@ -5093,7 +5107,7 @@ async def list_data_agents(workspace: str) -> dict:
     return {"agents": [{**{k: a[k] for k in ("id", "name", "tables", "instructions", "examples", "certified_only")}, "model": names.get(a.get("model_id"), "")} for a in agents.list_for(w["project-id"])]}
 
 
-@tool()
+@tool("destroys")
 async def save_data_agent(workspace: str, name: str, tables: list[str], instructions: str = "", examples: list[str] | None = None, model: str | None = None, id: int = 0, certified_only: bool | None = None) -> dict:
     """Create a data agent (or change one, with its id): tables as lakehouse.schema.table of this workspace or shared with it (list_shared_tables; no shortcut needed), instructions on
     what columns mean and how to count, example questions; model: a semantic model whose measures it uses (tables may then be []; not given: a change keeps it, "": none);
@@ -5105,7 +5119,7 @@ async def save_data_agent(workspace: str, name: str, tables: list[str], instruct
     return {"id": n, "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/agents/{n}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_variable_libraries(workspace: str) -> dict:
     """Variable libraries: values for pipelines ({{ library.<library>.<name> }}) and notebooks (notebookutils.variableLibrary.getLibrary("<library>").<name>),
     with value sets per stage; `active` says which set this workspace uses ("" = the defaults), `values` what that gives."""
@@ -5115,7 +5129,7 @@ async def list_variable_libraries(workspace: str) -> dict:
                           for x in variables.list_for(w["project-id"])]}
 
 
-@tool()
+@tool("destroys")
 async def save_variable_library(workspace: str, name: str, variables_: list[dict], sets: list[str] | None = None, active: str = "", id: int = 0) -> dict:
     """Create a variable library (or replace one, with its id). variables_: [{"name": "api_host", "type": "string"|"integer"|"number"|"boolean",
     "value": "<default>", "values": {"prod": "<value in set prod>"}, "note": ""}]; sets: ["test", "prod"]; active: the set this workspace uses.
@@ -5125,7 +5139,7 @@ async def save_variable_library(workspace: str, name: str, variables_: list[dict
     return {"id": n, "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/libraries/{n}", "values": variables.resolved(w["project-id"])[name.strip().lower()]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_deployments() -> dict:
     """Deployment pipelines: workspaces as stages (development, test, production), with the lakehouse mapping of every step."""
     return {"deployments": [{"id": d["id"], "name": d["name"], "stages": [{"workspace_id": s["pid"], "workspace": s["name"], "label": s["label"]} for s in d["stages"]],
@@ -5133,14 +5147,14 @@ async def list_deployments() -> dict:
                                                                  for r in deployments.runs(d)[:3]]} for d in await deployments.list_for(me())]}
 
 
-@tool()
+@tool("destroys")
 async def save_deployment(name: str, stages: list[dict], id: int = 0) -> dict:
     """Create (or change, with its id) a deployment pipeline. stages, in order: [{"workspace": "<name or id>", "label": "Development"}, …], 2 to 5."""
     st = [{"pid": (await _ws(str(s.get("workspace"))))["project-id"], "label": s.get("label") or ""} for s in stages]
     return {"id": await deployments.save(me(), id or None, name, st)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def compare_stages(deployment_id: int, step: int = 0, diff_of: str = "") -> dict:
     """What deploying stage `step` (0 = the first) to the next would change: items added / changed / removed (only in the next stage), and
     `unmapped` lakehouses to map first (map_stage_lakehouses). diff_of: an item's path, for its lines."""
@@ -5151,14 +5165,14 @@ async def compare_stages(deployment_id: int, step: int = 0, diff_of: str = "") -
             "notes": c["notes"], "differences": [r for r in c["rows"] if r["change"] != "same"], "same": sum(r["change"] == "same" for r in c["rows"])}
 
 
-@tool()
+@tool("adds")
 async def map_stage_lakehouses(deployment_id: int, mapping: dict, step: int = 0, create_missing: bool = False) -> dict:
     """Which lakehouse of the next stage stands for which of this one, {"sales_dev": "sales_prod"}; names in the items are rewritten.
     create_missing: make the target lakehouses that aren't there (empty)."""
     return {"created": await deployments.set_mapping(me(), deployment_id, step, {str(k): str(v) for k, v in mapping.items()}, create_missing)}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def deploy_items(deployment_id: int, paths: list[str], step: int = 0, remove: list[str] | None = None) -> dict:
     """Copy items (paths from compare_stages) from stage `step` to the next, and delete `remove` there (recycle bin). Items keep their ids; schedules,
     triggers, data and active value sets of the target stay. Lakehouses (tables/…sql, lakehouses/<name>.json: schemas, shortcuts, quality checks,
@@ -5167,7 +5181,7 @@ async def deploy_items(deployment_id: int, paths: list[str], step: int = 0, remo
     return {"log": await deployments.deploy(me(), deployment_id, step, paths, remove or [])}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def workspace_history(workspace: str, item: str = "", kind: str = "", n: int = 30) -> dict:
     """A workspace's own history (git, kept by itself: every change to its items, a minute or so after it was made) and its named versions. Of one item: kind
     (notebook, pipeline, query, semantic, agent, report, function, scorecard, library, file) and its name."""
@@ -5183,7 +5197,7 @@ async def workspace_history(workspace: str, item: str = "", kind: str = "", n: i
     return out
 
 
-@tool(read_only=True)
+@tool("reads")
 async def history_commit(workspace: str, commit: str, path: str = "") -> dict:
     """What a commit of the workspace's history changed; with `path` (of the list) the difference, line by line, and the text as it was."""
     w = await _ws(workspace)
@@ -5195,14 +5209,14 @@ async def history_commit(workspace: str, commit: str, path: str = "") -> dict:
             "text": None if d is None else d.decode("utf-8", "replace")[:100_000]}
 
 
-@tool()
+@tool("adds")
 async def save_version(workspace: str, name: str) -> dict:
     """Give what the workspace's items are now a name in its history."""
     w = await _writer(workspace)
     return await localgit.save_version(me(), w["project-id"], name)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def restore_from_history(workspace: str, commit: str, paths: list[str]) -> dict:
     """Make items (paths, e.g. "notebooks/Load.ipynb") what they were in a commit: changed back, brought back, or deleted (recycle bin) when they weren't there yet.
     What's there now stays in the history."""
@@ -5210,7 +5224,7 @@ async def restore_from_history(workspace: str, commit: str, paths: list[str]) ->
     return {"log": await localgit.restore(me(), w["project-id"], w["project-name"], commit, paths)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def find_anomalies(lakehouse: str, table: str, time: str = "", grain: str = "day", agg: str = "count", measure: str = "", group: str = "", sense: str = "normal", season: str = "") -> dict:
     """Moments of a table (schema.table) far from how it was before: agg (count, sum, avg, min, max) of measure per grain (hour, day, week, month) of a time column, for each
     value of group when given. sense: low, normal, high. season: week (same day of the week, grain day) or day (same hour, grain hour). Also the SQL; create_alert takes alert_sql."""
@@ -5225,7 +5239,7 @@ async def find_anomalies(lakehouse: str, table: str, time: str = "", grain: str 
     return {"unusual": r["bad"][:100], "moments": r["moments"], "sql": anomalies.sql(lakehouse, schema, t, d, "bad"), "alert_sql": anomalies.sql(lakehouse, schema, t, d, "last")}
 
 
-@tool()
+@tool("adds")
 async def branch_out(workspace: str, commit: str, name: str, lakehouse_suffix: str, data: str = "shortcuts") -> dict:
     """Make a new workspace of what one was at a commit (workspace_history), to try something apart from it: its items with lakehouses of its own
     (<name>_<lakehouse_suffix>; data: shortcuts = read-only shortcuts to today's tables, empty = none). Schedules off; no connections, secrets or members.
@@ -5239,7 +5253,7 @@ async def branch_out(workspace: str, commit: str, name: str, lakehouse_suffix: s
     return {"workspace": r["pid"], "failed": [x for x in r["log"] if not x["ok"]], "done": sum(x["ok"] for x in r["log"]), "still_names_the_first_ones_lakehouses": r["warnings"]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def report_usage(workspace: str) -> dict:
     """How often a workspace's reports are opened: in the last 30 days, the 30 before, by how many people, and when last (contributors; not who)."""
     w = await _writer(workspace)
@@ -5247,7 +5261,7 @@ async def report_usage(workspace: str) -> dict:
     return {"reports": [{k: r[k] for k in ("dash", "title", "d30", "before", "people30", "last")} for r in await reportusage.report(w["project-id"], False)]}
 
 
-@tool(read_only=True, open_world=True)
+@tool("reads", open_world=True)
 async def git_status(workspace: str, diff_of: str = "") -> dict:
     """Git sync of a workspace (linked to a repository on any git server in Studio, by a workspace admin): what changed here (state commit), in the
     repository (update) or on both sides (conflict) since they last agreed. diff_of: an item's path, for its lines (- there, + here)."""
@@ -5261,14 +5275,14 @@ async def git_status(workspace: str, diff_of: str = "") -> dict:
     return {"linked": True, "repo": x["repo"], "branch": x["branch"], "folder": x["folder"], "changes": s["rows"], "items": s["items"], "notes": s["notes"]}
 
 
-@tool(open_world=True)
+@tool("adds", open_world=True)
 async def git_commit(workspace: str, paths: list[str], message: str) -> dict:
     """Commit items as they are in the workspace (paths from git_status; a conflict: the workspace's counts)."""
     w = await _writer(workspace)
     return await gitsync.commit(me(), w["project-id"], paths, message)
 
 
-@tool(destructive=True, open_world=True)
+@tool("destroys", open_world=True)
 async def git_update(workspace: str, paths: list[str]) -> dict:
     """Bring items in from the repository (paths from git_status; a conflict: the repository's counts). Removed ones go to the recycle bin.
     A lakehouse's files make what's missing (schemas, empty tables, views as SECURITY INVOKER, lake views, shortcuts) and set quality checks and
@@ -5287,7 +5301,7 @@ def _model(pid: str, model: str | int, shared: bool = False) -> dict:
     return hits[0]
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_semantic_models(workspace: str) -> dict:
     """Semantic models: tables with relationships, dimensions and measures defined once; where each is published as views."""
     w = await _ws(workspace)
@@ -5297,7 +5311,7 @@ async def list_semantic_models(workspace: str) -> dict:
                        for x in semantic.list_for(w["project-id"], shared=True)]}
 
 
-@tool()
+@tool("destroys")
 async def save_semantic_model(workspace: str, name: str, definition: dict | str, id: int = 0) -> dict:
     """Create a semantic model (or replace one, with its id); every expression is checked against the tables. definition:
     {"tables": [{"name": "sales", "table": "<lh>.gold.fact_sales", "description": "", "columns": {"region": "what it is"}}],
@@ -5321,7 +5335,7 @@ async def save_semantic_model(workspace: str, name: str, definition: dict | str,
     return {"id": n, "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/models/{n}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def suggest_semantic_model(workspace: str, tables: list[str]) -> dict:
     """A start for a semantic model on tables (lakehouse.schema.table): how they relate (proved on the data), the date table, measures, columns to hide, each
     with why; and the definition with all of them, to review and pass to save_semantic_model. Nothing is saved."""
@@ -5332,7 +5346,7 @@ async def suggest_semantic_model(workspace: str, tables: list[str]) -> dict:
     return {"suggestions": [{k: s[k] for k in ("kind", "title", "why", "sure")} for s in r["suggestions"]], "problems": r["problems"], "definition": modeling.accepted(d, r["suggestions"])}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def query_semantic_model(workspace: str, model: str | int, measures: list[str], by: list[str] | None = None, filters: list[dict] | None = None,
                                order_by: str = "", descending: bool = True, limit: int = 200, having: list[dict] | None = None) -> dict:
     """Measures of a semantic model, grouped by fields (a dimension's name or table.column), as you. With the model's time set, also <measure>@ytd, @qtd, @mtd (to
@@ -5355,7 +5369,7 @@ async def query_semantic_model(workspace: str, model: str | int, measures: list[
             **({"warning": r["warning"]} if r.get("warning") else {})}
 
 
-@tool()
+@tool("adds")
 async def publish_semantic_model(workspace: str, model: str | int, lakehouse: str, schema: str) -> dict:
     """Make a semantic model's views in a schema: one per table with measures (joined to its related tables; reports get the measures on it: add_chart with
     "metric": "<measure>"), and the model's own views."""
@@ -5363,7 +5377,7 @@ async def publish_semantic_model(workspace: str, model: str | int, lakehouse: st
     return await semantic.publish(me(), w["project-id"], _model(w["project-id"], model)["id"], lakehouse, schema)
 
 
-@tool(read_only=True)
+@tool("reads")
 async def export_semantic_model(workspace: str, model: str | int) -> dict:
     """A semantic model as Apache Ossie YAML (0.1.1; formerly Open Semantic Interchange, OSI), as you: datasets (its tables) with their fields (columns
     and dimensions), relationships and metrics (ANSI_SQL; DAX too for ones imported from Power BI), and ai_context for an AI agent: descriptions,
@@ -5374,7 +5388,7 @@ async def export_semantic_model(workspace: str, model: str | int) -> dict:
     return {"model": x["name"], "file": f"{x['name']}.ossie.yaml", "yaml": await ossie.export(me(), x)}
 
 
-@tool()
+@tool("destroys")
 async def import_semantic_model(workspace: str, name: str, yaml: str, lakehouse: str = "", sources: dict[str, str] | None = None, replace: bool = False,
                                 preview: bool = False) -> dict:
     """Make a semantic model of Apache Ossie YAML (0.1.x, 0.2.0.dev0, 0.3.0.dev0; e.g. from Microsoft's Power BI / Fabric converter, dbt, or
@@ -5395,7 +5409,7 @@ async def import_semantic_model(workspace: str, name: str, yaml: str, lakehouse:
     return {**r, "url": f"{config.PUBLIC_URL}/w/{pid}/models/{r['id']}"}
 
 
-@tool()
+@tool("destroys")
 async def confirm_semantic_measure(workspace: str, model: str | int, measure: str, expression: str | None = None, table: str | None = None,
                                    discard: bool = False) -> dict:
     """Confirm a draft measure of a semantic model (one import_semantic_model couldn't be sure of; list_semantic_models shows them under
@@ -5405,14 +5419,14 @@ async def confirm_semantic_measure(workspace: str, model: str | int, measure: st
     return await semantic.confirm(me(), w["project-id"], _model(w["project-id"], model)["id"], measure, expression, table, discard)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_semantic_model(workspace: str, model: str | int) -> dict:
     """Delete a semantic model (recycle bin: 7 days; its views stay)."""
     w = await _writer(workspace)
     return {"deleted": recycle.semantic(w["project-id"], _model(w["project-id"], model)["id"], me())}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_streaming_alerts(workspace: str, name: str = "") -> dict:
     """Streaming alerts: rules on eventstreams; with `name`, its definition, state per key and what fired lately."""
     w = await _ws(workspace)
@@ -5425,7 +5439,7 @@ async def get_streaming_alerts(workspace: str, name: str = "") -> dict:
                                       "fired": [{k: e[k] for k in ("at", "key", "what", "status", "results", *(("event",) if writer else ()))} for e in streamrules.events(x["id"], 20)]} if name else {})} for x in rows]}
 
 
-@tool()
+@tool("destroys")
 async def save_streaming_alert(workspace: str, name: str, stream: str, rule: dict, on: bool = True, try_only: bool = False) -> dict:
     """A streaming alert (Fabric Activator rule on an eventstream): reacts within seconds, with a state per key. Replaces the one of that name. rule:
     {"kind": "change" (when an event meets the conditions and the key's event before didn't) | "event" (every event that does) | "stays" (met for `seconds` on end) |
@@ -5448,14 +5462,14 @@ async def save_streaming_alert(workspace: str, name: str, stream: str, rule: dic
     return {"id": n, "rule": streamrules.describe(streamrules.get(pid, n)["definition"]), "url": f"{config.PUBLIC_URL}/w/{pid}/rules/{n}"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_streaming_alert(workspace: str, name: str) -> dict:
     """Delete a streaming alert (recycle bin: 7 days)."""
     w = await _writer(workspace)
     return {"deleted": recycle.streamrule(w["project-id"], streamrules.find(w["project-id"], name)["id"], me())}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_scorecard(workspace: str, name: str = "") -> dict:
     """Scorecards: goals with targets, owners, due dates, and their values per day. Without `name`: the list of them."""
     w = await _ws(workspace)
@@ -5469,7 +5483,7 @@ async def get_scorecard(workspace: str, name: str = "") -> dict:
         {"history": [[h["day"], h["value"]] for h in g["history"][-60:]]} for g in goals]}
 
 
-@tool()
+@tool("destroys")
 async def save_scorecard(workspace: str, name: str, goals: list[dict], description: str = "") -> dict:
     """Create a scorecard, or replace the goals of the one of that name (a goal of the same name keeps its history). A goal:
     {"name": "Revenue", "model": "<semantic model>", "measure": "revenue", "filters": [{"field": "region", "op": "=", "value": "north"}], "target": 100000,
@@ -5483,7 +5497,7 @@ async def save_scorecard(workspace: str, name: str, goals: list[dict], descripti
     return {"id": n, "url": f"{config.PUBLIC_URL}/w/{pid}/scorecards/{n}", **r}
 
 
-@tool()
+@tool("adds")
 async def scorecard_check_in(workspace: str, name: str, goal: str, value: float | None = None, note: str = "") -> dict:
     """Today's value of a goal that isn't measured by a model, and/or a note on any goal."""
     w = await _writer(workspace)
@@ -5492,14 +5506,14 @@ async def scorecard_check_in(workspace: str, name: str, goal: str, value: float 
     return {"checked_in": goal}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_scorecard(workspace: str, name: str) -> dict:
     """Delete a scorecard (recycle bin: 7 days)."""
     w = await _writer(workspace)
     return {"deleted": recycle.scorecard(w["project-id"], scorecards.find(w["project-id"], name)["id"], me())}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_apps(workspace: str, name: str = "") -> dict:
     """Apps (Streamlit) in a workspace, with the address to open each in Studio; with `name`, that app's code too. Viewers and
     readers get each app's name, description and address (what Studio shows them: the running app); its code, usage and
@@ -5530,7 +5544,7 @@ async def list_apps(workspace: str, name: str = "") -> dict:
     return {"apps": out}
 
 
-@tool()
+@tool("adds")
 async def allow_app_pipeline(workspace: str, app: str, pipeline: str | int, who: str = "contributor") -> dict:
     """Let an app start a pipeline of its workspace (workspace admins): its button calls poldrix_app.start_pipeline("<pipeline>",
     {values}). who: "contributor" (contributors and up press it, the default) or "viewer" (everyone who may open the app). The
@@ -5541,7 +5555,7 @@ async def allow_app_pipeline(workspace: str, app: str, pipeline: str | int, who:
     return await appactions.allow(me(), w["project-id"], a["id"], pipeline, who)
 
 
-@tool()
+@tool("adds")
 async def allow_app_function(workspace: str, app: str, functions: str, function: str, who: str = "contributor") -> dict:
     """Let an app call a user data function of its workspace (workspace admins): its button calls
     poldrix_app.call_function("<functions item>", "<function>", {args}) and gets the result. who: "contributor" (contributors
@@ -5553,7 +5567,7 @@ async def allow_app_function(workspace: str, app: str, functions: str, function:
     return await appactions.allow_function(me(), w["project-id"], a["id"], functions, function, who)
 
 
-@tool()
+@tool("destroys")
 async def disallow_app_function(workspace: str, app: str, functions: str, function: str) -> dict:
     """Stop an app calling a user data function (workspace admins)."""
     from . import appactions
@@ -5562,7 +5576,7 @@ async def disallow_app_function(workspace: str, app: str, functions: str, functi
     return await appactions.disallow_function(me(), w["project-id"], a["id"], functions, function)
 
 
-@tool()
+@tool("destroys")
 async def disallow_app_pipeline(workspace: str, app: str, pipeline: str | int) -> dict:
     """Stop an app starting a pipeline (workspace admins)."""
     from . import appactions
@@ -5571,7 +5585,7 @@ async def disallow_app_pipeline(workspace: str, app: str, pipeline: str | int) -
     return await appactions.disallow(me(), w["project-id"], a["id"], pipeline)
 
 
-@tool()
+@tool("destroys")
 async def define_app_writeback(workspace: str, app: str, name: str, kind: str, target: str, who: str = "contributor", approval: bool = False,
                                approvers: list[str] | None = None, max_rows: int = 100, fields: list[str] | None = None, note: str = "") -> dict:
     """As a workspace admin: let an app write rows back to a source system, through kind "function" (target
@@ -5587,7 +5601,7 @@ async def define_app_writeback(workspace: str, app: str, name: str, kind: str, t
     return await writeback.define(me(), w["project-id"], a["id"], name, kind, target, who, approval, approvers, max_rows, fields, note)
 
 
-@tool()
+@tool("destroys")
 async def remove_app_writeback(workspace: str, app: str, name: str) -> dict:
     """As a workspace admin: remove a write-back from an app; what waits for an answer is closed."""
     from . import writeback
@@ -5596,7 +5610,7 @@ async def remove_app_writeback(workspace: str, app: str, name: str) -> dict:
     return await writeback.remove(me(), w["project-id"], a["id"], name)
 
 
-@tool()
+@tool("adds")
 async def submit_app_writeback(workspace: str, app: str, name: str, rows: list[dict], idempotency_key: str, note: str = "") -> dict:
     """Ask for a write-back of an app (list_apps with its name shows which it has) for these rows. It always waits: a person
     looks at the rows and approves in Studio, at the `url` you get; there's no tool for that. note: why, for who approves.
@@ -5608,7 +5622,7 @@ async def submit_app_writeback(workspace: str, app: str, name: str, rows: list[d
     return await writeback.submit(me(), await apps._role(me(), pid), pid, a["id"], name, rows, idempotency_key, note, via="assistant")
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_app_writeback_requests(workspace: str, app: str = "", status: str = "") -> dict:
     """Write-backs asked for in a workspace, newest first: your own, those you may answer (in Studio), all for an admin.
     status: waiting, running, done, failed, rejected or unclear (Studio stopped halfway: look at the source system)."""
@@ -5619,7 +5633,7 @@ async def list_app_writeback_requests(workspace: str, app: str = "", status: str
     return {"requests": writeback.requests(me(), await apps._role(me(), pid), pid, aid, status)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def app_gallery(query: str = "") -> dict:
     """Every app you may open, across all your workspaces (Studio's Apps page), most used first: name, workspace, what it's
     for, how many people opened it in 30 days, its address. query: words that must be in its name, workspace or description."""
@@ -5630,7 +5644,7 @@ async def app_gallery(query: str = "") -> dict:
                       "people_last_30_days": a["people"], "url": f"{config.PUBLIC_URL}/w/{a['pid']}/apps/{a['id']}"} for a in got[:200]]}
 
 
-@tool()
+@tool("destroys")
 async def describe_app(workspace: str, name: str, description: str) -> dict:
     """What an app is for, in a sentence (the Apps gallery shows it). Contributors and up."""
     from . import apps
@@ -5643,7 +5657,7 @@ async def describe_app(workspace: str, name: str, description: str) -> dict:
     return {"name": x["name"], "description": apps.get(pid, x["id"])["description"]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def app_packages() -> dict:
     """What apps may import: the apps image's packages, and the ones platform admins approved (ready, installing or failed,
     with why)."""
@@ -5655,7 +5669,7 @@ async def app_packages() -> dict:
                           **({"error": p["error"]} if p["error"] else {})} for p in apppackages.approved()]}
 
 
-@tool()
+@tool("adds")
 async def approve_app_package(name: str, version: str = "") -> dict:
     """Approve a PyPI package for apps (platform admins): Studio installs it (wheels only), tries it in the apps sandbox,
     then apps and the AI builder may import it. It runs in the background: app_packages shows when it's ready."""
@@ -5669,7 +5683,7 @@ async def approve_app_package(name: str, version: str = "") -> dict:
     return {"name": p["name"], "state": "installing"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def remove_app_package(name: str) -> dict:
     """Take an approved package away from apps (platform admins); apps that import it stop working."""
     from . import apppackages
@@ -5682,7 +5696,7 @@ async def remove_app_package(name: str) -> dict:
     return {"removed": name}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def function_packages() -> dict:
     """What user data functions may import: the functions image's packages, and the ones platform admins approved for
     functions (ready, installing or failed, with why). A list of its own: apps' packages (app_packages) aren't in it."""
@@ -5695,7 +5709,7 @@ async def function_packages() -> dict:
             "network": "none: functions still can't reach the internet, whatever they import"}
 
 
-@tool()
+@tool("adds")
 async def approve_function_package(name: str, version: str = "") -> dict:
     """Approve a PyPI package for user data functions (platform admins): Studio installs it (wheels only, pinned to the
     functions image's versions), tries a function that imports it in the functions sandbox, then functions may import it.
@@ -5710,7 +5724,7 @@ async def approve_function_package(name: str, version: str = "") -> dict:
     return {"name": p["name"], "state": "installing"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def remove_function_package(name: str) -> dict:
     """Take an approved package away from user data functions (platform admins); functions that import it fail."""
     from . import apppackages
@@ -5723,7 +5737,7 @@ async def remove_function_package(name: str) -> dict:
     return {"removed": name}
 
 
-@tool()
+@tool("destroys")
 async def save_app(workspace: str, name: str, code: str) -> dict:
     """Create an app, or replace the code of the one of that name, and publish it (everyone who opens it gets this; read
     app_guidelines and follow them, and test_app first: an app that breaks the safety checks is refused):
@@ -5743,7 +5757,7 @@ async def save_app(workspace: str, name: str, code: str) -> dict:
     return {"id": n, "url": f"{config.PUBLIC_URL}/w/{pid}/apps/{n}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def app_guidelines(workspace: str = "") -> dict:
     """The company's rules for apps, set by platform admins: read them before writing an app and follow them. "safety" comes
     first: every app follows it whatever was asked (when a request conflicts, build the closest app that follows it and say
@@ -5763,7 +5777,7 @@ async def app_guidelines(workspace: str = "") -> dict:
                                  "addresses outside the platform"]}}
 
 
-@tool()
+@tool("reads")
 async def test_app(workspace: str, code: str = "", name: str = "", detail: bool = False) -> dict:
     """Run an app once, headless (Streamlit's AppTest), in the apps sandbox, as you, on your data: what it showed (titles; counts of
     charts, metrics, tables, filters) and what failed (exceptions with app.py's line, errors it showed). Give `code` (an app.py
@@ -5784,7 +5798,7 @@ async def test_app(workspace: str, code: str = "", name: str = "", detail: bool 
     return {**t, "summary": apps.summary(t)}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_app(workspace: str, name: str) -> dict:
     """Delete an app (recycle bin: 7 days); its open sessions end."""
     from . import apps
@@ -5796,7 +5810,7 @@ async def delete_app(workspace: str, name: str) -> dict:
     return {"deleted": await recycle.app(pid, x["id"], me())}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_functions(workspace: str, name: str = "") -> dict:
     """User data functions: Python functions to call from pipelines, notebooks and here; with `name`, that item's source too."""
     w = await _ws(workspace)
@@ -5804,7 +5818,7 @@ async def list_functions(workspace: str, name: str = "") -> dict:
                           for x in udf.list_for(w["project-id"]) if not name or x["name"] == name]}
 
 
-@tool()
+@tool("destroys")
 async def save_functions(workspace: str, name: str, source: str) -> dict:
     """Create an item of user data functions, or replace the one of that name: a Python file, e.g.
       import fabric.functions as fn
@@ -5828,14 +5842,14 @@ async def save_functions(workspace: str, name: str, source: str) -> dict:
             **({"problems": bad} if bad else {})}
 
 
-@tool()
+@tool("destroys")
 async def run_function(workspace: str, name: str, function: str, parameters: dict | None = None) -> dict:
     """Call a user data function as you: {"result" or "error", "log", "ms"}."""
     w = await _ws(workspace)
     return await udf.run(me(), w["project-id"], udf.find(w["project-id"], name), function, parameters, "mcp")
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_functions(workspace: str, name: str) -> dict:
     """Delete an item of user data functions (recycle bin: 7 days)."""
     w = await _writer(workspace)
@@ -5850,7 +5864,7 @@ def _agent(pid: str, agent: str | int) -> dict:
     return hits[0]
 
 
-@tool()
+@tool("reads")
 async def ask_data_agent(workspace: str, agent: str | int, question: str, messages: list[dict] | None = None, certified_only: bool | None = None) -> dict:
     """Ask a data agent (its id or name) in plain language: its answer, the queries it ran as you with their rows, and provenance
     (certification status, disclosed assumptions, and 1-click drill-through URLs to inspect underlying rows). certified_only=True: answer this
@@ -5898,14 +5912,14 @@ async def ask_data_agent(workspace: str, agent: str | int, question: str, messag
     return {"answer": answer, "queries": queries, **({"provenance": provenance} if provenance else {})}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_data_agent(workspace: str, agent: str | int) -> dict:
     """Delete a data agent, by id or name (recycle bin: 7 days)."""
     w = await _writer(workspace)
     return {"deleted": recycle.agent(w["project-id"], _agent(w["project-id"], agent)["id"], me())}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_query(workspace: str, query_id: int) -> dict:
     """Delete a saved query (recycle bin: 7 days)."""
     w = await _writer(workspace)
@@ -5941,7 +5955,7 @@ async def _report(pid: str, report: str | int) -> dict:
     raise ToolError(f"no report {report!r} in this workspace")
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_reports(workspace: str) -> dict:
     """Reports (Superset dashboards) of a workspace, with their charts."""
     w = await _ws(workspace)
@@ -5957,7 +5971,7 @@ async def list_reports(workspace: str) -> dict:
     return {"reports": out, "viz_help": VIZ_HELP}
 
 
-@tool()
+@tool("adds")
 async def create_report(workspace: str, title: str) -> dict:
     """Create a report (Superset dashboard) in the workspace; add charts with add_chart."""
     w = await _writer(workspace)
@@ -5973,7 +5987,7 @@ async def create_report(workspace: str, title: str) -> dict:
             "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{dash_id}", "viz_help": VIZ_HELP}
 
 
-@tool(doc_extra=VIZ_HELP)
+@tool("adds", doc_extra=VIZ_HELP)
 async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: str, table: str, name: str,
                     viz_type: str, params: dict) -> dict:
     """Add a chart on a lakehouse table/view to a report. Its query runs once first: a chart that can't run isn't kept
@@ -6032,7 +6046,7 @@ def _whole_time_axis(viz_type: str, params: dict) -> tuple[dict, str]:
             "values and leave the others out. To show a recent stretch, filter on time; for the top series, series_limit.")
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_chart(workspace: str, report: str | int, chart_id: int) -> dict:
     """Delete a chart from a report."""
     w = await _writer(workspace)
@@ -6044,7 +6058,7 @@ async def delete_chart(workspace: str, report: str | int, chart_id: int) -> dict
     return {"deleted": chart_id}
 
 
-@tool()
+@tool("adds")
 async def move_chart(workspace: str, report: str | int, chart_id: int, row: int, position: int = 0) -> dict:
     """Move a chart to another row of a report: row 1 = the top row of charts (one more than there are: a new row at the bottom),
     position = before the chart at that place in the row (1-based; 0 = at the end). Charts that no longer fit in the row's 12
@@ -6062,7 +6076,7 @@ async def move_chart(workspace: str, report: str | int, chart_id: int, row: int,
     return {"report_id": r["dashboard_id"], "chart_id": chart_id, "rows": rows}
 
 
-@tool()
+@tool("adds")
 async def resize_chart(workspace: str, report: str | int, chart_id: int, width: int, height: int = 0) -> dict:
     """A chart's size on a report: width in columns of 12 (charts start at 4, three to a row), height in grid
     units (charts start at 50; 0 = unchanged). Charts after it that no longer fit move to a row just below."""
@@ -6079,7 +6093,7 @@ async def resize_chart(workspace: str, report: str | int, chart_id: int, width: 
     return {"report_id": r["dashboard_id"], "chart_id": chart_id, "width": max(1, min(width, rpt.GRID_COLUMNS)), "rows": rows}
 
 
-@tool()
+@tool("adds")
 async def set_report_refresh(workspace: str, report: str | int, seconds: int) -> dict:
     """Auto-refresh a report every N seconds (0 = off), for real-time dashboards: 2-5 s suits live charts (add_chart on "eventhouse:live")."""
     w = await _writer(workspace)
@@ -6089,7 +6103,7 @@ async def set_report_refresh(workspace: str, report: str | int, seconds: int) ->
     return {"report_id": r["dashboard_id"], "refresh_seconds": seconds}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_report_subscriptions(workspace: str, report: str | int) -> dict:
     """Who gets a report by email, as a picture or PDF, and when (each recipient gets it opened as them)."""
     w = await _ws(workspace)
@@ -6108,7 +6122,7 @@ async def _not_sent_to(pid: str, to: str, app: bool = False) -> list[str]:
         return []
 
 
-@tool()
+@tool("destroys")
 async def save_report_subscription(workspace: str, report: str | int, to: str, schedule: str, format: str = "png", note: str = "", id: int = 0) -> dict:
     """Email a report on a schedule (5-field cron, in the platform's time zone: PIPELINES_TIMEZONE; UTC unless the installation sets another) to members of the workspace (comma-separated): format "png" or "pdf".
     It's opened as each recipient (what they may see, not what you see), which each allows once in a browser (allow_at of
@@ -6137,7 +6151,7 @@ async def _app_named(pid: str, name: str) -> dict:
     return x
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_app_subscriptions(workspace: str, app: str) -> dict:
     """Who gets a snapshot of an app by email (a picture or PDF of it as each recipient sees it), and when."""
     w = await _ws(workspace)
@@ -6148,7 +6162,7 @@ async def list_app_subscriptions(workspace: str, app: str) -> dict:
             "allow_at": f"{config.PUBLIC_URL}/w/{w['project-id']}/apps/{x['id']}/subscriptions"}
 
 
-@tool()
+@tool("destroys")
 async def save_app_subscription(workspace: str, app: str, to: str, schedule: str, format: str = "png", note: str = "", id: int = 0) -> dict:
     """Email a snapshot of a published app on a schedule (5-field cron, in the platform's time zone: PIPELINES_TIMEZONE; UTC unless the installation sets another) to members of the workspace
     (comma-separated): format "png" or "pdf". The app runs as each recipient (its queries too: what they may see), which each
@@ -6169,7 +6183,7 @@ async def save_app_subscription(workspace: str, app: str, to: str, schedule: str
     return {"id": n, "app": x["name"], "to": to, "schedule": schedule, **({"not_sent_to": left} if left else {})}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_report(workspace: str, report: str | int) -> dict:
     """Delete a report with its charts (recycle bin: 7 days)."""
     w = await _writer(workspace)
@@ -6188,14 +6202,14 @@ async def _rt(workspace: str, write=False):
     return w, info, can_write
 
 
-@tool()
+@tool("adds")
 async def enable_realtime(workspace: str) -> dict:
     """Enable eventstreams (Kafka topics) and the eventhouse (RisingWave database) for a workspace."""
     w = await _writer(workspace)
     return await _enable_all(w["project-id"], w["project-name"])
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_eventstreams(workspace: str) -> dict:
     """Eventstreams (topics) with running sample sources, and eventhouse objects."""
     w, info, can_write = await _rt(workspace)
@@ -6209,7 +6223,7 @@ async def list_eventstreams(workspace: str) -> dict:
             "sample_kinds": samples.KINDS}
 
 
-@tool()
+@tool("adds")
 async def create_eventstream(workspace: str, name: str, partitions: int = 1) -> dict:
     """Create an eventstream (Kafka topic <prefix><name>). Names: lowercase letters, digits, . _ -"""
     w, info, _ = await _rt(workspace, write=True)
@@ -6217,7 +6231,7 @@ async def create_eventstream(workspace: str, name: str, partitions: int = 1) -> 
     return {"eventstream": name.strip(), "topic": topic}
 
 
-@tool()
+@tool("adds")
 async def create_event_key(workspace: str, eventstream: str, label: str) -> dict:
     """A key for sending events to this one eventstream over HTTP (devices, webhooks): POST
     https://<studio>/api/v1/events with `Authorization: Bearer <key>` and a JSON object, array or JSON lines.
@@ -6230,7 +6244,7 @@ async def create_event_key(workspace: str, eventstream: str, label: str) -> dict
     return {"id": kid, "key": key, "url": f"{config.PUBLIC_URL}/api/v1/events"}
 
 
-@tool()
+@tool("adds")
 async def create_kafka_key(workspace: str, eventstream: str, label: str, all_eventstreams: bool = False) -> dict:
     """A Kafka login (SCRAM-SHA-256 over SASL_SSL) for one app or connector: reads and writes this eventstream's topic
     (or, with all_eventstreams, every eventstream of the workspace), consumer groups under the workspace's prefix;
@@ -6244,7 +6258,7 @@ async def create_kafka_key(workspace: str, eventstream: str, label: str, all_eve
             "consumer_group_prefix": info["prefix"], "security_protocol": "SASL_SSL", "sasl_mechanism": "SCRAM-SHA-256"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def revoke_kafka_key(workspace: str, eventstream: str, key_id: str = "") -> dict:
     """Revoke a Kafka key; without key_id: list the keys that reach this eventstream."""
     w, _, _ = await _rt(workspace, write=True)
@@ -6253,7 +6267,7 @@ async def revoke_kafka_key(workspace: str, eventstream: str, key_id: str = "") -
     return {"keys": [{k: x[k] for k in ("id", "label", "username", "stream", "created_by")} for x in kafkakeys.list_for(w["project-id"], eventstream)]}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def revoke_event_key(workspace: str, eventstream: str, key_id: str = "") -> dict:
     """Revoke a key of an eventstream; without key_id: list its keys."""
     w, _, _ = await _rt(workspace, write=True)
@@ -6262,7 +6276,7 @@ async def revoke_event_key(workspace: str, eventstream: str, key_id: str = "") -
     return {"keys": eventkeys.list_for(w["project-id"], eventstream)}
 
 
-@tool()
+@tool("adds")
 async def send_events(workspace: str, eventstream: str, events: list, key_field: str = "") -> dict:
     """Send events (JSON objects, or strings) to an eventstream; optional key_field for the Kafka key."""
     w, info, _ = await _rt(workspace, write=True)
@@ -6271,7 +6285,7 @@ async def send_events(workspace: str, eventstream: str, events: list, key_field:
     return {"sent": n}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def peek_events(workspace: str, eventstream: str, count: int = 10) -> dict:
     """The latest events on an eventstream (contributors and up)."""
     w, info, can_write = await _rt(workspace)
@@ -6290,7 +6304,7 @@ async def _schema_now(w, info, eventstream: str, events: int, discriminator: str
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("adds")
 async def infer_event_schema(workspace: str, eventstream: str, events: int = 200, discriminator: str = "", save: bool = True) -> dict:
     """The event schema(s) of an eventstream, inferred from its latest events (up to 500; Fabric: schema registry, multiple-schema
     inference): fields with RisingWave types (boolean, bigint, double precision, timestamptz/timestamp/date from ISO texts,
@@ -6308,7 +6322,7 @@ async def infer_event_schema(workspace: str, eventstream: str, events: int = 200
     return {**schema, **({"kept": eventschema.keep(w["project-id"], eventstream, schema, me().username or "")} if save else {})}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def event_schema_versions(workspace: str, eventstream: str, with_schemas: bool = False) -> dict:
     """The kept versions of an eventstream's event schema (infer_event_schema, or Infer on its page), newest first, each with
     what changed; with_schemas: the whole schema of each (else only the newest's). Viewers and readers get them without the
@@ -6322,14 +6336,14 @@ async def event_schema_versions(workspace: str, eventstream: str, with_schemas: 
                          for i, v in enumerate(vs)]}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def eventstream_stats(workspace: str, eventstream: str) -> dict:
     """An eventstream in numbers: events kept, in the last minute / hour / day, the newest, and how far behind its Kafka readers are."""
     w, info, _ = await _rt(workspace)
     return await rt.numbers(w["project-id"], info["prefix"] + eventstream)
 
 
-@tool()
+@tool("adds")
 async def start_sample(workspace: str, eventstream: str, kind: str = "bicycles", minutes: int = 30) -> dict:
     """Start a sample source on an eventstream (Fabric sample data): "bicycles" (London bike points,
     the RTI tutorial's sample) or "stocks". Runs for `minutes` (max 1440, a day)."""
@@ -6338,7 +6352,7 @@ async def start_sample(workspace: str, eventstream: str, kind: str = "bicycles",
     return {"started": kind, "eventstream": eventstream, "status": samples.status(info["prefix"] + eventstream)}
 
 
-@tool(open_world=True)
+@tool("adds", open_world=True)
 async def add_stream_source(workspace: str, eventstream: str, connection: str, source: str) -> dict:
     """An outside stream source for an eventstream (Fabric: eventstream sources): every minute a pipeline takes what arrived and
     acknowledges it once it's in the eventstream (at least once). `connection`: a workspace connection of kind kafka, mqtt,
@@ -6352,7 +6366,7 @@ async def add_stream_source(workspace: str, eventstream: str, connection: str, s
         raise ToolError(str(e)) from None
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_stream_sources(workspace: str, eventstream: str) -> dict:
     """The outside sources of an eventstream (add_stream_source) and their pipelines."""
     from . import streamsources
@@ -6360,7 +6374,7 @@ async def list_stream_sources(workspace: str, eventstream: str) -> dict:
     return {"sources": streamsources.list_for(w["project-id"], eventstream)}
 
 
-@tool()
+@tool("adds")
 async def stop_sample(workspace: str, eventstream: str) -> dict:
     """Stop the sample source on an eventstream."""
     w, info, _ = await _rt(workspace, write=True)
@@ -6368,7 +6382,7 @@ async def stop_sample(workspace: str, eventstream: str) -> dict:
     return {"stopped": eventstream}
 
 
-@tool()
+@tool("adds")
 async def ingest_eventstream(workspace: str, eventstream: str, table: str, columns: str = "") -> dict:
     """Eventstream -> eventhouse table, continuously (JSON events). columns: "id int, name varchar,
     ts timestamptz, price double" (RisingWave types; names = JSON fields, lowercase). Empty: the columns of its event
@@ -6389,7 +6403,7 @@ async def ingest_eventstream(workspace: str, eventstream: str, table: str, colum
     return {"table": table.strip(), "from": eventstream, "columns": used}
 
 
-@tool(open_world=True)
+@tool("destroys", open_world=True)
 async def eventhouse_sql(workspace: str, sql: str, max_rows: int = 200) -> dict:
     """Streaming SQL on the workspace eventhouse (RisingWave, PostgreSQL dialect; Fabric KQL's
     counterpart): SELECT, CREATE MATERIALIZED VIEW (kept up to date incrementally), windows
@@ -6404,7 +6418,7 @@ async def eventhouse_sql(workspace: str, sql: str, max_rows: int = 200) -> dict:
     return _rows(cols, rows, _cap(max_rows))
 
 
-@tool()
+@tool("adds")
 async def derive_eventstream(workspace: str, source: str, eventstream: str, mode: str = "append-only", key: str = "") -> dict:
     """Send an eventhouse table or materialized view on as a new eventstream (JSON events, continuously): for streaming alerts and pipelines on computed values.
     mode "append-only": every new or changed row; "upsert" with `key` columns: per key, removals as empty events."""
@@ -6413,7 +6427,7 @@ async def derive_eventstream(workspace: str, source: str, eventstream: str, mode
     return {"eventstream": eventstream.strip().lower(), "from": source}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def set_eventhouse_retention(workspace: str, table: str, hours: float, column: str = "") -> dict:
     """Keep an eventhouse table's rows for so many hours (0: keep all): older ones are deleted now and every hour, by a date/time column or ("") by when they came in.
     Materialized views on it change along."""
@@ -6422,7 +6436,7 @@ async def set_eventhouse_retention(workspace: str, table: str, hours: float, col
     return {"retention": retention.list_for(w["project-id"])}
 
 
-@tool()
+@tool("adds")
 async def score_table(workspace: str, model: str, lakehouse: str, source: str, target: str, version: str = "latest", mode: str = "overwrite", columns: str = "", output: str = "prediction") -> dict:
     """Write a notebook that scores a table (<schema>.<table>) with a registered model into another table (PREDICT); run it with run_notebook."""
     w = await _writer(workspace)
@@ -6434,7 +6448,7 @@ async def score_table(workspace: str, model: str, lakehouse: str, source: str, t
     return await write_notebook(w["project-id"], nb, scoring.cells(w["project-name"], model, d["version"], lakehouse, d["source"], d["target"], d["mode"], d["columns"], d["output"]), lakehouse=lakehouse, attach_lakehouse=False)
 
 
-@tool()
+@tool("adds")
 async def private_data(lakehouse: str, schema: str = "", table: str = "") -> dict:
     """Columns that look like private data (emails, phones, IBANs, BSNs, names, …): a whole lakehouse's as last looked for; with schema and table, look now."""
     pid = await _lh(lakehouse, write=bool(table))
@@ -6446,7 +6460,7 @@ async def private_data(lakehouse: str, schema: str = "", table: str = "") -> dic
 
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_dataflows(workspace: str) -> dict:
     """Fabric Dataflows (Gen2): a workspace's dataflows (source, steps, destination; their pipeline runs them)."""
     from . import dataflows
@@ -6454,7 +6468,7 @@ async def list_dataflows(workspace: str) -> dict:
     return {"dataflows": [{"id": d["id"], "name": d["name"], "spec": d["spec"], "pipeline_id": d["pipeline_id"]} for d in dataflows.list_for(w["project-id"])]}
 
 
-@tool()
+@tool("destroys")
 async def save_dataflow(workspace: str, name: str, spec: dict, schedule: str = "", id: int = 0) -> dict:
     """Make or change a dataflow: data shaped without code, from a lakehouse table, a file in Files or a database/REST
     connection into a table. Every step is checked against the columns it gets. It runs as the workspace's pipeline
@@ -6486,7 +6500,7 @@ async def save_dataflow(workspace: str, name: str, spec: dict, schedule: str = "
     return {"id": i, "pipeline_id": d["pipeline_id"], "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/dataflows/{i}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def preview_dataflow(workspace: str, spec: dict, upto: int = -1, id: int = 0) -> dict:
     """The first rows after step `upto` (0: the source; -1: all steps), their columns and the SQL, without saving anything.
     id: a saved dataflow's (a file or connection source it has run once is read from its staging table)."""
@@ -6501,7 +6515,7 @@ async def preview_dataflow(workspace: str, spec: dict, upto: int = -1, id: int =
     return {**out, "rows": out["rows"][:50]}
 
 
-@tool()
+@tool("destroys")
 async def run_dataflow(workspace: str, id: int) -> dict:
     """Run a saved dataflow now (its pipeline); follow it with get_run."""
     from . import dataflows
@@ -6511,7 +6525,7 @@ async def run_dataflow(workspace: str, id: int) -> dict:
     return {"pipeline_id": d["pipeline_id"], "run": run}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def suggest_dataflow_steps(workspace: str, spec: dict, ask: str) -> dict:
     """AI: steps for what's asked in words, after the dataflow's steps, checked against its columns. Show them to the
     person before adding them (save_dataflow)."""
@@ -6525,7 +6539,7 @@ async def suggest_dataflow_steps(workspace: str, spec: dict, ask: str) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("adds")
 async def coedit_notebook(workspace: str, notebook: str) -> dict:
     """Fabric notebook co-authoring: start the workspace's shared notebook server (if it isn't running), let the caller in,
     and return the address of `notebook` there. Everyone who opens it sees the others' edits, cursors and outputs live;
@@ -6543,7 +6557,7 @@ async def coedit_notebook(workspace: str, notebook: str) -> dict:
     return {"url": collab.lab_url(w["project-id"], f"shared/{folder}/{notebook}"), "ready": st["ready"], "you_can": "edit and run" if st["role"] in collab.WRITERS else "watch"}
 
 
-@tool()
+@tool("adds")
 async def read_lakehouse_table_in_eventhouse(workspace: str, lakehouse: str, table: str, name: str = "") -> dict:
     """Fabric eventhouse shortcut: a lakehouse table ("<schema>.<table>") of the workspace read by its eventhouse as `name`
     (default lake_<table>), so eventhouse queries (eventhouse_sql) join live events with lakehouse history. Read as the
@@ -6556,7 +6570,7 @@ async def read_lakehouse_table_in_eventhouse(workspace: str, lakehouse: str, tab
     return out
 
 
-@tool()
+@tool("reads")
 async def list_eventhouse_lakehouse_tables(workspace: str) -> dict:
     """The lakehouse tables a workspace's eventhouse reads (read_lakehouse_table_in_eventhouse): name, lakehouse, schema, table."""
     from . import rtlake
@@ -6564,7 +6578,7 @@ async def list_eventhouse_lakehouse_tables(workspace: str) -> dict:
     return {"lakehouse_tables": await rtlake.list_for(w["project-id"])}
 
 
-@tool()
+@tool("destroys")
 async def remove_eventhouse_lakehouse_table(workspace: str, name: str) -> dict:
     """Stop the eventhouse reading a lakehouse table (the lakehouse table itself stays as it is)."""
     from . import rtlake
@@ -6574,7 +6588,7 @@ async def remove_eventhouse_lakehouse_table(workspace: str, name: str) -> dict:
     return {"removed": name}
 
 
-@tool()
+@tool("adds")
 async def sink_to_lakehouse(workspace: str, source: str, lakehouse: str, target: str,
                             mode: str = "append-only", primary_key: str = "") -> dict:
     """Stream an eventhouse table / materialized view into a lakehouse Iceberg table, continuously
@@ -6600,7 +6614,7 @@ async def _lake_writer(lakehouse: str) -> str:
     return pid
 
 
-@tool()
+@tool("destroys")
 async def maintain_tables(lakehouse: str, schema: str = "", table: str = "") -> dict:
     """Maintain a lakehouse's tables now (or one: schema + table), in the background: compact small files, expire old
     snapshots (the lakehouse's retention, 3 days by default), delete leftover files, refresh statistics. Every lakehouse
@@ -6609,7 +6623,7 @@ async def maintain_tables(lakehouse: str, schema: str = "", table: str = "") -> 
     return {"job": maintenance.start(pid, lakehouse, me().username, (schema, table) if schema and table else None)}
 
 
-@tool()
+@tool("destroys")
 async def lakehouse_maintenance(lakehouse: str, keep_days: int | None = None) -> dict:
     """A lakehouse's maintenance (every night, for every lakehouse): how many days of history are kept, and the last result per
     table. With keep_days (1-30): change it (needs write access; history older than keep_days is removed for good at the next
@@ -6624,7 +6638,7 @@ async def lakehouse_maintenance(lakehouse: str, keep_days: int | None = None) ->
     return {**maintenance.settings(lakehouse), "tables": maintenance.tables_for(lakehouse)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def table_history(lakehouse: str, schema: str, table: str) -> dict:
     """A table's earlier states (snapshots), newest first: when, what changed, rows then; which is current. Read one with
     SELECT … FOR VERSION AS OF <id>; put one back with restore_table. Kept for the lakehouse's retention (3 days by default)."""
@@ -6634,7 +6648,7 @@ async def table_history(lakehouse: str, schema: str, table: str) -> dict:
     return await history.listing(me(), lakehouse, schema, table)
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def restore_table(lakehouse: str, schema: str, table: str, snapshot_id: str, current_id: str = "", copy_to: str = "") -> dict:
     """Put a table back to an earlier state (a snapshot_id of table_history), for everyone; give current_id (its current
     state as you saw it) and it's refused if someone wrote since. Undo by restoring the state before. With copy_to
@@ -6647,7 +6661,7 @@ async def restore_table(lakehouse: str, schema: str, table: str, snapshot_id: st
 
 
 # ── alerts (Activator) ──────────────────────────────────────────────────
-@tool()
+@tool("adds")
 async def create_alert(workspace: str, name: str, lakehouse: str, sql: str, webhook: str = "",
                        schedule: str = "*/15 * * * *", mode: str = "", actions: list[dict] | None = None) -> dict:
     """Alert (Fabric Activator): every `schedule` (cron in the platform's time zone: PIPELINES_TIMEZONE; UTC unless the installation sets another; "" = on demand) run `sql` on the
@@ -6669,7 +6683,7 @@ async def create_alert(workspace: str, name: str, lakehouse: str, sql: str, webh
     return _pipeline_out(pl.get(w["project-id"], pid))
 
 
-@tool(read_only=True)
+@tool("reads")
 async def chart_alert_sql(workspace: str, report: str | int, chart_id: int, column: str = "", op: str = ">", value: str = "") -> dict:
     """The condition for an alert on a report's chart ("set alert" on a visual): the rows of the chart where `column` `op` `value` (op: > >= < <= = <>).
     Without `column`: the chart's columns to choose from. Then: create_alert(lakehouse, sql, …) with what this returns."""
@@ -6683,7 +6697,7 @@ async def chart_alert_sql(workspace: str, report: str | int, chart_id: int, colu
 
 
 # ── connections + mirroring ─────────────────────────────────────────────
-@tool(read_only=True)
+@tool("reads")
 async def list_connections(workspace: str) -> dict:
     """External connections of a workspace (passwords are never returned). Its own: each with "used_by", the workspaces it's
     shared with (share_connection). "shared_with_this_workspace": connections other workspaces share with this one, with
@@ -6702,7 +6716,7 @@ async def list_connections(workspace: str) -> dict:
     return {"connections": own, "shared_with_this_workspace": shared, "kinds": list(cn.KINDS)}
 
 
-@tool()
+@tool("destroys")
 async def create_connection(workspace: str, name: str, kind: str, host: str, database: str = "", username: str = "",
                             password: str = "", port: int = 0, http: bool = False, tls_unverified: bool = False) -> dict:
     """Save credentials for an external Postgres ("postgres"), MySQL/MariaDB ("mysql") or SQL Server / Azure SQL ("mssql") database, an API key for Web steps
@@ -6735,7 +6749,7 @@ async def create_connection(workspace: str, name: str, kind: str, host: str, dat
     return out
 
 
-@tool()
+@tool("adds")
 async def set_connection_limits(workspace: str, connection: str, at_once: int = 0, seconds: int = 0, rows: int = 0,
                                 closed_from: str = "", closed_to: str = "", closed_days: str = "weekdays") -> dict:
     """As a workspace admin: how much Poldrix may ask of a database connection, over people, functions and runs together, so
@@ -6749,7 +6763,7 @@ async def set_connection_limits(workspace: str, connection: str, at_once: int = 
         "at_once": at_once, "seconds": seconds, "rows": rows, "closed": {"from": closed_from, "to": closed_to, "days": closed_days}})
 
 
-@tool()
+@tool("destroys")
 async def let_functions_use_connection(workspace: str, connection: str, on: bool = True) -> dict:
     """Let this workspace's user data functions use a database connection (Postgres, MySQL/MariaDB, SQL Server), or stop them
     (on=false); workspace admins. A function then runs statements on it with the connection's own login, for whoever calls the
@@ -6758,7 +6772,7 @@ async def let_functions_use_connection(workspace: str, connection: str, on: bool
     return await cn.set_functions(me(), w["project-id"], connection, on)
 
 
-@tool()
+@tool("adds")
 async def share_connection(workspace: str, connection: str, with_workspace: str) -> dict:
     """Make a connection of this workspace usable by another workspace (workspace admins of this one; a workspace you're in).
     Database (Postgres, MySQL/MariaDB, SQL Server), REST API, SFTP and S3 connections. The other workspace names it in Copy steps,
@@ -6773,7 +6787,7 @@ async def share_connection(workspace: str, connection: str, with_workspace: str)
         raise ToolError(str(e)) from None
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def unshare_connection(workspace: str, connection: str, with_workspace: str) -> dict:
     """Stop another workspace using a connection of this workspace (workspace admins): from now on its runs are refused the
     connection (a run already copying finishes); its pipelines stay, and fail on that step until it has a connection of that
@@ -6794,7 +6808,7 @@ async def unshare_connection(workspace: str, connection: str, with_workspace: st
         raise ToolError(str(e)) from None
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_connection(workspace: str, name: str) -> dict:
     """Delete a connection (refused while a pipeline or mirror uses it, or while it's shared with other workspaces; recycle bin: 7 days)."""
     w = await _writer(workspace)
@@ -6803,7 +6817,7 @@ async def delete_connection(workspace: str, name: str) -> dict:
 
 
 # ── model endpoints (endpoints.py) ──
-@tool(read_only=True)
+@tool("reads")
 async def list_model_endpoints(workspace: str) -> dict:
     """The workspace's ML model endpoints: model, version, calls, last used, and whether it's loaded now."""
     from . import endpoints
@@ -6813,7 +6827,7 @@ async def list_model_endpoints(workspace: str) -> dict:
                            "loaded": f"{w['project-id']}:{e['model']}:{e['version']}" in loaded} for e in endpoints.of_workspace(w["project-id"])]}
 
 
-@tool(idempotent=True)
+@tool("adds", idempotent=True)
 async def enable_model_endpoint(workspace: str, model: str, version: int = 0) -> dict:
     """Turn on a real-time endpoint for a registered model (its newest version if none given; another version replaces it).
     Loaded on first use, unloaded after 30 minutes unused. Then predict_with_model, or POST /api/v1/models/<workspace id>/<model>/predict."""
@@ -6826,7 +6840,7 @@ async def enable_model_endpoint(workspace: str, model: str, version: int = 0) ->
     return {"model": model, "version": e["version"], "url": f"{config.PUBLIC_URL}/api/v1/models/{w['project-id']}/{model}/predict"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def disable_model_endpoint(workspace: str, model: str) -> dict:
     """Turn off a model's endpoint (it's unloaded)."""
     from . import endpoints
@@ -6837,7 +6851,7 @@ async def disable_model_endpoint(workspace: str, model: str) -> dict:
         raise ToolError(str(ex)) from None
 
 
-@tool(open_world=True)
+@tool("reads", open_world=True)
 async def predict_with_model(workspace: str, model: str, rows: list[dict]) -> dict:
     """Predictions from a model's endpoint for up to 1000 rows ([{column: value}, …], the columns the model was trained on).
     The first call after a while loads the model (seconds)."""
@@ -6850,7 +6864,7 @@ async def predict_with_model(workspace: str, model: str, rows: list[dict]) -> di
 
 
 # ── SQL databases (sqldb.py) ──
-@tool()
+@tool("adds")
 async def create_sql_database(workspace: str, name: str) -> dict:
     """A SQL database (Postgres) in the workspace (Fabric: SQL database): contributors and up change it, viewers read it, each with
     a login of their own (sql_database_login). Notebooks and pipeline runs reach it at sqldb:5432; mirror_sql_database copies it
@@ -6863,7 +6877,7 @@ async def create_sql_database(workspace: str, name: str) -> dict:
     return {"id": d["id"], "name": d["name"], "database": d["dbname"], "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/sqldb/{d['id']}"}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_sql_databases(workspace: str) -> dict:
     """The workspace's SQL databases, their size and their tables."""
     w = await _ws(workspace)
@@ -6878,7 +6892,7 @@ async def list_sql_databases(workspace: str) -> dict:
     return {"databases": out}
 
 
-@tool()
+@tool("destroys")
 async def sql_database_login(workspace: str, database: str | int) -> dict:
     """Your own login to a SQL database (host, database, user, a new password, a postgresql:// URL): owner rights for
     contributors and up, read-only for viewers. Asking again gives a new password. Reachable from notebooks and pipeline runs."""
@@ -6889,7 +6903,7 @@ async def sql_database_login(workspace: str, database: str | int) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool(open_world=True)
+@tool("destroys", open_world=True)
 async def query_sql_database(workspace: str, database: str | int, sql: str, max_rows: int = 200) -> dict:
     """One statement on a SQL database, as you (Postgres SQL): SELECT, CREATE TABLE, INSERT, UPDATE…; viewers read only. 30 s at most."""
     w = await _ws(workspace)
@@ -6900,7 +6914,7 @@ async def query_sql_database(workspace: str, database: str | int, sql: str, max_
     return _rows(cols, rows, _cap(max_rows, 1000))
 
 
-@tool()
+@tool("adds")
 async def mirror_sql_database(workspace: str, database: str | int, lakehouse: str, target_schema: str = "") -> dict:
     """Mirror a SQL database into a lakehouse of the workspace (Fabric: SQL database mirroring): a mirror pipeline that copies its
     tables every 15 minutes into <lakehouse>.<target_schema> (default: the database's name)."""
@@ -6912,7 +6926,7 @@ async def mirror_sql_database(workspace: str, database: str | int, lakehouse: st
     return {**r, "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/pipelines/{r['pipeline']}"}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_sql_database(workspace: str, database: str | int) -> dict:
     """Delete a SQL database: into the recycle bin (logins off, restorable for the usual days), then gone for good."""
     w = await _writer(workspace)
@@ -6922,7 +6936,7 @@ async def delete_sql_database(workspace: str, database: str | int) -> dict:
         raise ToolError(str(e)) from None
 
 
-@tool()
+@tool("adds")
 async def create_mirror(workspace: str, name: str, connection: str, lakehouse: str = "", target_schema: str = "",
                         source_schema: str = "", schedule: str = "*/30 * * * *", mode: str = "overwrite", eventstream: str = "",
                         tables: list[str] | None = None) -> dict:
@@ -6954,7 +6968,7 @@ async def create_mirror(workspace: str, name: str, connection: str, lakehouse: s
     return _pipeline_out(pl.get(w["project-id"], pid))
 
 
-@tool()
+@tool("adds")
 async def create_open_mirror(workspace: str, name: str, lakehouse: str, landing_zone: str = "LandingZone", target_schema: str = "mirror",
                              schedule: str = "*/5 * * * *") -> dict:
     """Open mirroring (Fabric): another tool keeps tables of <lakehouse>.<target_schema> current by dropping change files in
@@ -6975,7 +6989,7 @@ async def create_open_mirror(workspace: str, name: str, lakehouse: str, landing_
     return {**_pipeline_out(pl.get(w["project-id"], pid)), "landing_zone": f"{lakehouse}/{zone}"}
 
 
-@tool(destructive=True, open_world=True)
+@tool("destroys", open_world=True)
 async def query_connection(workspace: str, connection: str, sql: str, max_rows: int = 200) -> dict:
     """One statement on a database connection of the workspace (Postgres, MySQL/MariaDB, SQL Server), with its stored login: the
     password never leaves Studio. It can change data if the login may (SQL Server even runs a batch). Contributors and up;
@@ -6988,7 +7002,7 @@ async def query_connection(workspace: str, connection: str, sql: str, max_rows: 
     return out
 
 
-@tool(destructive=True, open_world=True)
+@tool("destroys", open_world=True)
 async def call_connection_api(workspace: str, connection: str, method: str = "GET", path: str = "/", params: dict | None = None,
                               json_body: dict | list | None = None, headers: dict | None = None, auth: str = "") -> dict:
     """One HTTP request to a REST API or secret connection of the workspace, with its stored credentials (Studio adds them and
@@ -7011,7 +7025,7 @@ async def call_connection_api(workspace: str, connection: str, method: str = "GE
     return out
 
 
-@tool(read_only=True, open_world=True)
+@tool("reads", open_world=True)
 async def list_source_tables(workspace: str, connection: str) -> dict:
     """The tables of a database connection (Postgres, MySQL/MariaDB, SQL Server) with their columns and primary keys, and a
     suggestion per table for a copy job (save_copy_job): "upsert" with a key and a changed-at column, "append" with a growing
@@ -7024,7 +7038,7 @@ async def list_source_tables(workspace: str, connection: str) -> dict:
                         "columns": [{"name": n, "type": ty} for n, ty in t["columns"][:200]], "suggestion": t["guess"]} for t in tabs]}
 
 
-@tool()
+@tool("destroys")
 async def save_copy_job(workspace: str, name: str, connection: str, lakehouse: str, schema: str, tables: list[dict],
                         schedule: str = "0 * * * *", parallel: int = 2) -> dict:
     """Create a copy job, or replace the one with this name (Fabric: Copy job): chosen tables of one database into
@@ -7057,7 +7071,7 @@ async def save_copy_job(workspace: str, name: str, connection: str, lakehouse: s
     return {**_pipeline_out(pl.get(pid_, pipeline_id)), "copy_job": job}
 
 
-@tool()
+@tool("destroys")
 async def save_spark_job(workspace: str, name: str, script: str, lakehouse: str, args: list[str] | None = None,
                          conf: dict | None = None, schedule: str = "", retries: int = 1, timeout_minutes: int = 0,
                          mode: str = "batch", eventstreams: list[str] | None = None, max_failures: int = 5, failure_window_minutes: int = 30) -> dict:
@@ -7113,7 +7127,7 @@ def _streaming_job(pid: str, job: str | int) -> dict:
     return p
 
 
-@tool()
+@tool("destroys")
 async def start_streaming_job(workspace: str, job: str | int) -> dict:
     """Start a streaming Spark job definition (by name or id) and keep it running: it restarts itself after failures and gives up
     after its max_failures within its window. Poll get_streaming_job for its state, queries and last error."""
@@ -7124,7 +7138,7 @@ async def start_streaming_job(workspace: str, job: str | int) -> dict:
             "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/pipelines/{p['id']}"}
 
 
-@tool()
+@tool("adds")
 async def stop_streaming_job(workspace: str, job: str | int) -> dict:
     """Stop a streaming Spark job definition: its run is canceled; its checkpoints stay, so the next start resumes."""
     from . import streamjobs
@@ -7133,7 +7147,7 @@ async def stop_streaming_job(workspace: str, job: str | int) -> dict:
     return {"job": p["name"], **await streamjobs.stop(w["project-id"], p)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def get_streaming_job(workspace: str, job: str | int) -> dict:
     """How a streaming Spark job definition goes: state (starting, running, restarting, gave up, stopped, ended), running since,
     restarts, the last error, and each query's last batch (number, rows, rows a second). Its run's log: get_run with run_id."""
@@ -7143,7 +7157,7 @@ async def get_streaming_job(workspace: str, job: str | int) -> dict:
     return {"job": p["name"], "pipeline_id": p["id"], **streamjobs.status(p["id"]), "settings": pl.streaming_of(p)}
 
 
-@tool()
+@tool("destroys")
 async def answer_approval(workspace: str, approval_id: int, approve: bool, comment: str = "") -> dict:
     """Answer what a run's Approval step asks (get_run lists them): the run goes on (approve) or stops there. Who: the people the
     step names, or else the workspace's admins and members; never whoever started the run (for a scheduled or triggered run,
@@ -7159,7 +7173,7 @@ async def answer_approval(workspace: str, approval_id: int, approve: bool, comme
     return {"approval": done, **({"continued_run": went_on} if went_on else {})}
 
 
-@tool()
+@tool("adds")
 async def mark_private_column(lakehouse: str, schema: str, table: str, column: str, private: bool) -> dict:
     """Say that a column flagged as private data isn't (private=false: the flag and its to-do go), or is after all (true).
     To look for private data in a table: private_data."""
@@ -7168,7 +7182,7 @@ async def mark_private_column(lakehouse: str, schema: str, table: str, column: s
     return {"table": f"{lakehouse}.{schema}.{table}", "column": column, "private": private}
 
 
-@tool()
+@tool("adds")
 async def share_item(workspace: str, kind: str, item: str | int, with_workspace: str) -> dict:
     """Share a semantic model (kind "model": its name or id) or a report (kind "report": its id) read-only with another workspace
     you're in (workspace admins). There it's listed, opened and (a model) asked with each person's own table access: share its
@@ -7185,7 +7199,7 @@ async def share_item(workspace: str, kind: str, item: str | int, with_workspace:
     return {"shared": kind, "id": ref, "with": r["with"]}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def unshare_item(workspace: str, kind: str, item: str | int, with_workspace: str) -> dict:
     """Stop sharing a semantic model or report with a workspace (share_item)."""
     from . import itemshares
@@ -7198,7 +7212,7 @@ async def unshare_item(workspace: str, kind: str, item: str | int, with_workspac
     return {"unshared": kind, "id": ref, "with": other["project-name"]}
 
 
-@tool()
+@tool("adds")
 async def set_workspace_events(workspace: str, on: bool) -> dict:
     """Send what happens in the workspace (changes, files, runs and their ends, who) to its eventstream workspace_events, or stop
     (workspace admins; real-time must be on). Streaming alerts, the eventhouse and event triggers can use it."""
@@ -7208,7 +7222,7 @@ async def set_workspace_events(workspace: str, on: bool) -> dict:
     return {"workspace": w["project-name"], "events": on, "eventstream": wsevents.TOPIC}
 
 
-@tool()
+@tool("adds")
 async def set_workspace_monitoring(workspace: str, lakehouse: str | None = None, export_now: bool = False) -> dict:
     """Workspace monitoring: the workspace's activity, queries and pipeline runs appended every 15 minutes as tables
     <lakehouse>.monitoring.activity / .queries / .runs (kept 30 days; who did what by name, no SQL text, error texts or e-mails:
@@ -7228,7 +7242,7 @@ async def set_workspace_monitoring(workspace: str, lakehouse: str | None = None,
             **({"last_export": m["exported_at"] or None, "error": m["error"] or None} if m else {})}
 
 
-@tool()
+@tool("adds")
 async def create_automl(lakehouse: str, table: str, target: str, task: str = "auto", budget_seconds: int = 300, features: str = "",
                         model: str = "", run_now: bool = False) -> dict:
     """AutoML (FLAML): write a notebook that learns to predict `target` from the other columns of `table` (schema.table; or features,
@@ -7252,7 +7266,7 @@ async def create_automl(lakehouse: str, table: str, target: str, task: str = "au
     return out
 
 
-@tool()
+@tool("adds")
 async def link_git(workspace: str, repo: str, branch: str = "main", folder: str = "", token: str = "", username: str = "") -> dict:
     """Link the workspace to a git repository (workspace admins): https URL, branch, a folder in it, and an access token that may
     push (kept encrypted). Then git_status, git_commit and git_update. A server on your own network needs a gateway entry."""
@@ -7263,7 +7277,7 @@ async def link_git(workspace: str, repo: str, branch: str = "main", folder: str 
     return {"linked": repo, "branch": branch, "same_already": n}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def unlink_git(workspace: str) -> dict:
     """Unlink the workspace's git repository (the repository itself is untouched)."""
     w = await _writer(workspace)
@@ -7272,7 +7286,7 @@ async def unlink_git(workspace: str) -> dict:
     return {"unlinked": w["project-name"]}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_eventstream(workspace: str, eventstream: str) -> dict:
     """Delete an eventstream (recycle bin, 7 days); refused while eventhouse tables read from it."""
     w, info, can_write = await _rt(workspace)
@@ -7282,7 +7296,7 @@ async def delete_eventstream(workspace: str, eventstream: str) -> dict:
     return {"deleted": eventstream}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_variable_library(workspace: str, library: str | int) -> dict:
     """Delete a variable library (recycle bin, 7 days); refused while pipelines use it."""
     w = await _writer(workspace)
@@ -7292,7 +7306,7 @@ async def delete_variable_library(workspace: str, library: str | int) -> dict:
     return {"deleted": recycle.library(w["project-id"], hit["id"], me())}
 
 
-@tool()
+@tool("adds")
 async def rename_folder(workspace: str, path: str, name: str) -> dict:
     """Rename a folder of the workspace's item list (path "A / B")."""
     w = await _writer(workspace)
@@ -7303,7 +7317,7 @@ async def rename_folder(workspace: str, path: str, name: str) -> dict:
     return {"renamed": path, "to": name}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_folder(workspace: str, path: str) -> dict:
     """Delete a folder of the item list: its items move up a level, nothing is deleted."""
     w = await _writer(workspace)
@@ -7313,7 +7327,7 @@ async def delete_folder(workspace: str, path: str) -> dict:
     return {"deleted": folders.delete(w["project-id"], fid)}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def delete_deployment(deployment: str | int) -> dict:
     """Delete a deployment pipeline (its stages' workspaces stay)."""
     hit = next((d for d in await deployments.list_for(me()) if str(d["id"]) == str(deployment) or d["name"] == str(deployment)), None)
@@ -7322,7 +7336,7 @@ async def delete_deployment(deployment: str | int) -> dict:
     return {"deleted": await deployments.delete(me(), hit["id"])}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_gateway() -> dict:
     """Servers on the platform's own network that it may reach (platform admins): connections, webhooks, git, S3 shortcuts,
     notebooks and pipeline runs. Each: host, port, addresses, whether the host firewall opened them."""
@@ -7332,7 +7346,7 @@ async def list_gateway() -> dict:
     return {"entries": gateway.entries(), "private_s3": gateway.private_s3()}
 
 
-@tool()
+@tool("adds")
 async def save_gateway_entry(host: str, port: int, note: str = "") -> dict:
     """Allow a server on your own network, by name or address and TCP port (platform admins). Internet addresses need no entry."""
     from . import gateway
@@ -7341,7 +7355,7 @@ async def save_gateway_entry(host: str, port: int, note: str = "") -> dict:
     return {"allowed": await gateway.add(host, port, note, me().username)}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def remove_gateway_entry(host: str, port: int) -> dict:
     """Close a server of the gateway again (platform admins)."""
     from . import gateway
@@ -7350,7 +7364,7 @@ async def remove_gateway_entry(host: str, port: int) -> dict:
     return {"removed": gateway.remove(host, port), "host": host, "port": port}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def platform_alerts() -> dict:
     """Platform alerts (platform admins): what Status calls a problem and lasts (5 minutes when bad, 15 when a warning)
     is emailed to the platform admins, reminded and resolved. Open and lately resolved alerts, the last emails (failed
@@ -7367,7 +7381,7 @@ async def platform_alerts() -> dict:
             "recipients": [{"name": a["name"], "email": a["email"], "seen": when(a["seen"])} for a in r["admins"]]}
 
 
-@tool()
+@tool("adds")
 async def test_platform_alerts() -> dict:
     """Send a test email to the platform admins (platform admins; at most one a minute; it doesn't hold back real alerts)."""
     from . import platformalerts as pa
@@ -7376,7 +7390,7 @@ async def test_platform_alerts() -> dict:
     return {"sent_to": await pa.test(me().name or me().username)}
 
 
-@tool()
+@tool("adds")
 async def transform_events(workspace: str, name: str, source: str, filters: list[dict] | None = None, fields: list[dict] | None = None,
                            aggregate: dict | None = None, preview_only: bool = False, union: list[str] | None = None,
                            expand: dict | None = None, join: dict | None = None) -> dict:
@@ -7401,7 +7415,7 @@ async def transform_events(workspace: str, name: str, source: str, filters: list
         raise ToolError(str(e)) from None
 
 
-@tool(read_only=True)
+@tool("reads")
 async def tenant_settings() -> dict:
     """Features platform admins switch off for everyone (Fabric: tenant settings): downloads, sharing with other
     workspaces, apps, email subscriptions, Git sync with outside hosts, AI models outside the platform. Off is enforced
@@ -7411,7 +7425,7 @@ async def tenant_settings() -> dict:
     return {"settings": [{"key": s["key"], "feature": s["label"], "on": s["on"], "what": s["what"]} for s in tenant.all_()]}
 
 
-@tool()
+@tool("adds")
 async def set_tenant_setting(key: str, on: bool) -> dict:
     """Switch a feature on or off for everyone (platform admins; keys from tenant_settings). Audited."""
     from . import tenant
@@ -7425,14 +7439,14 @@ async def set_tenant_setting(key: str, on: bool) -> dict:
     return {"key": key, "on": on}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def embed_sites() -> dict:
     """Reports in other sites: the sites that may show the platform's reports in their pages (platform admins set them)."""
     from . import embed
     return {"sites": embed.sites()}
 
 
-@tool()
+@tool("destroys")
 async def set_embed_sites(sites: list[str]) -> dict:
     """Platform admins: the sites that may show reports in their pages, all of them (https://intranet.example.com or
     https://*.example.com; [] for none). Viewers there sign in with their own account. Audited."""
@@ -7447,7 +7461,7 @@ async def set_embed_sites(sites: list[str]) -> dict:
     return {"sites": got}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def report_embed_code(workspace: str, report: str | int) -> dict:
     """The iframe to put a report in a page of an allowed site (embed_sites). People sign in with their own account and
     see what they may see there; nothing is public."""
@@ -7459,7 +7473,7 @@ async def report_embed_code(workspace: str, report: str | int) -> dict:
             "allowed_sites": embed.sites()}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def run_limits() -> dict:
     """Surge protection (platform admins): how many pipeline runs a workspace may have at once. "*": every workspace's
     setting; per workspace: its own (0 = no limit). The platform runs 3 at once; the others wait in the queue."""
@@ -7471,7 +7485,7 @@ async def run_limits() -> dict:
             "workspaces": {k: v["runs"] for k, v in rows.items() if k != "*"}}
 
 
-@tool()
+@tool("adds")
 async def set_run_limit(workspace: str, runs: int = -1) -> dict:
     """Surge protection (platform admins): at most `runs` (1 or 2) pipeline runs at once for a workspace, or for every
     workspace with workspace "*"; 0 (one workspace): no limit; -1: remove the setting. Holds for runs started after it. Audited."""
@@ -7488,7 +7502,7 @@ async def set_run_limit(workspace: str, runs: int = -1) -> dict:
     return {"workspace": workspace, "runs_at_once": wslimits.runs_for(pid) if pid != "*" else (None if runs < 0 else runs)}
 
 
-@tool(read_only=True)
+@tool("reads")
 async def ai_evals(suite: str = "") -> dict:
     """The AI evals scoreboard (platform admins): per AI use, the latest score with its model, the one before (another
     model or prompt), whether it's out of date. With suite (sql, functions, complete, search, docs): that run's cases."""
@@ -7510,7 +7524,7 @@ async def ai_evals(suite: str = "") -> dict:
     return {"suites": out}
 
 
-@tool()
+@tool("adds")
 async def run_ai_evals(suite: str = "all") -> dict:
     """Run the AI evals in the background (platform admins): one suite, or "all"; ai_evals shows the scores when done."""
     from . import aievals
@@ -7522,7 +7536,7 @@ async def run_ai_evals(suite: str = "all") -> dict:
 
 
 # ── data science (MLflow) ───────────────────────────────────────────────
-@tool(read_only=True)
+@tool("reads")
 async def list_experiments(workspace: str) -> dict:
     """ML experiments and registered models of a workspace (its own MLflow workspace)."""
     w = await _ws(workspace)
@@ -7538,7 +7552,7 @@ async def list_experiments(workspace: str) -> dict:
             "notebook_usage": f'mlflow = poldrix.mlflow("<experiment>", workspace="{w["project-name"]}")'}
 
 
-@tool()
+@tool("adds")
 async def create_experiment(workspace: str, name: str) -> dict:
     """Create an ML experiment in the workspace."""
     w = await _writer(workspace)
@@ -7546,7 +7560,7 @@ async def create_experiment(workspace: str, name: str) -> dict:
     return {"experiment_id": eid, "name": name.strip(), "mlflow_workspace": ml.workspace_name(w["project-id"])}
 
 
-@tool(destructive=True)
+@tool("destroys")
 async def ml_model_version(workspace: str, model: str, action: str, version: int | str = "", alias: str = "") -> dict:
     """A registered model's versions: action "delete" deletes one (refused while an endpoint serves it),
     "alias" points an alias such as champion or challenger at it (models:/<model>@<alias> loads it; the
@@ -7573,7 +7587,7 @@ def _maybe_json(v: str):
         return v
 
 
-@tool(read_only=True)
+@tool("reads")
 async def list_ml_runs(workspace: str, experiment: str, max_results: int = 20) -> dict:
     """Runs of an experiment with their metrics and params, newest first. "record": what each run noted by itself about where it
     came from: tables with their snapshots, the notebook's version, Git commit, environment, packages (the full list is the

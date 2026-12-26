@@ -90,7 +90,11 @@ same arguments as a JSON object.
 | Admin APIs (platform admins, read-only, audited) | `admin_list_workspaces` (every workspace: domain, owner, members, contents; paged), `admin_list_items` (every item, or one workspace's; paged), `admin_scan_workspaces` (Fabric's scanner: 1–100 workspaces' items, tables and their governance, data sources, members, lineage) |
 | Surge protection | `run_limits`, `set_run_limit` (platform admins: pipeline runs at once per workspace, or for every workspace with `"*"`) |
 
-Destructive tools carry MCP's `destructiveHint` (Claude Code asks before using them);
+Every tool declares the worst it can do, sent as MCP's hints: it **reads** (`readOnlyHint`), **adds** (makes something new,
+or sets something the same call sets back, such as a name or an on/off) or **destroys** (`destructiveHint`: can delete or
+replace data or work, take away access, or run SQL or code). `run_sql` is destructive because it can run a DELETE, also when
+you give it a SELECT. Clients may use the hints to decide when to ask you; they protect nothing by themselves: access is
+checked on every call.
 `delete_workspace` / `delete_lakehouse` also need the exact name as `confirm_name`.
 `rename_workspace` keeps the old name as an alias: tools and notebook code (`poldrix.lakehouse(..., workspace="old")`, `poldrix.mlflow(workspace="old")`) still find the workspace by it, and no other workspace can take it.
 `rename_item` renames a notebook, query, pipeline, alert, mirror, report or connection; pipelines that run the notebook or use the connection follow (renaming a notebook in JupyterLab does the same). Lakehouses, eventstreams, experiments and models keep their names.

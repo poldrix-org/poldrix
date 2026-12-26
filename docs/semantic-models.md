@@ -29,8 +29,8 @@ Everything runs as you, with your rights. Viewers can see a model and ask it.
 ## Apache Ossie: export and import
 
 A model goes out and comes in as Apache Ossie YAML (formerly Open Semantic Interchange, OSI), the vendor-neutral format
-that dbt, Power BI / Fabric (through Microsoft's converter) and AI agents read. On the model's page, under **Apache
-Ossie**: *Download <name>.ossie.yaml*, or *Upload .ossie.yaml…*, which shows what it would make before anything is saved.
+that dbt, Power BI / Fabric (through Microsoft's converter) and AI agents read. On the model's page, under **Share
+and export › Apache Ossie file**: *Download <name>.ossie.yaml*, or *Upload .ossie.yaml…*, which shows what it would make before anything is saved.
 
 - **Export** writes Ossie 0.1.1: tables as datasets, their columns and dimensions, relationships, measures as SQL (and
   DAX for ones imported from Power BI), and what an AI agent should know (descriptions, certification, glossary terms as
@@ -51,10 +51,10 @@ relationships on composite keys aren't imported. A CALCULATE filter on a column 
 
 ## Sharing with other workspaces
 
-A workspace admin can share a model read-only with other workspaces they're in: the **Share** box on the model's page
+A workspace admin can share a model read-only with other workspaces they're in: **Share and export › Share with other workspaces** on the model's page
 (MCP `share_item` with kind `model`, `unshare_item`). There it's listed as "shared from …" and can be opened and asked
 (in Studio, by data agents and over MCP), not changed. Its tables are read as the person who asks, so they must be readable
-there too: share them with `share_table`; the Share box says which aren't. Reports are shared the same way.
+there too: share them with `share_table`; that part of the menu says which aren't. Reports are shared the same way.
 
 ## Over MCP
 

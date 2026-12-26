@@ -50,7 +50,7 @@ def _monitor_back(back: str) -> str:
 
 @router.get("/monitor", response_class=HTMLResponse)
 async def monitor_page(request: Request, view: str = "runs", status: str = "", ws: str = "", type: str = "",
-                       range: str = "7d", by: str = "", q: str = "", user: User = Depends(current_user)):
+                       range: str = "7d", by: str = "", q: str = "", p: int = 0, user: User = Depends(current_user)):
     """Monitor hub: runs (filters, errors, rerun/cancel), health, upcoming runs, active sessions."""
     all_ws = await svc.workspaces(user)
     # the workspaces the person belongs to (platform admins: all): one seen only through a share isn't theirs to watch
@@ -64,17 +64,12 @@ async def monitor_page(request: Request, view: str = "runs", status: str = "", w
     ctx["mine"] = set(wss)
     accesses = await asyncio.gather(*(nbstore.access(user, pid) for pid in wss))
     ctx["writable"] = {pid for pid, (_, w) in zip(wss, accesses) if w}
-    if view in ("runs", "health"):
-        rows = await mon.runs(user, wss)
-        if view == "runs":
-            shown = mon.filter_runs(user, rows, status, ws, type, range, by, q)
-            ctx["runs"] = shown[:300]
-            ctx["resumable"] = pl.resumable(r["run_id"] for r in shown[:300] if r["status"] == "failed")
-            ctx["total"] = len(shown)
-            ctx["counts"] = {s: sum(r["status"] == s for r in mon.filter_runs(user, rows, "", ws, type, range, by, q))
-                             for s in mon.STATUSES}
-        else:
-            ctx["health"] = mon.health(rows, wss, ws)
+    if view == "runs":
+        got = await asyncio.to_thread(mon.runs, user, wss, status, ws, type, range, by, q, p)
+        ctx |= {"runs": got["rows"], "total": got["total"], "counts": got["counts"], "all_runs": got["all"], "p": got["page"], "size": mon.PAGE}
+        ctx["resumable"] = pl.resumable(r["run_id"] for r in got["rows"] if r["status"] == "failed")
+    elif view == "health":
+        ctx["health"] = await asyncio.to_thread(mon.health, wss, ws)
     elif view == "upcoming":
         ctx["upcoming"] = mon.upcoming(wss, ws)
     else:
@@ -125,7 +120,6 @@ async def monitor_rerun(pid: str = Form(...), pipeline_id: int = Form(...), back
         await pl.launch(p, user)
     except ApiError as e:
         return flash_redirect(_monitor_back(back), str(e), "error")
-    mon.forget(user)
     return flash_redirect(_monitor_back(back), f"Started a new run of {p['name']}.")
 
 
@@ -139,7 +133,6 @@ async def monitor_cancel(pid: str = Form(...), pipeline_id: int = Form(...), run
         await pl.cancel(run_id)
     except ApiError as e:
         return flash_redirect(_monitor_back(back), str(e), "error")
-    mon.forget(user)
     return flash_redirect(_monitor_back(back), "Canceling the run.")
 
 

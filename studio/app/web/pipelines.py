@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from html import escape
 from .. import (
-    aiconfig, copyjobs, datagov, audit, monitor as mon, mailer, subs, triggers, connections as cn, approvals, pipelinegrants,
+    aiconfig, copyjobs, datagov, audit, mailer, subs, triggers, connections as cn, approvals, pipelinegrants,
     launcher, nbstore, pipelines as pl, recycle, schedules, semantic, services as svc, sparkadvice, streamjobs, udf)
 from ..auth import User, current_user
 from ..services import ApiError
@@ -305,7 +305,6 @@ async def resume_run(pid: str, pipeline_id: int, run_id: str, user: User = Depen
         new = await pl.rerun_failed(p, run_id, user)
     except ApiError as e:
         return flash_redirect(f"/w/{pid}/pipelines/{pipeline_id}/runs/{run_id}", str(e), "error")
-    mon.forget(user)
     return RedirectResponse(f"/w/{pid}/pipelines/{pipeline_id}/runs/{new}", status_code=303)
 
 

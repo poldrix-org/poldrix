@@ -21,7 +21,7 @@
 {# A table's headline: how many checks pass, and its quality score (the checks' % weighted), with the dimensions. #}
 {% macro headline(s, dims) -%}
 <div class="dq-head">
-  <div class="dq-big {{ 'dq-ok' if s.ran and s.passing == s.ran else 'dq-bad' if s.ran else 'dq-none' }}"><b>{{ s.passing }} of {{ s.checks }}</b><span>checks pass</span></div>
+  <div class="dq-big {{ 'dq-ok' if s.ran and s.passing == s.ran else 'dq-warn' if s.ran and s.passing == s.ran - s.broken else 'dq-bad' if s.ran else 'dq-none' }}"><b>{{ s.passing }} of {{ s.checks - s.broken }}</b><span>checks pass{% if s.broken %}, {{ s.broken }} can't run{% endif %}</span></div>
   <div class="dq-big {{ score_class(s.score) }}"><b>{{ pct_text(s.score) }}</b><span>quality score</span></div>
   {% if s.dimensions %}<div class="dq-dims">{% for d, v in s.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}" title="{{ dims[d] }}: the {{ dims[d] | lower }} checks' % correct, weighted">{{ dims[d] }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</div>{% endif %}
 </div>
@@ -37,7 +37,7 @@
 <div class="dq-head">
   <div class="dq-big {{ score_class(r.score) }}"><b>{{ pct_text(r.score) }}</b><span>quality score</span></div>
   <div class="dq-big {{ 'dq-ok' if r.scored and r.tables_passing == r.scored else 'dq-bad' if r.scored else 'dq-none' }}"><b>{{ r.tables_passing }} of {{ r.tables }}</b><span>tables clean</span></div>
-  <div class="dq-big {{ 'dq-ok' if r.checks and r.passing == r.checks else 'dq-warn' if r.checks else 'dq-none' }}"><b>{{ r.passing }} of {{ r.checks }}</b><span>checks pass</span></div>
+  <div class="dq-big {{ 'dq-ok' if r.checks and r.passing == r.checks else 'dq-warn' if r.checks else 'dq-none' }}"><b>{{ r.passing }} of {{ r.checks - r.broken }}</b><span>checks pass{% if r.broken %}, {{ r.broken }} can't run{% endif %}</span></div>
   {% if r.dimensions %}<div class="dq-dims">{% for d, v in r.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}">{{ d | capitalize }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</div>{% endif %}
   <div class="dq-trend">{{ score_trend(r.trend) }}</div>
 </div>

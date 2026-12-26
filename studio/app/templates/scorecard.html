@@ -12,6 +12,7 @@
     {{ item_menu(P, 'scorecard:' ~ x.id, x.name, 'scorecard', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
 {% if message %}<p class="notice">{{ message }}</p>{% endif %}{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
 {% if x %}
+{% set reads = 'this scorecard' %}{% include "_data_line.html" %}
 <p>{% for s, l in states.items() %}{% set n = goals | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(s, '') }}">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
 {% if goals %}
 <div class="table-scroll"><table class="items panel" id="goals"><thead><tr><th>Goal</th><th>Owner</th><th>Value</th><th>Target</th><th>State</th><th>Last 90 values</th><th>Due</th></tr></thead><tbody>
@@ -24,13 +25,13 @@
     {% if g.history %}<table class="panel" style="max-width:640px"><thead><tr><th>Day</th><th>Value</th><th>Note</th></tr></thead><tbody>{% for h in g.history[-30:] | reverse %}<tr><td>{{ h.day }}</td><td class="n">{{ show(h.value, g.unit) }}</td><td><small>{{ h.note }}{% if h.error %} <span class="error">{{ h.error }}</span>{% endif %}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
     </details>{% if g.note %}<small class="muted">{{ g.note }}</small>{% endif %}{% if g.error %}<div><small class="error">{{ g.error }}</small></div>{% endif %}</td>
   <td>{{ g.owner }}</td>
-  <td class="n"><b>{{ g.text }}</b>{% if g.change is not none %}<div><small class="muted">{{ '+' if g.change >= 0 else '−' }}{{ show(g.change | abs, g.unit) }}</small></div>{% endif %}</td>
+  <td class="n"><b>{{ g.text }}</b>{% if g.changed %}<div><small class="muted">{{ g.changed }}</small></div>{% endif %}</td>
   <td class="n">{{ '≥' if g.direction == 'higher' else '≤' }}&nbsp;{{ g.target_text }}</td>
-  <td><span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(g.state, '') }}">{{ g.label }}</span></td>
+  <td><span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(g.state, '') }}">{{ g.label }}</span>{% if g.gap %}<div><small class="muted">{{ g.gap }}</small></div>{% endif %}</td>
   <td>{% if g.spark %}<svg class="goal-line" width="{{ g.spark.w }}" height="{{ g.spark.h }}" viewBox="0 0 {{ g.spark.w }} {{ g.spark.h }}" role="img" aria-label="{{ g.name }}: {{ g.spark.points[0].text }} on {{ g.spark.points[0].day }} to {{ g.spark.points[-1].text }} on {{ g.spark.points[-1].day }}; target {{ g.target_text }}">
       <line x1="3" x2="{{ g.spark.w - 3 }}" y1="{{ g.spark.target }}" y2="{{ g.spark.target }}" class="t"><title>target {{ g.target_text }}</title></line><polyline points="{{ g.spark.line }}"/>
       {% for p in g.spark.points %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="6" class="hit"><title>{{ p.day }}: {{ p.text }}</title></circle>{% endfor %}<circle cx="{{ g.spark.points[-1].x }}" cy="{{ g.spark.points[-1].y }}" r="3" class="end"/></svg>{% else %}<small class="muted">{{ 'one value so far' if g.value is not none }}</small>{% endif %}</td>
-  <td>{% if g.due %}<span {% if g.overdue %}class="status failure"{% endif %}>{{ g.due }}{{ ' overdue' if g.overdue }}</span>{% endif %}</td></tr>{% endfor %}
+  <td>{% if g.due %}<span {% if g.overdue %}class="status failure"{% endif %}>{{ g.due }}{{ ' overdue' if g.overdue }}</span>{% if g.left %}<div><small class="{{ 'goal-soon' if g.state != 'met' and g.days_left <= 30 else 'muted' }}">{{ g.left }}</small></div>{% endif %}{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<div class="empty">No goals yet.</div>{% endif %}
 {% endif %}

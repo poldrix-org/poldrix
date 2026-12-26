@@ -366,6 +366,69 @@ def describe(c: dict) -> str:
     return s + where + (f" (target {t:g}%)" if t < 100 else "")
 
 
+def _reads(sql: str) -> str:
+    """The first table a query reads, without its lakehouse ("raw.purchase_orders"; "" when there's none to see)."""
+    m = re.search(r'\bfrom\s+((?:"[^"]+"|\w+)(?:\s*\.\s*(?:"[^"]+"|\w+))*)', sql or "", re.I)
+    return ".".join([x.strip().strip('"') for x in m.group(1).split(".")][-2:]) if m else ""
+
+
+def title(c: dict) -> str:
+    """A check's name on a page: what it does. As describe(), but a query of one's own without its SQL (the page has that behind Details)."""
+    if c.get("name") or c["kind"] not in ("sql", "ratio"):
+        return describe(c)
+    of = _reads(c["params"].get("sql", ""))
+    return ("a query" if c["kind"] == "sql" else "a count of its own") + (f" on {of}" if of else "") + (" finds no rows" if c["kind"] == "sql" else "")
+
+
+def own_sql(c: dict) -> list[tuple[str, str]]:
+    """What a check has written in it that reads something: [(its parameter, the text)]: its SQL, conditions, the other table."""
+    p = c["params"]
+    out = [(k, p[k]) for k in ("sql", "population", "condition", "expression", "where", "table") if p.get(k)]
+    return out + ([("other_table", p["other"]["table"])] if (p.get("other") or {}).get("table") else [])
+
+
+def age(hours: float) -> str:
+    return f"{hours * 60:.0f} minutes" if hours < 2 else f"{hours:.1f} hours" if hours < 48 else f"{hours / 24:.1f} days"
+
+
+def span(hours: float) -> str:
+    """A number of hours in words: "hour", "60 hours", "day", "3 days"."""
+    n, unit = (hours / 24, "day") if hours >= 24 and hours % 24 == 0 else (hours, "hour")
+    return unit if n == 1 else f"{n:g} {unit}s"
+
+
+def why_broken(text: str) -> str:
+    """Why a check can't run, in words, from the message the query engine (or the check itself) gave."""
+    t = " ".join(str(text or "").split())
+    for what in ("schema", "table", "view", "catalog"):
+        if m := re.search(rf"{what} '?([^\s']+)'? does(?: not|n't) exist", t, re.I):
+            return f"the {'lakehouse' if what == 'catalog' else what} {m.group(1).strip('.')} doesn't exist any more"
+    if m := (re.search(r"Column '?([^\s']+)'? cannot be resolved", t, re.I) or re.search(r"^the table has no column (\S+?)\.?$", t)):
+        return f"the column {m.group(1)} doesn't exist any more"
+    t = re.sub(r"^(line \d+:\d+: )", "", t).rstrip(".")
+    return (t[:1].lower() + t[1:] if t[1:2].islower() else t)[:200] or "it gave no reason"
+
+
+def finding(c: dict, last: dict) -> str:
+    """What a check found wrong, as one plain line (alerts, the line above a report): no SQL, no codes."""
+    if last.get("broken"):
+        return f"{title(c)} can't run: {why_broken(last['text'])}"
+    p, kind, cols = c["params"], c["kind"], c["params"].get("expression") or ", ".join(c["columns"])
+    if kind == "fresh" and not c.get("name"):
+        if last.get("value") is None:
+            return "There's nothing in it" if cols else "It never changed"
+        old = age(max(0.0, (last["at"] - last["value"]) / 3600))
+        most = span(p["hours"])
+        return f"Newest {cols} is {old} old; at most {most if most[0].isdigit() else '1 ' + most}" if cols else f"Nothing new for {old}; it should change every {most}"
+    n, m = last.get("in_scope"), last.get("passed")
+    words = {"not_null": f"{cols} is empty", "range": f"{cols} is out of range", "pattern": f"{cols} doesn't match its pattern",
+             "in_list": f"{cols} has a value that isn't allowed", "unique": f"{cols} is there more than once",
+             "reference": f"{cols} isn't found in {p.get('table')}", "rule": "a rule is broken", "group_rule": f"a rule per {cols} is broken"}.get(kind)
+    if words and not c.get("name") and n is not None and m is not None and n > m:
+        return f"{words} {'in' if kind == 'group_rule' else 'on'} {int(n) - int(m):,} of {int(n):,} {'groups' if kind == 'group_rule' else 'rows'}"
+    return f"{title(c)}: {last['text']}"
+
+
 # ── what the columns allow ────────────────────────────────────────────────
 def problem(c: dict, types: dict[str, str]) -> str:
     for n in c["columns"] + ([c["params"]["slice"]] if c["params"].get("slice") else []):

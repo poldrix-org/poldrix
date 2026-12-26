@@ -136,7 +136,7 @@ def test_draft_send_review_publish_and_find(app):
 
     app.who["u"] = EVE                                                          # anyone: the catalog
     r = app.get("/products?q=orders")
-    assert "Sales orders" in r.text and "Stated, not yet measured" in r.text
+    assert "Sales orders" in r.text and "columns only" in r.text and "not measured yet" in r.text
     r = app.get(url)
     assert "prod_lh.product_sales_orders.orders__v1_0" in r.text and "reviewed by Sam" in r.text and "Save the draft" not in r.text
     assert "Only a draft" in _flash(app.post(url + "/delete", follow_redirects=False))
@@ -193,7 +193,7 @@ def test_warranty_on_the_page_hand_over_and_mails(app, monkeypatch):
     app.post(url + "/publish", follow_redirects=False)
 
     async def measure(q, now=None):
-        db.x("insert or replace into product_status values (?, 'degraded', ?, 1, 2, 0, '')", q["id"], '[{"kind": "late", "text": "orders is late", "since": 1}]')
+        db.x("insert or replace into product_status (product_id, state, problems, since, checked, owner_left, mailed) values (?, 'degraded', ?, 1, 2, 0, '')", q["id"], '[{"kind": "late", "text": "orders is late", "since": 1}]')
         return pw.status(q["id"])
     monkeypatch.setattr(pw, "measure", measure)
     assert "Degraded" in _flash(app.post(url + "/measure", follow_redirects=False))

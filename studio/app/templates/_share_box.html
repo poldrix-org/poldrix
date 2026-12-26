@@ -1,7 +1,4 @@
-{# The Share box of a model or report (web/semantic.py _share_box): sharing, for the workspace's admins. #}
-{% if sharing %}
-<details class="card share-box" id="share"{{ ' open' if sharing.shares }}><summary><b>Shared with other workspaces</b>
-  <small class="muted">{{ sharing.shares | length or 'none' }}</small></summary>
+{# Sharing a model or report with other workspaces, for the workspace's admins (web/semantic.py _share_box): inside the page's menu. #}
   <p class="muted"><small>People there can open it, read-only{{ ' and ask it, from Studio, data agents and MCP' if sharing.kind == 'model' }}.
     What it shows still depends on their own access: its tables must be readable there too (a table's Security tab shares it).</small></p>
   {% if sharing.shares %}<ul class="plain">{% for sh in sharing.shares %}
@@ -20,6 +17,3 @@
     <label>Share with <select name="to" required><option value="">Choose a workspace…</option>{% for p, n in sharing.others %}<option value="{{ p }}">{{ n }}</option>{% endfor %}</select></label>
     <button type="submit" class="small">Share</button></form>
   {% else %}<p><small class="muted">It's shared with every other workspace you're in.</small></p>{% endif %}
-</details>
-{% endif %}
-{% if shared_from %}<p class="notice" role="status">Shared from <b>{{ shared_from }}</b>: you can look{{ ' and ask' if x is defined and x }}, not change it here.</p>{% endif %}

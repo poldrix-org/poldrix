@@ -136,6 +136,33 @@ def show(v, unit: str = "") -> str:
 
 
 # ── kept in Studio ────────────────────────────────────────────────────────
+def _amount(v: float, unit: str) -> str:
+    """A difference between two values in words: of percentages in points (0.6 points), else as the values themselves."""
+    if unit not in ("%", "ratio"):
+        return show(abs(v), unit)
+    n = abs(v) * (100 if unit == "ratio" else 1)
+    return "less than 0.1 points" if 0 < n < 0.05 else f"{n:,.1f}".removesuffix(".0") + (" point" if round(n, 1) == 1 else " points")
+
+
+def _since(day: str) -> str:
+    """"yesterday", or the day ("12 Dec", with the year when it's another)."""
+    d, now = dt.date.fromisoformat(day), dt.date.fromisoformat(today())
+    return "yesterday" if d == now - dt.timedelta(days=1) else f"{d.day} {d:%b}" + (f" {d.year}" if d.year != now.year else "")
+
+
+def words(g: dict, vals: list[dict], st: str) -> dict:
+    """What's still missing, how it changed and how long is left, in words ("" when there's nothing to say)."""
+    last = vals[-1]["value"] if vals else None
+    gap = "" if last is None or st == "met" else f"{_amount(last - g['target'], g['unit'])} {'to go' if g['direction'] == 'higher' else 'above the target'}"
+    changed = ""
+    if len(vals) > 1:
+        c = last - vals[-2]["value"]
+        same = c == 0 or show(last, g["unit"]) == show(vals[-2]["value"], g["unit"])
+        changed = ("unchanged" if same else ("+" if c > 0 else "−") + _amount(c, g["unit"])) + f" since {_since(vals[-2]['day'])}"
+    left = (dt.date.fromisoformat(g["due"]) - dt.date.fromisoformat(today())).days if g["due"] else None
+    return {"gap": gap, "changed": changed, "days_left": left, "left": "" if left is None or left < 0 else "due today" if left == 0 else f"{left} day{'' if left == 1 else 's'} left"}
+
+
 def _row(r: dict) -> dict:
     return {**r, "goals": json.loads(r["goals"] or "[]")}
 
@@ -208,7 +235,7 @@ def board(x: dict, sub: str | None = None) -> list[dict]:
         out.append({**g, "model": models.get(g["model_id"], "a deleted model" if g["model_id"] else ""), "history": h, "value": last, "state": st, "label": STATES[st],
                     "overdue": bool(g["due"] and g["due"] < today() and st != "met"), "text": show(last, g["unit"]), "target_text": show(g["target"], g["unit"]),
                     "change": last - vals[-2]["value"] if len(vals) > 1 else None, "day": vals[-1]["day"] if vals else "", "error": h[-1]["error"] if h else "",
-                    "note": next((d["note"] for d in reversed(h) if d["note"]), ""), "spark": spark(g, vals[-90:])})
+                    "note": next((d["note"] for d in reversed(h) if d["note"]), ""), "spark": spark(g, vals[-90:]), **words(g, vals, st)})
     return out
 
 

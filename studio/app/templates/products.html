@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, mark_badges, uncertified_badge %}
+{% from "_quality_macros.html" import pct_text, score_class %}
 {% block title %}Data Products{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -68,7 +69,7 @@
   </form>
   <div class="table-scroll"><table class="items panel" id="products">
     <caption class="sr-only">Published data products</caption>
-    <thead><tr><th>Product</th><th>Domain</th><th>Version</th><th>Warranty</th><th>Owner</th></tr></thead>
+    <thead><tr><th>Product</th><th>Domain</th><th>Version</th><th>Warranty</th><th>Kept, 30 days</th><th>Used by</th><th>Owner</th></tr></thead>
     <tbody>{% for p in found %}
       <tr><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a>{% if p.public %} <span class="badge prod-public">Public</span>{% endif %}
           {% if certs[p.id].state %}{{ mark_badges(certs[p.id]) }}{% endif %}{% if not (certs[p.id].state == 'promoted' or (certs[p.id].state == 'certified' and not certs[p.id].expired)) %} {{ uncertified_badge('This product') }}{% endif %}
@@ -76,9 +77,11 @@
           {% if p.version.tags %}<div class="prod-tags">{% for t in p.version.tags %}<span class="badge">{{ tags[t] }}</span>{% endfor %}</div>{% endif %}</td>
         <td><small>{{ p.domain.name if p.domain else '' }}</small></td>
         <td>{{ p.version.version }}</td>
-        <td><small>{% set st = wstatus[p.id] %}<span class="badge prod-w-{{ st.state }}">{{ st.label }}</span>{% if st.problems %}<br><span class="muted">{{ st.problems[0].text }}</span>{% elif p.version.warranty.fresh_by %}<br><span class="muted">fresh {{ p.version.warranty.fresh_by }}</span>{% endif %}</small></td>
+        <td><small>{% set st = wstatus[p.id] %}{% if st.columns_only and st.state != 'degraded' %}<span class="badge" title="Its columns and their types are promised; freshness and quality checks aren't">columns only</span>{% else %}<span class="badge prod-w-{{ st.state }}">{{ st.label }}</span>{% endif %}{% if st.problems %}<br><span class="muted">{{ st.problems[0].text }}</span>{% elif p.version.warranty.fresh_by %}<br><span class="muted">fresh {{ p.version.warranty.fresh_by }}</span>{% endif %}</small></td>
+        {% set n = numbers.get(p.id, {}) %}<td>{% if n.kept_pct is defined and n.kept_pct is not none %}<b class="dq-pct {{ score_class(n.kept_pct) }}" title="Of {{ n.measurements }} measurement{{ 's' if n.measurements != 1 }}">{{ pct_text(n.kept_pct) }}</b>{% else %}<small class="muted">not measured yet</small>{% endif %}</td>
+        <td><small>{% if n.used_by %}{{ n.used_by }} workspace{{ 's' if n.used_by != 1 }}{% else %}<span class="muted">nobody yet</span>{% endif %}</small></td>
         <td><small>{{ p.owner_name }}</small></td></tr>
-    {% else %}<tr><td colspan="5" class="muted">{{ 'Nothing matches.' if q or dom_filter else 'No data products published yet.' }}</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="7" class="muted">{{ 'Nothing matches.' if q or dom_filter else 'No data products published yet.' }}</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 

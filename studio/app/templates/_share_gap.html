@@ -1,0 +1,3 @@
+{# A share that shows nothing there is said on the page itself, not only in the menu (web/semantic.py _share_box). #}
+{% if sharing %}{% set gaps = sharing.shares | selectattr('unreadable') | map(attribute='name') | list %}
+{% if gaps %}<p class="notice warning">Shared with {{ gaps | join(', ') }}, but not everything it reads is readable there. <a href="#share">See what's missing</a></p>{% endif %}{% endif %}

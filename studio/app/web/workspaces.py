@@ -1,6 +1,5 @@
 """Finding things, the home page, the workspaces list, a workspace's page, its folders and moving items between them."""
 import asyncio
-import time
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 from .. import bundle, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, pipelines as pl, realtime as rt, recycle, services as svc
@@ -53,9 +52,9 @@ async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
     except Exception:                              # noqa: BLE001 — the page opens without roles
         ops = None
     try:
-        runs = await mon.runs(user, {w["project-id"]: w["project-name"] for w in wss})
+        runs = await asyncio.to_thread(mon.per_workspace, {w["project-id"]: w["project-name"] for w in wss})
     except Exception:                              # noqa: BLE001
-        runs = []
+        runs = {}
     gate = asyncio.Semaphore(8)
 
     async def one(pid):
@@ -72,9 +71,7 @@ async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
                 d["notebooks"] = sum(f["name"].endswith(".ipynb") for f in await nbstore.list_files(pid))
             except Exception:                      # noqa: BLE001
                 d["notebooks"] = None
-        mine = [r for r in runs if r["pid"] == pid]
-        d["last"] = mine[0] if mine else None
-        d["failed"] = sum(r["status"] == "failed" and (r["start"] or 0) > time.time() - 7 * 86400 for r in mine)
+        d.update(runs.get(pid) or {"last": None, "failed": 0})
         d["lakehouses"] = db.q("select count(*) n from lakehouses where project_id=?", pid)[0]["n"]
         d["pipelines"] = db.q("select count(*) n from pipelines where project_id=?", pid)[0]["n"]
         try:

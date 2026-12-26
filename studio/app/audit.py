@@ -45,14 +45,14 @@ NAMES = {
     "POST /lh/{catalog}/maintenance": "Changed maintenance", "POST /lh/{catalog}/maintenance/run": "Ran maintenance",
     "POST /domain": "Chose the workspace's domain",
     "POST /governance/t/{pid}/{catalog}/{schema}/{table}/about": "Described a table", "POST /governance/t/{pid}/{catalog}/{schema}/{table}/people": "Named a table's owner and steward",
-    "POST /governance/t/{pid}/{catalog}/{schema}/{table}/certify": "Endorsed or certified a table", "POST /governance/t/{pid}/{catalog}/{schema}/{table}/columns": "Described a table's columns",
+    "POST /governance/several/{pid}/{catalog}/{schema}/draft": "Drafted descriptions with AI", "POST /governance/t/{pid}/{catalog}/{schema}/{table}/certify": "Endorsed or certified a table", "POST /governance/t/{pid}/{catalog}/{schema}/{table}/columns": "Described a table's columns",
     "POST /governance/t/{pid}/{catalog}/{schema}/{table}/ask": "Asked for a table to be certified", "POST /governance/t/{pid}/{catalog}/{schema}/{table}/domain": "Chose a table's domain", "POST /governance/t/{pid}/{catalog}/{schema}/{table}/answer": "Answered a request to certify a table",
     "POST /governance/t/{pid}/{catalog}/{schema}/{table}/withdraw": "Took back a request to certify a table",
     "POST /governance/domains": "Made a domain", "POST /governance/domains/{did}": "Changed a domain", "POST /governance/domains/{did}/people": "Named a domain's owner or steward",
     "POST /governance/domains/{did}/workspaces/{pid}": "Moved the workspace into or out of a domain", "POST /governance/domains/{did}/delete": "Deleted a domain",
     "POST /governance/glossary": "Saved a glossary term", "POST /governance/glossary/{tid}/delete": "Deleted a glossary term", "POST /lh/{catalog}/files/upload": "Uploaded files",
     "POST /lh/{catalog}/files/delete": "Deleted files", "POST /lh/{catalog}/files/load": "Loaded a file into a table",
-    "POST /lh/{catalog}/table/security": "Changed row and column security", "POST /lh/{catalog}/table/quality/add": "Added quality checks", "POST /lh/{catalog}/table/quality/remove": "Removed a quality check", "POST /lh/{catalog}/table/quality/settings": "Changed quality checks",
+    "POST /lh/{catalog}/table/security": "Changed row and column security", "POST /lh/{catalog}/table/quality/add": "Added quality checks", "POST /lh/{catalog}/table/quality/remove": "Removed a quality check", "POST /lh/{catalog}/table/quality/repair": "Repaired a quality check", "POST /quality/incidents/{iid}/tell": "Told the owners of what an incident affects", "POST /lh/{catalog}/table/quality/settings": "Changed quality checks",
     "POST /lh/{catalog}/table/quality/run": "Ran quality checks", "POST /lh/{catalog}/files-sql/save": "Saved a query over Files as a table", "GET /lh/{catalog}/files/download": "Downloaded a file", "POST /sql-download": "Downloaded query results",
     "POST /items/delete": "Deleted an item", "POST /shortcuts/remove": "Removed shortcuts", "POST /shortcuts/heal": "Made a stale shortcut again", "POST /items/rename": "Renamed an item", "POST /items/mark": "Endorsed or tagged",
     "POST /items/move": "Moved an item", "POST /approvals/{aid}": "Answered an approval of a pipeline run", "POST /lh/{catalog}/table/share": "Shared a table with another workspace, renewed a share, or stopped", "POST /recycle/tables/{tid}/restore": "Restored a dropped table", "POST /recycle/tables/{tid}/purge": "Deleted a dropped table for good", "POST /lh/{catalog}/bin/empty": "Deleted dropped tables for good", "POST /lh/{catalog}/bin/{tid}/{what}": "Restored a dropped table, or deleted it for good", "POST /recycle/{rid}/restore": "Restored an item", "POST /recycle/{rid}/purge": "Deleted an item for good",
@@ -281,7 +281,7 @@ NAMES.update({
 READS = ("GET /w/{pid}/lh/{catalog}/files/download", "GET /w/{pid}/export")     # data leaving the platform
 # changes nothing, or is somebody's own comfort, or is the platform talking to itself
 SKIP = re.compile(r"/(complete|inline-ai|anomalies/alert|find/star|workspaces/\{pid\}/pin|git-(?:upload|receive)-pack|settings/history/(?:search|remove|wipe)|status/needs/(?:hide|show)|modeling/\{what\}|recent/gone|report/\{dash_id\}/alert|sql|files-sql|sql-ai|ask|explain|ai|close|code|panel|check|step|theme|table/preview|discover|test|notify-test|produce|realtime/sql|"
-                  r"queries/\{qid\}/run|sql-history/clear)$|^\S+ /(tours|monitor/explain|mlflow|mcp)|^\S+ /api/v1/(openlineage|ai|events|pipelines|internal|lakehouses|trino)|^\S+ /api/(rest|cli)/|/lake-views/sql$")
+                  r"queries/\{qid\}/run|sql-history/clear)$|^\S+ /(tours|monitor/explain|mlflow|mcp)|^\S+ /api/v1/(openlineage|ai|events|pipelines|internal|lakehouses|trino)|^\S+ /api/(rest|cli)/|/lake-views/sql$|/governance/several/.*/people$")        # (the last: an entry per table, web/governance.py)
 
 
 def init():

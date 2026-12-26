@@ -44,7 +44,7 @@ async def products_page(request: Request, q: str = "", domain: str = "", user: U
                       to_review=products.to_review(user), to_decide=productsubs.to_decide(user), subs=subs, sub_statuses=productsubs.STATUSES,
                       sub_workspaces=sorted({(x["to_pid"], names.get(x["to_pid"], x["to_pid"])) for x in subs}, key=lambda w: w[1].lower()),
                       warranty_todo=productwarranty.to_do(user), wstatus={p["id"]: productwarranty.shown(p) for p in found},
-                      certs={p["id"]: products.cert(p) for p in found},
+                      numbers=productscore.in_list(), certs={p["id"]: products.cert(p) for p in found},
                       domain_cards=[(d, productscore.domain_card(d["id"])) for d in datagov.domains() if datagov.may_view_domain(user, d)
                                     and any(x["project_id"] in set(datagov.workspaces_of(d["id"])) for x in products.all_products())], mine=[{**p, "version": products.latest(p["id"]), "domain": products.domain(p)} for p in mine],
                       statuses=products.STATUSES, tags=products.TAGS, can_draft=bool(await _writable_workspaces(user)))
@@ -128,7 +128,7 @@ async def product_page(request: Request, ref: str, user: User = Depends(current_
                for r in db.q("select catalog from lakehouses where project_id=? order by catalog", pid)]
     mine = [x for x in productsubs.of_workspaces(set(wss) | await _member_of(user)) if x["product_id"] == p["id"]]
     decide = await productsubs.decides(user, p)
-    from .. import productlife, productmigrate, productscore, productwarranty
+    from .. import productlife, productmigrate, productscore, productwarranty, qualityscores
     if v and (decide or pw["see_draft"]):
         try:
             await productscore.refresh_product(p)
@@ -140,6 +140,7 @@ async def product_page(request: Request, ref: str, user: User = Depends(current_
                       model_copy_name=products.model_copy_name(p, v["major"], v["minor"]) if v else "",
                       score=productscore.card(p) if (decide or pw["see_draft"]) and v else None,
                       models=[m for m in semantic.list_for(p["project_id"]) if not m.get("product_sub_id")] if pw["edit"] else [],
+                      quality=qualityscores.product({**p, "tables": v["tables"]}) if v else None,
                       wnames={c: r["name"] for c, r in productwarranty.check_results([c for c in (v or {}).get("warranty", {}).get("checks", []) if isinstance(c, int)]).items() if r},
                       watching=lambda x: productwarranty.watching(x["id"], user.sub), hand_over=productwarranty.may_hand_over(user, p),
                       last_move=lambda x: next((m for m in productmigrate.migrations(x["id"])[:1] if not m["undone_at"] and m["to_mm"] == x["version"]), None),

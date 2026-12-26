@@ -10,7 +10,6 @@ Studio's background jobs (Load to table, Refresh all). Only the workspaces a per
 import asyncio
 import json
 import re
-import statistics
 import time
 from urllib.parse import quote
 
@@ -23,12 +22,8 @@ RANGES = {"24h": ("Last 24 hours", 86400), "7d": ("Last 7 days", 7 * 86400), "30
 TYPES = {"pipeline": "Pipeline", "notebook": "Scheduled notebook", "mirror": "Mirror", "alert": "Alert",
          "lakeview": "Lake view refresh", "job": "Background job"}
 STATUSES = {"failed": "Failed", "running": "Running", "success": "Succeeded", "canceled": "Canceled"}
-_RUN_STATUS = {"SUCCESS": "success", "FAILURE": "failed", "CANCELED": "canceled", "CANCELING": "running",
-            "QUEUED": "running", "NOT_STARTED": "running", "STARTING": "running", "STARTED": "running",
-            "MANAGED": "running"}
-WINDOW = RANGES["30d"][1]            # fetched once (health needs it); the list filters within it
-_cache: dict[str, tuple[float, list]] = {}
-CACHE_TTL = 15
+WINDOW = RANGES["30d"][1]            # (Pipeline health, and a workspace's last run)
+PAGE = 100                           # runs on a page of the list; the counts are of the whole period
 
 SCHEMA = """
 create table if not exists monitor_seen (sub text primary key, seen real);
@@ -60,127 +55,150 @@ async def pipeline_runs(pid: str, since: float, limit=300) -> list[dict]:
     return [{**r, "status": paused[r["runId"]]} if r["runId"] in paused else r for r in out]
 
 
-async def runs(user: User, wss: dict[str, str]) -> list[dict]:
-    """Every run of the last 30 days in these workspaces ({pid: name}), newest first."""
-    key = user.sub + "|" + ",".join(sorted(wss))
-    hit = _cache.get(key)
-    if hit and time.time() - hit[0] < CACHE_TTL:
-        return hit[1]
-    since = time.time() - WINDOW
-    pipes = {p["id"]: p for pid in wss for p in pl.list_for(pid)}
-    gate = asyncio.Semaphore(8)
-
-    async def of(pid):
-        async with gate:
-            try:
-                return pid, await pipeline_runs(pid, since)
-            except Exception:
-                return pid, []
-    out = []
-    for pid, rs in await asyncio.gather(*(of(p) for p in wss)):
-        for r in rs:
-            tags = r["tags"]
-            try:
-                pipe_id = int(tags.get("poldrix/pipeline", "0"))
-            except ValueError:
-                continue
-            p = pipes.get(pipe_id)
-            out.append({
-                "kind": "pipeline", "type": item_type(p) if p else "pipeline",
-                "name": p["name"] if p else tags.get("poldrix/pipeline-name", "(deleted pipeline)"),
-                "url": f"/w/{pid}/pipelines/{pipe_id}/runs/{r['runId']}" if p else None,
-                "pid": pid, "workspace": wss[pid], "status": _RUN_STATUS.get(r["status"], r["status"].lower()),
-                "raw_status": r["status"], "start": r["startTime"] or r["creationTime"], "end": r["endTime"],
-                "trigger": tags.get("poldrix/trigger") or "", "by": tags.get("poldrix/by") or "",
-                "pipeline_id": pipe_id, "exists": p is not None, "run_id": r["runId"], "message": "",
-                "schedule": p.get("schedule") if p else ""})
-    lhs = {r["catalog"]: r["project_id"] for r in db.q("select catalog, project_id from lakehouses")
-           if r["project_id"] in wss}
-    if lhs:
-        marks = ",".join("?" * len(lhs))
-        for r in db.q(f"select * from lake_view_runs where catalog in ({marks}) and started >= ? "
-                      f"and who not like 'service-account-%' and trigger != 'job' order by id desc limit 500",
-                      *lhs, since):
-            pid = lhs[r["catalog"]]
-            msg = ""
-            if r["status"] != "success":
-                try:
-                    msg = "; ".join(f"{d.get('name', '')}: {d.get('message', '')}" for d in json.loads(r["detail"] or "[]")
-                                    if d.get("status") not in ("success", "skipped") and d.get("message"))[:800]
-                except (ValueError, AttributeError):
-                    msg = ""
-            out.append({"kind": "lakeview", "type": "lakeview", "name": f"Refresh lake views ({r['catalog']})",
-                        "url": f"/w/{pid}/lh/{r['catalog']}?pane=lakeviews", "pid": pid, "workspace": wss[pid],
-                        "status": "success" if r["status"] == "success" else "failed", "raw_status": r["status"],
-                        "start": r["started"], "end": r["finished"], "trigger": r["trigger"], "by": r["who"],
-                        "pipeline_id": None, "run_id": None, "message": msg, "explain": f"lakeview/{r['id']}"})
-    for j in jobs.recent(wss, 500):
-        if (j["started"] or 0) < since:
-            continue
-        st = {"running": "running", "success": "success"}.get(j["status"], "failed")
-        out.append({"kind": "job", "type": "job", "name": j["title"], "url": j["url"], "pid": j["project_id"],
-                    "workspace": wss.get(j["project_id"], ""), "status": st, "raw_status": j["status"],
-                    "start": j["started"], "end": j["finished"], "trigger": "manual", "by": j["who"],
-                    "pipeline_id": None, "run_id": None, "message": j["message"] if st == "failed" else "", "explain": f"job/{j['id']}"})
-    out.sort(key=lambda r: r["start"] or 0, reverse=True)
-    now = time.time()
-    for k in [k for k, (at, _) in _cache.items() if now - at > CACHE_TTL]:
-        del _cache[k]                                      # (stale entries go: one per person and set of workspaces)
-    _cache[key] = (now, out)
-    return out
+# every run of the period, from its three tables, as rows the database counts, filters and pages: kind, id, start, finish, status,
+# trigger, who, workspace, item. :mine = the workspaces as a JSON list. A run that ended to wait for an answer isn't failed.
+_TAG = "case when json_valid(r.tags) then json_extract(r.tags, '$.\"poldrix/{}\"') end"
+_PIPELINE_RUNS = f"""
+select 'pipeline' as kind, r.id as id, coalesce(r.started, r.created) as start, r.ended as finish,
+  case r.status when 'SUCCESS' then 'success' when 'CANCELED' then 'canceled' when 'FAILURE' then coalesce(
+      (select case when a.continued is null then 'waiting' when a.continued='canceled' then 'canceled' else 'continued' end
+       from approvals a where a.paused_run=r.id and coalesce(a.continued, '') != 'unable' order by a.id desc limit 1), 'failed')
+    else 'running' end as status,
+  coalesce({_TAG.format('trigger')}, '') as trigger, coalesce({_TAG.format('by')}, '') as who, r.workspace_id as pid, r.pipeline_id as item,
+  coalesce({_TAG.format('pipeline-name')}, '') as name
+from runs r where r.workspace_id in (select value from json_each(:mine)) and r.created >= :since - 86400 and coalesce(r.started, r.created) >= :since"""
+_ALL_RUNS = _PIPELINE_RUNS + """
+union all
+select 'lakeview', v.id, v.started, v.finished, case v.status when 'success' then 'success' else 'failed' end, v.trigger, v.who, l.project_id, null,
+  'Refresh lake views (' || v.catalog || ')'
+from lake_view_runs v join lakehouses l on l.catalog=v.catalog
+where l.project_id in (select value from json_each(:mine)) and v.started >= :since and v.who not like 'service-account-%' and v.trigger != 'job'
+union all
+select 'job', j.id, j.started, j.finished, case when j.status in ('running', 'success') then j.status else 'failed' end, 'manual', j.who, j.project_id, null, j.title
+from jobs j where j.project_id in (select value from json_each(:mine)) and j.started >= :since"""
 
 
-def forget(user: User):
-    for k in [k for k in _cache if k.startswith(user.sub + "|")]:
-        _cache.pop(k, None)
+def _named(sql: str, **args) -> list[dict]:
+    with db.conn() as c:
+        return [dict(r) for r in c.execute(sql, args).fetchall()]
 
 
-def mine(user: User, r: dict) -> bool:
-    return bool(r.get("by")) and r["by"] in {user.username, user.sub}
-
-
-def filter_runs(user: User, rows: list[dict], status="", ws="", type_="", range_="7d", by="", q="") -> list[dict]:
-    since = time.time() - RANGES.get(range_, RANGES["7d"])[1]
+def _where(user: User, pipes: dict[int, dict], wss: dict[str, str], type_: str, by: str, q: str) -> tuple[str, dict]:
+    """The Runs filters as SQL over _ALL_RUNS (all but the status)."""
+    where, args = ["1"], {}
+    if type_ in ("lakeview", "job"):
+        where.append("kind=:kind")
+        args["kind"] = type_
+    elif type_:
+        args["items"] = json.dumps([i for i, p in pipes.items() if item_type(p) == type_])
+        args["known"] = json.dumps(list(pipes))
+        where.append("kind='pipeline' and (item in (select value from json_each(:items))"
+                     + (" or item is null or item not in (select value from json_each(:known)))" if type_ == "pipeline" else ")"))
+    if by == "mine":
+        where.append("who != '' and who in (:username, :sub)")
+        args |= {"username": user.username, "sub": user.sub}
+    elif by == "schedule":
+        where.append("trigger='schedule'")
     q = q.strip().lower()
-    wanted = {s for s in (status or "").split(",") if s in STATUSES}       # several at once: "failed,running"
+    if q:
+        args["found"] = json.dumps([i for i, p in pipes.items() if q in p["name"].lower()])
+        args["known"] = json.dumps(list(pipes))
+        args["places"] = json.dumps([pid for pid, name in wss.items() if q in name.lower()])
+        args["q"] = q
+        where.append("(pid in (select value from json_each(:places)) or item in (select value from json_each(:found)) or "
+                     "((item is null or item not in (select value from json_each(:known))) and instr(lower(name), :q) > 0))")
+    return " and ".join(where), args
+
+
+def runs(user: User, wss: dict[str, str], status="", ws="", type_="", range_="7d", by="", q="", page: int = 0, size: int = PAGE) -> dict:
+    """The runs of these workspaces ({pid: name}) in a period, newest first, one page of them:
+    {rows, counts ({status: n} of the whole period, whatever the status filter), all, total (with the status filter), page}."""
+    mine = {ws: wss[ws]} if ws in wss else {} if ws else wss
+    pipes = {p["id"]: p for pid in mine for p in pl.list_for(pid)}
+    where, args = _where(user, pipes, mine, type_, by, q)
+    args |= {"mine": json.dumps(list(mine)), "since": time.time() - RANGES.get(range_, RANGES["7d"])[1]}
+    per = {r["status"]: r["n"] for r in _named(f"select status, count(*) n from ({_ALL_RUNS}) where {where} group by status", **args)}
+    wanted = [s for s in (status or "").split(",") if s in STATUSES]       # several at once: "failed,running"
+    total = sum(n for s, n in per.items() if not wanted or s in wanted)
+    page = max(0, min(int(page), max(0, (total - 1) // size)))
+    if wanted:
+        where += " and status in (select value from json_each(:wanted))"
+        args["wanted"] = json.dumps(wanted)
+    got = _named(f"select * from ({_ALL_RUNS}) where {where} order by start desc, id desc limit :size offset :skip", **args, size=size, skip=page * size)
+    return {"rows": _rows(got, pipes, mine), "counts": {s: per.get(s, 0) for s in STATUSES}, "all": sum(per.values()), "total": total, "page": page}
+
+
+def _rows(got: list[dict], pipes: dict[int, dict], wss: dict[str, str]) -> list[dict]:
+    """What the page shows of each: its item's name and link, and why a refresh or job failed."""
+    def full(table, kind):
+        ids = [r["id"] for r in got if r["kind"] == kind]
+        return {x["id"]: x for x in _named(f"select * from {table} where id in (select value from json_each(:ids))", ids=json.dumps(ids))} if ids else {}
+    views, work = full("lake_view_runs", "lakeview"), full("jobs", "job")
     out = []
-    for r in rows:
-        if (r["start"] or 0) < since or (wanted and r["status"] not in wanted) or (ws and r["pid"] != ws) \
-                or (type_ and r["type"] != type_):
-            continue
-        if by == "mine" and not mine(user, r):
-            continue
-        if by == "schedule" and r["trigger"] != "schedule":
-            continue
-        if q and q not in r["name"].lower() and q not in r["workspace"].lower():
-            continue
-        out.append(r)
+    for r in got:
+        row = {"kind": r["kind"], "type": r["kind"], "name": r["name"], "url": None, "pid": r["pid"], "workspace": wss.get(r["pid"], ""), "status": r["status"],
+               "start": r["start"], "end": r["finish"], "trigger": r["trigger"], "by": r["who"], "pipeline_id": None, "run_id": None, "message": ""}
+        if r["kind"] == "pipeline":
+            p = pipes.get(r["item"])
+            row |= {"type": item_type(p) if p else "pipeline", "name": p["name"] if p else r["name"] or "(deleted pipeline)", "pipeline_id": r["item"],
+                    "url": f"/w/{r['pid']}/pipelines/{r['item']}/runs/{r['id']}" if p else None, "exists": p is not None, "run_id": r["id"]}
+        elif r["kind"] == "lakeview" and (v := views.get(r["id"])):
+            row |= {"url": f"/w/{r['pid']}/lh/{v['catalog']}?pane=lakeviews", "explain": f"lakeview/{r['id']}",
+                    "message": _refresh_errors(v) if r["status"] == "failed" else ""}
+        elif j := work.get(r["id"]):
+            row |= {"url": j["url"], "message": (j["message"] or "") if r["status"] == "failed" else "", "explain": f"job/{r['id']}"}
+        out.append(row)
     return out
 
 
-def health(rows: list[dict], wss: dict[str, str], ws: str = "") -> list[dict]:
-    """One row per pipeline: last 10 runs (oldest → newest), success rate, typical duration, last
-    failure, schedule and next run."""
-    by_pipe: dict[int, list] = {}
-    for r in rows:
-        if r["kind"] == "pipeline" and r.get("exists"):
-            by_pipe.setdefault(r["pipeline_id"], []).append(r)
+def _refresh_errors(v: dict) -> str:
+    try:
+        return "; ".join(f"{d.get('name', '')}: {d.get('message', '')}" for d in json.loads(v["detail"] or "[]")
+                         if d.get("status") not in ("success", "skipped") and d.get("message"))[:800]
+    except (ValueError, AttributeError):
+        return ""
+
+
+def per_workspace(wss: dict[str, str], days: int = 7) -> dict[str, dict]:
+    """{pid: {"last": its newest run of the last 30 days (None), "failed": how many failed in the last `days`}}, for the lists of workspaces."""
+    out = {pid: {"last": None, "failed": 0} for pid in wss}
+    now, args = time.time(), {"mine": json.dumps(list(wss))}
+    for r in _named(f"select pid, count(*) n from ({_ALL_RUNS}) where status='failed' group by pid", **args, since=now - days * 86400):
+        out[r["pid"]]["failed"] = r["n"]
+    newest = _named(f"select * from (select *, row_number() over (partition by pid order by start desc) nth from ({_ALL_RUNS})) where nth=1", **args, since=now - WINDOW)
+    pipes = {p["id"]: p for pid in {r["pid"] for r in newest} for p in pl.list_for(pid)}
+    for row in _rows(newest, pipes, wss):
+        out[row["pid"]]["last"] = row
+    return out
+
+
+def health(wss: dict[str, str], ws: str = "") -> list[dict]:
+    """One row per pipeline: last 10 runs (oldest → newest), and over all its runs of the last 30 days the success rate, typical
+    duration and last failure; schedule and next run."""
+    mine = {pid: name for pid, name in wss.items() if not ws or pid == ws}
+    args = {"mine": json.dumps(list(mine)), "since": time.time() - WINDOW}
+    totals = {r["item"]: r for r in _named(f"select item, count(*) n, sum(status='success') good, sum(status='failed') bad from ({_PIPELINE_RUNS}) group by item", **args)}
+    newest, failed, typical = {}, {}, {}
+    for r in _named(f"select * from (select *, row_number() over (partition by item order by start desc, id desc) nth from ({_PIPELINE_RUNS})) where nth <= 10 order by nth", **args):
+        newest.setdefault(r["item"], []).append(r)
+    for r in _named(f"select * from (select *, row_number() over (partition by item order by start desc) nth from ({_PIPELINE_RUNS}) where status='failed') where nth=1", **args):
+        failed[r["item"]] = r
+    for r in _named(f"select item, avg(took) took from (select item, finish - start took, row_number() over (partition by item order by finish - start) nth, "
+                    f"count(*) over (partition by item) n from ({_PIPELINE_RUNS}) where status='success' and finish is not null) where nth in ((n + 1) / 2, (n + 2) / 2) group by item", **args):
+        typical[r["item"]] = r["took"]                     # (the median)
     out = []
-    for pid, name in wss.items():
-        if ws and pid != ws:
-            continue
-        for p in pl.list_for(pid):
-            rs = by_pipe.get(p["id"], [])            # newest first
-            done = [r for r in rs if r["status"] in ("success", "failed")]
-            durs = [r["end"] - r["start"] for r in done if r["status"] == "success" and r["end"] and r["start"]]
-            fails = [r for r in rs if r["status"] == "failed"]
-            nxt = sorted(t for e in pl.schedules_of(p) for t in schedules.next_of(e, 1))
-            out.append({"pid": pid, "workspace": name, "pipeline_id": p["id"], "name": p["name"],
-                        "type": item_type(p), "url": f"/w/{pid}/pipelines/{p['id']}",
-                        "recent": list(reversed(rs[:10])), "runs": len(rs),
-                        "rate": round(100 * sum(r["status"] == "success" for r in done) / len(done)) if done else None,
-                        "typical": statistics.median(durs) if durs else None,
-                        "last_failure": fails[0] if fails else None,
+    for pid, name in mine.items():
+        pipes = {p["id"]: p for p in pl.list_for(pid)}
+        for i, p in pipes.items():
+            t = totals.get(i) or {"n": 0, "good": 0, "bad": 0}
+            done, rs = t["good"] + t["bad"], _rows(newest.get(i, []), pipes, mine)
+            nxt = sorted(x for e in pl.schedules_of(p) for x in schedules.next_of(e, 1))
+            out.append({"pid": pid, "workspace": name, "pipeline_id": i, "name": p["name"],
+                        "type": item_type(p), "url": f"/w/{pid}/pipelines/{i}",
+                        "recent": list(reversed(rs)), "runs": t["n"],
+                        "rate": round(100 * t["good"] / done) if done else None,
+                        "typical": typical.get(i),
+                        "last_failure": _rows([failed[i]], pipes, mine)[0] if i in failed else None,
                         "last": rs[0] if rs else None,
                         "schedule": " · ".join(pl.trigger_lines(p)),
                         "next": nxt[0].timestamp() if nxt else None})

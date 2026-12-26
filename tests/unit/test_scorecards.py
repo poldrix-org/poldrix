@@ -184,3 +184,17 @@ def test_renamed_keeps_its_goals_and_their_days(w):
     with pytest.raises(ApiError, match="not found"):
         run(items.rename(U, "other", f"scorecard:{i}", "x"))
     assert "scorecard" in items.RENAMABLE
+
+
+def test_the_gap_the_change_and_the_days_left_in_words(monkeypatch):
+    monkeypatch.setattr(sc, "today", lambda: "2026-12-26")
+    g = lambda **k: {"target": 100, "direction": "higher", "margin": 5, "due": "2026-12-31", "unit": "$", **k}      # noqa: E731
+    v = lambda *xs: [{"day": d, "value": x} for d, x in xs]                                                          # noqa: E731
+    got = sc.words(g(target=54_000_000), v(("2026-12-25", 53_455_915), ("2026-12-26", 53_455_915)), "risk")
+    assert (got["gap"], got["changed"], got["left"]) == ("$544,085 to go", "unchanged since yesterday", "5 days left")
+    got = sc.words(g(target=0.5, unit="ratio"), v(("2026-12-20", 0.484), ("2026-12-26", 0.494)), "risk")
+    assert (got["gap"], got["changed"]) == ("0.6 points to go", "+1 point since 20 Dec")
+    got = sc.words(g(direction="lower", unit="", due="2026-12-26"), v(("2026-12-26", 103)), "risk")
+    assert (got["gap"], got["changed"], got["left"]) == ("3 above the target", "", "due today")
+    assert sc.words(g(due=None), v(("2025-12-01", 1), ("2026-12-26", 120)), "met") == {"gap": "", "changed": "+$119 since 1 Dec 2025", "days_left": None, "left": ""}
+    assert sc.words(g(due="2026-12-01"), [], "unknown")["left"] == "" and sc.words(g(), [], "unknown")["gap"] == ""

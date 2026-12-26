@@ -286,7 +286,8 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
 - **Keeping runs:** run logs 35 days, ended runs 400 days. Run codes of runs still queued or running (a streaming job
   runs for months) are kept as long as the run.
 - **Who sees which runs:** Monitor, its failure badge, the home page's recent runs and MCP `monitor_runs` show the runs
-  of the workspaces a person belongs to (platform admins: all).
+  of the workspaces a person belongs to (platform admins: all). Monitor's counts cover every run of the chosen period
+  (counted in the database); the list shows them 100 at a time.
 - **Admin view:** Status › Runs (`/admin/runs`) shows the running and queued runs of every workspace, how full each
   lane is, the schedules with their next run and the last outcome of each (started, not started and why, coalesced,
   missed), and cancels runs; Status › Status counts running, queued and failed runs.
@@ -337,7 +338,7 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   first. Only for that request, only when the signed-in account is the token's `sub`, only to the platform's own Trino
   host; it's never stored. A browser without a bearer token uses Superset's stored per-person token as before (`/poldrix/go`
   gets it silently).
-- **Embedding:** a report's Embed button gives an iframe for sites the platform admins allow (Configuration › Tenant
+- **Embedding:** a report's ⋯ menu › *Embed in another site* gives an iframe for sites the platform admins allow (Configuration › Tenant
   settings, *Reports in other sites*). Viewers sign in with their own account; nothing is public.
 
 ## Real-time (Apache Kafka and RisingWave)

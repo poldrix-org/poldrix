@@ -1,7 +1,7 @@
 """A lakehouse table's tabs: unusual values, security, quality, lineage, history, maintenance; materialized lake views, new tables."""
 import datetime as dt
 import time
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from html import escape
 from urllib.parse import quote
@@ -12,6 +12,7 @@ from .. import (
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _alert_ctx, _file_new, _part, _workspace, _writer, flash_redirect, page, tpl
+from .governance import _member_of
 
 router = APIRouter()
 
@@ -321,7 +322,7 @@ async def table_quality_check(request: Request, pid: str, catalog: str, schema: 
     c = next((x for x in (q or {}).get("checks", []) if x["id"] == check), None)
     if not c:
         return HTMLResponse('<p class="notice error">That check isn\'t there any more.</p>')
-    full = [quality._result(h) for h in db.q("select id, run, at, ok, value, text, via, who, in_scope, passed, pct, slices, extra, snapshot, "
+    full = [quality._result(h) for h in db.q("select id, run, at, ok, value, text, via, who, in_scope, passed, pct, slices, extra, snapshot, broken, "
                                                "sample is not null as sample from quality_results where check_id=? order by id desc limit 60", check)]
     chosen = next((h for h in full if h["id"] == result), full[0] if full else None)
     try:
@@ -374,6 +375,41 @@ async def quality_incident(request: Request, pid: str, iid: int, user: User = De
     return await page(request, "quality_incident.html", user, ws=ws, i=i, hist=hist, may=await qualityincidents.may_act(user, i))
 
 
+async def _affected(request, user, pid: str, iid: int, tell: bool = False, msg: str = "", bad: bool = False):
+    """The card "Who is affected" (qualityaffected.py): made after the page, as it asks Superset for the reports."""
+    from .. import mailer, qualityaffected, qualityincidents
+    await _workspace(user, pid)
+    i = qualityincidents.get(iid)
+    if not i or i["project_id"] != pid:
+        raise HTTPException(404, "That incident isn't there.")
+    a = await qualityaffected.of(user, i, await _member_of(user))
+    may, mail = await qualityincidents.may_act(user, i), mailer.enabled()
+    who = await qualityaffected.owners(a["items"], user.sub) if tell and may and mail else None
+    return _part(request, "_quality_affected.html", user, i=i, a=a, may=may, mail=mail, who=who, kinds=qualityaffected.KINDS, msg=msg, msg_bad=bad)
+
+
+@router.get("/w/{pid}/quality/incidents/{iid}/affected", response_class=HTMLResponse)
+async def quality_incident_affected(request: Request, pid: str, iid: int, tell: int = 0, user: User = Depends(current_user)):
+    return await _affected(request, user, pid, iid, bool(tell))
+
+
+@router.post("/w/{pid}/quality/incidents/{iid}/tell", response_class=HTMLResponse)
+async def quality_incident_tell(request: Request, pid: str, iid: int, sub: list[str] = Form([]), note: str = Form(""), user: User = Depends(current_user)):
+    """The owners the person ticked get a mail; nothing goes out before this."""
+    from .. import audit, qualityaffected, qualityincidents
+    await _workspace(user, pid)
+    i = qualityincidents.get(iid)
+    try:
+        if not i or i["project_id"] != pid or not await qualityincidents.may_act(user, i):
+            raise ApiError("Its owner, the table's steward and the workspace's writers tell them.")
+        got = await qualityaffected.tell(user, i, await _member_of(user), set(sub), note)
+    except ApiError as e:
+        return await _affected(request, user, pid, iid, msg=str(e), bad=True)
+    audit.noted("told", ", ".join(got["sent"]) or "nobody")
+    said = ([f"Told {', '.join(got['sent'])}."] if got["sent"] else []) + [f"{n} wasn't told: {why}" for n, why in got["failed"]]
+    return await _affected(request, user, pid, iid, msg=" ".join(said), bad=bool(got["failed"]))
+
+
 @router.post("/w/{pid}/quality/incidents/{iid}")
 async def quality_incident_act(pid: str, iid: int, action: str = Form(...), until: str = Form(""), note: str = Form(""),
                                user: User = Depends(current_user)):
@@ -396,6 +432,22 @@ async def quality_incident_act(pid: str, iid: int, action: str = Form(...), unti
         raise ApiError("Accept, reopen or take it.")
     except ApiError as e:
         return flash_redirect(back, str(e), "error")
+
+
+@router.post("/w/{pid}/lh/{catalog}/table/quality/repair", response_class=HTMLResponse)
+async def table_quality_repair(request: Request, pid: str, catalog: str, user: User = Depends(current_user)):
+    """A check that can't run (its schema was renamed, say): what it reads, corrected; then the table is checked again."""
+    f = await request.form()
+    schema, table, cid = str(f.get("schema") or ""), str(f.get("table") or ""), str(f.get("check") or "")
+
+    async def change(q):
+        if not cid.isdigit() or not any(c["id"] == int(cid) for c in q["checks"]):
+            raise ApiError("That check isn't there any more.")
+        await quality.repair(user, pid, int(cid), {k: str(v) for k, v in f.items()})
+        got = await quality.run(pid, q["id"], user, "manual", user.name or user.username)
+        one = next((c for c in got["checks"] if c["id"] == int(cid)), None)
+        return f"Saved, and checked: {one['found']}." if one else "Saved."
+    return await _quality_change(request, user, pid, catalog, schema, table, change)
 
 
 @router.post("/w/{pid}/lh/{catalog}/table/quality/remove", response_class=HTMLResponse)

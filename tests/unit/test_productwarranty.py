@@ -215,3 +215,33 @@ def test_current_since_counts_loads_and_unchanged_refreshes(monkeypatch):
     assert since("gold", "contacts") == at(4, 3, 30)
     view("gold", "contacts", [["lh", "silver", "customers"]], at(4, 3, 33), message="it failed", status="failed")
     assert since("gold", "contacts") == at(2, 3)
+
+
+def test_real_freshness_shows_without_a_promise(env):
+    p, cid, state = env
+    state["tables"]["orders"]["changed"] = at(2, 6)
+    run(pw.measure(p, at(3, 8)))
+    assert pw.status(p["id"])["changed"] == at(2, 6)
+    state["tables"]["orders"]["changed"] = None                                         # (never written: no time to show)
+    run(pw.measure(p, at(3, 8)))
+    assert pw.status(p["id"])["changed"] is None
+    assert not pw.shown(p)["columns_only"]
+    p = pr.update(PRIYA, p, warranty={"fresh_mode": "", "checks": [], "support": "us"})
+    run(pr.publish(DANA, pr.send(PRIYA, p)))
+    s = pw.shown(p)
+    assert s["columns_only"] and "Warranty kept" not in s["label"]
+
+
+def test_the_lists_numbers_kept_and_used_by(env):
+    from app import productscore as ps
+    p, cid, state = env
+    db.x("delete from product_status_log")
+    db.x("delete from product_subs")
+    now = at(3, 8)
+    for days, st in ((1, "kept"), (2, "degraded"), (40, "degraded")):
+        db.x("insert into product_status_log values (?,?,?,'')", p["id"], now - days * 86400, st)
+    for to, st in (("a", "active"), ("a", "active"), ("b", "active"), ("c", "requested")):
+        db.x("insert into product_subs (product_id, to_pid, status) values (?,?,?)", p["id"], to, st)
+    db.x("insert into product_subs (product_id, to_pid, status) values (999, 'a', 'active')")
+    got = ps.in_list(now)
+    assert got[p["id"]] == {"kept_pct": 50.0, "measurements": 2, "used_by": 2} and got[999]["kept_pct"] is None

@@ -291,6 +291,26 @@ def domain_pids(did) -> list[str]:
     return list(dict.fromkeys(workspaces_of(did) + [r["project_id"] for r in db.q("select distinct project_id from asset_info where domain_id=?", int(did))]))
 
 
+async def name_people(user, pid: str, ref: str, p: dict, info: dict, keep_empty: bool = False, **names) -> dict:
+    """Name a table's owner and steward (names: owner=, steward=, an address or username; empty: nobody, or as it is with
+    keep_empty). p: powers() for this table. The table's new information."""
+    if not may_assign(p):
+        raise Forbidden("Only workspace admins and the domain's owners and stewards name a table's owner and steward.")
+    who: dict = {}
+    for role, text in names.items():
+        cur, text = info[f"{role}_sub"], text.strip()
+        if not text:
+            if not keep_empty:
+                who[role] = None
+        elif cur and text in (info[f"{role}_name"], cur):
+            who[role] = {"sub": cur, "name": info[f"{role}_name"]}
+        else:
+            who[role] = await person(text)
+    if who.get("owner") and who["owner"]["sub"] != info["owner_sub"]:
+        who["owner_member"] = who["owner"]["sub"] in await _roles(pid)
+    return save_info(pid, ref, user.username, **who)
+
+
 async def powers(user, pid: str, ref: str | None = None) -> dict:
     """What this person may do with governance information in a workspace (of one table or item: its domain decides)."""
     from . import nbstore, services as svc
@@ -1037,8 +1057,8 @@ async def health(pid: str, today: dt.date | None = None) -> dict:
             add("uncertified", f"shared with another domain since {chase[ref]}, for longer than {CHASE_SPAN} days: certify it")
         if private.get(name) and name not in secured:
             add("private", "private data not masked")
-        if q_state.get(name) == "failing" and (name in q_open or name not in q_accepted):
-            add("quality", "quality checks fail")
+        if q_state.get(name) in ("failing", "broken") and (name in q_open or name not in q_accepted):
+            add("quality", "quality checks fail" if q_state[name] == "failing" else "quality checks can't run")
         for f in copied.get(name, []):
             add("copied", copyflags.text(f))
         if issues:
@@ -1077,6 +1097,34 @@ def score(h: dict) -> int:
     """One number for a list: documented and owned, out of 100."""
     n = h["tables"]
     return round(100 * (h["described"] + h["owned"]) / (2 * n)) if n else 100
+
+
+MISSING = {"owner", "undescribed"}                    # (what a whole schema is often missing, and is filled in for all its tables at once)
+
+
+def in_production(rows: list[dict]) -> list[dict]:
+    """Of a to-do, the tables outside dev and test workspaces (deployments.before_production)."""
+    from . import deployments
+    early = deployments.before_production()
+    return [r for r in rows if r["pid"] not in early]
+
+
+def grouped(rows: list[dict]) -> list[dict]:
+    """A to-do for the page: tables of one schema that miss the same (only an owner, a description or both) become one line,
+    {"group": [rows], pid, workspace, catalog, schema, kinds, may_assign}, at the first one's place; the rest stays as it is."""
+    key = lambda r: (r["pid"], r["catalog"], r["schema"], tuple(sorted(r["kinds"]))) if set(r["kinds"]) <= MISSING else None
+    groups: dict[tuple, list[dict]] = {}
+    for r in rows:
+        if key(r):
+            groups.setdefault(key(r), []).append(r)
+    out = []
+    for r in rows:
+        g = groups.get(key(r)) if key(r) else None
+        if not g or len(g) < 2:
+            out.append(r)
+        elif g[0] is r:
+            out.append({k: r[k] for k in ("pid", "workspace", "catalog", "schema", "kinds")} | {"group": g, "may_assign": all(x["role"] for x in g)})
+    return out
 
 
 async def todo(user, names: dict[str, str], known: dict[str, dict] | None = None) -> list[dict]:
@@ -1127,7 +1175,7 @@ _counting: set[str] = set()
 
 def todo_count(user) -> int:
     """How many tables need this person (the menu's badge): never waits; what was counted last, counted again in the background
-    every five minutes at most. 0 for people who look after nothing. Table shares ending soon or ended lately count too, for
+    every five minutes at most. Production only: not dev and test workspaces. 0 for people who look after nothing. Table shares ending soon or ended lately count too, for
     the admins of both workspaces (sharing.todo); tables to make a data product of are only a hint (not counted)."""
     import sqlite3
     from . import sharing
@@ -1146,7 +1194,7 @@ def todo_count(user) -> int:
             try:
                 names = await workspace_names()
                 due = len((await sharing.todo(user, names))["shares"]) if shares_due else 0
-                _counts[sub] = (time.time(), len(await todo(user, names)) + due)
+                _counts[sub] = (time.time(), len(in_production(await todo(user, names))) + due)
             except Exception:                             # noqa: BLE001 — the badge keeps its number
                 _counts[sub] = (time.time(), n)
             finally:

@@ -2641,7 +2641,8 @@ async def morning_confidence_digest(workspace: str = "") -> dict:
 @tool("reads")
 async def list_quality(workspace: str, lakehouse: str = "") -> dict:
     """Data quality: the workspace's tables with checks; per table how many checks pass and its quality score (the checks'
-    % correct, weighted), per dimension; per check its % correct (passed of in scope), target, what it found, and the trend."""
+    % correct, weighted), per dimension; per check its % correct (passed of in scope), target, what it found, and the trend.
+    A table's state: failing, broken (a check can't run, so it says nothing about the data), warning, ok or new."""
     w = await _ws(workspace)
     writer = (await nbstore.access(me(), w["project-id"]))[1]
     return {"tables": [{"table": t["name"], "state": t["state"], "checked": t["checked"], "schedule": t["schedule"], "checks_pass": f"{t['score']['passing']} of {t['score']['checks']}",

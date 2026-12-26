@@ -9,6 +9,7 @@ from .. import (
 from ..auth import User, current_user
 from ..services import ApiError, Forbidden
 from .common import _alert_ctx, _part, _workspace, _writer, chart_params, flash_redirect, number_format, page, tpl, with_format
+from .governance import _member_of
 from .semantic import _share_box
 
 router = APIRouter()
@@ -89,12 +90,11 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
             tables += [f"{rpt.LIVE}.public.{n}" for n in await rt.relations(pid)]
         except ApiError:
             pass
-    from .. import qualityscores
+    from .. import dataline
     rpt_tables = await rpt.tables_of(user, dash_id)
-    confidence = qualityscores.confidence_summary(pid, sorted(rpt_tables)) if rpt_tables else None      # (tables unknown: nothing to say about them)
     return await page(request, "report.html", user, ws=ws, title=d["dashboard_title"],
                       src=rpt.go(path + "?edit=true" if edit else path + "?standalone=1"), edit=edit, open_url=rpt.go(path),
-                      dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables, confidence=confidence,
+                      dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables, line=dataline.of(pid, rpt_tables, await _member_of(user)),
                       chart_of=request.query_params.get("chart") if request.query_params.get("chart") in tables else "", added=request.query_params.get("added"),
                       member=await svc.is_member(user, pid),
                       sharing=None if shared else await _share_box(user, pid, "report", dash_id, rpt_tables),

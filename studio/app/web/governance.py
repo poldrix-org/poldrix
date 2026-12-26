@@ -161,22 +161,79 @@ async def gov_table_about(request: Request, pid: str, catalog: str, schema: str,
 async def gov_table_people(request: Request, pid: str, catalog: str, schema: str, table: str, owner: str = Form(""),
                            steward: str = Form(""), user: User = Depends(current_user)):
     async def work(p, ref, info):
-        if not datagov.may_assign(p):
-            raise Forbidden("Only workspace admins and the domain's owners and stewards name a table's owner and steward.")
-        who = {}
-        for role, text in (("owner", owner), ("steward", steward)):
-            cur = info[f"{role}_sub"]
-            if not text.strip():
-                who[role] = None
-            elif cur and text.strip() in (info[f"{role}_name"], cur):
-                who[role] = {"sub": cur, "name": info[f"{role}_name"]}
-            else:
-                who[role] = await datagov.person(text)
-        if who["owner"] and who["owner"]["sub"] != info["owner_sub"]:
-            who["owner_member"] = who["owner"]["sub"] in await datagov._roles(pid)
-        new = datagov.save_info(pid, ref, user.username, **who)
+        new = await datagov.name_people(user, pid, ref, p, info, owner=owner, steward=steward)
         return f"Saved: owner {new['owner_name'] or 'nobody'}, steward {new['steward_name'] or 'nobody'}.", ""
     return await _gov_change(request, user, pid, catalog, schema, table, work, "people")
+
+
+NAMED = "Named a table's owner and steward"            # (as audit.NAMES calls the route above)
+
+
+async def _several(user, pid: str, catalog: str, schema: str, tables: list[str]) -> list[tuple[str, str]]:
+    """The tables of one schema a change for several is about, as [(table, ref)]; each table's own rights are checked with it."""
+    tables = list(dict.fromkeys(t for t in tables if t))
+    if not tables or len(tables) > 500:
+        raise ApiError("Choose the tables (500 at most).")
+    if lakefiles.project_of(catalog) != pid or pid not in await _all_workspaces(pid):
+        raise ApiError("No such table in this workspace.")
+    for t in tables:
+        _gov_names(catalog, schema, t)
+    return [(t, datagov.table_ref(catalog, schema, t)) for t in tables]
+
+
+@router.post("/governance/several/{pid}/{catalog}/{schema}/people")
+async def gov_several_people(pid: str, catalog: str, schema: str, table: list[str] = Form([]), owner: str = Form(""), steward: str = Form(""),
+                             user: User = Depends(current_user)):
+    """One owner and steward for several tables of a schema: for each the same check, change and audit entry as by itself. What's
+    left empty stays as it is."""
+    done, failed = 0, {}
+    try:
+        if not owner.strip() and not steward.strip():
+            raise ApiError("Name an owner or a steward.")
+        rows = await _several(user, pid, catalog, schema, table)
+    except ApiError as e:
+        return flash_redirect("/governance", str(e), "error")
+    for t, ref in rows:
+        target, said = f"{catalog} / {schema} / {t}", {"person": ", ".join(x for x in (owner.strip(), steward.strip()) if x)}
+        try:
+            p, info = await datagov.powers(user, pid, ref), datagov.info(pid, ref)
+            if not datagov.may_see(p, info, user.sub):
+                raise Forbidden("Workspace not found, or you don't have access to it.")
+            await datagov.name_people(user, pid, ref, p, info, keep_empty=True, owner=owner, steward=steward)
+            audit.record(user.username, user.sub, "studio", NAMED, pid, target, detail=said)
+            done += 1
+        except ApiError as e:
+            audit.record(user.username, user.sub, "studio", NAMED, pid, target, ok=False, detail={**said, "error": str(e)})
+            failed.setdefault(str(e), []).append(t)
+    msg = f"Saved for {done} table{'' if done == 1 else 's'} of {schema}." if done else ""
+    msg += "".join(f" Not for {len(ts)} ({', '.join(ts[:3])}{', …' if len(ts) > 3 else ''}): {why}" for why, ts in failed.items())
+    return flash_redirect("/governance", msg.strip(), "error" if failed else "ok")
+
+
+@router.post("/governance/several/{pid}/{catalog}/{schema}/draft", response_class=HTMLResponse)
+async def gov_several_draft(request: Request, pid: str, catalog: str, schema: str, table: list[str] = Form([]), user: User = Depends(current_user)):
+    """AI drafts for several tables, one after the other in the background; on each table its owner or steward accepts them."""
+    from .. import aidocs, jobs
+    rows = await _several(user, pid, catalog, schema, table)
+    for t, ref in rows:
+        if not datagov.may_describe(await datagov.powers(user, pid, ref), datagov.info(pid, ref), user.sub):
+            raise Forbidden(f"You can't describe {schema}.{t}: the workspace's contributors, its owner and steward, and the domain's owners and stewards do.")
+
+    async def work():
+        done, wrong = 0, []
+        for n, (t, ref) in enumerate(rows):
+            jobs.progress(jid, f"{n} of {len(rows)} tables")
+            try:
+                if not aidocs.open_drafts(pid, ref):       # (drafts that wait already stay)
+                    await aidocs.draft(user, pid, catalog, schema, t)
+                    done += 1
+            except ApiError as e:
+                wrong.append(f"{t}: {e}")
+        if wrong and not done:
+            raise ApiError(" ".join(wrong)[:1500])
+        return f"Drafts for {done} table{'' if done == 1 else 's'} wait: open each table to accept them." + (f" Not drafted: {' '.join(wrong)}"[:1500] if wrong else "")
+    jid = jobs.start(pid, "drafts", f"Draft descriptions of {schema}", "", user.username, work)
+    return _part(request, "_job.html", j=jobs.get(jid), elapsed=0)
 
 
 @router.post("/governance/t/{pid}/{catalog}/{schema}/{table}/certify", response_class=HTMLResponse)
@@ -349,9 +406,10 @@ async def gov_table_columns(request: Request, pid: str, catalog: str, schema: st
 
 
 @router.get("/governance", response_class=HTMLResponse)
-async def governance_page(request: Request, issue: str = "", gq: str = "", gdomain: str = "", user: User = Depends(current_user)):
-    """Data Governance: tabs for the person's to-do, the domains and the glossary (gq, gdomain: its search)."""
-    from .. import dlp
+async def governance_page(request: Request, issue: str = "", gq: str = "", gdomain: str = "", all: int = 0, user: User = Depends(current_user)):
+    """Data Governance: tabs for the person's to-do, the domains and the glossary (gq, gdomain: its search).
+    The to-do is production's; all=1: dev and test workspaces too."""
+    from .. import aiconfig, dlp
     names = await _all_workspaces()
     ds = datagov.domains()
     mine = datagov.roles_of(user.sub)
@@ -365,10 +423,15 @@ async def governance_page(request: Request, issue: str = "", gq: str = "", gdoma
     todo = await datagov.todo(user, names, known)
     from .. import sharing
     shares = await sharing.todo(user, names)                 # (shares ending or ended, for both sides' admins; tables to make a product of)
-    datagov.counted(user.sub, len(todo) + len(shares["shares"]))
+    production = datagov.in_production(todo)
+    datagov.counted(user.sub, len(production) + len(shares["shares"]))
+    early = len(todo) - len(production)
+    todo = todo if all else production
+    waiting = {(r["project_id"], r["ref"]) for r in db.q("select distinct project_id, ref from doc_drafts where status='open'")} if todo else set()
     return await page(request, "governance.html", user, domains=ds, health=health, mine=mine, todo_all=todo, issue=issue if issue in datagov.ISSUES else "",
                       share_todo=shares["shares"], product_hints=shares["products"],
-                      todo=[t for t in todo if issue in t["kinds"]] if issue in datagov.ISSUES else todo, counts=datagov.issue_counts(todo),
+                      todo=datagov.grouped([t for t in todo if issue in t["kinds"]] if issue in datagov.ISSUES else todo), early=early, with_all=bool(all),
+                      waiting=waiting, may_ai=aiconfig.model_for("docs") is not None and aiconfig.allowed(user), counts=datagov.issue_counts(todo),
                       glossary=_glossary(user, gq, gdomain, ds), om=f"https://governance.{config.DOMAIN}", visible=await _member_of(user),
                       owns_any=bool(db.q("select 1 from asset_info where owner_sub=? or steward_sub=? limit 1", user.sub, user.sub)),
                       dlp_p=dlp.policy("platform"))

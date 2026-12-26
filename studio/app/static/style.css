@@ -1179,8 +1179,6 @@ a.badge.gov-issue:hover { text-decoration: none; filter: brightness(0.95); }
 .api-steps pre.code { margin: 6px 0; }
 .files-desktop { margin: 8px 0 12px; padding: 10px 14px; }
 .files-desktop > summary { cursor: pointer; }
-.share-box { margin: 8px 0 12px; padding: 10px 14px; }
-.share-box > summary { cursor: pointer; }
 
 /* Data access roles (_lh_access.html) */
 #access-form fieldset { border: 1px solid var(--line, #e3e6ea); border-radius: 6px; padding: 8px 12px; margin: 10px 0; }
@@ -1224,9 +1222,12 @@ dl.kv { margin: 8px 0; } dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0;
 .ag-tile { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft, #e6f4f1); color: var(--accent, #0f766e); font-weight: 700; flex: none; }
 .ag-where { font-size: .85rem; color: var(--muted, #6b7280); display: flex; align-items: center; gap: 4px; }
 .ag-desc { margin: 2px 0; font-size: .92rem; flex: 1; }
-.app-view-about { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 8px; }
-.app-view-about .app-describe { display: flex; gap: 6px; flex: 1; min-width: 260px; } .app-view-about .app-describe input { flex: 1; }
-.app-view-about p { margin: 0; }
+.app-view-about { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; padding: 8px 18px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 13px; }
+.app-view-about .app-about { flex: 1 1 420px; min-width: 0; max-width: 110ch; }
+.app-view-about details.app-describe { display: inline; border: 0; padding: 0; margin: 0; background: none; }
+.app-view-about .app-describe > summary { display: inline; list-style: none; margin: 0; font-weight: 400; color: var(--accent-2); text-decoration: underline; }
+.app-view-about .app-describe > summary::-webkit-details-marker { display: none; }
+.app-view-about .app-describe form { display: flex; gap: 6px; margin: 6px 0 0; } .app-view-about .app-describe input { flex: 1; min-width: 0; margin: 0; }
 /* the private data policy (_dlp_policy.html) */
 .dlp-policy { padding: 12px 16px; margin: 0 0 18px; }
 .domain-brand { padding: 12px 16px; margin: 0 0 18px; }       /* (a domain's Brand box: the same inset as the policy above it) */
@@ -1705,9 +1706,6 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .conn-table tr:has(.conn-limits[open]) > td { vertical-align: top; }
 .conn-table .conn-share-form button.small { min-height: 30px; flex: 0 0 auto; }
 
-/* Catalog: numbers, sizes, times and owners stay on one line; the workspace gets room for its name */
-.cat-table td:nth-child(2), .cat-table td:nth-child(3), .cat-table td:nth-child(n+5) { white-space: nowrap; }
-.cat-table td:nth-child(4) { min-width: 11em; }
 
 /* ── 2027.1 UI Simplification & Consolidation ───────────────────────────────────────────────────────────── */
 /* + New item: Start here tier + expandable All item types */
@@ -1928,3 +1926,50 @@ table.items tr.group-more:hover > td { background: var(--panel-2); }
 .dlp-exposed > summary { cursor: pointer; font-weight: 400; } .dlp-exposed .as-link { color: var(--accent-2); text-decoration: underline; } .dlp-exposed ul { margin: 8px 0 0; padding-left: 20px; max-height: 320px; overflow-y: auto; }
 /* gateway */
 .gw-used { min-width: 130px; } .gw-used > div + div { margin-top: 6px; }
+
+/* ── govern ── */
+.run-count { font-size: 13px; margin: 0 0 8px; } .run-pages { display: flex; gap: 14px; align-items: baseline; }
+/* alerts: the message has the room, the rest stays short */
+#alerts td.name { width: 27%; } #alerts .alert-what { width: 34%; min-width: 240px; } #alerts .alert-what div { font-size: 13.5px; line-height: 1.45; }
+/* a check that can't run (not failing data), and a query of one's own behind Details */
+.dq-broken { margin-top: 4px; font-size: 12.5px; } .dq-broken a { white-space: nowrap; }
+details.dq-sql { border: 0; background: none; box-shadow: none; padding: 0; margin: 2px 0 0; } details.dq-sql > summary { padding: 0; color: var(--accent); cursor: pointer; }
+details.dq-sql pre { margin: 6px 0; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; } details.dq-sql form { max-width: 520px; margin: 6px 0; }
+details.dq-sql textarea { width: 100%; font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+/* who an incident touches, and telling their owners */
+table.dq-affected { width: 100%; border-collapse: collapse; } table.dq-affected td { padding: 9px 12px; border-bottom: 1px solid var(--border); } table.dq-affected td:nth-child(2) { width: 14%; } table.dq-affected td:nth-child(3) { width: 30%; }
+table.dq-affected a { color: var(--text); } #dq-affected { margin-top: 16px; } #dq-affected h2 { margin-top: 0; } #dq-affected > button { margin-top: 12px; } .dq-tell { margin-top: 12px; max-width: 640px; } .dq-tell label.check { display: block; font-weight: 500; margin: 4px 0; } .dq-tell p { margin: 6px 0; }
+/* the governance to-do: the why under its label, a schema's tables that miss the same on one line */
+#gov-todo td { vertical-align: top; } #gov-todo td:nth-child(3) { width: 38%; } .gov-why { display: block; margin-top: 4px; line-height: 1.5; overflow-wrap: anywhere; } .badge.gov-issue { white-space: nowrap; }
+.gov-early { display: inline-flex; align-items: center; margin: 0 0 0 6px; } .gov-early label.check { margin: 0; font-size: 13px; }
+.gov-group details { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .gov-group details > summary { padding: 0; cursor: pointer; font-weight: 400; } .gov-group ul.plain { margin: 8px 0 2px 18px; } .gov-group ul.plain li { padding: 2px 0; }
+.gov-group .gov-act { text-align: right; white-space: nowrap; } .gov-act form { display: inline; margin: 0; } .gov-name td { background: var(--panel-2); } .gov-name form { margin: 4px 0; align-items: flex-end; }
+@media (max-width: 700px) { .gov-group .gov-act { white-space: normal; text-align: left; } .gov-act button { margin: 0 0 6px; } }
+/* the catalog: where a table is in one column; the filters' chip without a box around it */
+.cat-table td:nth-child(2) { width: 11%; } .cat-table td:nth-child(3) { width: 22%; min-width: 160px; } .cat-table td:nth-child(n+4) { white-space: nowrap; } .cat-table th.num, .cat-table td.num { width: 1%; } .cat-table td:last-child { width: 1%; }
+details.catalog-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; }
+.cat-views, details.dm-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .cat-views > summary, details.dm-more > summary { padding: 0; cursor: pointer; color: var(--accent); font-weight: 400; } .cat-views ul.plain { margin: 4px 0 0 14px; }
+/* the demand map: counts first, names and expressions on asking */
+#dm-tables td { vertical-align: top; } #dm-tables td:nth-child(1), #dm-tables td:nth-child(2) { width: 24%; } details.dm-more code { overflow-wrap: anywhere; } .dm-cards .card { min-width: 0; overflow-wrap: anywhere; } .dm-cards code { white-space: normal; }
+.prod-seen { display: inline-block; } .prod-seen::first-letter { text-transform: uppercase; }
+/* a goal that isn't met with a month or less to go */
+.goal-soon { color: var(--warn); font-weight: 600; }
+/* the line above a report, app, data agent, scorecard: the day its data runs to, what fails */
+.data-line { margin: 0 0 12px; font-size: 13.5px; }
+.content.full > .data-line, .content.full > .notice { margin: 10px 18px; }
+/* a page's buttons on one row; what's used less in its ⋯ menu, a part unfolding each */
+.bar-buttons { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+details.item-menu .im > details.im-more { border: 0; border-radius: 0; background: none; font-size: 13px; }
+details.item-menu .im > * + details.im-more { border-top: 1px solid var(--border); }
+.im-more > summary { font-weight: 550; }
+.im-more[open] > summary { margin-bottom: 8px; }
+details.item-menu .im .im-more form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; } .im-more form > label { flex: 1 1 100%; } .im-more form > select { flex: 1 1 200px; }
+.im-more a[role=button] { display: inline-flex; color: var(--on-accent); } .im-more a[role=button].secondary { color: var(--text); } .im-more a[role=button]:hover { text-decoration: none; }
+.im-more a[role=button]:not(.secondary):hover { background: var(--accent-2); }
+.im-links { display: flex; flex-direction: column; gap: 8px; } details.item-menu .im-links a { padding: 0; color: var(--accent-2); }
+details.item-menu.wide .menu-list { width: min(620px, calc(100vw - 16px)); }
+details.item-menu.wide > summary { border: 1px solid var(--border-strong); letter-spacing: normal; font-size: 13px; padding: 9px 12px; }
+#mb-more:empty { display: none; }
+.im .im-more input[type=checkbox] { width: auto; flex: none; margin: 0 6px 0 0; }
+.im .im-more input[type=file] { width: 100%; }
+.im .im-more a:not([role=button]) { display: inline; padding: 0; color: var(--accent-2); } .im .im-more .xl-feed { display: flex; }

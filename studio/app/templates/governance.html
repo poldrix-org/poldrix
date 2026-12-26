@@ -17,17 +17,31 @@
 <section role="tabpanel" id="tab-todo" aria-labelledby="todo">
 
 <h2 id="todo" data-tour="todo">Your to-do {% if todo_all %}<small class="muted">({{ todo_all | length }})</small>{% endif %}</h2>
-{% if todo_all %}
-{{ gov_chips(counts, issue, '/governance', 'todo') }}
-<div class="scroll-list table-scroll"><table class="items panel">
+{% if todo_all or early %}
+{% set early_box %}<form method="get" action="/governance" class="gov-early">{% if issue %}<input type="hidden" name="issue" value="{{ issue }}">{% endif %}<label class="check"><input type="checkbox" name="all" value="1" {{ 'checked' if with_all }} onchange="this.form.submit()"> Also dev and test ({{ early }})</label></form>{% endset %}
+{% if counts %}{% call gov_chips(counts, issue, '/governance?all=1' if with_all else '/governance', 'todo') %}{% if early %}{{ early_box }}{% endif %}{% endcall %}
+{% else %}<p class="muted">Nothing in production needs you right now.</p>{{ early_box }}{% endif %}
+{% if todo %}<div class="scroll-list table-scroll"><table class="items panel" id="gov-todo">
   <caption class="sr-only">Tables that need you</caption>
   <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th><th>Your role</th></tr></thead>
-  <tbody>{% for t in todo %}
-    <tr><td class="name"><a href="/governance/t/{{ t.pid }}/{{ t.catalog }}/{{ t.schema }}/{{ t.table }}">{{ icon('table', 'sm') }} {{ t.schema }}.{{ t.table }}</a> <small class="muted">{{ t.catalog }}</small></td>
+  <tbody>{% for t in todo %}{% if t.group %}{% set url = '/governance/several/' ~ t.pid ~ '/' ~ t.catalog ~ '/' ~ t.schema %}{% set gid = 'gg-' ~ loop.index %}
+    {% set all_tables %}{% for x in t.group %}<input type="hidden" name="table" value="{{ x.table }}">{% endfor %}{% endset %}
+    <tr class="gov-group"><td class="name"><details><summary><b>{{ t.schema }}</b> <small class="muted">{{ t.catalog }} · {{ t.group | length }} tables</small></summary>
+        <ul class="plain">{% for x in t.group %}<li><a href="/governance/t/{{ x.pid }}/{{ x.catalog }}/{{ x.schema }}/{{ x.table }}">{{ x.table }}</a>{% if (x.pid, 'table:' ~ x.catalog ~ '.' ~ x.schema ~ '.' ~ x.table) in waiting %} <small class="muted">✦ a draft waits</small>{% endif %}</li>{% endfor %}</ul></details></td>
+      <td>{{ t.workspace }}</td>
+      <td>{% if 'owner' in t.kinds %}<span class="badge gov-issue">{{ t.group | length }} without an owner</span> {% endif %}{% if 'undescribed' in t.kinds %}<span class="badge gov-issue">{{ t.group | length }} without a description</span>{% endif %}</td>
+      <td class="gov-act">{% if 'owner' in t.kinds and t.may_assign %}<button type="button" class="small secondary" aria-expanded="false" aria-controls="{{ gid }}" onclick="const r = document.getElementById('{{ gid }}'); r.hidden = !r.hidden; this.setAttribute('aria-expanded', !r.hidden); if (!r.hidden) r.querySelector('input[type=text]').focus()">Name an owner</button>{% endif %}
+        {% if 'undescribed' in t.kinds and may_ai %}<form hx-post="{{ url }}/draft" hx-swap="outerHTML" hx-disabled-elt="find button">{{ all_tables }}<button type="submit" class="small secondary" title="The AI model drafts what isn't described yet. Nothing changes until each table's owner or steward accepts its draft.">✦ Draft descriptions</button></form>{% endif %}
+        {% if not t.may_assign and not may_ai %}<small class="muted">Owner or steward</small>{% endif %}</td></tr>
+    {% if 'owner' in t.kinds and t.may_assign %}<tr id="{{ gid }}" class="gov-name" hidden><td colspan="4"><form method="post" action="{{ url }}/people" class="gov-row">{{ all_tables }}
+        {{ people_pick(gid ~ "-owner", "Owner", "owner", only=true, placeholder="Type a name") }}
+        {{ people_pick(gid ~ "-steward", "Steward", "steward", hint="(optional)", only=true, placeholder="Type a name") }}
+        <button type="submit">Save for {{ t.group | length }} tables</button></form></td></tr>{% endif %}
+    {% else %}<tr><td class="name"><a href="/governance/t/{{ t.pid }}/{{ t.catalog }}/{{ t.schema }}/{{ t.table }}">{{ icon('table', 'sm') }} {{ t.schema }}.{{ t.table }}</a> <small class="muted">{{ t.catalog }}</small></td>
       <td>{{ t.workspace }}</td>
       <td>{{ gov_badges(t.pid, t, t.pid in visible) }}</td>
-      <td><small class="muted">{{ 'Owner or steward' if t.why == 'yours' else ('Workspace admin' if t.role == 'admin' else 'Domain ' ~ (t.role or 'steward')) }}</small></td></tr>
-  {% endfor %}</tbody></table></div>
+      <td><small class="muted">{{ 'Owner or steward' if t.why == 'yours' else ('Workspace admin' if t.role == 'admin' else 'Domain ' ~ (t.role or 'steward')) }}</small></td></tr>{% endif %}
+  {% endfor %}</tbody></table></div>{% endif %}
 {% elif mine or owns_any %}<p class="muted">Nothing needs you right now.</p>
 {% else %}<p class="muted">Nothing yet: you see a to-do here once you're a domain's owner or steward, or a table's owner or steward.</p>{% endif %}
 

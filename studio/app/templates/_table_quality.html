@@ -6,7 +6,7 @@
 {% if q %}
 <div class="dq-top">
   {{ headline(q.score, dimensions) }}
-  <div class="dq-run">{% if state == 'failing' %}<span class="status failure">failing</span>{% elif state == 'warning' %}<span class="status started">warning</span>{% elif state == 'ok' %}<span class="status success">ok</span>{% else %}<span class="status">not checked yet</span>{% endif %}
+  <div class="dq-run">{% if state == 'failing' %}<span class="status failure">failing</span>{% elif state == 'broken' %}<span class="status started">can't run</span>{% elif state == 'warning' %}<span class="status started">warning</span>{% elif state == 'ok' %}<span class="status success">ok</span>{% else %}<span class="status">not checked yet</span>{% endif %}
     {% if q.checked %}<small class="muted">checked <span title="{{ q.checked | ts }}">{{ q.checked | rel }}</span></small>{% endif %}
     {% if can_write %}<button type="button" class="small" hx-post="{{ base }}/run" hx-vals='{{ {"schema": schema, "table": table} | tojson }}' hx-target="#tab-quality" hx-disabled-elt="this">Check now</button>{% endif %}</div>
 </div>
@@ -14,15 +14,22 @@
   <small class="muted">· open since <span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% if i.owner_name %} · {{ i.owner_name }}{% endif %}</small> <a href="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}">Open it</a></p>{% endfor %}
 <table class="items panel" id="quality-checks"><thead><tr><th>Check</th><th>Dimension</th><th class="n">% correct</th><th class="n">Target</th><th>Trend</th><th>Found</th><th></th></tr></thead><tbody>
 {% for c in q.checks %}{% set last = c.last %}
-<tr data-check="{{ c.id }}"><td>{{ c.text }}{% if c.severity == 'warn' %} <span class="badge">warning only</span>{% endif %}{% if c.template_id %} <span class="badge" title="From a template: change it there">template</span>{% endif %}
-    <div><small class="muted">{{ kinds[c.kind] }}{% if c.weight != 2 %} · {{ {1: 'low', 3: 'high'}[c.weight] }} weight{% endif %}</small></div></td>
+<tr data-check="{{ c.id }}"><td>{{ c.title }}{% if c.severity == 'warn' %} <span class="badge">warning only</span>{% endif %}{% if c.template_id %} <span class="badge" title="From a template: change it there">template</span>{% endif %}
+    <div><small class="muted">{{ kinds[c.kind] }}{% if c.weight != 2 %} · {{ {1: 'low', 3: 'high'}[c.weight] }} weight{% endif %}</small></div>
+    {% if c.title != c.text and not c.broken %}<details class="dq-sql"><summary><small>Details</small></summary>{% for k, v in c.own_sql %}<pre><code>{{ v }}</code></pre>{% endfor %}</details>{% endif %}</td>
   <td><small>{{ dimensions[c.dimension] }}</small></td>
-  <td class="n"><span class="dq-pct {{ pct_class(c.pct, c.target, last.ok if last else none, c.severity) }}">{% if last %}{{ pct_text(c.pct) }}{% else %}–{% endif %}</span>
+  <td class="n"><span class="dq-pct {{ pct_class(c.pct, c.target, last.ok if last else none, c.severity) }}">{% if c.broken %}<span class="status started">can't run</span>{% elif last %}{{ pct_text(c.pct) }}{% else %}–{% endif %}</span>
     {% if last and last.in_scope is not none and c.pct is not none %}<div><small class="muted">{{ '{:,}'.format(last.passed) }} of {{ '{:,}'.format(last.in_scope) }}</small></div>{% endif %}</td>
   <td class="n"><small>{% if c.kind in ('fresh', 'volume') %}on time{% elif c.params.target == 'learned' %}<span title="What's usual for this check, learned from its last runs">as usual{% if c.learned_target is not none %} (≥ {{ pct_text(c.learned_target) }}){% else %} (learning){% endif %}</span>{% else %}{{ pct_text(c.target) }}{% endif %}</small></td>
   <td>{{ sparkline(c.trend, c.target if c.kind not in ('fresh', 'volume') else 100) }}</td>
-  <td><small>{{ last.text if last }}</small></td>
-  <td style="text-align:right;white-space:nowrap">{% if last %}<button type="button" class="small secondary" hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ c.id }}" hx-target="#quality-detail">{{ 'Why' if not last.ok else 'Details' }}</button>{% endif %}
+  <td>{% if c.broken %}<small>{{ c.broken[:1] | upper }}{{ c.broken[1:] }}.</small>
+    <details class="dq-sql"><summary><small>{{ 'Repair it' if can_write and not c.template_id and c.own_sql else 'Details' }}</small></summary>
+    {% if can_write and not c.template_id and c.own_sql %}<form hx-post="{{ base }}/repair" hx-target="#tab-quality" hx-disabled-elt="find button">{{ names() }}<input type="hidden" name="check" value="{{ c.id }}">
+      {% for k, v in c.own_sql %}<label>{{ {'sql': 'Query', 'population': 'Out of', 'condition': 'Condition', 'expression': 'Expression', 'where': 'Only rows where', 'table': 'Other table', 'other_table': 'Other table'}[k] }}<textarea name="{{ k }}" rows="{{ [[(v | length) // 45 + 1, 2] | max, 8] | min }}" spellcheck="false">{{ v }}</textarea></label>{% endfor %}
+      <button type="submit" class="small">Save and check now</button></form>
+    {% else %}{% for k, v in c.own_sql %}<pre><code>{{ v }}</code></pre>{% endfor %}{% if c.template_id and can_write %}<p><small>It comes from a template: change it on <a href="/governance/quality#templates">Data quality</a>.</small></p>{% elif can_write and not c.own_sql %}<p><small>Remove it, or add it again on a column the table has now.</small></p>{% endif %}{% endif %}
+    <small class="muted">What it said: {{ last.text }}</small></details>{% else %}<small>{{ last.text if last }}</small>{% endif %}</td>
+  <td style="text-align:right;white-space:nowrap">{% if last and not c.broken %}<button type="button" class="small secondary" hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ c.id }}" hx-target="#quality-detail">{{ 'Why' if not last.ok else 'Details' }}</button>{% endif %}
     {% if can_write and not c.template_id %}<button type="button" class="small secondary" hx-post="{{ base }}/remove" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#tab-quality" hx-confirm="Remove this check and its history?">Remove</button>{% endif %}</td></tr>{% endfor %}
 </tbody></table>
 <div id="quality-detail"></div>

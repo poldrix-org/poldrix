@@ -13,11 +13,13 @@
 {% if i.state == 'accepted' %}<p class="notice warning">Accepted until {{ i.accepted_until }} by {{ i.by }}: “{{ i.note }}”. It comes back if a check gets worse than {{ pct_text(i.accepted_pct) }} or the date passes.</p>{% endif %}
 
 <table class="items panel"><thead><tr><th>Check</th><th>Role</th><th class="n">When it started</th><th class="n">Now</th><th class="n">Worst</th><th>Trend</th><th>Found</th></tr></thead><tbody>
-{% for c in i.checks %}<tr><td>{% if c.table %}<small class="muted">{{ c.table }}</small><br>{% endif %}{{ c.text_check }}</td>
+{% for c in i.checks %}<tr><td>{% if c.table %}<small class="muted">{{ c.table }}</small><br>{% endif %}{{ c.title }}{% if c.sql %}<details class="dq-sql"><summary><small>Details</small></summary>{% for v in c.sql %}<pre><code>{{ v }}</code></pre>{% endfor %}</details>{% endif %}</td>
   <td><small>{{ 'the cause' if c.role == 'cause' else 'affected (written from it)' }}{% if not c.failing %}, passing {{ c.ok_runs }}×{% endif %}</small></td>
-  <td class="n">{{ pct_text(c.first_pct) }}<br><small class="muted">{{ c.first_at | rel }}</small></td><td class="n"><b>{{ pct_text(c.last_pct) }}</b></td><td class="n">{{ pct_text(c.worst_pct) }}</td>
-  <td>{{ sparkline(hist.get(c.check_id, []), 100, 140, 28) }}</td><td><small>{{ c.text }}</small></td></tr>{% endfor %}
+  <td class="n">{{ pct_text(c.first_pct) }}<br><small class="muted">{{ c.first_at | rel }}</small></td><td class="n">{% if c.broken %}<span class="status started">can't run</span>{% else %}<b>{{ pct_text(c.last_pct) }}</b>{% endif %}</td><td class="n">{{ pct_text(c.worst_pct) }}</td>
+  <td>{{ sparkline(hist.get(c.check_id, []), 100, 140, 28) }}</td><td><small>{{ (c.broken[:1] | upper ~ c.broken[1:] ~ '.') if c.broken else c.text }}</small></td></tr>{% endfor %}
 </tbody></table>
+
+<section class="card" id="dq-affected" hx-get="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}/affected" hx-trigger="load" hx-swap="outerHTML"><h2>Who is affected</h2><small class="muted">Looking up what reads this table…</small></section>
 
 {% if may and i.state != 'closed' %}
 <section class="card" style="margin-top:16px"><h2 style="margin-top:0">Act on it</h2>

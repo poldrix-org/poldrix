@@ -269,3 +269,14 @@ def test_a_hand_over_that_fails_in_step_one_takes_back_what_it_made(monkeypatch)
     assert not db.q("select 1 from table_shares where to_pid='p-ops'")                     # (the share made for the target)
     assert made == [("ops_lh", "dbo", "orders", "sales_lh.dbo.orders")]                     # (its shortcut, made again)
     db.x("delete from table_security where catalog in ('sales_lh', 'ops_lh')")
+
+
+def test_the_form_opens_with_no_items():
+    """form.items (and form["items"] when it isn't there) is the dict's method: it was written into "More items to move"."""
+    import re
+    from starlette.requests import Request
+    from app.main import tpl
+    req = Request({"type": "http", "path": "/handover", "query_string": b"", "headers": [], "scheme": "https", "server": ("poldrix", 443), "method": "GET"})
+    field = lambda form: re.search(r'<textarea name="items"[^>]*>(.*?)</textarea>', tpl.get_template("handover.html").render(  # noqa: E731
+        request=req, user=None, nav_workspaces=[], lakehouses=[], plan=None, form=form, error="", past=[], names={}), re.S).group(1)
+    assert field({"source": "lh"}) == "" and field({"source": "lh", "items": "pipeline:pl_x"}) == "pipeline:pl_x"

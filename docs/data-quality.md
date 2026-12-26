@@ -93,6 +93,9 @@ group (`aggregate`).
 
 - **A table** shows "n of m checks pass" and a **quality score**: its checks' %, weighted (high 3, medium 2, low 1).
   Rows of different checks are never pooled.
+- **A check that can't run** (its query reads a schema that was renamed) says nothing of the data: it's shown as "can't
+  run" with the reason, left out of the "checks pass" count, and corrected in place with **Repair it** on the table's
+  Quality tab, which checks the query, keeps the check's history and looks again. A serious one still alerts.
 - **Workspaces, domains and data products** average their tables' scores (each table once), with the tables that are
   clean, the checks passing, the score per dimension, the lowest tables and a 30-day trend.
 - A data product's warranty can promise a minimum score ([data-products.md](data-products.md)).
@@ -118,6 +121,10 @@ Incidents are built so they can't pile up:
 - **Who**: the table's owner, else its steward, else the workspace's admins. They get a mail when it opens (or comes
   back) and one daily digest of what's still open, not a mail per run. Incidents are also in the governance to-do.
 
+- **Who is affected**: the incident's page lists what reads the table (data products, reports, semantic models, data
+  agents, lake views and tables written from it), of the workspaces you're in; the rest is only counted. **Tell their
+  owners** shows who would get a mail and sends it once you confirm.
+
 **Why it fails** (`explain_quality_failure`) says since which run a check fails, where the failures concentrate (by
 slice), what writes the table and how its sources' checks do, and what reads it downstream.
 
@@ -126,3 +133,14 @@ slice), what writes the table and how its sources' checks do, and what reads it 
 - No warning band on a target: a `warn` check does that job.
 - Checks measure the whole population every run; there is no "only rows added since the last run" scope.
 - At most 50 checks per table.
+
+## The line above what people read
+
+A report, an app, a data agent and a scorecard say above their content what the data is like: the day it runs to and any
+failing check on the tables they read, with a link to the checks (`dataline.py`).
+
+- The day comes from a *fresh* check on a date column, from its last run. Of several tables it's the one furthest behind,
+  named. Without such a check there's no date.
+- A report's tables are its charts' datasets, a scorecard's and an agent's those of their semantic models (and the agent's
+  own), an app's the ones its code names as `lakehouse.schema.table`.
+- It covers only tables in the reader's own workspaces, and tables shared with the workspace. Tables without checks are counted.

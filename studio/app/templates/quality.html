@@ -13,14 +13,15 @@
 {% for u in unusual %}<tr><td><a href="/w/{{ ws['project-id'] }}/lh/{{ u.catalog }}?schema={{ u.schema | urlencode }}&table={{ u.name | urlencode }}#quality">{{ u.table }}</a></td><td>{{ u.check }}</td>
   <td class="n"><b class="dq-warn">{{ pct_text(u.pct) }}</b></td><td class="n">{{ pct_text(u.median) }} <small class="muted">(≥ {{ pct_text(u.low) }})</small></td><td><small>{{ u.at | rel }}</small></td></tr>{% endfor %}
 </tbody></table></section>{% endif %}
-<p>{% for s, l in [('failing', 'failing'), ('warning', 'with warnings'), ('ok', 'fine'), ('new', 'not checked yet')] %}{% set n = tables | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="badge">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
+<p>{% for s, l in [('failing', 'failing'), ('broken', 'with checks that can\'t run'), ('warning', 'with warnings'), ('ok', 'fine'), ('new', 'not checked yet')] %}{% set n = tables | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="badge">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
 <div class="table-scroll"><table class="items panel"><thead><tr><th>Table</th><th>State</th><th class="n">Checks pass</th><th class="n">Score</th><th>What's wrong</th><th>Checked</th><th>Schedule</th></tr></thead><tbody>
-{% for t in tables %}{% set bad = t.checks | selectattr('last') | rejectattr('last.ok') | list %}
-<tr><td class="name"><a href="/w/{{ ws['project-id'] }}/lh/{{ t.catalog }}?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}#quality">{{ icon('table', 'sm') }} {{ t.name }}</a></td>
-  <td><span class="status {{ {'failing': 'failure', 'warning': 'started', 'ok': 'success'}.get(t.state, '') }}">{{ t.state }}</span></td>
-  <td class="n">{{ t.score.passing }} of {{ t.score.checks }}</td>
+{% for t in tables %}{% set wrong = t.checks | selectattr('last') | rejectattr('last.ok') | list %}{% set bad = wrong | rejectattr('broken') | list %}{% set tab = "/w/" ~ ws['project-id'] ~ "/lh/" ~ t.catalog ~ "?schema=" ~ (t.schema_name | urlencode) ~ "&table=" ~ (t.table_name | urlencode) ~ "#quality" %}
+<tr><td class="name"><a href="{{ tab }}">{{ icon('table', 'sm') }} {{ t.name }}</a></td>
+  <td><span class="status {{ {'failing': 'failure', 'broken': 'started', 'warning': 'started', 'ok': 'success'}.get(t.state, '') }}">{{ {'broken': "can't run"}.get(t.state, t.state) }}</span></td>
+  <td class="n">{{ t.score.passing }} of {{ t.score.checks - t.score.broken }}</td>
   <td class="n"><span class="dq-pct {{ score_class(t.score.score) }}">{{ pct_text(t.score.score) }}</span></td>
-  <td>{% for c in bad[:4] %}<div><small>{{ c.text }}: <b class="{{ pct_class(c.pct, c.target, false, c.severity) }}">{{ pct_text(c.pct) }}</b> {{ c.last.text }}</small></div>{% endfor %}{% if bad | length > 4 %}<small class="muted">and {{ bad | length - 4 }} more</small>{% endif %}</td>
+  <td>{% for c in bad[:4] %}<div><small>{{ c.title }}: <b class="{{ pct_class(c.pct, c.target, false, c.severity) }}">{{ pct_text(c.pct) }}</b> {{ c.last.text }}</small></div>{% endfor %}{% if bad | length > 4 %}<small class="muted">and {{ bad | length - 4 }} more</small>{% endif %}
+    {% for why, cs in wrong | selectattr('broken') | groupby('broken') %}<div class="dq-broken"><span class="status started">{{ cs | length }} can't run</span> <small>{{ why }}.</small> <a href="{{ tab }}">{{ 'Repair it' if cs | length == 1 else 'Repair them' }}</a></div>{% endfor %}</td>
   <td><small>{% if t.checked %}<span title="{{ t.checked | ts }}">{{ t.checked | rel }}</span>{% else %}never{% endif %}</small></td>
   <td><small>{{ (t.schedule | schedule) if t.schedule else '—' }}</small></td></tr>{% endfor %}
 </tbody></table></div>

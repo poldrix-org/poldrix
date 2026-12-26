@@ -119,3 +119,5 @@ fi
 # notebook and Query Studio tests, DuckDB for the file-SQL ones, compose.yaml for the services' settings: without them
 # those tests skip, and a skip here is a test that never ran)
 ok "Studio unit tests"
+
+scripts/test-restore-drill.sh

@@ -89,6 +89,22 @@ and run `./poldrix harden` and `./poldrix backups setup`.
 
 What is and isn't in a backup, the targets and the details of a restore: [backup.md](backup.md).
 
+### A table lost a file
+
+**Status** and the alert emails say "can't be read: a file its newest snapshot needs is missing from storage" when the
+server lost power (or its virtual machine was stopped hard) while a table was being written: the catalog knows the new
+snapshot, the file didn't reach the disk. Reads, writes and maintenance of that table fail until it points to a snapshot
+that is whole. Its older snapshots usually are.
+
+1. Keep a copy of the table's metadata, and note its current snapshot and that snapshot's parent.
+2. Point the table back to the newest whole snapshot (its manifest list and data files exist) and drop the broken one,
+   with PyIceberg as someone who may write the table: `table.manage_snapshots().rollback_to_snapshot(<id>).commit()`,
+   then `table.maintenance.expire_snapshots().by_ids([<broken id>]).commit()`.
+3. A table an eventhouse sink writes catches up by itself. Compare it with the eventhouse table per day: events read
+   again after a restart can arrive twice.
+
+Shut the server down in order (`qm shutdown`, `systemctl poweroff`), never by cutting its power (`qm stop`).
+
 ## People and admins
 
 - **Inviting**: Configuration › People (platform admins invite anyone), or a workspace's Settings → Members

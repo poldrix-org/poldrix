@@ -877,9 +877,42 @@ async def failing_sinks(seconds: int = STALL_AFTER + 300) -> list[str]:
     return [t for (t,) in (res[1] if res else []) if t]
 
 
+FAILED: dict[str, float] = {}   # sink → when it was last seen failing (RisingWave tells of a commit it keeps retrying about hourly)
+UNREAD: dict[str, float] = {}   # sink → since when its table's last commit can't be read
+FAIL_KEPT = 3 * 3600
+LOST_FILE = ("ICEBERG_MISSING_METADATA", "Failed to get status for file", "Metadata not found in metadata location", "ICEBERG_INVALID_METADATA")
+
+
 def stalled(sink: str, fails: list[str], last_commit: float | None, now: float) -> bool:
-    """A sink is stalled when it failed lately and its table has taken nothing for STALL_AFTER seconds."""
-    return any(sink in f for f in fails) and (last_commit is None or now - last_commit > STALL_AFTER)
+    """A sink is stalled when it failed lately (and hasn't committed since) and its table has taken nothing for STALL_AFTER seconds."""
+    if any(sink in f for f in fails):
+        FAILED[sink] = now
+    failed = FAILED.get(sink)
+    if failed is None or now - failed > FAIL_KEPT or (last_commit is not None and last_commit >= failed):
+        FAILED.pop(sink, None)
+        return False
+    return last_commit is None or now - last_commit > STALL_AFTER
+
+
+def sink_problem(sink: str, table: str, pid: str, fails: list[str], last_commit: float | None, error: str, now: float) -> str | None:
+    """What's wrong with a sink, for the platform admins; None: nothing known. error: why the table's last commit couldn't be
+    read ("" when it could). A table that lost a file is told at once: nobody can read it, and nothing can be written to it.
+    Any other error (the SQL engine is away) counts as not known, until it has lasted STALL_AFTER while the sink fails."""
+    if not error:
+        UNREAD.pop(sink, None)
+        if not stalled(sink, fails, last_commit, now):
+            return None
+        since = f"for {int((now - last_commit) / 60)} minutes" if last_commit else "yet"
+        return (f"Eventhouse sink {sink} (workspace {pid}) keeps failing and hasn't written {table} {since}: "
+                "see RisingWave's log (a changed table schema needs the sink made again)")
+    since = UNREAD.setdefault(sink, now)
+    if any(x in error for x in LOST_FILE):
+        return (f"{table} (workspace {pid}) can't be read: a file its newest snapshot needs is missing from storage. Eventhouse sink "
+                f"{sink} can't write to it either. See docs/operate.md, \"A table lost a file\"")
+    if stalled(sink, fails, None, now) and now - since > STALL_AFTER:
+        return (f"Eventhouse sink {sink} (workspace {pid}) keeps failing, and the last write to {table} hasn't been readable "
+                f"for {int((now - since) / 60)} minutes: {error[:200]}")
+    return None
 
 
 # ── Upkeep of the tables sinks write ────────────────────────────────────
@@ -913,16 +946,16 @@ async def maintain_workspace(pid, fails: list[str] | None = None) -> list[str]:
         token = token or (await pipelines.identity_token(pid))["access_token"]
         if fails is not None:                 # (the watchdog: failing and not committing)
             key = f"{name} → {lakehouse}.{ns}.{table}"
+            last_commit, error = None, ""
             try:
                 _, rows = await asyncio.to_thread(services._run_sql, token,
                                                   f'SELECT to_unixtime(max(committed_at)) FROM "{lakehouse}"."{ns}"."{table}$snapshots"', None, None, 1)
                 last_commit = float(rows[0][0]) if rows and rows[0][0] is not None else None
-            except Exception:                 # noqa: BLE001 — not known: not reported
-                last_commit = time.time()
-            if stalled(name, fails, last_commit, time.time()):
-                STALLED[key] = (f"Eventhouse sink {name} (workspace {pid}) keeps failing and hasn't written {lakehouse}.{ns}.{table} "
-                                f"for {int((time.time() - (last_commit or 0)) / 60) if last_commit else 'over 30'} minutes: "
-                                "see RisingWave's log (a changed table schema needs the sink made again)")
+            except Exception as e:            # noqa: BLE001 — sink_problem() tells a lost file from an engine that's away
+                error = str(e) or type(e).__name__
+            problem = sink_problem(name, f"{lakehouse}.{ns}.{table}", pid, fails, last_commit, error, time.time())
+            if problem:
+                STALLED[key] = problem
             else:
                 STALLED.pop(key, None)
         sql = f'ALTER TABLE "{lakehouse}"."{ns}"."{table}" EXECUTE optimize'

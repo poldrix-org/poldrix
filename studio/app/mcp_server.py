@@ -2489,6 +2489,28 @@ async def storage_report(workspace: str) -> dict:
 
 
 @tool(read_only=True)
+async def column_impact(target: str, max_depth: int = 10) -> dict:
+    """Upstream schema blast-radius analysis (CORE-05): given 'lakehouse.schema.table.column' (or 'lakehouse.schema.table'),
+    traces downstream column lineage across materialized lake views, OpenLineage writes, semantic model measures/dimensions/relationships,
+    published Data Products, data quality checks, and Data Agents, returning severity ('breaking'|'warning'|'none') and a PR-ready Markdown report."""
+    from . import columnlineage
+    table, _ = columnlineage.parse_target(target)
+    await _lh(table.split(".")[0])
+    readable = {w["project-id"] for w in await svc.workspaces(me())}
+    return columnlineage.impact(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
+
+
+@tool(read_only=True)
+async def column_lineage(target: str, max_depth: int = 10) -> dict:
+    """End-to-end column lineage (upstream origins + downstream impact) for 'lakehouse.schema.table.column' or 'lakehouse.schema.table'."""
+    from . import columnlineage
+    table, _ = columnlineage.parse_target(target)
+    await _lh(table.split(".")[0])
+    readable = {w["project-id"] for w in await svc.workspaces(me())}
+    return columnlineage.lineage_of(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
+
+
+@tool(read_only=True)
 async def morning_confidence_digest(workspace: str = "") -> dict:
     """Morning Confidence Digest (pre-meeting readiness): overall quality & freshness status, score, open business-meaning
     drift incidents (picklist drift, reconciliation mismatches, rules — routed to Stewards/Owners), open pipeline/freshness

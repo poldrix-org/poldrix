@@ -423,6 +423,42 @@ def cmd_status(a):
     show(call("get_run", workspace=a.workspace, pipeline=a.pipeline, run_id=a.run_id))
 
 
+def cmd_impact(a):
+    res = call("column_impact", target=a.target, max_depth=a.max_depth)
+    if a.json:
+        show(res)
+    elif a.markdown:
+        print(res.get("markdown", ""))
+    else:
+        print(res.get("summary", ""))
+        if res.get("downstream_columns"):
+            print("\nDownstream columns:")
+            table([[f"{d['table']}.{d['column']}", d["hop"], d["kind"], " -> ".join(d["path"])]
+                   for d in res["downstream_columns"]], ["Column", "Hop", "Kind", "Path"])
+        if res.get("semantic_models"):
+            print("\nSemantic models:")
+            table([[s["name"], s["item_kind"], s["item_name"], s["source_column"], "yes" if s["certified"] else "no"]
+                   for s in res["semantic_models"]], ["Model", "Type", "Item", "Source", "Certified"])
+        if res.get("data_products"):
+            print("\nPublished data products:")
+            table([[p["name"], p["table"], "yes" if p["certified"] else "no", p.get("owner") or ""]
+                   for p in res["data_products"]], ["Product", "Table", "Certified", "Owner"])
+        if res.get("data_agents"):
+            print("\nData agents:")
+            table([[ag["name"], "yes" if ag["certified_only"] else "no", ag["via"]]
+                   for ag in res["data_agents"]], ["Agent", "Certified-only", "Dependency"])
+        if res.get("quality_checks"):
+            print("\nData quality checks:")
+            table([[q["table"], q["kind"], q["description"]]
+                   for q in res["quality_checks"]], ["Table", "Kind", "Check"])
+    sev = res.get("severity", "none")
+    if a.fail_on_any and sev in ("breaking", "warning"):
+        return 2
+    if a.fail_on_breaking and sev == "breaking":
+        return 2
+    return 0
+
+
 def _value(v: str):
     try:
         return json.loads(v)
@@ -470,6 +506,14 @@ def main(argv=None) -> int:
         s.add_argument("--timeout", type=int, default=120, help="minutes --wait follows it at most (default 120)")
         s.add_argument("-p", action="append", metavar="name=value", help="a parameter value (repeatable)"); s.set_defaults(fn=fn)
     s = sub.add_parser("status", help="a run's status"); s.add_argument("workspace"); s.add_argument("pipeline"); s.add_argument("run_id"); s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("impact", help="downstream column blast radius (lakehouse.schema.table[.column])")
+    s.add_argument("target", help="lakehouse.schema.table.column (or lakehouse.schema.table)")
+    s.add_argument("--max-depth", type=int, default=10, help="maximum lineage hops (default 10)")
+    s.add_argument("--json", action="store_true", help="emit raw JSON report")
+    s.add_argument("--markdown", action="store_true", help="emit GitHub PR-ready Markdown")
+    s.add_argument("--fail-on-breaking", action="store_true", help="exit 2 if published products, certified models, or agents break")
+    s.add_argument("--fail-on-any", action="store_true", help="exit 2 if any downstream consumer is affected")
+    s.set_defaults(fn=cmd_impact)
     s = sub.add_parser("desktop", help="set up rclone and aws for a lakehouse's Files"); s.add_argument("lakehouse")
     s.add_argument("--write", action="store_true", help="read and write (contributors), not only read")
     s.add_argument("--print", action="store_true", help="only show what it would write"); s.set_defaults(fn=cmd_desktop)

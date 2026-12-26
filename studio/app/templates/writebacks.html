@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% set LABEL = {'waiting': 'waiting for an answer', 'running': 'running', 'done': 'written back', 'failed': 'failed', 'rejected': 'rejected', 'unclear': 'unclear'} %}
+{% set LOOK = {'waiting': 'started', 'running': 'started', 'done': 'success', 'failed': 'failure', 'rejected': 'canceled', 'unclear': 'failure'} %}
+{% block title %}Write-backs{% endblock %}
+{% block contentclass %}wide{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Write-backs</span>{% endblock %}
+{% block content %}
+<h1>Write-backs</h1>
+<p class="muted">Rows that apps and assistants ask to write to a source system: yours, and the ones you may answer.</p>
+<form method="get" style="margin-bottom:12px">{% if app %}<input type="hidden" name="app" value="{{ app }}">{% endif %}
+  <label>Show <select name="status"><option value="">everything</option>
+    {% for s in statuses %}<option value="{{ s }}"{% if s == status %} selected{% endif %}>{{ LABEL[s] }}</option>{% endfor %}</select></label>
+  <button class="small secondary">Show</button></form>
+{% for r in requests %}<section class="card" id="request-{{ r.request_id }}" style="padding:12px 14px;margin-bottom:12px">
+  <b>{{ icon('app', 'sm') }} {{ r.action }}</b> in <a href="/w/{{ P }}/apps/{{ r.app_id }}">{{ r.app }}</a>
+  <span class="status {{ LOOK[r.status] }}">{{ LABEL[r.status] }}</span>
+  <small class="muted">{{ r.rows }} row{{ 's' if r.rows != 1 }} · asked by {{ r.asked_by }}{% if r.via != 'app' %} through an assistant{% endif %} {{ r.asked_at | rel }} · key {{ r.idempotency_key }}</small>
+  {% if r.note %}<p style="white-space:pre-wrap;margin:8px 0">{{ r.note }}</p>{% endif %}
+  {% set columns = r['values'] | map('list') | sum(start=[]) | unique | list %}
+  <details{% if r.status in ('waiting', 'unclear') %} open{% endif %} style="margin:8px 0"><summary>The rows</summary>
+    <div class="table-wrap" style="max-height:360px;overflow:auto"><table><thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for v in r['values'] %}<tr>{% for c in columns %}<td>{% if v[c] is not defined or v[c] is none %}<span class="muted">empty</span>{% else %}{{ v[c] }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
+  {% if r.error %}<p class="error" style="margin:6px 0 0">{{ r.error }}</p>{% endif %}
+  {% if r.decided_by %}<p class="muted" style="margin:6px 0 0">{{ 'Rejected' if r.status == 'rejected' else 'Approved' }} by {{ r.decided_by }} {{ r.decided_at | rel }}{% if r.comment %}: “{{ r.comment }}”{% endif %}</p>
+  {% elif r.status == 'rejected' %}<p class="muted" style="margin:6px 0 0">{{ r.comment }}</p>{% endif %}
+  {% if r.status in ('waiting', 'unclear') %}{% if not r.why_not %}<form method="post" action="/w/{{ P }}/writebacks/{{ r.request_id }}" style="margin-top:8px">
+    <label>Comment <small class="muted">(optional)</small><input name="comment" maxlength="1000"></label>
+    <button name="answer" value="approve">{{ 'Run it again' if r.status == 'unclear' else 'Approve' }}</button> <button name="answer" value="reject" class="danger">{{ 'Close it' if r.status == 'unclear' else 'Reject' }}</button>
+  </form>{% else %}<p class="muted" style="margin:6px 0 0">{{ r.why_not }}</p>{% endif %}{% endif %}
+</section>{% else %}<p class="empty">Nothing here.</p>{% endfor %}
+{% endblock %}

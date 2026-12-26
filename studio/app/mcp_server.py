@@ -5476,8 +5476,8 @@ async def delete_scorecard(workspace: str, name: str) -> dict:
 async def list_apps(workspace: str, name: str = "") -> dict:
     """Apps (Streamlit) in a workspace, with the address to open each in Studio; with `name`, that app's code too. Viewers and
     readers get each app's name, description and address (what Studio shows them: the running app); its code, usage and
-    what it may start are for contributors and up."""
-    from . import apps, appactions
+    what it may start, call and write back are for contributors and up."""
+    from . import apps, appactions, writeback
     w = await _ws(workspace)
     pid = w["project-id"]
     writer = (await nbstore.access(me(), pid))[1]
@@ -5498,6 +5498,7 @@ async def list_apps(workspace: str, name: str = "") -> dict:
                        if appactions.allowed(x["id"]) else {}),
                     **({"may_call": [{"functions": g["functions"], "function": g["function"], "who": g["who"]} for g in appactions.allowed_functions(x["id"])]}
                        if appactions.allowed_functions(x["id"]) else {}),
+                    **({"writebacks": back} if (back := writeback.actions(x["id"])) else {}),
                     **({"code": full["code"]} if name else {})})
     return {"apps": out}
 
@@ -5541,6 +5542,54 @@ async def disallow_app_pipeline(workspace: str, app: str, pipeline: str | int) -
     w = await _ws(workspace)
     a = await _app_named(w["project-id"], app)
     return await appactions.disallow(me(), w["project-id"], a["id"], pipeline)
+
+
+@tool()
+async def define_app_writeback(workspace: str, app: str, name: str, kind: str, target: str, who: str = "contributor", approval: bool = False,
+                               approvers: list[str] | None = None, max_rows: int = 100, fields: list[str] | None = None, note: str = "") -> dict:
+    """As a workspace admin: let an app write rows back to a source system, through kind "function" (target
+    "<functions item>.<function>") or "pipeline" (target its name). The target has a parameter `rows` (a list; JSON text for a
+    pipeline) and may have idempotency_key, requested_by and approved_by. To write to a database, use a function of the team
+    that owns it. who: contributor (and up) or viewer (everyone who opens the app); fields: what every row must have;
+    max_rows: at once (1,000 at most). approval: somebody else says yes in Studio first: `approvers` (members' email addresses or
+    group names; ask the person who), else the workspace's admins. The app calls poldrix_app.writeback(name, rows, key).
+    The same name again changes it."""
+    from . import writeback
+    w = await _ws(workspace)
+    a = await _app_named(w["project-id"], app)
+    return await writeback.define(me(), w["project-id"], a["id"], name, kind, target, who, approval, approvers, max_rows, fields, note)
+
+
+@tool()
+async def remove_app_writeback(workspace: str, app: str, name: str) -> dict:
+    """As a workspace admin: remove a write-back from an app; what waits for an answer is closed."""
+    from . import writeback
+    w = await _ws(workspace)
+    a = await _app_named(w["project-id"], app)
+    return await writeback.remove(me(), w["project-id"], a["id"], name)
+
+
+@tool()
+async def submit_app_writeback(workspace: str, app: str, name: str, rows: list[dict], idempotency_key: str, note: str = "") -> dict:
+    """Ask for a write-back of an app (list_apps with its name shows which it has) for these rows. It always waits: a person
+    looks at the rows and approves in Studio, at the `url` you get; there's no tool for that. note: why, for who approves.
+    idempotency_key names this change: the same key and rows again give the same request, never a second write."""
+    from . import apps, writeback
+    w = await _ws(workspace)
+    pid = w["project-id"]
+    a = await _app_named(pid, app)
+    return await writeback.submit(me(), await apps._role(me(), pid), pid, a["id"], name, rows, idempotency_key, note, via="assistant")
+
+
+@tool(read_only=True)
+async def list_app_writeback_requests(workspace: str, app: str = "", status: str = "") -> dict:
+    """Write-backs asked for in a workspace, newest first: your own, those you may answer (in Studio), all for an admin.
+    status: waiting, running, done, failed, rejected or unclear (Studio stopped halfway: look at the source system)."""
+    from . import apps, writeback
+    w = await _ws(workspace)
+    pid = w["project-id"]
+    aid = (await _app_named(pid, app))["id"] if app else None
+    return {"requests": writeback.requests(me(), await apps._role(me(), pid), pid, aid, status)}
 
 
 @tool(read_only=True)

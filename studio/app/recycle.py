@@ -121,6 +121,8 @@ async def app(pid: str, aid: int, user) -> str:
     add(pid, "app", f"app:{aid}", x["name"], {"rows": {"apps": db.q("select * from apps where id=?", aid)}}, user)
     db.x("delete from apps where project_id=? and id=?", pid, aid)
     from . import appactions
+    from . import writeback
+    writeback.forget_app(aid)
     appactions.forget_app(aid)                                                          # (restored: an admin allows it again)
     db.x("delete from app_opens where project_id=? and app_id=?", pid, aid)
     db.x("delete from app_sessions where project_id=? and app_id=?", pid, aid)          # (its open sessions end)
@@ -142,6 +144,8 @@ def function(pid: str, uid: int, user) -> str:
         raise ApiError(f"Pipeline(s) {', '.join(used)} call these functions: change them first.")
     add(pid, "function", f"function:{uid}", x["name"], {"rows": {"udfs": db.q("select * from udfs where id=?", uid)}}, user)
     db.x("delete from udfs where project_id=? and id=?", pid, uid)
+    from . import writeback
+    writeback.forget_target("function", uid)
     return x["name"]
 
 

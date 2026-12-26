@@ -1,0 +1,319 @@
+"""Governed write-back (writeback.py): once per key, somebody else approves, assistants only ask, and what was asked is what runs."""
+import asyncio
+import importlib.util
+import json
+import time
+
+import pytest
+
+from app import apps, appactions, audit, db, groups, mailer, mcp_server as m, pipelines as pl, services as svc, udf, writeback as wb
+from app.auth import User
+from app.services import ApiError, Forbidden
+from support import repo_path
+
+run = asyncio.run
+PID = "wb-ws"
+ROLE = {"alice": "admin", "dave": "admin", "bob": "contributor", "erin": "viewer", "carol": "viewer", "rita": "reader"}
+SOURCE = '''import fabric.functions as fn
+udf = fn.UserDataFunctions()
+
+@udf.function()
+def approve(rows: list) -> int:
+    return len(rows)
+
+@udf.function()
+def book(rows: list, idempotency_key: str, requested_by: str, approved_by: str = "") -> str:
+    return "ok"
+
+@udf.function()
+def other(name: str) -> str:
+    return name
+
+@udf.function()
+def more(rows: list, ledger: str) -> str:
+    return ledger
+'''
+ROWS = [{"id": "INV-1", "status": "approved"}]
+
+
+class Person(User):
+    @property
+    def claims(self):
+        return {"email": f"{self.username}@example.com"}
+
+
+def who(name):
+    return Person(sid="", sub=f"sub-{name}", username=name, name=name.title(), token="t")
+
+
+@pytest.fixture
+def ws(monkeypatch):
+    db.init()
+    for x in (audit, apps, pl, udf, groups):
+        x.init()
+    for t in ("app_writebacks", "app_writeback_requests", "people_groups", "people_group_members"):
+        db.x(f"delete from {t}")
+    for t in ("apps", "udfs", "pipelines"):
+        db.x(f"delete from {t} where project_id=?", PID)
+    now = 1.0
+    ns = type("NS", (), {})()
+    ns.app = db.x("insert into apps (project_id, name, code, updated_by, updated_at) values (?,?,?,?,?)", PID, "Invoices", "x", "alice", now)
+    ns.fn = db.x("insert into udfs (project_id, name, source, functions, updated_by, updated_at) values (?,?,?,?,?,?)",
+                 PID, "erp", SOURCE, json.dumps(udf.read(SOURCE)), "alice", now)
+    ns.pl = db.x("insert into pipelines (project_id, name, steps, schedule, settings, created_by, created_at) values (?,?,?,?,?,?,?)",
+                 PID, "post_journal", "[]", "", json.dumps({"parameters": [{"name": "rows", "default": "[]"}, {"name": "idempotency_key", "default": ""}]}), "alice", now)
+    ns.calls, ns.runs, ns.answer = [], [], {"result": 1}
+
+    async def require(user, pid, perm, what=""):
+        if ROLE.get(user.username) != "admin":
+            raise Forbidden(what)
+
+    async def call(user, pid, item, function, args, via="", source=None):
+        ns.calls.append((user.username, function, args))
+        await asyncio.sleep(0)
+        return ns.answer
+
+    async def launch(p, user, values=None, trigger="", by="", **kw):
+        ns.runs.append((p["name"], values, kw["tags"]))
+        return "run-1"
+
+    async def accounts(pid):
+        return {f"{n}@example.com": (f"sub-{n}", r) for n, r in ROLE.items()}
+
+    async def role(user, pid):
+        return ROLE.get(user.username, "")
+    monkeypatch.setattr(svc, "require", require)
+    monkeypatch.setattr(udf, "run", call)
+    monkeypatch.setattr(pl, "launch", launch)
+    monkeypatch.setattr(mailer, "member_accounts", accounts)
+    monkeypatch.setattr(mailer, "enabled", lambda: False)
+    monkeypatch.setattr(apps, "_role", role)
+    return ns
+
+
+def define(ws, name="approve", kind="function", target="erp.approve", by="alice", **k):
+    return run(wb.define(who(by), PID, ws.app, name, kind, target, **k))
+
+
+def ask(ws, by="bob", rows=ROWS, key="k1", name="approve", **k):
+    return run(wb.submit(who(by), ROLE[by], PID, ws.app, name, rows, key, **k))
+
+
+def say(by, rid, yes=True, comment=""):
+    return run(wb.answer(who(by), ROLE[by], PID, rid, yes, comment))
+
+
+def test_only_an_admin_defines_one_and_the_target_must_take_rows(ws):
+    with pytest.raises(Forbidden):
+        define(ws, by="bob")
+    for bad, says in (({"name": "no spaces"}, "name"), ({"kind": "connection", "target": "erp"}, "function or pipeline"), ({"who": "boss"}, "who"),
+                      ({"max_rows": 0}, "max_rows"), ({"max_rows": 1001}, "max_rows"), ({"target": "erp"}, "target"), ({"target": "erp.nope"}, "no function"),
+                      ({"target": "erp.other"}, "also needs name"), ({"target": "erp.more"}, "also needs ledger"), ({"approvers": ["nobody"]}, "no group"),
+                      ({"approvers": ["x@outside.example"]}, "members of this workspace")):
+        with pytest.raises(ApiError, match=says):
+            define(ws, **bad)
+    got = define(ws, fields="id, status", max_rows=2)
+    assert got["target"] == "erp.approve" and got["fields"] == ["id", "status"] and not got["approval"]
+    assert [a["name"] for a in wb.actions(ws.app)] == ["approve"]
+
+
+def test_a_pipeline_without_a_rows_parameter_is_refused(ws):
+    db.x("update pipelines set settings='{}' where id=?", ws.pl)
+    with pytest.raises(ApiError, match="parameter called rows"):
+        define(ws, kind="pipeline", target="post_journal")
+
+
+def test_the_target_gets_only_what_it_takes(ws):
+    """A function with just `rows` was called with four arguments, which the functions image refuses."""
+    spec = importlib.util.spec_from_file_location("fn_child", repo_path("images/functions/child.py"))
+    child = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(child)
+    define(ws)
+    define(ws, "book", target="erp.book")
+    assert ask(ws)["status"] == "done" and ask(ws, name="book")["status"] == "done"
+    assert ws.calls[0][2] == {"rows": ROWS}
+    assert ws.calls[1][2] == {"rows": ROWS, "idempotency_key": "k1", "requested_by": "bob", "approved_by": ""}
+
+    def approve(rows: list): return len(rows)
+    assert child.arguments(approve, ws.calls[0][2]) == {"rows": ROWS}
+
+
+def test_rows_are_checked(ws):
+    define(ws, fields=["id", "status"], max_rows=2)
+    for rows, says in (([], "list of objects"), ("x", "list of objects"), ([1], "Row 1"), ([{"id": "a"}], "no status"), ([{"id": " ", "status": "x"}], "no id"),
+                       (ROWS * 3, "at most 2"), ([{"id": "a", "status": float("nan")}], "NaN"), ([{"id": "a", "status": "x" * 900_001}], "too large")):
+        with pytest.raises(ApiError, match=says):
+            ask(ws, rows=rows)
+    with pytest.raises(ApiError, match="idempotency_key"):
+        ask(ws, key=" ")
+    with pytest.raises(Forbidden):
+        ask(ws, by="erin")
+    assert ask(ws, test=True)["test"] and ws.calls == [] and wb.requests(who("alice"), "admin", PID) == []
+
+
+def test_the_same_key_writes_once(ws):
+    define(ws)
+    first, again = ask(ws), ask(ws)
+    assert (first["repeated"], again["repeated"]) == (False, True) and first["request_id"] == again["request_id"] and len(ws.calls) == 1
+    with pytest.raises(ApiError, match="other rows"):
+        ask(ws, rows=[{"id": "INV-2"}])
+
+
+def test_a_double_click_writes_once(ws):
+    define(ws)
+
+    async def both():
+        return await asyncio.gather(*(wb.submit(who("bob"), "contributor", PID, ws.app, "approve", ROWS, "k1") for _ in range(5)))
+    out = run(both())
+    assert len(ws.calls) == 1 and len({r["request_id"] for r in out}) == 1
+
+
+def test_a_failed_one_can_be_sent_again(ws):
+    define(ws)
+    ws.answer = {"error": "ERP is down"}
+    bad = ask(ws)
+    assert (bad["status"], bad["error"]) == ("failed", "ERP is down")
+    ws.answer = {"result": 1}
+    good = ask(ws)
+    assert good["status"] == "done" and good["request_id"] == bad["request_id"] and good["error"] is None and len(ws.calls) == 2
+
+
+def test_somebody_else_approves(ws):
+    define(ws, "book", target="erp.book", approval=True)
+    r = ask(ws, by="alice", name="book")
+    assert r["status"] == "waiting" and ws.calls == []
+    with pytest.raises(ApiError, match="you asked"):
+        say("alice", r["request_id"])
+    with pytest.raises(ApiError, match="somebody else"):
+        say("bob", r["request_id"])
+    done = say("dave", r["request_id"], comment="fine")
+    assert (done["status"], done["decided_by"], done["comment"]) == ("done", "dave", "fine")
+    assert ws.calls == [("dave", "book", {"rows": ROWS, "idempotency_key": "k1", "requested_by": "alice", "approved_by": "dave"})]
+    with pytest.raises(ApiError, match="answered"):
+        say("dave", r["request_id"], False)
+
+
+def test_two_approvers_at_once_run_it_once(ws):
+    define(ws, approval=True)
+    rid = ask(ws)["request_id"]
+
+    async def both():
+        return await asyncio.gather(*(wb.answer(who(n), "admin", PID, rid, True) for n in ("alice", "dave")), return_exceptions=True)
+    out = run(both())
+    assert len(ws.calls) == 1 and sum(isinstance(x, ApiError) for x in out) == 1
+
+
+def test_people_and_groups_named_approve_and_others_dont(ws):
+    db.x("insert into people_groups (id, name) values ('g1', 'Finance leads')")
+    db.x("insert into people_group_members (group_id, sub, email, name) values ('g1', 'sub-erin', 'erin@example.com', 'Erin')")
+    got = define(ws, approvers=["Carol@example.com", "finance leads"])
+    assert got["approval"] and got["approvers"] == ["carol@example.com", "Finance leads"]
+    a, b, c = (ask(ws, key=k)["request_id"] for k in ("1", "2", "3"))
+    assert say("carol", a)["status"] == "done" and say("erin", b, False, "no")["status"] == "rejected" and len(ws.calls) == 1
+    with pytest.raises(ApiError, match="somebody else"):                 # (an admin who isn't named)
+        say("alice", c)
+    with pytest.raises(ApiError):                                        # (named once, no role in the workspace any more)
+        run(wb.answer(who("carol"), "", PID, c, True))
+
+
+def test_what_changed_since_it_was_asked_cant_be_approved(ws):
+    define(ws, approval=True)
+    rid = ask(ws)["request_id"]
+    db.x("update udfs set source=? where id=?", SOURCE.replace("return len(rows)", "return 0"), ws.fn)
+    with pytest.raises(ApiError, match="changed after"):
+        say("dave", rid)
+    assert ws.calls == [] and say("dave", rid, False)["status"] == "rejected"
+
+
+def test_an_assistant_asks_and_a_person_confirms(ws, monkeypatch):
+    define(ws)
+    define(ws, "strict", approval=True)
+
+    async def workspace(name):
+        return {"project-id": PID, "project-name": name}
+
+    async def named(pid, name):
+        return apps.get(pid, ws.app)
+    monkeypatch.setattr(m, "_ws", workspace)
+    monkeypatch.setattr(m, "_app_named", named)
+    with m.acting_as(who("bob")):
+        easy = run(m.submit_app_writeback("w", "Invoices", "approve", ROWS, "a1", "because"))
+        strict = run(m.submit_app_writeback("w", "Invoices", "strict", ROWS, "a2"))
+        assert len(run(m.list_app_writeback_requests("w", status="waiting"))["requests"]) == 2
+    assert easy["status"] == strict["status"] == "waiting" and ws.calls == [] and easy["via"] == "assistant" and "/writebacks#request-" in easy["url"]
+    assert say("bob", easy["request_id"])["status"] == "done"            # (they could have pressed the button)
+    with pytest.raises(ApiError, match="you asked"):
+        say("bob", strict["request_id"])
+    tools = {t.name for t in run(m.mcp.list_tools()) if "writeback" in t.name}
+    assert tools == {"define_app_writeback", "remove_app_writeback", "submit_app_writeback", "list_app_writeback_requests"}
+
+
+def test_studio_stopping_halfway_repeats_nothing_by_itself(ws):
+    define(ws)
+    rid = ask(ws)["request_id"]
+    db.x("update app_writeback_requests set status='running', started_at=? where id=?", time.time() - wb.STALE - 1, rid)
+    assert ask(ws)["status"] == "unclear" and len(ws.calls) == 1
+    assert say("dave", rid)["status"] == "done" and len(ws.calls) == 2
+
+
+def test_a_pipeline_gets_the_rows_as_text_and_counts_as_started_by_who_asked(ws):
+    define(ws, "journal", "pipeline", "post_journal", approval=True)
+    r = say("alice", ask(ws, name="journal")["request_id"])
+    name, values, tags = ws.runs[0]
+    assert r["result"]["run_id"] == "run-1" and name == "post_journal"
+    assert json.loads(values["rows"]) == ROWS and set(values) == {"rows", "idempotency_key"} and tags["poldrix/app-viewer"] == "bob"
+
+
+def test_who_sees_a_request(ws):
+    define(ws, approvers=["carol@example.com"])
+    ask(ws)
+    seen = {n: len(wb.requests(who(n), ROLE[n], PID)) for n in ROLE}
+    assert seen == {"alice": 1, "dave": 1, "bob": 1, "carol": 1, "erin": 0, "rita": 0}
+    assert (wb.to_answer(who("carol"), "viewer", PID), wb.to_answer(who("bob"), "contributor", PID)) == (1, 0)
+    with pytest.raises(ApiError, match="status"):
+        wb.requests(who("alice"), "admin", PID, status="odd")
+
+
+def test_removing_the_action_the_target_or_the_app(ws):
+    define(ws, approval=True)
+    define(ws, "journal", "pipeline", "post_journal", approval=True)
+    a, b = ask(ws)["request_id"], ask(ws, name="journal")["request_id"]
+    run(wb.remove(who("alice"), PID, ws.app, "approve"))
+    wb.forget_target("pipeline", ws.pl)
+    assert wb.get(PID, a)["status"] == wb.get(PID, b)["status"] == "rejected" and wb.actions(ws.app) == []
+    wb.forget_app(ws.app)
+    assert db.q("select count(*) n from app_writeback_requests")[0]["n"] == 0
+
+
+def test_a_person_cant_flood_it(ws, monkeypatch):
+    monkeypatch.setattr(wb, "PER_PERSON", (2, 600))
+    define(ws)
+    ask(ws, key="1"), ask(ws, key="2")
+    with pytest.raises(ApiError, match="At most 2"):
+        ask(ws, key="3")
+
+
+def test_the_page_shows_values_as_text_and_who_may_answer(ws):
+    from app.web import common as holder
+    define(ws, approval=True)
+    ask(ws, rows=[{"id": "<script>x</script>", "status": None, "items": 3}], note="see PO")
+    env = holder.tpl.env
+    t = env.from_string(env.loader.get_source(env, "writebacks.html")[0].replace('{% extends "base.html" %}', ""))
+    ctx = {"ws": {"project-id": PID, "project-name": "W"}, "app": 0, "status": "", "statuses": wb.STATUSES}
+
+    def block(n):
+        return t.render({**ctx, "requests": wb.requests(who(n), ROLE[n], PID, rows=True)})
+    html = block("dave")
+    assert "&lt;script&gt;x" in html and "<script>x" not in html and "<th>items</th>" in html and 'value="approve"' in html
+    assert 'value="approve"' not in block("bob") and "you asked for it" in block("bob")
+
+
+def test_the_app_helper_sends_the_rows(monkeypatch):
+    spec = importlib.util.spec_from_file_location("poldrix_app_wb", repo_path("images/apps/poldrix_app.py"))
+    sdk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sdk)
+    sent = []
+    monkeypatch.setattr(sdk, "_capability", lambda: "cap")
+    monkeypatch.setattr(sdk, "_ask", lambda x: sent.append(x) or {"status": "done"})
+    assert sdk.writeback("approve", ROWS, "k", "n")["status"] == "done"
+    assert sent[0]["writeback"] == {"action": "approve", "rows": ROWS, "idempotency_key": "k", "note": "n"}

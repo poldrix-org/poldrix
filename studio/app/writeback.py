@@ -1,0 +1,429 @@
+"""Governed write-back: an app's button that changes something in a source system, for many rows at once.
+
+poldrix_app.writeback("<action>", rows, idempotency_key) hands rows to an action a workspace admin defined on the app: a
+user data function or a pipeline of the same workspace (never a table directly: how a system is written to stays in code
+its team owns). The action says who may use it, which fields every row needs, how many rows go at once, and whether
+somebody else approves first.
+
+- **Once.** A key belongs to one set of rows: the same key and rows again give the first answer, other rows are refused.
+  A request that failed may be sent again with its key; the target gets the key too, to skip what it did already.
+- **Somebody else.** Approvers are people or groups the admin names, else the workspace's admins; never who asked.
+- **Assistants ask, people decide.** What comes in through an MCP tool always waits for a person in Studio, also where
+  the action normally runs at once (then the person whose token it was may confirm it: they could have pressed the button).
+  There's no tool to approve.
+- **What was asked is what runs.** A request keeps a fingerprint of its action and target (the function's file, the
+  pipeline's steps). Changed since: it can't be approved any more, only rejected and sent again.
+- A Studio that stops halfway leaves a request `running`; after STALE seconds it shows as `unclear`: it may have happened,
+  so nothing repeats it by itself. Its approvers look at the source, then run it again or close it.
+"""
+import hashlib
+import json
+import re
+import sqlite3
+import time
+
+from . import db
+from .services import ApiError, Forbidden
+
+SCHEMA = """
+create table if not exists app_writebacks (id integer primary key autoincrement, app_id integer not null, project_id text not null,
+  name text not null, kind text not null, target_id integer not null, function text not null default '', who text not null default 'contributor',
+  approval integer not null default 0, approvers text not null default '[]', max_rows integer not null, fields text not null default '[]',
+  note text not null default '', by text, at real, unique (app_id, name));
+create table if not exists app_writeback_requests (id integer primary key autoincrement, writeback_id integer not null, app_id integer not null,
+  project_id text not null, action text not null, idempotency_key text not null, sha256 text not null, rows text not null,
+  row_count integer not null, status text not null, fingerprint text not null, needs_other integer not null default 0, via text not null default 'app',
+  note text not null default '', asked_by text not null, asked_sub text not null, asked_at real not null, by text, comment text, decided_at real,
+  started_at real, done_at real, result text, error text, unique (app_id, action, idempotency_key));
+create index if not exists app_writeback_requests_ws on app_writeback_requests (project_id, status);
+"""
+KINDS = ("function", "pipeline")
+WHO = ("contributor", "viewer")
+ROLES = {"contributor": ("admin", "member", "contributor"), "viewer": ("admin", "member", "contributor", "viewer")}
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+MAX_ROWS, MAX_FIELDS, MAX_APPROVERS = 1000, 100, 50
+MAX_BYTES = {"function": 900_000, "pipeline": 60_000}      # (a function's arguments: 1 MB; a run's parameters travel with the run)
+MAX_RESULT = 20_000
+PER_PERSON = (60, 600)                                    # requests per person and app in 10 minutes
+STALE = 900                                               # (a function has two minutes, then its answer is written down)
+STATUSES = ("waiting", "running", "done", "failed", "rejected", "unclear")
+
+
+def init():
+    with db.conn() as c:
+        c.executescript(SCHEMA)
+
+
+# ── the actions an app has ────────────────────────────────────────────────────────────────────────────────────────────
+def _target(w: dict) -> tuple[dict, str, str]:
+    """(the function item or pipeline, its name as people read it, what its code is now). Refused when it's gone."""
+    from . import pipelines as pl, udf
+    if w["kind"] == "function":
+        x = udf.get(w["project_id"], w["target_id"])
+        if w["function"] not in {f["name"] for f in x["functions"]}:
+            raise ApiError(f"There's no function {w['function']} in {x['name']} any more: an admin defines the write-back again.")
+        return x, f"{x['name']}.{w['function']}", x["source"]
+    p = pl.get(w["project_id"], w["target_id"])
+    return p, p["name"], json.dumps([p["steps"], p.get("settings") or {}], sort_keys=True, default=str)
+
+
+def _takes(kind: str, target: dict, function: str) -> set[str]:
+    """The parameters the target has; refused when it can't take rows, or wants something nobody will give it."""
+    given = {"rows", "idempotency_key", "requested_by", "approved_by"}
+    if kind == "pipeline":
+        names = {p["name"] for p in (target.get("settings") or {}).get("parameters", [])}
+    else:
+        params = next(f for f in target["functions"] if f["name"] == function)["params"]
+        names = {p["name"] for p in params}
+        if more := [p["name"] for p in params if p.get("required") and p["name"] not in given]:
+            raise ApiError(f"{function} also needs {', '.join(more)}, which a write-back doesn't give: it gives {', '.join(sorted(given))}.")
+    if "rows" not in names:
+        raise ApiError(f"The {kind} needs a parameter called rows: it gets the rows to write" + (" (as JSON text)." if kind == "pipeline" else "."))
+    return names & given
+
+
+def _fingerprint(w: dict, code: str) -> str:
+    return hashlib.sha256(json.dumps([w["kind"], w["target_id"], w["function"], w["fields"], code]).encode()).hexdigest()
+
+
+async def _approvers(pid: str, given) -> list[str]:
+    """Addresses of workspace members and "group:<id>"s, from addresses and group names."""
+    from . import groups, mailer
+    parts = given if isinstance(given, list) else re.split(r"[,;\n]+", str(given or ""))
+    parts = [str(p).strip() for p in parts if str(p).strip()]
+    if len(parts) > MAX_APPROVERS:
+        raise ApiError(f"At most {MAX_APPROVERS} approvers: name a group instead.")
+    people = mailer.addresses([p for p in parts if "@" in p])
+    out = []
+    for p in (p for p in parts if "@" not in p):
+        g = groups.find(p)
+        if not g:
+            raise ApiError(f"There's no group {p[:100]!r} (approvers: members' email addresses or groups).")
+        out.append(g["ref"])
+    if people and (outside := set(people) - set(await mailer.member_accounts(pid))):
+        raise ApiError(f"Approvers are members of this workspace; not {', '.join(sorted(outside))[:300]}.")
+    return list(dict.fromkeys(people + out))
+
+
+def _shown(w: dict) -> dict:
+    from . import groups
+    names = groups.names()
+    try:
+        target = _target(w)[1]
+    except ApiError:
+        target = "(deleted)"
+    return {"name": w["name"], "kind": w["kind"], "target": target, "who": w["who"], "approval": bool(w["approval"]),
+            "approvers": [names.get(a, "(a deleted group)") if a.startswith("group:") else a for a in json.loads(w["approvers"])],
+            "max_rows": w["max_rows"], "fields": json.loads(w["fields"]), "note": w["note"], "by": w["by"], "at": w["at"]}
+
+
+def _find(app_id: int, name: str) -> dict:
+    r = db.q("select * from app_writebacks where app_id=? and name=?", app_id, str(name or "").strip())
+    if not r:
+        raise ApiError(f"This app has no write-back {str(name)[:100]!r}: a workspace admin defines it (define_app_writeback).")
+    return r[0]
+
+
+def actions(app_id: int) -> list[dict]:
+    return [_shown(w) for w in db.q("select * from app_writebacks where app_id=? order by name", app_id)]
+
+
+async def define(user, pid: str, app_id: int, name: str, kind: str, target: str, who: str = "contributor", approval: bool = False,
+                 approvers=None, max_rows: int = 100, fields=None, note: str = "") -> dict:
+    """As a workspace admin: add a write-back to an app, or change it."""
+    from . import appactions, apps, audit, services as svc
+    await svc.require(user, pid, "read_grants", "define an app's write-back")
+    name, kind = str(name or "").strip(), str(kind or "").strip().lower()
+    if not NAME.match(name):
+        raise ApiError("A write-back's name: letters, digits, _, . and - (64 at most).")
+    if kind not in KINDS:
+        raise ApiError("kind: function or pipeline. To write to a database, use a function of the team that owns it.")
+    if who not in WHO:
+        raise ApiError("who: contributor (contributors and up) or viewer (everyone who may open the app).")
+    try:
+        max_rows = int(max_rows)
+    except (TypeError, ValueError):
+        max_rows = 0
+    if not 1 <= max_rows <= MAX_ROWS:
+        raise ApiError(f"max_rows: from 1 to {MAX_ROWS:,}.")
+    parts = fields if isinstance(fields, list) else str(fields or "").split(",")
+    fields = list(dict.fromkeys(str(f).strip() for f in parts if str(f).strip()))
+    if len(fields) > MAX_FIELDS or any(len(f) > 200 for f in fields):
+        raise ApiError(f"fields: at most {MAX_FIELDS} names of 200 characters.")
+    app = apps.get(pid, app_id)
+    if kind == "function":
+        item, dot, fn = str(target or "").strip().rpartition(".")
+        if not dot or not item.strip():
+            raise ApiError("target: \"<functions item>.<function>\".")
+        t, fn = appactions._function(pid, item, fn.strip())
+    else:
+        t, fn = appactions._pipeline(pid, target), ""
+    _takes(kind, t, fn)
+    named = await _approvers(pid, approvers)
+    db.x("insert into app_writebacks (app_id, project_id, name, kind, target_id, function, who, approval, approvers, max_rows, fields, note, by, at) "
+         "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict (app_id, name) do update set kind=excluded.kind, target_id=excluded.target_id, "
+         "function=excluded.function, who=excluded.who, approval=excluded.approval, approvers=excluded.approvers, max_rows=excluded.max_rows, "
+         "fields=excluded.fields, note=excluded.note, by=excluded.by, at=excluded.at",
+         app_id, pid, name, kind, t["id"], fn, who, int(bool(approval or named)), json.dumps(named), max_rows, json.dumps(fields),
+         str(note or "").strip()[:500], user.username, time.time())
+    out = _shown(_find(app_id, name))
+    audit.record(user.username, user.sub, "studio", "Defined an app's write-back", pid=pid, target=app["name"],
+                 detail={k: out[k] for k in ("name", "kind", "target", "who", "approval", "approvers", "max_rows")})
+    return {"app": app["name"], **out}
+
+
+async def remove(user, pid: str, app_id: int, name: str) -> dict:
+    from . import apps, audit, services as svc
+    await svc.require(user, pid, "read_grants", "remove an app's write-back")
+    app, w = apps.get(pid, app_id), _find(app_id, name)
+    db.x("delete from app_writebacks where id=?", w["id"])
+    _close(w["id"], "The write-back was removed.")
+    audit.record(user.username, user.sub, "studio", "Removed an app's write-back", pid=pid, target=app["name"], detail={"name": w["name"]})
+    return {"app": app["name"], "name": w["name"], "removed": True}
+
+
+def _close(writeback_id: int, why: str):
+    db.x("update app_writeback_requests set status='rejected', comment=?, decided_at=? where writeback_id=? and status='waiting'",
+         why, time.time(), writeback_id)
+
+
+def forget_app(app_id: int):
+    db.x("delete from app_writebacks where app_id=?", app_id)
+    db.x("delete from app_writeback_requests where app_id=?", app_id)
+
+
+def forget_target(kind: str, target_id: int):
+    for w in db.q("select id from app_writebacks where kind=? and target_id=?", kind, target_id):
+        db.x("delete from app_writebacks where id=?", w["id"])
+        _close(w["id"], f"Its {kind} was deleted.")
+
+
+# ── asking ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def _rows(rows, w: dict) -> str:
+    if not isinstance(rows, list) or not rows:
+        raise ApiError("rows: a list of objects, one per row.")
+    if len(rows) > w["max_rows"]:
+        raise ApiError(f"{w['name']} takes at most {w['max_rows']:,} rows at once; these are {len(rows):,}.")
+    for i, r in enumerate(rows, 1):
+        if not isinstance(r, dict):
+            raise ApiError(f"Row {i} isn't an object of field names and values.")
+        for f in json.loads(w["fields"]):
+            if r.get(f) is None or (isinstance(r[f], str) and not r[f].strip()):
+                raise ApiError(f"Row {i} has no {f}.")
+    try:
+        text = json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        raise ApiError("rows: only text, numbers, true/false, lists and objects (a date as text; no NaN).") from None
+    if len(text.encode()) > MAX_BYTES[w["kind"]]:
+        raise ApiError(f"These rows are too large for a {w['kind']} ({MAX_BYTES[w['kind']] // 1000} KB at most): send fewer at once.")
+    return text
+
+
+def _fresh(r: dict) -> dict:
+    if r["status"] == "running" and time.time() - (r["started_at"] or 0) > STALE:
+        why = "Studio stopped while this ran: it may or may not have happened. Look at the source system first."
+        db.claim("update app_writeback_requests set status='unclear', error=? where id=? and status='running' and started_at=?", why, r["id"], r["started_at"])
+        return db.q("select * from app_writeback_requests where id=?", r["id"])[0]
+    return r
+
+
+def _answer(r: dict) -> dict:
+    from .config import PUBLIC_URL
+    return {"request_id": r["id"], "action": r["action"], "status": r["status"], "rows": r["row_count"], "idempotency_key": r["idempotency_key"],
+            "asked_by": r["asked_by"], "asked_at": r["asked_at"], "via": r["via"], "note": r["note"], "decided_by": r["by"], "comment": r["comment"],
+            "decided_at": r["decided_at"], "result": json.loads(r["result"]) if r["result"] else None, "error": r["error"],
+            "url": f"{PUBLIC_URL}/w/{r['project_id']}/writebacks#request-{r['id']}"}
+
+
+async def submit(user, role: str, pid: str, app_id: int, action: str, rows, idempotency_key: str, note: str = "",
+                 test: bool = False, via: str = "app") -> dict:
+    """The viewer pressed the app's button (via "app"), or an assistant asks for them (via "assistant": it always waits)."""
+    from . import apps, audit
+    key = str(idempotency_key or "").strip()
+    if not key or len(key) > 128:
+        raise ApiError("idempotency_key: a text of up to 128 characters that names this change, the same when it's sent again.")
+    if test and not app_id:                                    # (the builder's try-out of an app that has no write-backs yet)
+        return {"status": "test", "test": True, "action": str(action), "note": "A try-out writes nothing back."}
+    w = _find(app_id, action)
+    text = _rows(rows, w)
+    if test:
+        return {"status": "test", "test": True, "action": w["name"], "rows": len(rows), "note": "A try-out checks the rows and writes nothing back."}
+    if role not in ROLES[w["who"]]:
+        raise Forbidden(f"Only {'contributors and up' if w['who'] == 'contributor' else 'members of the workspace'} may use {w['name']}.")
+    sha = hashlib.sha256(text.encode()).hexdigest()
+    before = db.q("select * from app_writeback_requests where app_id=? and action=? and idempotency_key=?", app_id, w["name"], key)
+    if before:
+        r = _fresh(before[0])
+        if r["sha256"] != sha:
+            raise ApiError(f"The key {key!r} was used for other rows: another change needs a key of its own.")
+        if r["status"] != "failed":
+            return {**_answer(r), "repeated": True}
+    n, window = PER_PERSON
+    if db.q("select count(*) n from app_writeback_requests where app_id=? and asked_sub=? and asked_at>?", app_id, user.sub, time.time() - window)[0]["n"] >= n:
+        raise ApiError(f"At most {n} write-backs in {window // 60} minutes from this app: try again later.")
+    app, now = apps.get(pid, app_id), time.time()
+    print_ = _fingerprint(w, _target(w)[2])
+    waits = bool(w["approval"]) or via != "app"
+    status, started = ("waiting", None) if waits else ("running", now)
+    values = (w["id"], status, print_, w["approval"], via, str(note or "").strip()[:500], user.username, user.sub, now, started)
+    if before:                                                 # (it failed: the same change once more, asked again when it needs a yes)
+        if not db.claim("update app_writeback_requests set writeback_id=?, status=?, fingerprint=?, needs_other=?, via=?, note=?, asked_by=?, asked_sub=?, "
+                        "asked_at=?, started_at=?, by=null, comment=null, decided_at=null, done_at=null, result=null, error=null where id=? and status='failed'",
+                        *values, before[0]["id"]):
+            return {**_answer(get(pid, before[0]["id"])), "repeated": True}
+        rid = before[0]["id"]
+    else:
+        try:
+            rid = db.x("insert into app_writeback_requests (writeback_id, status, fingerprint, needs_other, via, note, asked_by, asked_sub, asked_at, started_at, "
+                       "app_id, project_id, action, idempotency_key, sha256, rows, row_count) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       *values, app_id, pid, w["name"], key, sha, text, len(rows))
+        except sqlite3.IntegrityError:                         # (a double click: the other one is the request)
+            r = db.q("select * from app_writeback_requests where app_id=? and action=? and idempotency_key=?", app_id, w["name"], key)[0]
+            if r["sha256"] != sha:
+                raise ApiError(f"The key {key!r} was used for other rows: another change needs a key of its own.") from None
+            return {**_answer(r), "repeated": True}
+    if not waits:
+        return {**await _run(user, w, get(pid, rid)), "repeated": False}
+    audit.record(user.username, user.sub, "app" if via == "app" else "mcp", "Asked for a write-back", pid, app["name"],
+                 detail={"action": w["name"], "request": rid, "rows": len(rows), "key": key})
+    await _mail(w, app, get(pid, rid))
+    return {**_answer(get(pid, rid)), "repeated": False}
+
+
+async def _mail(w: dict, app: dict, r: dict):
+    """The approvers named get a mail, when the platform sends any."""
+    from . import groups, mailer
+    if not mailer.enabled():
+        return
+    named = json.loads(w["approvers"])
+    try:
+        accounts = await mailer.member_accounts(w["project_id"])
+        to = {a for a in named if not a.startswith("group:")}
+        to |= {str(m["email"]).lower() for g in groups.listing() if g["ref"] in named for m in g["members"] if m["email"]}
+        to = sorted(a for a in to & set(accounts) if accounts[a][0] != r["asked_sub"])
+        if to:
+            await mailer.send(w["project_id"], to, f"Approve {w['name']} in {app['name']}?",
+                              f"{r['asked_by']} asks to write back {r['row_count']} row{'s' if r['row_count'] != 1 else ''}."
+                              f"\n\n{r['note']}\n\nLook at them and answer: {_answer(r)['url']}\n")
+    except ApiError as e:
+        print(f"studio: write-back {r['id']}: not mailed: {e}", flush=True)
+
+
+async def _run(user, w: dict, r: dict) -> dict:
+    """Do it (the request is claimed: running). `user`: who pressed the button, or who said yes."""
+    from . import apps, audit, pipelines as pl, udf
+    app = apps.get(r["project_id"], r["app_id"])
+    try:
+        t, target, _ = _target(w)
+        give = {"rows": json.loads(r["rows"]) if w["kind"] == "function" else r["rows"], "idempotency_key": r["idempotency_key"],
+                "requested_by": r["asked_by"], "approved_by": r["by"] or ""}
+        give = {k: v for k, v in give.items() if k in _takes(w["kind"], t, w["function"])}
+        if w["kind"] == "function":
+            out = await udf.run(user, r["project_id"], t, w["function"], give, via="app")
+            if "error" in out:
+                raise ApiError(str(out["error"]))
+            result = {"target": target, "result": out.get("result")}
+        else:
+            run = await pl.launch(t, None, give, trigger="app", by=f"{r['asked_by']} in {app['name']}"[:200],
+                                  tags={"poldrix/from-app": str(app["id"]), "poldrix/app-viewer": r["asked_by"], "poldrix/writeback": str(r["id"])})
+            result = {"target": target, "run_id": run}
+    except Exception as e:                                     # noqa: BLE001  (whatever it was, the request says so)
+        why = str(e)[:500] or type(e).__name__
+        db.x("update app_writeback_requests set status='failed', error=?, done_at=? where id=? and status='running'", why, time.time(), r["id"])
+        audit.record(user.username, user.sub, "app", "Wrote back from an app", r["project_id"], app["name"], ok=False,
+                     detail={"action": w["name"], "request": r["id"], "rows": r["row_count"], "asked_by": r["asked_by"], "error": why[:200]})
+        if isinstance(e, ApiError):
+            return _answer(get(r["project_id"], r["id"]))
+        raise
+    text = json.dumps(result, default=str)
+    if len(text) > MAX_RESULT:
+        text = json.dumps({"target": target, "note": "The answer is too long to keep."})
+    db.x("update app_writeback_requests set status='done', result=?, error=null, done_at=? where id=?", text, time.time(), r["id"])
+    audit.record(user.username, user.sub, "app", "Wrote back from an app", r["project_id"], app["name"],
+                 detail={"action": w["name"], "request": r["id"], "rows": r["row_count"], "asked_by": r["asked_by"], "key": r["idempotency_key"],
+                         **({"run": result["run_id"]} if "run_id" in result else {})})
+    return _answer(get(r["project_id"], r["id"]))
+
+
+# ── answering (in Studio only) ────────────────────────────────────────────────────────────────────────────────────────
+def get(pid: str, rid: int) -> dict:
+    r = db.q("select * from app_writeback_requests where id=? and project_id=?", int(rid), pid)
+    if not r:
+        raise ApiError("There's no such write-back request.")
+    return _fresh(r[0])
+
+
+def _named(user, w: dict | None, role: str) -> bool:
+    """Whether the action asks this person: named, in a group named, or a workspace admin when nobody is."""
+    from . import groups
+    named = json.loads(w["approvers"]) if w else []
+    if not role:
+        return False
+    if not named:
+        return role == "admin"
+    mine = str((user.claims or {}).get("email") or "").strip().lower()
+    return bool(mine and mine in named) or bool(groups.membership().get(user.lakekeeper_id, set()) & set(named))
+
+
+def why_not(user, r: dict, w: dict | None, role: str) -> str:
+    """'' when the person may answer; otherwise why not."""
+    if r["status"] not in ("waiting", "unclear"):
+        return "It's answered."
+    if r["asked_sub"] == user.sub:
+        return "Somebody else answers: you asked for it." if r["needs_other"] or not role else ""
+    return "" if _named(user, w, role) else "The write-back asks somebody else."
+
+
+async def answer(user, role: str, pid: str, rid: int, yes: bool, comment: str = "") -> dict:
+    """Yes: it runs now, as the person who says so (the target gets who asked and who approved). No: it's closed."""
+    from . import apps, audit
+    r = get(pid, rid)
+    found = db.q("select * from app_writebacks where id=?", r["writeback_id"])
+    w = found[0] if found else None
+    if why := why_not(user, r, w, role):
+        raise ApiError(why)
+    comment, now, was = str(comment or "").strip()[:1000], time.time(), r["status"]
+    if not yes:
+        if not db.claim("update app_writeback_requests set status='rejected', by=?, comment=?, decided_at=? where id=? and status=?",
+                        user.username, comment, now, r["id"], was):
+            raise ApiError("Somebody else just answered it.")
+        audit.record(user.username, user.sub, "studio", "Rejected a write-back", pid=pid, target=apps.get(pid, r["app_id"])["name"],
+                     detail={"action": r["action"], "request": r["id"], "asked_by": r["asked_by"], "comment": comment[:200]})
+        return _answer(get(pid, rid))
+    if not w:
+        raise ApiError("This write-back was removed: it can only be rejected.")
+    if _fingerprint(w, _target(w)[2]) != r["fingerprint"]:
+        raise ApiError("What this write-back does was changed after it was asked: reject it, and let it be asked again.")
+    if not db.claim("update app_writeback_requests set status='running', by=?, comment=?, decided_at=?, started_at=?, error=null where id=? and status=?",
+                    user.username, comment, now, now, r["id"], was):
+        raise ApiError("Somebody else just answered it.")
+    audit.record(user.username, user.sub, "studio", "Approved a write-back", pid=pid, target=apps.get(pid, r["app_id"])["name"],
+                 detail={"action": r["action"], "request": r["id"], "asked_by": r["asked_by"], "rows": r["row_count"], "comment": comment[:200]})
+    return await _run(user, w, get(pid, rid))
+
+
+def requests(user, role: str, pid: str, app_id: int | None = None, status: str = "", rows: bool = False) -> list[dict]:
+    """The requests this person has to do with, newest first: their own, the ones they may answer, and all for an admin."""
+    from . import apps
+    if status and status not in STATUSES:
+        raise ApiError(f"status: {', '.join(STATUSES)}.")
+    names = {x["id"]: x["name"] for x in apps.list_for(pid)}
+    ws = {w["id"]: w for w in db.q("select * from app_writebacks where project_id=?", pid)}
+    out = []
+    for r in db.q("select * from app_writeback_requests where project_id=? order by (status in ('waiting','unclear')) desc, id desc limit 500", pid):
+        r = _fresh(r)
+        w = ws.get(r["writeback_id"])
+        if (app_id is not None and r["app_id"] != app_id) or (status and r["status"] != status):
+            continue
+        if role != "admin" and r["asked_sub"] != user.sub and not _named(user, w, role):
+            continue
+        out.append({**_answer(r), "app": names.get(r["app_id"], ""), "app_id": r["app_id"], "why_not": why_not(user, r, w, role),
+                    **({"values": json.loads(r["rows"])} if rows else {})})
+    return out[:200]
+
+
+def to_answer(user, role: str, pid: str) -> int:
+    """How many requests wait for this person."""
+    if not db.q("select 1 from app_writeback_requests where project_id=? and status in ('waiting','unclear') limit 1", pid):
+        return 0
+    return sum(1 for r in requests(user, role, pid) if r["status"] in ("waiting", "unclear") and not r["why_not"])

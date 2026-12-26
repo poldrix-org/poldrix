@@ -763,6 +763,14 @@ async def answer(req: dict) -> dict:
                                          c.get("functions"), str(c.get("function") or ""), c.get("args"), test=bool(t and t[2] > time.time()))
         except ApiError as e:
             return {"error": str(e)}
+    if isinstance(req.get("writeback"), dict):             # a button that writes rows back to a source system (writeback.py)
+        from . import writeback
+        b = req["writeback"]
+        try:
+            return await writeback.submit(user, await _role(user, s["project_id"]), s["project_id"], int(s["app_id"] or 0), str(b.get("action") or ""),
+                                          b.get("rows"), str(b.get("idempotency_key") or ""), str(b.get("note") or ""), test=bool(t and t[2] > time.time()))
+        except ApiError as e:
+            return {"error": str(e)}
     from . import audit, services as svc, udf
     try:
         q = await asyncio.wait_for(checked(user, s["project_id"], str(req.get("sql") or "")), 60)

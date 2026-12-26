@@ -77,6 +77,8 @@ def init():
     pipelinegrants.init()                  # (what other workspaces may start)
     from . import appactions
     appactions.init()                      # (what apps may start)
+    from . import writeback
+    writeback.init()                       # (what apps may write back)
 
 
 # ── Keycloak admin (studio-kc service account) ──────────────────────────
@@ -1628,6 +1630,8 @@ def delete(pid, pipeline_id):
     pipelinegrants.forget_pipeline(pipeline_id)
     from . import appactions
     appactions.forget_pipeline(pipeline_id)
+    from . import writeback
+    writeback.forget_target("pipeline", pipeline_id)
     db.x("delete from report_subs where pipeline_id=?", pipeline_id)
     from . import streamjobs
     streamjobs.forget(pipeline_id)                    # (a streaming job's run is stopped and its Kafka key revoked by the keeper)

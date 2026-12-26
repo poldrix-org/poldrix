@@ -10,6 +10,7 @@
   {% if x.published_at %}<small class="muted">You see only the data you may read · updated {{ x.published_at | ts }} by {{ x.published_by }}</small>{% endif %}
   <span style="flex:1"></span>
   {% if can_edit %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/edit" title="The builder: chat, code, preview, publish">Edit</a>{% endif %}
+  {% if writebacks %}<a class="btn secondary small" href="/w/{{ P }}/writebacks?app={{ x.id }}" title="What this app asked to write back, and what waits for an answer">Write-backs{% if to_answer %} ({{ to_answer }}){% endif %}</a>{% endif %}
   {% if x.code %}<button type="button" class="small secondary" id="av-reload" title="Start the app again">↻ Reload</button>
   <button type="button" class="small secondary" id="av-copy">Copy link</button>
   {% if tenant_on('subscriptions') %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/subscriptions" title="A snapshot of the app by email, on a schedule">Subscribe</a>{% endif %}

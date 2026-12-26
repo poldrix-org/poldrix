@@ -2,12 +2,13 @@
 import asyncio
 import json
 import re
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from .. import aiconfig, apps, audit, db, nbstore
 from ..auth import User, current_user
+from .. import writeback
 from ..services import ApiError
-from .common import _file_new, _json_error, _workspace, _writer, page
+from .common import _file_new, _json_error, _workspace, _writer, flash_redirect, page
 
 router = APIRouter()
 
@@ -33,7 +34,34 @@ async def _app_page(request, user, pid, x, edit: bool = False):
                           ai_model=aiconfig.describe(aiconfig.model_for("apps")), example=apps.EXAMPLE)
     can_edit = (await nbstore.access(user, pid))[1]
     return await page(request, "app_view.html", user, ws=ws, x=x, can_edit=can_edit,
+                      writebacks=writeback.actions(x["id"]), to_answer=writeback.to_answer(user, await apps._role(user, pid), pid),
                       use=apps.usage(pid, x["id"]).get(x["id"]) if can_edit else None)
+
+
+@router.get("/w/{pid}/writebacks", response_class=HTMLResponse)
+async def writebacks_page(request: Request, pid: str, app: int = 0, status: str = "", user: User = Depends(current_user)):
+    """What apps ask to write back (writeback.py): the rows, and Approve and Reject for who may answer."""
+    ws = await _workspace(user, pid)
+    role = await apps._role(user, pid)
+    return await page(request, "writebacks.html", user, ws=ws, app=app, status=status, statuses=writeback.STATUSES,
+                      requests=writeback.requests(user, role, pid, app or None, status, rows=True))
+
+
+@router.post("/w/{pid}/writebacks/{rid}")
+async def answer_writeback(pid: str, rid: int, answer: str = Form(...), comment: str = Form(""), user: User = Depends(current_user)):
+    await _workspace(user, pid)
+    back = f"/w/{pid}/writebacks"
+    if answer not in ("approve", "reject"):
+        raise ApiError("Approve or reject.")
+    try:
+        done = await writeback.answer(user, await apps._role(user, pid), pid, rid, answer == "approve", comment)
+    except ApiError as e:
+        return flash_redirect(f"{back}#request-{rid}", str(e), "error")
+    if done["status"] == "failed":
+        return flash_redirect(f"{back}#request-{rid}", f"It failed: {done['error']}", "error")
+    said = "Rejected: nothing was written." if done["status"] == "rejected" else \
+        "The pipeline started." if (done["result"] or {}).get("run_id") else "Written back."
+    return flash_redirect(f"{back}#request-{rid}", said)
 
 
 @router.get("/w/{pid}/apps/new", response_class=HTMLResponse)

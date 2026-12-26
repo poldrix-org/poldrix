@@ -25,8 +25,34 @@ st.bar_chart(df, x="region", y="orders")
   its result, once a workspace admin allowed the app to (`allow_app_function`, for contributors or every viewer; at most 60
   calls per viewer in 10 minutes; audited). A function can write back to a database connection the workspace lets functions
   use ([functions.md](functions.md#writing-back-to-a-database)): an app's decision lands in the source system in one step.
+- `poldrix_app.writeback("<action>", rows, idempotency_key)` hands up to 1,000 rows to a write-back a workspace admin defined
+  on the app ([below](#writing-back-with-approval)).
 - Apps have Streamlit, pandas, Altair and Plotly. They can't install packages and have no network: they reach data only
   through `poldrix_app`.
+
+## Writing back, with approval
+
+For decisions about many rows at once (approve these invoices, move these accounts), an admin defines a **write-back** on the app
+(`define_app_writeback`). It names a user data function or a pipeline of the workspace with a parameter `rows`, who may use it,
+the fields every row needs, how many rows go at once and whether somebody approves first. An app never writes to a table or
+database itself: that stays in a function or pipeline of the team that owns the system.
+
+- **Approval**: by the people or groups the admin names, otherwise by the workspace's admins; never by whoever asked. They see the
+  rows and answer under **Write-backs** (a button on the app, or the link in the mail). A function then runs as the approver; it can
+  take `requested_by` and `approved_by` to record both.
+- **Once**: `idempotency_key` names the change. The same key with the same rows gives the first answer again; with other rows it's
+  refused. A failed one can be sent again. A function can take `idempotency_key` too, and should skip a key it already handled: one
+  that fails halfway may have written some rows.
+- **Changed since**: when the function's file, the pipeline's steps or the write-back changed after somebody asked, it can only be rejected.
+- **AI assistants** can ask (`submit_app_writeback`), never approve. What they ask always waits for a person in Studio, also where the
+  app's button works at once; then the person whose token it was may confirm it.
+- **Unclear**: Studio stopped while it ran. Look at the source system, then run it again or close it.
+
+```python
+if st.button("Approve selected"):
+    r = poldrix_app.writeback("approve_invoices", rows, f"invoices-{batch_id}", note="Checked against the PO")
+    st.info({"waiting": "Sent for approval.", "done": "Written back."}.get(r["status"], r.get("error")))
+```
 
 ## Building an app
 

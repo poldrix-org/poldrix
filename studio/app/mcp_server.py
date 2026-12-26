@@ -2488,6 +2488,63 @@ async def storage_report(workspace: str) -> dict:
                                                  "counted": x["now"]["day"] if x["now"] else None} for x in r["lakehouses"]], "largest_tables": r["tables"][:20], "largest_folders": r["folders"][:20]}
 
 
+@tool()
+async def create_table_branch(lakehouse: str, schema: str, table: str, branch: str, note: str = "") -> dict:
+    """Create a zero-copy Iceberg table branch at the table's current snapshot for production-shape PR testing with zero data duplication."""
+    from . import tablebranch
+    await _lh(lakehouse, write=True)
+    return await tablebranch.create_branch(me(), lakehouse, schema, table, branch, note)
+
+
+@tool(read_only=True)
+async def list_table_branches(lakehouse: str, schema: str = "", table: str = "") -> dict:
+    """List zero-copy Iceberg table branches on a lakehouse or specific table."""
+    from . import tablebranch
+    await _lh(lakehouse)
+    return {"branches": tablebranch.list_branches(lakehouse, schema, table)}
+
+
+@tool(read_only=True)
+async def diff_table_branch(lakehouse: str, schema: str, table: str, branch: str) -> dict:
+    """Compare row counts and schema between a zero-copy Iceberg branch and main before merging."""
+    from . import tablebranch
+    await _lh(lakehouse)
+    return await tablebranch.diff_branch(me(), lakehouse, schema, table, branch)
+
+
+@tool()
+async def merge_table_branch(lakehouse: str, schema: str, table: str, branch: str, allow_breaking: bool = False) -> dict:
+    """Fast-forward main to a zero-copy Iceberg branch after verifying schema compatibility (refuses breaking schema changes unless allow_breaking=True)."""
+    from . import tablebranch
+    await _lh(lakehouse, write=True)
+    return await tablebranch.merge_branch(me(), lakehouse, schema, table, branch, allow_breaking=allow_breaking)
+
+
+@tool(destructive=True)
+async def drop_table_branch(lakehouse: str, schema: str, table: str, branch: str) -> dict:
+    """Drop a zero-copy Iceberg table branch."""
+    from . import tablebranch
+    await _lh(lakehouse, write=True)
+    return await tablebranch.drop_branch(me(), lakehouse, schema, table, branch)
+
+
+@tool()
+async def run_table_backfill(lakehouse: str, schema: str, table: str, sql_template: str, start_date: str, end_date: str, step: str = "day", pause_pipeline_id: int = 0, dry_run: bool = False, force: bool = False) -> dict:
+    """Partition-aware, idempotency-checked backfill runner (CORE-07): verifies MERGE/REPLACE/DELETE+INSERT semantics (refusing bare INSERT unless force=True), pauses overlapping pipeline schedules during replay, and executes {{start}}/{{end}}/{{partition}} windows."""
+    from . import tablebranch
+    pid = await _lh(lakehouse, write=True)
+    return await tablebranch.run_backfill(me(), pid, lakehouse, schema, table, sql_template, start_date, end_date,
+                                          step=step, pause_pipeline_id=pause_pipeline_id or None, dry_run=dry_run, force=force)
+
+
+@tool(read_only=True)
+async def list_backfill_runs(workspace: str, limit: int = 20) -> dict:
+    """List recent partition-aware table backfill runs for a workspace."""
+    from . import tablebranch
+    w = await _ws(workspace)
+    return {"runs": tablebranch.list_backfills(w["project-id"], limit)}
+
+
 @tool(read_only=True)
 async def list_period_locks(lakehouse: str, schema: str = "", table: str = "") -> dict:
     """List Period-Locked Iceberg snapshot tags (e.g. 2026-Q3-CLOSE) on a lakehouse or specific table."""

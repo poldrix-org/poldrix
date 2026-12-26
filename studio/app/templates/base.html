@@ -202,7 +202,7 @@ document.addEventListener("submit", (e) => {
     if (!list || !btn) return;
     list.classList.add("floating");
     const r = btn.getBoundingClientRect(), w = list.offsetWidth, h = list.offsetHeight, m = 8;
-    const fromLeft = !!d.closest(".side-actions");           // (a side panel's menu opens toward the page, not over the menu on the left)
+    const fromLeft = !!d.closest(".side-actions, .files-bar");           // (a side panel's menu, and a toolbar's on the left, opens toward the page, not over the menu on the left)
     const left = Math.max(m, Math.min(fromLeft ? r.left : r.right - w, window.innerWidth - w - m));
     const below = r.bottom + 6 + h <= window.innerHeight - m;
     const top = below ? r.bottom + 6 : Math.max(m, r.top - 6 - h);

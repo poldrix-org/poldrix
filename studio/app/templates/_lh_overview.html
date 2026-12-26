@@ -1,0 +1,14 @@
+{% from "_macros.html" import icon, mark_badges %}
+{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
+<div class="page-head"><div><h1>{{ catalog }}</h1>
+  <div class="sub">{{ '{:,}'.format(o.rows | length) }} table{{ 's' if o.rows | length != 1 }}{% if o.failing %} · {{ o.failing }} failing {{ 'their' if o.failing != 1 else 'its' }} checks{% endif %}{% if o.views %} · {{ '{:,}'.format(o.views) }} product view{{ 's' if o.views != 1 }}{% endif %}{% if o.measured %} <small class="muted">(rows and changes as of {{ o.measured | rel }})</small>{% endif %}</div></div>
+  <div class="actions"><button type="button" class="secondary" hx-get="{{ base }}/sql" hx-target="#pane">New query</button></div></div>
+<div class="table-scroll"><table class="items panel" id="lh-tables">
+  <thead><tr><th>Table</th><th>Quality</th><th class="num">Rows</th><th>Changed</th><th>Owner</th></tr></thead>
+  <tbody>{% for t in o.rows %}
+  <tr><td class="name"><a href="{{ base }}?schema={{ t.schema | urlencode }}&table={{ t.name | urlencode }}" hx-get="{{ base }}/table?schema={{ t.schema | urlencode }}&table={{ t.name | urlencode }}" hx-target="#pane">{{ (t.schema ~ '.' ~ t.name) | breakable }}</a>{% if t.kind == 'view' %} <span class="badge">view</span>{% endif %} {{ mark_badges(t.mark) if t.mark }}</td>
+    <td>{% if t.checks %}<span class="status {{ {'failing': 'failure', 'broken': 'started', 'warning': 'started', 'ok': 'success'}.get(t.checks.state, '') }}">{{ t.checks.text }}</span>{% else %}<small class="muted">no checks</small>{% endif %}</td>
+    <td class="num">{% if t.rows is not none %}{{ '{:,}'.format(t.rows) }}{% endif %}</td>
+    <td><small>{% if t.changed %}<span title="{{ t.changed | ts }}">{{ t.changed | rel }}</span>{% endif %}</small></td>
+    <td><small>{{ t.owner or '—' }}</small></td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No tables yet: load a file from Files, or make one with <b>+ New</b>.</td></tr>{% endfor %}</tbody></table></div>

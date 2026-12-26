@@ -72,6 +72,7 @@ async def listing(user, catalog: str, schema: str, table: str) -> dict:
         total = None if total is None or _int(all_eq) else total - (_int(all_pos) or 0)     # (by value: unknown how many rows)
         states.append({"id": str(sid), "at": at, "what": WORDS.get(op, op or "Changed"), "added": added, "deleted": deleted or None,
                        "total": total, "current": str(sid) == current})
+    _rebuilt(states, lake_view=bool(warnings(catalog, schema, table)))
     have = {s["id"] for s in states}
     for r in restores:
         r["undo"] = r["from_id"] in have and r["from_id"] != current
@@ -82,6 +83,23 @@ async def listing(user, catalog: str, schema: str, table: str) -> dict:
     for s in states:
         s["tags"] = tags_by_sid.get(s["id"], [])
     return {"current": current, "states": states, "restores": restores, "locks": locks}
+
+
+def _rebuilt(states: list[dict], lake_view: bool = False):
+    """A write that put every row there anew (a lake view's refresh, an overwrite) says so, and how the number of rows
+    changed: "Rows added" with a table's worth of rows reads as if it doubled. states: newest first."""
+    for i, s in enumerate(states):
+        if s["what"] not in (WORDS["append"], WORDS["overwrite"]) or not s["total"] or s["added"] != s["total"]:
+            continue
+        before = states[i + 1]["total"] if i + 1 < len(states) else None
+        if before:
+            n = s["total"] - before
+            s["what"] = "Rebuilt, same number of rows" if not n else f"Rebuilt, {abs(n):,} {'more' if n > 0 else 'fewer'} row{'' if abs(n) == 1 else 's'}"
+        elif lake_view and i + 1 == len(states):             # (what it was before isn't kept)
+            s["what"] = "Rebuilt"
+        else:                                                # (into an empty table, or not known: rows were added)
+            continue
+        s["rebuilt"] = True
 
 
 async def preview(user, catalog: str, schema: str, table: str, sid, limit: int = 100):

@@ -54,6 +54,11 @@
 
 {% macro size(n) -%}{% if n is none %}{% elif n < 1024 %}{{ n }} B{% elif n < 1048576 %}{{ (n / 1024) | round(1) }} KB{% elif n < 1073741824 %}{{ (n / 1048576) | round(1) }} MB{% else %}{{ (n / 1073741824) | round(2) }} GB{% endif %}{%- endmacro %}
 
+{# A run's result in Monitor's words (monitor.latest: success, failed, running, …), and the last few as small marks, oldest first #}
+{% macro run_status(s) -%}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started'}.get(s, s) }}">{{ s | run_word }}</span>{%- endmacro %}
+{% macro run_marks(runs) -%}<span class="run-marks" role="img" aria-label="Last {{ runs | length }} run{{ 's' if runs | length != 1 }}, oldest first: {% for r in runs %}{{ r.status | run_word }}{{ ', ' if not loop.last }}{% endfor %}">
+{%- for r in runs %}<i class="st-{{ r.status }}" title="{{ r.status | run_word }}{% if r.start %} · {{ r.start | ts }}{% endif %}"></i>{% endfor %}</span>{%- endmacro %}
+
 {# A schedule picker that reads as a sentence ("Every week on Mon, Wed at 07:15"), fills a hidden
    cron input `name`, and previews the next runs; static/schedule.js drives it. Cron only under
    "Advanced". allow_none adds "Only when I run it" (empty schedule). #}

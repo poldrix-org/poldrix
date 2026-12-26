@@ -3,7 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
 from html import escape
-from .. import audit, lakeviews, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, reports as rpt, results, services as svc
+from .. import audit, datagov, lakeviews, maintenance, marks, quality, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, reports as rpt, results, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _part, _sql_target, _workspace, _writer, page, tpl
@@ -89,6 +89,33 @@ async def _lh_tree(user, catalog: str):
     return tree, mlv, bin_ or []
 
 
+def _overview(pid: str, catalog: str, tree: list[dict]) -> dict:
+    """The lakehouse's tables as they stand, from what Studio keeps (no query on the lakehouse): failing checks first, then
+    certified ones, then by name. Product views are counted, not listed."""
+    facts, checks, infos, marked = maintenance.facts([catalog]), quality.briefs(pid, catalog), datagov.all_info(pid), marks.all_for(pid)
+    rows, views = [], 0
+    for s_ in tree:
+        for t in s_["tables"]:
+            if s_["schema"].startswith("product_") and t["kind"] == "view":
+                views += 1
+                continue
+            ref, f = datagov.table_ref(catalog, s_["schema"], t["name"]), facts.get((catalog, s_["schema"], t["name"])) or {}
+            m = marked.get(ref) or {}
+            rows.append({"schema": s_["schema"], "name": t["name"], "kind": t["kind"], "mark": m, "checks": checks.get((s_["schema"], t["name"])),
+                         "rows": f.get("rows"), "changed": f.get("changed"), "owner": (infos.get(ref) or {}).get("owner_name") or ""})
+    rank = {"failing": 0, "warning": 1}
+    rows.sort(key=lambda r: (rank.get((r["checks"] or {}).get("state"), 2), not (r["mark"].get("state") == "certified" and not r["mark"].get("expired")), r["schema"], r["name"]))
+    return {"rows": rows, "views": views, "failing": sum((r["checks"] or {}).get("state") == "failing" for r in rows),
+            "measured": max((f["at"] for f in facts.values() if f.get("at")), default=None)}
+
+
+@router.get("/w/{pid}/lh/{catalog}/overview", response_class=HTMLResponse)
+async def lh_overview(request: Request, pid: str, catalog: str, user: User = Depends(current_user)):
+    await _workspace(user, pid)
+    tree, _, _ = await _lh_tree(user, catalog)
+    return _part(request, "_lh_overview.html", user, P=pid, catalog=catalog, o=_overview(pid, catalog, tree))
+
+
 @router.get("/w/{pid}/lh/{catalog}/tree", response_class=HTMLResponse)
 async def lakehouse_tree(request: Request, pid: str, catalog: str, user: User = Depends(current_user)):
     await _workspace(user, pid)
@@ -106,7 +133,7 @@ async def lakehouse(request: Request, pid: str, catalog: str, schema: str = "", 
         pane = ""
     return await page(request, "lakehouse.html", user, ws=ws, P=pid, catalog=catalog, tree=tree, bin=bin_, has_mlv=bool(mlv),
                       can_write=can_write, open_schema=schema, open_table=table, open_path=path if pane == "files" else "", query=sql[:6000],
-                      open_lens=lens if lens in LENSES else "",
+                      o=_overview(pid, catalog, tree) if not (sql or table or pane) else None, open_lens=lens if lens in LENSES else "",
                       open_pane=pane if pane in ("lakeviews", "files", "sql", "files-sql", "maintenance", "bin", "access", "excel") else "")
 
 

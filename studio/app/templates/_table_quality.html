@@ -32,7 +32,8 @@
   <td style="text-align:right;white-space:nowrap">{% if last and not c.broken %}<button type="button" class="small secondary" hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ c.id }}" hx-target="#quality-detail">{{ 'Why' if not last.ok else 'Details' }}</button>{% endif %}
     {% if can_write and not c.template_id %}<button type="button" class="small secondary" hx-post="{{ base }}/remove" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#tab-quality" hx-confirm="Remove this check and its history?">Remove</button>{% endif %}</td></tr>{% endfor %}
 </tbody></table>
-<div id="quality-detail"></div>
+{% set worst = q.checks[0] if q.checks and q.checks[0].last and not q.checks[0].last.ok %}
+<div id="quality-detail"{% if worst %} hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ worst.id }}" hx-trigger="load"{% endif %}></div>
 <p class="muted"><small><a href="{{ base }}/odcs?schema={{ schema | urlencode }}&table={{ table | urlencode }}" download>Export as an ODCS data contract</a> (YAML: other tools read the rules they know)</small></p>
 {% else %}<p class="muted">No checks on this table yet. A check says what its data must keep to, and shows the % of it that does: no empty values, unique keys, values in a range or a pattern, a rule on every row or group, keys found in another table, the rows or totals matching another dataset (also a source database), fresh data, the usual number of rows, or a query of your own.</p>{% endif %}
 {% if can_write %}
@@ -49,6 +50,7 @@
 </details>
 <form class="card dq-add" hx-post="{{ base }}/add" hx-target="#tab-quality" style="padding:12px 14px" id="quality-add">{{ names() }}
   <b>Add a check</b>
+  <h4>1. What to check</h4>
   <div class="grid">
     <label>Check <select name="kind" onchange="dqKind(this)">
       <optgroup label="Each row of this table"><option value="not_null">no empty values</option><option value="unique">unique</option><option value="range">in a range</option>
@@ -60,7 +62,6 @@
       <optgroup label="Your own SQL"><option value="sql">a query that finds the failing rows</option><option value="ratio">a query that returns total and passed</option></optgroup></select></label>
     <label data-k="not_null unique range pattern in_list fresh group_rule reference reconcile aggregate">Column <small class="muted" data-k="unique reference reconcile group_rule aggregate" hidden>(hold Ctrl for several{% raw %}: the key{% endraw %})</small><small class="muted" data-k="not_null">(hold Ctrl for several)</small><small class="muted" data-k="fresh" hidden>(none: the table's last change)</small><small class="muted" data-k="aggregate" hidden>(group by; none: the whole table)</small>
       <select name="columns" multiple size="{{ [columns | length, 6] | min if columns | length > 1 else 2 }}">{% for c in columns %}<option value="{{ c.name }}">{{ c.name }} ({{ c.type }})</option>{% endfor %}</select></label>
-    <label data-k="not_null unique">Or an expression <small class="muted">(instead of columns)</small> <input name="expression" placeholder="lower(trim(name))"></label>
     <label data-k="range" hidden>Minimum <input name="min" placeholder="0 or 2026-01-01"></label>
     <label data-k="range" hidden>Maximum <input name="max" placeholder="100 or 2026-12-31"></label>
     <label data-k="pattern" hidden>Pattern <small class="muted">(a regular expression)</small> <input name="pattern" placeholder="^[A-Z]{2}[0-9]{8,12}$"></label>
@@ -83,22 +84,31 @@
     <label data-k="sql ratio" hidden style="grid-column:1/-1"><span data-k="sql">Query <small class="muted">(every row it returns fails the check)</small></span><span data-k="ratio" hidden>Query <small class="muted">(returns the columns total and passed, or failed; optionally slice)</small></span>
       <textarea name="sql" rows="3" disabled placeholder="SELECT * FROM {{ catalog }}.{{ schema }}.{{ table }} WHERE amount &lt; 0 AND status = 'paid'"></textarea></label>
     <label data-k="sql" hidden style="grid-column:1/-1">Out of <small class="muted">(optional: the rows that count, for a %)</small> <input name="population" placeholder="SELECT * FROM {{ catalog }}.{{ schema }}.{{ table }} WHERE status = 'paid'"></label>
-    <label data-k="fresh" hidden>At most so many hours old <input name="hours" value="24" inputmode="decimal"></label>
     <label data-k="volume" hidden>Count <select name="what"><option value="rows">rows in the table</option><option value="added">rows added since the last run</option></select></label>
     <label data-k="volume" hidden>At least <small class="muted">(empty: learn what's usual)</small> <input name="min" inputmode="numeric" disabled></label>
     <label data-k="volume" hidden>At most <input name="max" inputmode="numeric" disabled></label>
-    <label data-k="not_null unique range pattern in_list rule group_rule reference reconcile aggregate volume">Only rows where <small class="muted">(optional filter)</small> <input name="where" placeholder="status <> 'cancelled'"></label>
-    <label data-k="not_null unique range pattern in_list rule group_rule reference query_rule">% per <small class="muted">(optional: a column to slice by)</small>
-      <select name="slice"><option value="">—</option>{% for c in columns %}<option>{{ c.name }}</option>{% endfor %}</select></label>
+    <div class="dq-only">
+      <label data-k="not_null unique range pattern in_list rule group_rule reference reconcile aggregate volume">Only rows where <small class="muted">(optional filter)</small> <input name="where" placeholder="status <> 'cancelled'"></label>
+      <label data-k="not_null unique">Or an expression <small class="muted">(instead of columns)</small> <input name="expression" placeholder="lower(trim(name))"></label>
+    </div>
+  </div>
+  <h4>2. How strict</h4>
+  <div class="grid">
+    <label data-k="fresh" hidden>At most so many hours old <input name="hours" value="24" inputmode="decimal"></label>
     <label data-k="not_null unique range pattern in_list rule group_rule reference reconcile aggregate query_rule sql ratio">Target <small class="muted">(% that must pass)</small> <input name="target" value="100" inputmode="decimal">
       <span class="check"><input type="checkbox" name="target_learned" value="1"> or learn what's usual from its history</span></label>
     <label>Dimension <select name="dimension"><option value="">as the kind says</option>{% for k, v in dimensions.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
     <label>Weight <small class="muted">(in the table's score)</small> <select name="weight"><option value="2">medium</option><option value="3">high</option><option value="1">low</option></select></label>
+  </div>
+  <h4>3. If it fails</h4>
+  <div class="grid">
     <label>If it fails <select name="severity"><option value="fail">fail: alert, open an incident, fail the pipeline step</option><option value="warn">warn: show it here only</option></select></label>
     <label>Name <small class="muted">(optional)</small> <input name="name" placeholder="Every order has a customer"></label>
+    <label data-k="not_null unique range pattern in_list rule group_rule reference query_rule">% per <small class="muted">(optional: a column to slice by)</small>
+      <select name="slice"><option value="">—</option>{% for c in columns %}<option>{{ c.name }}</option>{% endfor %}</select></label>
   </div>
-  <button type="submit" class="small">Add</button>
-  <button type="button" class="small secondary" hx-post="{{ base }}/preview" hx-include="#quality-add" hx-target="#quality-preview" hx-disabled-elt="this">Preview</button>
+  <div class="dq-add-actions"><button type="submit" class="small">Add</button>
+    <button type="button" class="small secondary" hx-post="{{ base }}/preview" hx-include="#quality-add" hx-target="#quality-preview" hx-disabled-elt="this">Preview</button></div>
   <div id="quality-preview"></div>
 </form>
 <script>

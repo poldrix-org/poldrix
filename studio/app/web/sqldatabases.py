@@ -73,7 +73,7 @@ async def new_item(request: Request, pid: str, kind: str, user: User = Depends(c
     if kind == "dataflow":
         return RedirectResponse(f"/w/{pid}/dataflows/new", status_code=303)
     if kind == "connection":
-        return RedirectResponse(f"/w/{pid}/connections", status_code=303)
+        return RedirectResponse(f"/w/{pid}/connections#new", status_code=303)
     if kind == "environment":
         return RedirectResponse(f"/w/{pid}/environment", status_code=303)
     if kind == "agent":

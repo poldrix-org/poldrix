@@ -1,0 +1,4 @@
+{# Home, on top: what needs the person, each a link (overview.needs); nothing when nothing does #}
+{% if needs %}<section class="home-needs"><h2>Needs you</h2>
+<div class="cards">{% for x in needs %}<a class="card need-card need-{{ x.level }}" href="{{ x.url }}"><div><b class="need-n">{{ x.n }}</b> <b>{{ x.what }}</b></div>
+  <div class="muted">{{ x.about }}</div></a>{% endfor %}</div></section>{% endif %}

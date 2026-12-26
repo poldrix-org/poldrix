@@ -135,3 +135,43 @@ def test_events_per_slot():
     # offsets at three moments: before anything kept, in the middle, after the last in partition 1
     assert rt.slots([{0: 10, 1: 0}, {0: 60, 1: 20}, {0: 90, 1: -1}], ends) == [70, 60, 10]
     assert rt.slots([{0: -1, 1: -1}], ends) == [0] and rt.slots([{}, {0: 5, 1: 0}], ends) == [0, 140]
+
+
+def test_what_needs_a_person_is_counted_at_most_once_a_minute(w, monkeypatch):
+    from app import datagov, monitor, services as svc
+    asked = []
+
+    async def alerts_of(user, state=""):
+        asked.append(state)
+        return [{"kind": "quality"}, {"kind": "quality"}]
+
+    async def mine(user):
+        return [{"project-id": "p", "project-name": "Sales"}]
+
+    async def runs_of(user, wss, *a, **k):
+        assert wss == {"p": "Sales"}                             # (only workspaces they're in)
+        return []
+    monkeypatch.setattr(ov, "all_alerts", alerts_of)
+    monkeypatch.setattr(svc, "my_workspaces", mine)
+    monkeypatch.setattr(monitor, "runs", runs_of)
+    monkeypatch.setattr(monitor, "filter_runs", lambda user, rows, *a, **k: [{"workspace": "Sales"}])
+    monkeypatch.setattr(datagov, "todo_count", lambda user: 0)
+    monkeypatch.setattr(ov, "_needs", {})
+    assert ov.needs_known(U) is None
+    got = run(ov.needs(U))
+    assert [(x["n"], x["what"], x["about"]) for x in got] == [(2, "alerts firing", "Tables behind or failing their checks"), (1, "run failed in 7 days", "In Sales")]
+    assert run(ov.needs(U)) == got == ov.needs_known(U) and asked == ["firing"]
+
+
+def test_the_newest_runs_of_each_pipeline(w):
+    from app import monitor, runs
+    runs.init()
+    db.x("delete from runs")
+    for i, pid in ((71, "p"), (72, "q")):
+        db.x("insert into pipelines (id, project_id, name, steps, schedule) values (?,?,?,'[]','')", i, pid, f"pl{i}")
+    for k, (pipe, st) in enumerate([(71, "SUCCESS"), (71, "FAILURE"), (71, "FAILURE"), (72, "SUCCESS")]):
+        db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, started) values (?,?,?,?,'{}',?,?)", f"r{k}", pipe, "p" if pipe == 71 else "q", st, k, k)
+    got = monitor.latest(["p"], per=2)
+    assert list(got) == [71] and [r["run_id"] for r in got[71]] == ["r2", "r1"] and got[71][0]["status"] == "failed"
+    rows = monitor.recent({"p": "Sales"})
+    assert [(r["name"], len(r["results"])) for r in rows if r["kind"] == "pipeline"] == [("pl71", 3)]

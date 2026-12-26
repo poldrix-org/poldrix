@@ -127,6 +127,47 @@ async def lineage(catalog, schema, table) -> dict:
                           + [{"name": t, "via": "report", "dash_id": d} for d, t in sorted(reports.items(), key=lambda x: x[1].lower())]}
 
 
+async def products_of(user, catalog: str, schema: str, table: str) -> list[dict]:
+    """The published data products that serve a table (as it is, or through a view of theirs), by name: [{id, name, workspaces}].
+    workspaces: how many subscribe to a version that has it; None for who doesn't see a product's subscribers on its page."""
+    from . import productlife, products, productsubs, productviews
+    out, me = [], (schema.lower(), table.lower())
+    for p in products.all_products():
+        if p["catalog"] != catalog:
+            continue
+        has = set()
+        for v in productlife.lines(p["id"]):
+            if v["state"] == "retired":
+                continue
+            named = {(t["schema"].lower(), t["table"].lower()) for t in v["tables"]}
+            if me not in named:
+                try:
+                    r = productviews.reach(p, v["tables"])
+                    named |= {(a.lower(), b.lower()) for a, b in r["tables"] + r["views"] + r["shortcuts"] + r["products"]}
+                except ApiError:                             # (a view that doesn't read as SQL: its named tables count)
+                    pass
+            if me in named:
+                has.add((v["major"], v["minor"]))
+        if not has:
+            continue
+        sees = (await products.powers(user, p))["see_draft"] or await productsubs.decides(user, p)
+        n = len({s["to_pid"] for s in productsubs.of_product(p["id"], ("active",)) if (s["major"], s["minor"]) in has})
+        out.append({"id": p["id"], "name": p["name"], "workspaces": n if sees else None})
+    return out
+
+
+def reaches(downstream: list[dict], products: list[dict]) -> str:
+    """How far a change to a table reaches, from its Used by: "3 tables, 1 report and 1 data product that 8 workspaces read"."""
+    n = lambda k, one: f"{k:,} {one}{'' if k == 1 else 's'}"                          # noqa: E731
+    reports = sum(bool(d.get("dash_id")) for d in downstream)
+    parts = [n(k, w) for k, w in ((len(downstream) - reports, "table"), (reports, "report"), (len(products), "data product")) if k]
+    if not parts:
+        return ""
+    subs = sum(p["workspaces"] or 0 for p in products)
+    return (", ".join(parts[:-1]) + " and " if len(parts) > 1 else "") + parts[-1] + (
+        f" that {n(subs, 'workspace')} read{'s' if subs == 1 else ''}" if subs and len(products) == 1 else f" with {n(subs, 'subscription')}" if subs else "")
+
+
 # ── Studio's own lineage into the catalog: lake views and shortcuts (the catalog can't see them) ──
 LV_MARK = "poldrix: lake view reads this table"
 SC_MARK = "poldrix: shortcut to this table"

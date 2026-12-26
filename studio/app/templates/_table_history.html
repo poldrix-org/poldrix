@@ -6,15 +6,15 @@
   <form method="post" hx-post="{{ base }}/restore" hx-target="#tab-history" hx-confirm="Put the table back to how it was before the restore?" style="display:inline">
     <input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}"><input type="hidden" name="snapshot" value="{{ r.from_id }}"><input type="hidden" name="expected" value="{{ h.current }}">
     <button type="submit" class="small secondary">Undo</button></form>{% endif %}</p>{% endfor %}
-<table class="items panel"><thead><tr><th>When</th><th>What</th><th>Rows then</th><th></th></tr></thead><tbody>{% for s in h.states %}
+<table class="items panel"><thead><tr><th>When</th><th>What</th><th class="num">Rows then</th><th></th></tr></thead><tbody>{% for s in h.states %}
   <tr><td><span title="{{ s.id }}">{{ s.at | ts }}</span> <small class="muted">{{ s.at | rel }}</small>{% if s.current %} <span class="badge">current</span>{% endif %}{% for tg in s.tags or [] %} <span class="badge success" title="Period lock">🔒 {{ tg }}</span>{% endfor %}</td>
-    <td><small>{{ s.what }}{% if s.added %} <span class="muted">+{{ '{:,}'.format(s.added) }}</span>{% endif %}{% if s.deleted %} <span class="muted">−{{ '{:,}'.format(s.deleted) }}</span>{% endif %}</small></td>
-    <td><small>{{ '{:,}'.format(s.total) if s.total is not none else '' }}</small></td>
+    <td><small>{{ s.what }}{% if s.added and not s.rebuilt %} <span class="muted">+{{ '{:,}'.format(s.added) }}</span>{% endif %}{% if s.deleted and not s.rebuilt %} <span class="muted">−{{ '{:,}'.format(s.deleted) }}</span>{% endif %}</small></td>
+    <td class="num"><small>{{ '{:,}'.format(s.total) if s.total is not none else '' }}</small></td>
     <td class="item-actions"><button type="button" class="small secondary" hx-get="{{ base }}/preview?{{ q }}&snapshot={{ s.id }}" hx-target="#history-preview">Look</button>
       {% if can_write and not s.current %}<form hx-post="{{ base }}/restore" hx-target="#tab-history" hx-confirm="Put {{ schema }}.{{ table }} back to {{ s.at | ts }}? Everyone sees that state. You can undo it.">
         <input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}"><input type="hidden" name="snapshot" value="{{ s.id }}"><input type="hidden" name="expected" value="{{ h.current }}">
-        <button type="submit" class="small">Restore</button></form>{% endif %}
-      {% if can_write %}<details class="menu item-menu right"><summary role="button" class="btn small secondary" aria-label="Copy this state">Copy…</summary><div class="menu-list" style="padding:12px">
+        <button type="submit" class="small secondary">Restore</button></form>{% endif %}
+      {% if can_write %}<details class="menu item-menu hist-copy right"><summary role="button" class="btn small secondary" aria-label="Copy this state">Copy…</summary><div class="menu-list" style="padding:12px">
         <form hx-post="{{ base }}/copy" hx-target="#tab-history"><input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}"><input type="hidden" name="snapshot" value="{{ s.id }}">
           <label>New table <input name="new" required value="{{ table }}_restored" pattern="([a-z][a-z0-9_]{0,62}\.)?[a-z][a-z0-9_]{0,62}"></label><button type="submit" class="small">Copy into it</button></form></div></details>{% endif %}</td></tr>
 {% else %}<tr><td colspan="4" class="muted">No history yet.</td></tr>{% endfor %}</tbody></table>

@@ -43,4 +43,10 @@
         <input type="hidden" name="role" value="{{ r.id }}"><button class="small danger" aria-label="Delete {{ r.name }}">Delete</button></form>{% endif %}</td></tr>{% endif %}
 {% else %}<tr><td colspan="4" class="muted">No roles: readers of this workspace read nothing here.{% if not manage %} Workspace admins set roles.{% endif %}</td></tr>{% endfor %}
 </tbody></table>
-{% if manage and others %}<p class="muted"><small>Everyone else here reads all of it: {% for m in others %}{{ m.name }} ({{ m.role }}){{ ', ' if not loop.last }}{% endfor %}.</small></p>{% endif %}
+{% if manage and (reads or robots) %}<h2>Who reads it now</h2>
+<p class="muted"><small>{% if limited %}{{ limited }} table{{ 's have' if limited != 1 else ' has' }} row rules or masks here (each table's Security tab).{% else %}No table here has row rules or masks.{% endif %}</small></p>
+<table class="items panel" id="data-readers"><thead><tr><th>Person</th><th>Role</th><th>Reads</th></tr></thead><tbody>
+{% for m in reads %}<tr><td class="name">{{ m.name }}</td><td><span class="badge">{{ m.role }}</span></td>
+  <td><small>{% if m.writer %}every table, unmasked{% elif m.role != 'reader' %}every table{{ ', within row rules and masks' if limited }}{% elif m.roles %}what {{ m.roles | join(', ') }} give{{ 's' if m.roles | length == 1 }}{{ ', within row rules and masks' if limited }}{% else %}<span class="muted">nothing: no role above has them</span>{% endif %}</small></td></tr>
+{% else %}<tr><td colspan="3" class="muted">Nobody but service accounts.</td></tr>{% endfor %}</tbody></table>
+{% if robots %}<p class="muted"><small>Also with access: {% for m in robots %}{{ m.name }} ({{ m.role }}){{ ', ' if not loop.last }}{% endfor %}.</small></p>{% endif %}{% endif %}

@@ -14,13 +14,16 @@ from urllib.parse import quote
 
 import httpx
 
-from . import config, db, nbstore, pipelines as pl, schedules, services as svc
+from . import config, db, jobs, nbstore, pipelines as pl, schedules, services as svc
 from .auth import User
 
 RANGES = {"24h": ("Last 24 hours", 86400), "7d": ("Last 7 days", 7 * 86400), "30d": ("Last 30 days", 30 * 86400)}
 TYPES = {"pipeline": "Pipeline", "notebook": "Scheduled notebook", "mirror": "Mirror", "alert": "Alert",
          "lakeview": "Lake view refresh", "job": "Background job"}
 STATUSES = {"failed": "Failed", "running": "Running", "success": "Succeeded", "canceled": "Canceled"}
+_RUN_STATUS = {"SUCCESS": "success", "FAILURE": "failed", "CANCELED": "canceled", "CANCELING": "running",
+            "QUEUED": "running", "NOT_STARTED": "running", "STARTING": "running", "STARTED": "running",
+            "MANAGED": "running"}
 WINDOW = RANGES["30d"][1]            # (Pipeline health, and a workspace's last run)
 PAGE = 100                           # runs on a page of the list; the counts are of the whole period
 
@@ -75,6 +78,46 @@ where l.project_id in (select value from json_each(:mine)) and v.started >= :sin
 union all
 select 'job', j.id, j.started, j.finished, case when j.status in ('running', 'success') then j.status else 'failed' end, 'manual', j.who, j.project_id, null, j.title
 from jobs j where j.project_id in (select value from json_each(:mine)) and j.started >= :since"""
+
+
+def latest(pids, per: int = 1, pipeline_ids=None) -> dict[int, list[dict]]:
+    """Each pipeline's last runs, newest first, in Monitor's words: {pipeline id: [{run_id, status, start, end}]}."""
+    from . import approvals, runs as rq
+    got = rq.latest(pids, per, pipeline_ids)
+    paused = approvals.paused_runs([r["id"] for rs in got.values() for r in rs if r["status"] == "FAILURE"])
+    out = {}
+    for pipe, rs in got.items():
+        out[pipe] = []
+        for r in rs:
+            raw = paused.get(r["id"], r["status"])
+            out[pipe].append({"run_id": r["id"], "status": _RUN_STATUS.get(raw, raw.lower()), "start": r["started"] or r["created"], "end": r["ended"]})
+    return out
+
+
+def recent(wss: dict[str, str], limit: int = 8, per: int = 8) -> list[dict]:
+    """What ran lately in these workspaces ({pid: name}), one row for each pipeline, lake view refresh or background job:
+    its last run, and up to `per` last results (oldest first)."""
+    names = {p["id"]: (p, pid) for pid in wss for p in pl.list_for(pid)}
+    out = []
+    for i, rs in latest(wss, per).items():
+        p, pid = names[i] if i in names else (None, None)
+        if p:
+            out.append({"kind": "pipeline", "name": p["name"], "pid": pid, "url": f"/w/{pid}/pipelines/{i}/runs/{rs[0]['run_id']}", "results": rs})
+    lhs = {r["catalog"]: r["project_id"] for r in db.q("select catalog, project_id from lakehouses") if r["project_id"] in wss}
+    once: dict[tuple, dict] = {}
+    if lhs:                                                # (started by people; scheduled ones are pipeline runs already)
+        for r in db.q(f"select catalog, status, started, finished from lake_view_runs where catalog in ({','.join('?' * len(lhs))}) "
+                      "and who not like 'service-account-%' and trigger != 'job' order by id desc limit 100", *lhs):
+            pid = lhs[r["catalog"]]
+            once.setdefault(("lakeview", pid, r["catalog"]), {"kind": "lakeview", "name": f"Refresh lake views ({r['catalog']})", "pid": pid,
+                                                             "url": f"/w/{pid}/lh/{r['catalog']}?pane=lakeviews", "results": []})["results"].append(
+                {"status": "success" if r["status"] == "success" else "failed", "start": r["started"], "end": r["finished"]})
+    for j in jobs.recent(wss, 100):
+        once.setdefault(("job", j["project_id"], j["title"]), {"kind": "job", "name": j["title"], "pid": j["project_id"], "url": j["url"], "results": []})["results"].append(
+            {"status": {"running": "running", "success": "success"}.get(j["status"], "failed"), "start": j["started"], "end": j["finished"]})
+    out += once.values()
+    out.sort(key=lambda r: r["results"][0]["start"] or 0, reverse=True)
+    return [{**r, "workspace": wss[r["pid"]], "last": r["results"][0], "results": r["results"][:per][::-1]} for r in out[:limit]]
 
 
 def _named(sql: str, **args) -> list[dict]:

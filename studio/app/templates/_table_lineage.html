@@ -1,16 +1,20 @@
 {% from "_macros.html" import icon %}
 {# The table page's Lineage tab (governance.lineage). #}
 {# long dotted names wrap at their dots and underscores, inside their boxes (the breakable filter) #}
-{% macro side(title, items, empty) -%}
+{% macro side(title, items, empty, products=[]) -%}
 <div class="lineage-side"><h4>{{ title }}</h4>
+  {% for p in products %}<div class="lineage-row"><a class="ln-n" href="/products/{{ p.id }}">{{ p.name }}</a>
+    <small class="muted ln-via">data product{% if p.workspaces is not none %}, {% if p.workspaces %}{{ p.workspaces }} workspace{{ 's subscribe' if p.workspaces != 1 else ' subscribes' }}{% else %}no subscribers yet{% endif %}{% endif %}</small></div>{% endfor %}
   {% for it in items %}<div class="lineage-row">{% if it.dash_id %}{{ icon('report', 'sm') }} {% endif %}{% if it.url %}<a class="ln-n" href="{{ it.url }}">{{ (it.name) | breakable }}</a>{% else %}<span class="ln-n">{{ (it.name) | breakable }}</span>{% endif %}
     <small class="muted ln-via">{% if it.via_url %}{% set head, _, tail = it.via.partition(', ') %}<a href="{{ it.via_url }}">{{ (head) | breakable }}</a>{{ ', ' if tail }}{{ (tail) | breakable if tail }}{% else %}{{ (it.via) | breakable }}{% endif %}</small></div>
-  {% else %}<p class="muted"><small>{{ empty }}</small></p>{% endfor %}
+  {% else %}{% if not products %}<p class="muted"><small>{{ empty }}</small></p>{% endif %}{% endfor %}
 </div>
 {%- endmacro %}
+{% if reaches %}<p class="notice"><b>A change here reaches</b> {{ reaches }}.</p>{% endif %}
+{% if products is none %}<p class="muted"><small>Which data products serve this table couldn't be looked up.</small></p>{% endif %}
 <div class="grid lineage-tab">
   {{ side("Built from", lin.upstream, "Nothing recorded yet: writes from notebooks, pipelines, SQL and Load to table show up here from now on.") }}
   <div class="lineage-me"><b>{{ (catalog ~ '.' ~ schema ~ '.' ~ table) | breakable }}</b></div>
-  {{ side("Used by", lin.downstream, "No lake views, shortcuts or reports read it.") }}
+  {{ side("Used by", lin.downstream, "No lake views, shortcuts, reports or data products read it.", products or []) }}
 </div>
 <p class="muted"><small>From lake view definitions, shortcuts and the governance catalog's lineage (reports there follow within about 15 minutes).</small></p>

@@ -451,3 +451,28 @@ def test_a_certificate_lasts_a_year_from_the_products_today(env, monkeypatch):
     monkeypatch.setattr(productlife, "today", lambda: dt.date(2031, 12, 31))
     pr.certify(DANA, p, "certified", "Checked")
     assert marks.get(p["project_id"], f"product:{p['id']}")["until"] == "2032-12-30"
+
+
+def test_a_tables_lineage_names_the_products_that_serve_it(env, monkeypatch):
+    """Who sees a product's subscribers on its page sees how many read it; everybody else only the published product."""
+    from app import governance, nbstore
+    p, _ = env
+
+    async def access(user, pid):
+        return (user.sub, pid) == (PRIYA.sub, "p-sales"), False
+    monkeypatch.setattr(nbstore, "access", access)
+    monkeypatch.setattr(svc, "allowed", lambda user, pid: asyncio.sleep(0, set()))
+    run(ps.activate(run(ps.request(MARCO, p, "p-fin", "fin_lh", accept=True)), p, "Priya"))
+    of = lambda user, table: run(governance.products_of(user, "sales_lh", "dbo", table))                        # noqa: E731
+    assert of(PRIYA, "orders") == [{"id": p["id"], "name": "Sales orders", "workspaces": 1}] == of(DANA, "orders")
+    assert of(MARCO, "orders") == [{"id": p["id"], "name": "Sales orders", "workspaces": None}]
+    assert of(PRIYA, "customers") == []
+
+
+def test_how_far_a_change_reaches():
+    from app.governance import reaches
+    table, report, p = {"name": "a.b.c"}, {"name": "R", "dash_id": 3}, lambda n: {"id": 1, "name": "P", "workspaces": n}
+    assert reaches([], []) == ""
+    assert reaches([table, table, report], [p(8)]) == "2 tables, 1 report and 1 data product that 8 workspaces read"
+    assert reaches([table], [p(1)]) == "1 table and 1 data product that 1 workspace reads"
+    assert reaches([], [p(None)]) == "1 data product"

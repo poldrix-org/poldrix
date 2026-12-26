@@ -1,10 +1,12 @@
 {# The table list beside Query Studio (main.sql_explorer): click a name to put it in the SQL, or in Visual to start from it,
    join it, group by a column or add a measure. #}
 <div class="qs-x-head"><b>Tables</b> <input type="search" class="qs-x-find" placeholder="Find" aria-label="Find a table or column"
-  oninput="const q=this.value.toLowerCase();this.closest('.qs-explorer').querySelectorAll('.qs-x-t').forEach(t=>{t.hidden=!!q&&!t.textContent.toLowerCase().includes(q)})"></div>
-{% for t in tables %}
-<details class="qs-x-t">
-  <summary><button type="button" class="qs-x-name" data-qs-insert="{{ t.name }}" data-kind="table" title="{{ t.name }}: {{ t.description or 'put its name in the SQL; in Visual: start from it or join it' }}">{{ t.name }}</button>
+  oninput="const q=this.value.toLowerCase();this.closest('.qs-explorer').querySelectorAll('.qs-x-t').forEach(t=>{t.hidden=!!q&&!(t.dataset.name+' '+t.textContent).toLowerCase().includes(q)});this.closest('.qs-explorer').querySelectorAll('.qs-x-schema').forEach(h=>{let n=h.nextElementSibling;while(n&&n.matches('.qs-x-t')&&n.hidden)n=n.nextElementSibling;h.hidden=!(n&&n.matches('.qs-x-t'))})"></div>
+{% set at = namespace(schema='') %}
+{% for t in tables %}{% set schema = t.name.rpartition('.')[0] %}
+{% if schema != at.schema %}{% set at.schema = schema %}<div class="qs-x-schema" title="{{ schema }}">{{ schema }}</div>{% endif %}
+<details class="qs-x-t" data-name="{{ t.name }}">
+  <summary><button type="button" class="qs-x-name" data-qs-insert="{{ t.name }}" data-kind="table" title="{{ t.name }}: {{ t.description or 'put its name in the SQL; in Visual: start from it or join it' }}">{{ t.name.rpartition('.')[2] }}</button>
     {% if t.state == 'certified' %}<span class="badge cert" title="Certified">Certified</span>{% elif t.state == 'promoted' %}<span class="badge prom" title="Promoted">Promoted</span>{% endif %}
     {% if t.rows_limited %}<span class="badge lock" title="Row rules show you only some of its rows">rows</span>{% endif %}</summary>
   {% if t.description %}<p class="qs-x-d">{{ t.description }}</p>{% endif %}

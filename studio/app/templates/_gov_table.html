@@ -177,12 +177,12 @@
     <form {% if may_describe %}hx-post="{{ base }}/columns" {{ hx('columns') }}{% endif %}>
     <div class="table-scroll"><table class="items gov-cols">
       <caption class="sr-only">Columns of {{ schema }}.{{ table }}</caption>
-      <thead><tr><th>Column</th><th>Type</th><th title="A header for people: in Excel (the add-in, Open in Excel) where they choose friendly names">Display name</th><th>Description</th><th>Glossary term</th><th title="How the numbers are shown in Excel (the feed, the add-in, Open in Excel)">Shown as</th></tr></thead>
+      <thead><tr><th>Column</th><th title="A header for people: in Excel (the add-in, Open in Excel) where they choose friendly names">Display name</th><th>Description</th><th>Glossary term</th><th title="How the numbers are shown in Excel (the feed, the add-in, Open in Excel)">Shown as</th></tr></thead>
       <tbody>{% for name, typ in cols %}{% set c = cinfo.get(name, {}) %}
-        <tr><td><code>{{ name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}</td><td><small class="muted">{{ typ }}</small></td>
+        <tr><td><code>{{ name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}<div><small class="muted">{{ typ }}</small></div></td>
           {% if may_describe %}
           <td><input name="l:{{ name }}" value="{{ c.label or '' }}" maxlength="80" aria-label="Display name of {{ name }}" placeholder="{{ name | replace('_', ' ') | capitalize }}"></td>
-          <td><input name="d:{{ name }}" value="{{ c.description or '' }}" maxlength="2000" aria-label="Description of {{ name }}" placeholder="What it holds"></td>
+          <td><textarea name="d:{{ name }}" rows="{{ (c.description or '') | length // 36 + 1 }}" maxlength="2000" aria-label="Description of {{ name }}" placeholder="What it holds">{{ c.description or '' }}</textarea></td>
           <td><select name="t:{{ name }}" aria-label="Glossary term of {{ name }}"><option value="">—</option>
             {% for t in terms %}<option value="{{ t.id }}" {{ 'selected' if c.term_id == t.id }}>{{ t.name }}{{ ' · ' ~ t.domain_name if t.domain_name and (not p.domain or t.domain_id != p.domain.id) }}{{ ' (draft)' if t.status == 'draft' }}</option>{% endfor %}</select></td>
           <td>{% if typ.split('(')[0] in number_types %}<select name="f:{{ name }}" aria-label="How {{ name }} is shown"><option value="">as it is</option>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon %}
+{% from "_macros.html" import icon, run_status, run_marks %}
 {% block title %}Home{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -8,7 +8,7 @@
   {% if can_create %}<div class="actions"><a role="button" href="/workspaces/new">+ New workspace</a>{% if quota_left is not none %}<div class="muted" style="font-size:.8rem;text-align:right">{{ quota_left }} left</div>{% endif %}</div>{% endif %}
 </div>
 
-{% if monitor_failures %}<p class="notice error">{{ monitor_failures }} run{{ '' if monitor_failures == 1 else 's' }} failed since you last opened Monitor. <a href="/monitor?view=runs&status=failed">See what failed</a></p>{% endif %}
+{% if needs is none %}<div hx-get="/find/needs" hx-trigger="load" hx-swap="outerHTML"></div>{% else %}{% include "_needs.html" %}{% endif %}
 <div hx-get="/find/home" hx-trigger="load"></div>
 <div class="list-head"><h2>Your workspaces{% if workspaces | length > 6 %} <small class="muted">({{ workspaces | length }})</small>{% endif %}</h2>
   {% if workspaces | length > 6 %}<input type="search" class="list-filter" data-filter="#home-ws" data-filter-items=".card" placeholder="Filter workspaces…" aria-label="Filter your workspaces by name">{% endif %}</div>
@@ -30,11 +30,11 @@
 <h2>Recent runs</h2>
 {% if runs %}
 <table class="items panel">
-  <thead><tr><th>Pipeline</th><th>Workspace</th><th>Status</th><th>Started</th></tr></thead>
-  <tbody>{% for r in runs[:8] %}
-    <tr><td class="name"><a href="{{ r.url }}">{{ icon({'lakeview': 'view', 'job': 'lakehouse'}.get(r.kind, 'pipeline'), 'sm') }} {{ r.pipeline }}</a></td>
-      <td>{{ r.workspace }}</td><td><span class="status {{ r.status | lower }}">{{ r.status | lower }}</span></td>
-      <td><small>{{ r.start | ts if r.start else '' }}</small></td></tr>
+  <thead><tr><th>Pipeline</th><th>Workspace</th><th>Status</th><th>Last runs</th><th>Started</th></tr></thead>
+  <tbody>{% for r in runs %}
+    <tr><td class="name"><a href="{{ r.url }}">{{ icon({'lakeview': 'view', 'job': 'lakehouse'}.get(r.kind, 'pipeline'), 'sm') }} {{ r.name }}</a></td>
+      <td>{{ r.workspace }}</td><td>{{ run_status(r.last.status) }}</td><td>{{ run_marks(r.results) }}</td>
+      <td><small>{{ r.last.start | ts if r.last.start else '' }}</small></td></tr>
   {% endfor %}</tbody>
 </table>
 {% else %}<p class="muted">No pipeline runs yet.</p>{% endif %}

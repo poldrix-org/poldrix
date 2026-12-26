@@ -2137,7 +2137,8 @@ async def runs(pipeline_id: int, limit=20) -> list[dict]:
     """The pipeline's runs, newest first: {id, status, start, end, trigger, by} (a run that paused for an answer: WAITING)."""
     from . import runs as rq
     out = [{"id": r["id"], "status": r["status"], "start": r["started"], "end": r["ended"],
-            "trigger": r["tags"].get("poldrix/trigger"), "by": r["tags"].get("poldrix/by")} for r in rq.find(pipeline_id=pipeline_id, limit=limit)]
+            "trigger": r["tags"].get("poldrix/trigger"), "by": r["tags"].get("poldrix/by"),
+            "moved": rq.moved(r)} for r in rq.find(pipeline_id=pipeline_id, limit=limit)]
     from . import approvals                                    # (a run that ended to wait for an answer: it waits, it didn't fail)
     paused = approvals.paused_runs([x["id"] for x in out if x["status"] == "FAILURE"])
     for r in out:
@@ -2445,6 +2446,8 @@ def step_states(steps: list, status: str | None, events: list, outputs: list) ->
         target.append(line)
         if current and (line["level"] == "error" or msg.startswith("error:")):
             e_ = readable(msg)
+            if msg.startswith("error:") and any(o["error"] and e_.endswith(o["error"].splitlines()[-1][:1000]) for o in out):
+                continue                                      # (the run's summary repeats a failed step's error, or its last line)
             own = (steps[current - 1].get("name") if isinstance(steps[current - 1], dict) else None) or f"step{current}"
             out[current - 1]["error"] = e_[len(own) + 2:] if e_.startswith(own + ": ") else e_      # (the run's summary names the step first)
     st = (status or "").upper()
@@ -2479,6 +2482,63 @@ def step_states(steps: list, status: str | None, events: list, outputs: list) ->
         out[0]["state"], out[0]["error"] = "failed", readable(next(
             (l["message"] for l in reversed(setup) if l["level"] == "error"), "failed during setup"))
     return out
+
+
+_CELL = re.compile(r"^([A-Za-z_][\w.]*)(?:: (.*?))? \(cell (\d+)(?:, line (\d+)(?:: (.*))?)?\)$", re.S)
+_TRY = re.compile(r"\btry (\d+) of (\d+) failed \((.*)\); trying again in \d+ s$", re.S)
+
+
+def error_parts(state: dict) -> dict | None:
+    """A failed step's error in its parts: {type, message, cell, line, code, tries, same} (type "" when it isn't a notebook
+    cell's: message has it all). tries: how often it was tried; same: every try ended in this error."""
+    error = state.get("error") or ""
+    if not error:
+        return None
+    m = _CELL.match(error)
+    earlier = [readable(t[3]) for ln in state.get("lines") or [] if (t := _TRY.search(str(ln.get("message") or "")))]
+    return {"type": m[1] if m else "", "message": (m[2] or "") if m else error, "cell": m[3] if m else None, "line": m[4] if m else None,
+            "code": (m[5] or "") if m else "", "tries": len(earlier) + 1, "same": bool(earlier) and all(x == error for x in earlier)}
+
+
+_ROWS_TO = re.compile(r"^step (\d+)/\d+ \((?:copy|foreach)\)[^:]*: (\d+) rows? -> ([^\s.]+)\.(\S+) \((.*)$", re.S)
+_ROWS_NONE = re.compile(r"^step (\d+)/\d+ \(copy\): (?:the source has no rows; nothing to update|0 new or changed of \d+ file)")
+
+
+def moved(steps: list, events: list) -> list[dict]:
+    """What a run's copy steps brought in, from its log: [{step, lakehouse, into, rows, changed, connection}], per step and
+    table. changed: rows new or changed; None when the table was copied whole (what was new in it isn't known)."""
+    got: dict[tuple, dict] = {}
+    for e in events:
+        msg = str(e.get("message") or "")
+        if m := _ROWS_TO.match(msg):
+            i, lh, into, rows, how = int(m[1]), m[3], m[4], int(m[2]), m[5]
+            c = re.search(r"\b(-?\d+) changed or new\b", how)
+            changed = max(0, int(c[1])) if c else rows if how.startswith("append") else None
+        elif (m := _ROWS_NONE.match(msg)) and int(m[1]) <= len(steps):
+            s = steps[int(m[1]) - 1]
+            i, lh, into, rows, changed = int(m[1]), s.get("lakehouse") or "", s.get("target") or "", 0, 0
+        else:
+            continue
+        if not 1 <= i <= len(steps):
+            continue
+        t = got.setdefault((i, lh, into), {"step": i, "lakehouse": lh, "into": into, "rows": 0, "changed": 0,
+                                           "connection": steps[i - 1].get("connection") or ""})
+        t["rows"] += rows
+        t["changed"] = None if changed is None or t["changed"] is None else t["changed"] + changed
+    return [got[k] for k in sorted(got)]
+
+
+def moved_words(tables: list[dict]) -> dict:
+    """moved() in words: {"what": "Nothing new arrived", "where": "in 9 tables from sales_erp"}."""
+    n = lambda k, one: f"{k:,} {one}{'' if k == 1 else 's'}"                          # noqa: E731
+    known, whole = [t for t in tables if t["changed"] is not None], [t for t in tables if t["changed"] is None]
+    total, source = sum(t["changed"] for t in known), {t["connection"] for t in tables}
+    if not known:
+        what = f"{n(sum(t['rows'] for t in whole), 'row')} copied"
+    else:
+        what = f"{total:,} new or changed row{'' if total == 1 else 's'}" if total else "Nothing new arrived"
+    where = f"in {n(len(known or whole), 'table')}" + (f", {n(len(whole), 'table')} copied whole" if known and whole else "")
+    return {"what": what, "where": where + (f" from {next(iter(source))}" if len(source) == 1 and "" not in source else "")}
 
 
 def setup_lines(events: list, n: int) -> list[dict]:

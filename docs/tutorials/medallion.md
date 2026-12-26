@@ -27,7 +27,7 @@ report on gold.
 | # | Fabric | In Studio |
 |---|---|---|
 | 1 | Workspace, lakehouse SalesLakehouse with schemas | **+ New item → Lakehouse** `saleslakehouse` (every lakehouse has schemas) |
-| 2 | Files → Upload folder `tutorial` | Lakehouse → **Files**: **Upload folder** (keeps the subfolders), or **Get from link** per file |
+| 2 | Files → Upload folder `tutorial` | Lakehouse → **Files** → **Upload**: a folder (keeps the subfolders), or a link per file |
 | 3 | Tables → New schema shortcut → Files/tutorial, rename to `bronze` | Files → `tutorial` → on each folder **Load to table (all files)**, schema `bronze`, table = folder name, values with leading zeros **read as numbers** |
 | 4 | Upload the tutorial's Notebook, attach the lakehouse | **+ New item → Notebook**, paste the cells (each a `%%sql` cell) |
 | 5 | Run all | the notebook page's **Run all** |

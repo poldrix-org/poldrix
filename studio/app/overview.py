@@ -111,6 +111,56 @@ async def all_alerts(user, ws: str = "", kind: str = "", state: str = "") -> lis
     return sorted(out, key=lambda a: (ORDER.index(a["state"]), -(a["last"] or 0), a["name"].lower()))
 
 
+# ── what needs somebody (home) ────────────────────────────────────────────
+_needs: dict[str, tuple[float, list]] = {}
+_working: dict[str, asyncio.Task] = {}
+NEEDS_TTL = 60
+
+
+def needs_known(user) -> list[dict] | None:
+    """What needs this person as counted in the last minute; None: not known (needs() counts it)."""
+    at, rows = _needs.get(user.sub, (0.0, []))
+    return rows if time.time() - at < NEEDS_TTL else None
+
+
+async def _count_needs(user) -> list[dict]:
+    from . import datagov, monitor, services as svc
+    out = []
+    firing = await all_alerts(user, state="firing")
+    if firing:
+        kinds = {k: sum(a["kind"] == k for a in firing) for k in KINDS}
+        out.append({"n": len(firing), "what": f"alert{'' if len(firing) == 1 else 's'} firing", "url": "/alerts?state=firing", "level": "bad",
+                    "about": "Tables behind or failing their checks" if kinds["quality"] == len(firing) else
+                    ", ".join(f"{n} {KINDS[k][0].lower() + KINDS[k][1:] if k != 'alert' else KINDS[k]}" for k, n in kinds.items() if n)})
+    wss = {w["project-id"]: w["project-name"] for w in await svc.my_workspaces(user)}
+    failed = monitor.filter_runs(user, await monitor.runs(user, wss), "failed", range_="7d")      # (what Monitor shows behind the link)
+    if failed:
+        where = sorted({r["workspace"] for r in failed}, key=str.lower)
+        out.append({"n": len(failed), "what": f"run{'' if len(failed) == 1 else 's'} failed in 7 days", "url": "/monitor?view=runs&status=failed", "level": "bad",
+                    "about": f"In {' and '.join(where)}" if len(where) < 3 else f"In {len(where)} workspaces"})
+    todo = datagov.todo_count(user)
+    if todo:
+        out.append({"n": todo, "what": f"table{'' if todo == 1 else 's'} need{'s' if todo == 1 else ''} you", "url": "/governance", "level": "warn", "about": "Your Data Governance to-do"})
+    return out
+
+
+async def needs(user) -> list[dict]:
+    """What needs this person: firing alerts, failed runs, their governance to-do ([{n, what, about, url, level}], without
+    what there's none of). Alerts look at every workspace, so it's counted at most once a minute per person."""
+    if (known := needs_known(user)) is not None:
+        return known
+    t = _working.get(user.sub)
+    if t is None:
+        t = _working[user.sub] = asyncio.create_task(_count_needs(user))
+        t.add_done_callback(lambda _: _working.pop(user.sub, None))
+    rows = await asyncio.shield(t)
+    now = time.time()
+    for k in [k for k, (at, _) in _needs.items() if now - at > NEEDS_TTL]:
+        _needs.pop(k, None)
+    _needs[user.sub] = (now, rows)
+    return rows
+
+
 async def streams(user) -> list[dict]:
     """Every eventstream of somebody's workspaces, with what listens to it (the counts come apart: they ask the broker)."""
     ws = [w for w in await mine(user) if rt.info(w["pid"]) is not None]

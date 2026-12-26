@@ -2,7 +2,7 @@
 import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
-from .. import bundle, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, pipelines as pl, realtime as rt, recycle, services as svc
+from .. import bundle, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import FOLDER_COOKIE, _asked, _workspace, _writer, flash_redirect, page, tpl
@@ -33,15 +33,26 @@ async def find_home(request: Request, user: User = Depends(current_user)):
     return tpl.TemplateResponse(request, "_found.html", await finder.home(user))
 
 
+@router.get("/find/needs", response_class=HTMLResponse)
+async def find_needs(request: Request, user: User = Depends(current_user)):
+    """Home's "Needs you", when it wasn't counted in the last minute: after the page, which doesn't wait for it."""
+    try:
+        needs = await overview.needs(user)
+    except Exception as e:                         # noqa: BLE001 — home stays as it is without it
+        print(f"studio: what needs {user.username}: {e!r}", flush=True)
+        needs = []
+    return tpl.TemplateResponse(request, "_needs.html", {"needs": needs})
+
+
 @router.get("/", response_class=HTMLResponse)
 async def home(request: Request, user: User = Depends(current_user)):
-    try:
-        runs = await itm.monitor(user, limit=8)
-    except Exception:
-        runs = []
     pinned = finder.pinned(user.sub)
     wss = sorted(await svc.my_workspaces(user), key=lambda w: (w["project-id"] not in pinned, w["project-name"].lower()))   # (favorites first)
-    return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned)
+    try:
+        runs = mon.recent({w["project-id"]: w["project-name"] for w in wss})
+    except Exception:                              # noqa: BLE001 — the page opens without them
+        runs = []
+    return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned, needs=overview.needs_known(user))
 
 
 async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
@@ -137,6 +148,30 @@ async def new_workspace(name: str = Form(...), template: str = Form(""), user: U
     return RedirectResponse(f"/w/{pid}", status_code=303)
 
 
+def _last_runs(pid: str, items: list[dict]) -> dict[str, dict] | None:
+    """The last run of every item that runs, by its ref: pipelines and what is one (copy jobs, mirrors, Spark jobs, dataflows,
+    alerts), and notebooks by the runs of just that notebook (Run now, its schedule). None: nothing here runs."""
+    if not any((it.get("ref") or "").startswith(("pipeline:", "notebook:")) for it in items):
+        return None
+    try:
+        last = mon.latest([pid])
+        pipes = pl.list_for(pid)
+    except Exception:                              # noqa: BLE001 — the list opens without them
+        return None
+    out: dict[str, dict] = {}
+    for p in pipes:
+        if not (rs := last.get(p["id"])):
+            continue
+        r = {**rs[0], "url": f"/w/{pid}/pipelines/{p['id']}/runs/{rs[0]['run_id']}"}
+        refs = [f"pipeline:{p['id']}"]
+        if [s["kind"] for s in p["steps"]] == ["notebook"]:
+            refs.append(f"notebook:{p['steps'][0].get('notebook')}")
+        for ref in refs:
+            if ref not in out or (r["start"] or 0) > (out[ref]["start"] or 0):
+                out[ref] = r
+    return out
+
+
 @router.get("/w/{pid}", response_class=HTMLResponse)
 async def workspace(request: Request, pid: str, folder: int = 0, user: User = Depends(current_user)):
     ws = await _workspace(user, pid)
@@ -168,7 +203,7 @@ async def workspace(request: Request, pid: str, folder: int = 0, user: User = De
         return {"f": f, "anc": anc, "children": [node(c, anc + [f["id"]]) for c in sorted(kids.get(f["id"], []), key=lambda x: x["name"].lower())],
                 "items": sorted(inside.get(f["id"], []), key=lambda x: x["name"].lower())}
     tree = [node(f, []) for f in sorted(kids.get(folder or None, []), key=lambda x: x["name"].lower())]
-    resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, all_count=len(items), starred_items=finder.starred_urls(user.sub),
+    resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, last_runs=_last_runs(pid, items), all_count=len(items), starred_items=finder.starred_urls(user.sub),
                       subfolders=subs, folder=folder or None, tree=tree, crumbs_path=folders.path(pid, folder or None),
                       folder_counts=counts, move_targets=folders.tree(pid), item_types={**itm.TYPES, **itm.LIST_TYPES}, item_groups=itm.GROUPS, list_groups=itm.LIST_GROUPS, group_of=itm.GROUP_OF, binned=len(recycle.list_for(pid)),
                       member=await svc.is_member(user, pid))

@@ -432,10 +432,10 @@ TOUR = Tour(
         Step("files", "Bronze: land the raw files",
              "Bronze starts as files, untouched. The sample is ten CSVs in five folders (agent, agent_commissions, "
              "location, orders, sales). Put them under <code>Files/tutorial/<folder>/</code>: in the lakehouse's "
-             "<b>Files</b>, either <b>Upload folder</b> (after downloading the sample folder from GitHub) or paste each "
-             "link below into <b>Get from link</b> inside the right folder (make the folders with <b>New folder</b>). "
+             "<b>Files</b>, open <b>Upload</b>: a folder (after downloading the sample folder from GitHub), or paste each "
+             "link below under <b>From a link</b> inside the right folder (make the folders with <b>New folder</b>). "
              "Ten links is tedious: doing two by hand and letting the tour fetch the rest is fine.",
-             where="/w/{pid}/lh/{lh}?pane=files", highlight="#upload-folder, #upload-url",
+             where="/w/{pid}/lh/{lh}?pane=files", highlight="#files-upload > summary",
              snippet=links_text, snippet_label="The ten files", check=files_check, do=files_do,
              tools=("Lakehouse Files",), fabric="Lakehouse → Files → Upload folder"),
         Step("bronze", "Bronze: files become tables",

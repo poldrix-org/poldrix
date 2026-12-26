@@ -718,24 +718,66 @@ def forget_workspace(pid: str):
     db.x("delete from connection_shares where owner_pid=? or to_pid=?", pid, pid)
 
 
-def steps_use(steps, name, kinds: tuple | None = None) -> bool:
-    """A pipeline may read a connection when a step names it, or a Web step uses it as a secret. kinds: only steps of these
-    kinds count (a shared connection: Copy and Mirror steps)."""
+def named_in(steps, kinds: tuple | None = None) -> set[str]:
+    """The connections a pipeline's steps may read: the ones a step names, and the ones a Web step uses as a secret. kinds:
+    only steps of these kinds count (a shared connection: Copy and Mirror steps)."""
     from . import pipeline_templates as T, pipelines as pl
+    out = set()
     for s in pl.all_steps(steps):
         if kinds is not None and s.get("kind") not in kinds:
             continue
-        if s.get("connection") == name:
-            return True
+        if s.get("connection"):
+            out.add(s["connection"])
         if s.get("kind") == "web":
             for k in ("headers", "body", "source_url"):
                 if T.has_template(s.get(k)):
                     try:
-                        if name in T.secrets_used(s[k]):
-                            return True
+                        out |= set(T.secrets_used(s[k]))
                     except T.TemplateProblem:
                         pass
-    return False
+    return out
+
+
+def steps_use(steps, name, kinds: tuple | None = None) -> bool:
+    """A pipeline may read a connection (named_in)."""
+    return name in named_in(steps, kinds)
+
+
+def _kind_of(p: dict) -> str:
+    st = p.get("settings") or {}
+    if st.get("copy_job"):
+        return "copy job"
+    if st.get("dataflow"):
+        return "dataflow"
+    return "mirror" if p["steps"] and all(s.get("kind") == "mirror" for s in p["steps"]) else "pipeline"
+
+
+def used_in(pid: str, others: list[str] = ()) -> dict[str, dict]:
+    """What uses each connection of a workspace: {name: {here: [{id, name, kind, url, last}], there: {workspace id: [names]}}}.
+    here: its own pipelines, copy jobs, mirrors and dataflows, with their last run (monitor.latest); there: the ones of the
+    workspaces it's shared with (others) whose Copy and Mirror steps get this one by that name, not one of their own."""
+    from . import monitor, pipelines as pl
+    out: dict[str, dict] = {}
+    last = monitor.latest([pid])
+    at = lambda name: out.setdefault(name, {"here": [], "there": {}})                         # noqa: E731
+    for p in pl.list_for(pid):
+        for name in named_in(p["steps"]):
+            at(name)["here"].append({"id": p["id"], "name": p["name"], "kind": _kind_of(p), "url": f"/w/{pid}/pipelines/{p['id']}",
+                                     "last": (last.get(p["id"]) or [None])[0]})
+    for to in dict.fromkeys(others):
+        mine = {r["name"] for r in shared_in(to) if r["shared_by"] == pid}
+        for p in pl.list_for(to) if mine else []:
+            for name in named_in(p["steps"], SHARED_STEPS) & mine:
+                at(name)["there"].setdefault(to, []).append(p["name"])
+    return out
+
+
+def used_words(rows: list[dict]) -> str:
+    """"4 copy jobs, 1 mirror": how many of each kind use a connection."""
+    n: dict[str, int] = {}
+    for r in rows:
+        n[r["kind"]] = n.get(r["kind"], 0) + 1
+    return ", ".join(f"{c} {k if c == 1 else k + 's'}" for k, c in sorted(n.items(), key=lambda x: -x[1]))
 
 
 # ── a connection used from code: the query runs here, the password never leaves Studio ──

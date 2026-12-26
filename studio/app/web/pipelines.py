@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response, Streamin
 from html import escape
 from .. import (
     aiconfig, copyjobs, datagov, audit, mailer, subs, triggers, connections as cn, approvals, pipelinegrants,
-    launcher, nbstore, pipelines as pl, recycle, schedules, semantic, services as svc, sparkadvice, streamjobs, udf)
+    launcher, nbstore, pipelines as pl, recycle, schedules, runs as rq, semantic, services as svc, sparkadvice, streamjobs, udf)
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _file_new, _granted_to, _streams, _workspace, _writer, flash_redirect, page, tpl
@@ -157,10 +157,11 @@ async def pipeline_page(request: Request, pid: str, pipeline_id: int,
             except Exception:                    # noqa: BLE001 — slow: the tables without results
                 last = None
         copy_tables = {"run": runs[0] if runs and last else None, "tables": copyjobs.table_states(p["settings"]["copy_job"], used, last["states"] if last else None)}
+    marks = [{"status": {"SUCCESS": "success", "FAILURE": "failed", "STARTED": "running"}.get(r["status"], str(r["status"]).lower()), "start": r["start"]} for r in runs]
     stream = {**streamjobs.status(p["id"]), "cfg": pl.streaming_of(p)} if pl.streaming_of(p) else None
     return await page(request, "pipeline.html", user, ws=ws, p=p, runs=runs, handled=pl.handled([r["id"] for r in runs if r["status"] == "SUCCESS"]),
                 can_write=can_write, enabled=pl.identity(pid) is not None, copy_tables=copy_tables, modes=copyjobs.MODES, grants=await _grant_box(user, pid, p),
-                stream=stream)
+                stream=stream, marks=marks, moved_words=pl.moved_words)
 
 
 @router.get("/w/{pid}/pipelines/{pipeline_id:int}/series", response_class=HTMLResponse)
@@ -364,12 +365,15 @@ async def _run_state(pid, pipeline_id, run_id, steps=None, full: bool = True):
     outputs = await pl.outputs(pid, pipeline_id, run_id)
     steps = steps if steps is not None else pl.get(pid, pipeline_id)["steps"]
     states = pl.step_states(steps, status, events, outputs)
+    for s in states:
+        s["why"] = pl.error_parts(s)
     if not full:
         return {"status": status, "info": {**info, "params": {}}, "handled": pl.handled([run_id]).get(run_id, 0), "events": [], "outputs": [],
                 "went_on": approvals.went_on(run_id) if status == "CONTINUED" else None, "failed_items": {},
                 "states": pl.bare_states(states), "setup": [], "advice": None, "hidden": pl.OUTPUTS_HIDDEN,
                 "summary": pl.error_summary(run_id) if status in ("FAILURE", "CANCELED") else ""}
-    return {"status": status, "info": info, "handled": pl.handled([run_id]).get(run_id, 0), "events": events, "outputs": outputs,
+    moved = pl.moved(steps, events) or rq.moved(rq.get(run_id) or {})
+    return {"status": status, "info": info, "moved": moved, "moved_words": pl.moved_words(moved) if moved else None, "handled": pl.handled([run_id]).get(run_id, 0), "events": events, "outputs": outputs,
             "went_on": approvals.went_on(run_id) if status == "CONTINUED" else None,
             "failed_items": pl.failed_items(run_id) if status in ("FAILURE", "CANCELED") else {},
             "states": states, "setup": pl.setup_lines(events, len(steps)),

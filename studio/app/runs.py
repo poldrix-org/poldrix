@@ -89,6 +89,8 @@ def init():
         c.executescript(SCHEMA)
         if "cancel_at" not in {r[1] for r in c.execute("pragma table_info(runs)")}:      # (a table from before it)
             c.execute("alter table runs add column cancel_at real")
+        if "moved" not in {r[1] for r in c.execute("pragma table_info(runs)")}:          # (what its copies brought in: _keep_moved)
+            c.execute("alter table runs add column moved text")
         if "pending" not in {r[1] for r in c.execute("pragma table_info(schedule_ticks)")}:   # (a due time being started: tick)
             c.execute("alter table schedule_ticks add column pending real")
 
@@ -139,6 +141,21 @@ def find(workspace_id: str | None = None, pipeline_id: int | None = None, status
         args += ids
     sql = "select * from runs" + (" where " + " and ".join(where) if where else "") + " order by created desc limit ?"
     return [_row(r) for r in db.q(sql, *args, int(limit))]
+
+
+def latest(workspace_ids, per: int = 1, pipeline_ids=None) -> dict[int, list[dict]]:
+    """The newest `per` runs of every pipeline of these workspaces, newest first: {pipeline id: runs}. One question for all of
+    them (ix_runs_pipeline), however often one of them runs."""
+    pids = [p for p in workspace_ids if p]
+    if not pids or (pipeline_ids is not None and not pipeline_ids):
+        return {}
+    only = "" if pipeline_ids is None else f" and p.id in ({','.join('?' * len(pipeline_ids))})"
+    out: dict[int, list[dict]] = {}
+    for r in db.q(f"select r.* from pipelines p join runs r on r.id in (select id from runs where pipeline_id=p.id order by created desc limit ?) "
+                  f"where p.project_id in ({','.join('?' * len(pids))}) and r.workspace_id=p.project_id{only} order by r.created desc",
+                  int(per), *pids, *(int(i) for i in pipeline_ids or [])):
+        out.setdefault(r["pipeline_id"], []).append(_row(r))
+    return out
 
 
 def counts() -> dict[str, int]:
@@ -376,8 +393,29 @@ def _later(coro):
     task.add_done_callback(_tasks.discard)
 
 
+def moved(r: dict) -> list[dict]:
+    """What a run's copy steps brought in (pipelines.moved), as it was kept when the run ended."""
+    try:
+        return json.loads(r.get("moved") or "[]")
+    except ValueError:
+        return []
+
+
+def _keep_moved(run_id: str):
+    """Keep with the run what its copy steps brought in: its log goes sooner than the run (LOG_DAYS, RUN_DAYS)."""
+    from . import pipelines as pl
+    lines = db.q("select message from run_logs where run_id=? and message like 'step %' and (message like '% rows -> %' or message like '%nothing to update%' "
+                 "or message like '%0 new or changed of %') order by seq", run_id)
+    if lines and (tables := pl.moved(pl.run_steps(run_id) or [], lines)):
+        db.x("update runs set moved=? where id=?", json.dumps(tables), run_id)
+
+
 async def _after_end(run_id: str):
     from . import notify
+    try:
+        _keep_moved(run_id)
+    except Exception as e:                                           # noqa: BLE001
+        log.warning("what run %s copied: %r", run_id, e)
     try:
         await notify.run_finished(run_id)
     except Exception as e:                                           # noqa: BLE001

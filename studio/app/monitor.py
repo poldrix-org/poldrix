@@ -7,7 +7,6 @@ Runs come from three places: pipeline runs (runs.py; scheduled notebooks, mirror
 view schedules are pipelines too), lake view refreshes people start (SQL, notebooks), and
 Studio's background jobs (Load to table, Refresh all). Only the workspaces a person belongs to
 (platform admins: all of them); one seen only through a shared table isn't theirs to watch."""
-import asyncio
 import json
 import re
 import time
@@ -15,7 +14,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import config, db, jobs, nbstore, pipelines as pl, schedules, services as svc
+from . import config, db, nbstore, pipelines as pl, schedules, services as svc
 from .auth import User
 
 RANGES = {"24h": ("Last 24 hours", 86400), "7d": ("Last 7 days", 7 * 86400), "30d": ("Last 30 days", 30 * 86400)}

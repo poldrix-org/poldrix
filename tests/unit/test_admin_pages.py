@@ -306,9 +306,10 @@ def test_the_disk_says_whats_free_and_how_fast_it_fills(web):
 def test_workspaces_say_whom_to_call(web, monkeypatch):
     from app import monitor as mon
 
-    async def runs(user, names, *a, **k):
-        return [{"pid": "w-log", "status": "failed", "start": time.time() - 60}, {"pid": "w-fin", "status": "success", "start": time.time()}]
-    monkeypatch.setattr(mon, "runs", runs)
+    def per_workspace(names, *a, **k):
+        last = {"w-log": {"status": "failed", "start": time.time() - 60}, "w-fin": {"status": "success", "start": time.time()}}
+        return {pid: {"last": last.get(pid), "failed": int(pid == "w-log")} for pid in names}
+    monkeypatch.setattr(mon, "per_workspace", per_workspace)
     db.x("insert into workspace_owners values ('w-sales', 'someone-gone', 1)")
     html = web.get("/admin/workspaces").text
     assert "Made by" not in html and "Mia Berg" in html and "only a service account" in html and ">no admin</span>" in html

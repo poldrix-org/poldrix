@@ -42,7 +42,7 @@ create index if not exists ix_quality_results on quality_results(check_id, id);
 MIGRATIONS = {
     "quality_checks": [("dimension", "text"), ("weight", "integer"), ("name", "text"), ("template_id", "integer")],
     "quality_results": [("in_scope", "integer"), ("passed", "integer"), ("pct", "real"), ("snapshot", "text"), ("slices", "text"),
-                        ("sample", "text"), ("extra", "text"), ("broken", "integer")],      # (broken: the check couldn't run)
+                        ("sample", "text"), ("extra", "text"), ("broken", "integer"), ("upto", "text")],      # (broken: the check couldn't run)
 }
 OLD_TEXT = re.compile(r"^(none|[\d,]+) of ([\d,]+) rows")
 _running: dict[int, asyncio.Lock] = {}
@@ -213,7 +213,7 @@ def with_results(tid: int, n: int = 30) -> list[dict]:
         c["text"], c["title"], c["own_sql"] = describe(c), qr.title(c), qr.own_sql(c)
         c["target"] = qr.target(c)
         c["history"] = [_result(h) for h in db.q(
-            "select id, run, at, ok, value, text, via, who, in_scope, passed, pct, slices, extra, snapshot, broken, sample is not null as sample "
+            "select id, run, at, ok, value, text, via, who, in_scope, passed, pct, slices, extra, snapshot, broken, upto, sample is not null as sample "
             "from quality_results where check_id=? order by id desc limit ?", c["id"], n)]
         c["last"] = c["history"][0] if c["history"] else None
         c["pct"] = c["last"]["pct"] if c["last"] else None
@@ -501,6 +501,8 @@ async def measure_one(user, pid: str, t: dict, c: dict, types: dict, prior: dict
         n, good = _sla(c.get("id"), ok, now)
         out = {"ok": ok, "in_scope": n, "passed": good, "pct": round(100 * good / n, 4), "value": None if v is None else float(v),
                "text": text + f"; on time in {good} of {n} runs (last {SLA_DAYS} days)" if n > 1 else text}
+        if c["columns"] and v is not None:
+            out["upto"] = _day(float(v), types[c["columns"][0]])
     elif kind == "volume":
         if p["what"] == "added":
             since = (prior or {}).get("at") or (now - 86400)
@@ -663,6 +665,15 @@ def _ratio(c: dict, cols: list[str], rows) -> dict:
     return out
 
 
+def _day(newest: float, typ: str) -> str:
+    """The day a freshness column's newest value is on (_newest: a date counts till its end, a time without a zone as UTC)."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from . import schedules
+    t = typ.lower()
+    return dt.datetime.fromtimestamp(newest - (86400 if t.startswith("date") else 0), ZoneInfo(schedules.TZ) if "with time zone" in t else dt.timezone.utc).date().isoformat()
+
+
 def _newest(c: dict, types: dict) -> str:
     n = c["columns"][0]
     x, t = qr.col(n), types[n]
@@ -763,12 +774,12 @@ async def run(pid: str, tid: int, user=None, via: str = "manual", who: str = "")
             for x, f in zip(checks, found):
                 if not c.execute("select 1 from quality_checks where id=?", (x["id"],)).fetchone():
                     continue                             # (removed meanwhile)
-                c.execute("insert into quality_results (table_id, check_id, run, at, ok, value, text, via, who, in_scope, passed, pct, snapshot, slices, sample, extra, broken) "
-                          "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                c.execute("insert into quality_results (table_id, check_id, run, at, ok, value, text, via, who, in_scope, passed, pct, snapshot, slices, sample, extra, broken, upto) "
+                          "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                           (tid, x["id"], rid, now, 1 if f["ok"] else 0, f.get("value"), f["text"][:500], via, who, f.get("in_scope"), f.get("passed"),
                            f.get("pct"), snap if x["kind"] in qr.TABLE_KINDS + ("reference",) else None,
                            json.dumps(f["slices"]) if f.get("slices") else None, json.dumps(f["sample"]) if f.get("sample") else None,
-                           json.dumps(f["extra"]) if f.get("extra") else None, 1 if f["ok"] is None else 0))
+                           json.dumps(f["extra"]) if f.get("extra") else None, 1 if f["ok"] is None else 0, f.get("upto")))
                 c.execute("delete from quality_results where check_id=? and id not in (select id from quality_results where check_id=? order by id desc limit ?)",
                           (x["id"], x["id"], KEEP_EACH))
             failing = any(not f["ok"] and x["severity"] == "fail" for x, f in zip(checks, found))

@@ -312,7 +312,7 @@ function pick() {
   return h(
     "section",
     {class: "mb-card mb-pick"},
-    h("h1", {}, "New semantic model"),
+    h("div", {class: "mb-head"}, h("h1", {}, "New semantic model"), h("span", {class: "mb-sp"}), menus.share),
     h(
       "p",
       {class: "muted"},
@@ -388,6 +388,7 @@ async function find() {
 }
 
 // ── the header ──
+const menus = {share: document.getElementById("mb-share"), more: document.getElementById("mb-more")};      // (the page's own: templates/semantic.html)
 function head() {
   const tab = (k, l) => h(
     "button",
@@ -437,9 +438,11 @@ function head() {
       ] : null,
     X.write ? [
       h("button", {id: "mb-undo", disabled: !undo.length, onclick: undoOne}, "Undo"),
-      h("button", {id: "mb-save", onclick: () => save()}, "Save"),
-      h("button", {class: "mb-main", id: "mb-publish", onclick: publish}, "Save and publish")
-    ] : null);
+      h("button", {id: "mb-save", onclick: () => save()}, "Save")
+    ] : null,
+    menus.share,
+    X.write ? h("button", {class: "mb-main", id: "mb-publish", onclick: publish}, "Save and publish") : null,
+    menus.more);
   queueMicrotask(badge); return e;
 }
 const undoOne = () => { if (!undo.length) return; back(undo.pop()); draw(); later(); };

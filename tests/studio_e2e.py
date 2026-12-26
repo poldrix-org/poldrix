@@ -8335,7 +8335,7 @@ def excel_odata(c: Ctx):
         ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in c.s.cookies if D in k.domain])
         pg = ctx.new_page()
         pg.goto(f"{W}/models/{model_id}", wait_until="networkidle")
-        pg.click("#excel > summary")
+        pg.click("#mb-share > summary"); pg.click("#excel > summary")
         pg.check("input[name=xl-m][value=revenue]"); pg.check("input[name=xl-m][value=avg_order]")
         pg.click(".xl-question details > summary"); pg.check("input[name=xl-by][value='orders.region']"); pg.check("input[name=xl-by][value=month]")
         got = pg.input_value("#xl-q")

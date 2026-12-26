@@ -1179,8 +1179,6 @@ a.badge.gov-issue:hover { text-decoration: none; filter: brightness(0.95); }
 .api-steps pre.code { margin: 6px 0; }
 .files-desktop { margin: 8px 0 12px; padding: 10px 14px; }
 .files-desktop > summary { cursor: pointer; }
-.share-box { margin: 8px 0 12px; padding: 10px 14px; }
-.share-box > summary { cursor: pointer; }
 
 /* Data access roles (_lh_access.html) */
 #access-form fieldset { border: 1px solid var(--line, #e3e6ea); border-radius: 6px; padding: 8px 12px; margin: 10px 0; }
@@ -1224,9 +1222,12 @@ dl.kv { margin: 8px 0; } dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0;
 .ag-tile { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft, #e6f4f1); color: var(--accent, #0f766e); font-weight: 700; flex: none; }
 .ag-where { font-size: .85rem; color: var(--muted, #6b7280); display: flex; align-items: center; gap: 4px; }
 .ag-desc { margin: 2px 0; font-size: .92rem; flex: 1; }
-.app-view-about { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 8px; }
-.app-view-about .app-describe { display: flex; gap: 6px; flex: 1; min-width: 260px; } .app-view-about .app-describe input { flex: 1; }
-.app-view-about p { margin: 0; }
+.app-view-about { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; padding: 8px 18px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 13px; }
+.app-view-about .app-about { flex: 1 1 420px; min-width: 0; max-width: 110ch; }
+.app-view-about details.app-describe { display: inline; border: 0; padding: 0; margin: 0; background: none; }
+.app-view-about .app-describe > summary { display: inline; list-style: none; margin: 0; font-weight: 400; color: var(--accent-2); text-decoration: underline; }
+.app-view-about .app-describe > summary::-webkit-details-marker { display: none; }
+.app-view-about .app-describe form { display: flex; gap: 6px; margin: 6px 0 0; } .app-view-about .app-describe input { flex: 1; min-width: 0; margin: 0; }
 /* the private data policy (_dlp_policy.html) */
 .dlp-policy { padding: 12px 16px; margin: 0 0 18px; }
 .domain-brand { padding: 12px 16px; margin: 0 0 18px; }       /* (a domain's Brand box: the same inset as the policy above it) */
@@ -1839,3 +1840,22 @@ details.catalog-more { border: 0; background: none; box-shadow: none; padding: 0
 .prod-seen { display: inline-block; } .prod-seen::first-letter { text-transform: uppercase; }
 /* a goal that isn't met with a month or less to go */
 .goal-soon { color: var(--warn); font-weight: 600; }
+/* the line above a report, app, data agent, scorecard: the day its data runs to, what fails */
+.data-line { margin: 0 0 12px; font-size: 13.5px; }
+.content.full > .data-line, .content.full > .notice { margin: 10px 18px; }
+/* a page's buttons on one row; what's used less in its ⋯ menu, a part unfolding each */
+.bar-buttons { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+details.item-menu .im > details.im-more { border: 0; border-radius: 0; background: none; font-size: 13px; }
+details.item-menu .im > * + details.im-more { border-top: 1px solid var(--border); }
+.im-more > summary { font-weight: 550; }
+.im-more[open] > summary { margin-bottom: 8px; }
+details.item-menu .im .im-more form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; } .im-more form > label { flex: 1 1 100%; } .im-more form > select { flex: 1 1 200px; }
+.im-more a[role=button] { display: inline-flex; color: var(--on-accent); } .im-more a[role=button].secondary { color: var(--text); } .im-more a[role=button]:hover { text-decoration: none; }
+.im-more a[role=button]:not(.secondary):hover { background: var(--accent-2); }
+.im-links { display: flex; flex-direction: column; gap: 8px; } details.item-menu .im-links a { padding: 0; color: var(--accent-2); }
+details.item-menu.wide .menu-list { width: min(620px, calc(100vw - 16px)); }
+details.item-menu.wide > summary { border: 1px solid var(--border-strong); letter-spacing: normal; font-size: 13px; padding: 9px 12px; }
+#mb-more:empty { display: none; }
+.im .im-more input[type=checkbox] { width: auto; flex: none; margin: 0 6px 0 0; }
+.im .im-more input[type=file] { width: 100%; }
+.im .im-more a:not([role=button]) { display: inline; padding: 0; color: var(--accent-2); } .im .im-more .xl-feed { display: flex; }

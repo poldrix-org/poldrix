@@ -28,7 +28,7 @@ upsert of that view into a lakehouse table, a dashboard refreshing every 10 seco
 | 5 | KQL: `take 10`, `summarize count() by Neighbourhood` | Eventhouse → SQL: `SELECT * FROM tutorialtable LIMIT 10`, `… GROUP BY neighbourhood` |
 | 6 | Materialized view `arg_max(Timestamp, *) by BikepointID` + transformation | Eventhouse SQL: `CREATE MATERIALIZED VIEW …` (below) |
 | 7 | OneLake availability | Eventhouse → **Stream into a lakehouse table**: `bikes_latest` → lakehouse `bikes`, table `rt.bikes`, upsert on `bikepointid` → **Create sink** |
-| 8 | Real-time dashboard | **+ New item → Report**, **+ Add chart** ×3 on `bikes.rt.bikes` (bar, table, big number); **Auto-refresh 10 s** on the report |
+| 8 | Real-time dashboard | **+ New item → Report**, **+ Add chart** ×3 on `bikes.rt.bikes` (bar, table, big number); **⋯ › Auto-refresh 10 s** on the report |
 | 9 | Activator: alert when bikes run out | **+ New item → Alert**: condition `SELECT … FROM rt.bikes WHERE no_bikes = 0`, a webhook, a schedule; **Test condition** |
 
 ## Notes

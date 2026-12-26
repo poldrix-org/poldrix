@@ -7,7 +7,7 @@
 .mb button.mb-bad { color: var(--danger); } .mb button.mb-tiny { padding: 2px 8px; font-size: 12.5px; }
 .mb input, .mb select, .mb textarea { margin: 0; padding: 5px 8px; } .mb input[type=checkbox] { margin: 0; accent-color: var(--accent); }
 .mb :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; } .mb h2 { font-size: 13px; margin: 0; } .mb small { font-size: 12px; }
-.mb-head { display: flex; gap: 8px 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; } .mb-head h1 { font-size: 18px; margin: 0; } .mb-head .mb-sp { flex: 1; } .mb-head > input { width: 22ch; max-width: 100%; font-weight: 600; }
+.mb-head { display: flex; gap: 8px 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; } .mb-head h1 { font-size: 18px; margin: 0; } .mb-head .mb-sp { flex: 1; } .mb-head > input { width: 152px; max-width: 100%; font-weight: 600; }
 .mb-badge { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--code); color: var(--muted); } .mb-badge.mb-dirty { background: var(--warn-soft); color: var(--warn); }
 .mb-seg { display: inline-flex; } .mb-seg button { border-radius: 0; } .mb-seg button:first-child { border-radius: 6px 0 0 6px; } .mb-seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; } .mb-seg [aria-pressed=true] { background: var(--accent-soft); color: var(--accent-2); font-weight: 600; }
 .mb-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; min-width: 0; }

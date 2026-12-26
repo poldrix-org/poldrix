@@ -338,7 +338,7 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   first. Only for that request, only when the signed-in account is the token's `sub`, only to the platform's own Trino
   host; it's never stored. A browser without a bearer token uses Superset's stored per-person token as before (`/poldrix/go`
   gets it silently).
-- **Embedding:** a report's Embed button gives an iframe for sites the platform admins allow (Configuration › Tenant
+- **Embedding:** a report's ⋯ menu › *Embed in another site* gives an iframe for sites the platform admins allow (Configuration › Tenant
   settings, *Reports in other sites*). Viewers sign in with their own account; nothing is public.
 
 ## Real-time (Apache Kafka and RisingWave)

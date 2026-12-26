@@ -87,6 +87,7 @@
 </div>
 
 {% if a %}
+{% set reads = 'this agent' %}{% include "_data_line.html" %}
 {% if model %}
 <div id="agent" class="sql-ai agent" data-url="/w/{{ P }}/agents/{{ a.id }}/ask">
   <div class="agent-log" role="log" aria-live="polite" aria-label="Conversation"></div>

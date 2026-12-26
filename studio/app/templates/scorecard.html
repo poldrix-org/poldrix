@@ -12,6 +12,7 @@
     {{ item_menu(P, 'scorecard:' ~ x.id, x.name, 'scorecard', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
 {% if message %}<p class="notice">{{ message }}</p>{% endif %}{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
 {% if x %}
+{% set reads = 'this scorecard' %}{% include "_data_line.html" %}
 <p>{% for s, l in states.items() %}{% set n = goals | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(s, '') }}">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
 {% if goals %}
 <div class="table-scroll"><table class="items panel" id="goals"><thead><tr><th>Goal</th><th>Owner</th><th>Value</th><th>Target</th><th>State</th><th>Last 90 values</th><th>Due</th></tr></thead><tbody>

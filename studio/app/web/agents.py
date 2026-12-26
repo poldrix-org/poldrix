@@ -2,11 +2,11 @@
 import re
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
-from .. import agents, aiconfig, datagov, maintenance, sharing, items as itm, lakefiles, nbstore, semantic, services as svc
+from .. import agents, aiconfig, datagov, dataline, maintenance, sharing, items as itm, lakefiles, nbstore, semantic, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _file_new, _part, _workspace, _writer, flash_redirect, page, tpl
-from .governance import _gov_table
+from .governance import _gov_table, _member_of
 
 router = APIRouter()
 
@@ -25,7 +25,8 @@ async def _agent_page(request, user, pid, a):
     models = semantic.list_for(pid, shared=True)
     cert_map = agents.certification_status(pid, tables or (a["tables"] if a else []))
     has_certified = any(v.get("certified") for v in cert_map.values())
-    return await page(request, "agent.html", user, ws=ws, a=a, can_write=can_write, tables=tables, models=models,
+    line = dataline.of(pid, [*a["tables"], *dataline.of_models(pid, [a["model_id"]])], await _member_of(user)) if a else None
+    return await page(request, "agent.html", user, ws=ws, a=a, line=line, can_write=can_write, tables=tables, models=models,
                       cert_map=cert_map, has_certified=has_certified, model=tpl.env.globals["ai_for"](user, "agents"))
 
 

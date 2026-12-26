@@ -6,7 +6,7 @@ Each person signs in as themself, so they get exactly what they see in Studio: t
 ## Connect Excel
 **Use in Excel** in Studio gives the address to copy:
 - on a lakehouse (⋯ › *Use in Excel*, or a table's *Use in Excel* button), with a schema picker, and what the private data policy will do to the schema's tables;
-- on a semantic model (*Use in Excel* above the model), with its views' feed, and a picker that builds a question's address as you tick measures and fields.
+- on a semantic model (*Share and export › Use in Excel or Power BI Desktop*), with its views' feed, and a picker that builds a question's address as you tick measures and fields.
 
 1. **Make a token.** In Studio: your name › **Access tokens** › *New token*. Copy it: it's shown once.
 2. **Connect.** In Excel: **Data › Get Data › From Other Sources › From OData Feed**. Paste a feed's address (below).

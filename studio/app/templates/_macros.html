@@ -164,14 +164,16 @@
    and delete go through /w/<pid>/items/rename|delete with the item's ref ("notebook:x.ipynb"). #}
 {% macro item_menu(pid, ref, name, kind, can_rename=true, can_delete=true, align="right", move_targets=none, here=none, move=false, return_to="") -%}
 {# An item's ⋯ menu: what opens it (buttons), then a section each for rename, endorsement and tags, folder, and delete at the
-   bottom (static/style.css .im-*). #}
+   bottom (static/style.css .im-*). With {% call %}: what's inside comes first (a report's sharing, alerts, …), also for who may only look. #}
 {% if move and move_targets is none %}{% set fi = folder_info(pid, ref) %}{% set move_targets = fi[0] %}{% set here = fi[1] %}{% endif %}
 {% set k = ref.split(':')[0] if ref else '' %}{% set kl = item_type_labels.get(kind, kind) %}{% set kind = kl if kl[1:2].isupper() else kl | lower %}
-{% if ref and (can_rename or can_delete or move_targets is not none) %}
+{% set own = can_rename or can_delete or move_targets is not none %}
+{% if ref and (own or caller) %}
 <details class="menu item-menu {{ align }}"><summary role="button" class="btn small secondary" aria-label="More actions for {{ name }}" title="More actions">⋯</summary>
   <div class="menu-list im">
     {% set hist = k in ('notebook', 'file', 'pipeline', 'query', 'library', 'semantic', 'agent', 'report', 'function', 'scorecard') %}
-    {% if k == 'app' or hist %}<div class="im-buttons">
+    {% if caller %}{{ caller() }}{% endif %}
+    {% if own and (k == 'app' or hist) %}<div class="im-buttons">
       {% if k == 'app' %}<a class="btn small secondary" href="/w/{{ pid }}/apps/{{ ref.split(':')[1] }}/edit">Edit</a>{% endif %}
       {% if hist %}<a class="btn small secondary" href="/w/{{ pid }}/history?kind={{ k }}&item={{ (ref.split(':', 1)[1] if k in ('notebook', 'file') else name) | urlencode }}">History</a>{% endif %}
     </div>{% endif %}
@@ -184,7 +186,7 @@
       <button type="submit" class="small">Save</button></div>
     </form>
     {% endif %}
-    {% if k not in ('folder', 'shortcuts') %}<div class="im-sec">{{ mark_form(pid, ref, name, return_to) }}</div>{% endif %}
+    {% if own and k not in ('folder', 'shortcuts') %}<div class="im-sec">{{ mark_form(pid, ref, name, return_to) }}</div>{% endif %}
     {% if move_targets is not none %}
     <form method="post" action="/w/{{ pid }}/items/move" class="im-sec">
       <input type="hidden" name="ref" value="{{ ref }}"><input type="hidden" name="back" value="{{ here or 0 }}">

@@ -133,3 +133,14 @@ slice), what writes the table and how its sources' checks do, and what reads it 
 - No warning band on a target: a `warn` check does that job.
 - Checks measure the whole population every run; there is no "only rows added since the last run" scope.
 - At most 50 checks per table.
+
+## The line above what people read
+
+A report, an app, a data agent and a scorecard say above their content what the data is like: the day it runs to and any
+failing check on the tables they read, with a link to the checks (`dataline.py`).
+
+- The day comes from a *fresh* check on a date column, from its last run. Of several tables it's the one furthest behind,
+  named. Without such a check there's no date.
+- A report's tables are its charts' datasets, a scorecard's and an agent's those of their semantic models (and the agent's
+  own), an app's the ones its code names as `lakehouse.schema.table`.
+- It covers only tables in the reader's own workspaces, and tables shared with the workspace. Tables without checks are counted.

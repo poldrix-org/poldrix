@@ -205,12 +205,25 @@ document.addEventListener("submit", (e) => {
   }
   document.addEventListener("toggle", (e) => {
     const d = e.target;
-    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("item-menu")) return;
+    if (!(d instanceof HTMLDetailsElement)) return;
+    if (!d.classList.contains("item-menu")) { const m = d.closest("details.item-menu[open]"); if (m) place(m); return; }      // (a part of the menu unfolds)
     if (d.open) {
       document.querySelectorAll("details.item-menu[open]").forEach(o => { if (o !== d) o.open = false; });
       place(d);
     }
   }, true);
+  document.addEventListener("htmx:afterSettle", (e) => { const m = e.target.closest?.("details.item-menu[open]"); if (m) place(m); });
+  // a link to a part of a menu (#share) opens the menu there
+  const toPart = (id) => {
+    const p = id && document.getElementById(id), m = p instanceof HTMLDetailsElement && p.parentElement.closest("details.item-menu");
+    if (m) { p.open = m.open = true; requestAnimationFrame(() => { place(m); p.querySelector("summary").focus(); p.scrollIntoView({block: "nearest"}); }); }
+    return !!m;
+  };
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest('a[href^="#"]');
+    if (a && toPart(a.getAttribute("href").slice(1))) { e.preventDefault(); e.stopImmediatePropagation(); }
+  });
+  window.addEventListener("load", () => toPart(location.hash.slice(1)));
   const closeAll = () => document.querySelectorAll("details.item-menu[open]").forEach(o => o.open = false);
   window.addEventListener("resize", closeAll);
   document.addEventListener("scroll", (e) => {

@@ -228,6 +228,46 @@ def state(checks: list[dict]) -> str:
     return "failing" if any(not ok and s == "fail" for s, ok in last) else "warning" if any(not ok for _, ok in last) else "ok"
 
 
+def cant_run(last: dict | None) -> bool:
+    """A result that isn't about the data: the check itself couldn't run (its text says why)."""
+    return bool(last) and not last["ok"] and last.get("pct") is None and last.get("in_scope") is None and last.get("value") is None
+
+
+def worst_first(checks: list[dict]) -> list[dict]:
+    """Failing, warning, can't run, then passing, then not checked yet; within each as they were made."""
+    def rank(c):
+        last = c.get("last")
+        return 4 if not last else 3 if last["ok"] else 2 if cant_run(last) else 0 if c["severity"] == "fail" else 1
+    return sorted(checks, key=rank)
+
+
+def briefs(pid: str, catalog: str, schema: str = "", table: str = "") -> dict[tuple, dict]:
+    """How a lakehouse's checked tables (or one) stand, from each check's last result, in one question:
+    {(schema, table): {checks, ran, failing, warning, state, text, data_to}}. text: "2 of 8 checks fail"; data_to: the newest
+    value a freshness check on a column read (seconds), else None."""
+    one = " and t.schema_name=? and t.table_name=?" if table else ""
+    rows = db.q("select t.schema_name, t.table_name, c.kind, c.columns, c.severity, r.id as rid, r.ok, r.value from quality_tables t join quality_checks c on c.table_id=t.id "
+                "left join quality_results r on r.id=(select max(id) from quality_results where check_id=c.id) "
+                f"where t.project_id=? and t.catalog=?{one}", pid, catalog, *([schema, table] if table else []))
+    out: dict[tuple, dict] = {}
+    for r in rows:
+        b = out.setdefault((r["schema_name"], r["table_name"]), {"checks": 0, "ran": 0, "failing": 0, "warning": 0, "data_to": None})
+        b["checks"] += 1
+        if r["rid"] is None:
+            continue
+        b["ran"] += 1
+        if not r["ok"]:
+            b["failing" if r["severity"] == "fail" else "warning"] += 1
+        if r["kind"] == "fresh" and json.loads(r["columns"] or "[]") and r["value"]:
+            b["data_to"] = max(b["data_to"] or 0, r["value"])
+    for b in out.values():
+        n, m = b["failing"] or b["warning"], b["checks"]
+        b["state"] = "failing" if b["failing"] else "warning" if b["warning"] else "ok" if b["ran"] else "new"
+        b["text"] = "Not checked yet" if not b["ran"] else f"All {m} checks pass" if not n and m > 1 else "Its check passes" if not n else \
+            f"{n} of {m} check{'' if m == 1 else 's'} " + (("fails" if n == 1 else "fail") if b["failing"] else ("warns" if n == 1 else "warn"))
+    return out
+
+
 def score(checks: list[dict]) -> dict:
     """A table's headline: how many checks pass (n of m) and its quality score, the checks' last % averaged, weighted
     (1 low, 2 medium, 3 high); and the same per dimension. Rows of different checks are never pooled."""

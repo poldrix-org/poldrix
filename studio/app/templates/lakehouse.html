@@ -9,6 +9,7 @@
 <div class="explorer">
   <aside>
     <div class="side-actions lh-bar">
+      <button type="button" class="small secondary side-fold" aria-expanded="false" aria-controls="lh-treebox">☰ Tables</button>
       <details class="menu item-menu lh-menu">
         <summary role="button" class="small">+ New ▾</summary>
         <div class="menu-list lh-pop">
@@ -64,14 +65,23 @@
       </form>
     </dialog>
     {% endif %}
-    <div class="lh-treebox"><button type="button" class="small secondary" id="lh-refresh" aria-label="Refresh the list of tables" title="Refresh the list of tables">↻</button>
+    <div class="lh-treebox side-folded" id="lh-treebox"><button type="button" class="small secondary" id="lh-refresh" aria-label="Refresh the list of tables" title="Refresh the list of tables">↻</button>
     {% include "_lh_tree.html" %}</div>
   </aside>
   <section id="pane"
     {% if open_schema and open_table %}hx-get="{{ base }}/table?schema={{ open_schema | urlencode }}&table={{ open_table | urlencode }}" hx-trigger="load"{% elif open_pane %}hx-get="{{ base }}/{{ open_pane }}{% if open_path %}?path={{ open_path | urlencode }}{% elif open_pane == 'excel' and open_schema %}?schema={{ open_schema | urlencode }}{% elif open_lens and open_pane == 'sql' %}?lens={{ open_lens }}{% endif %}" hx-trigger="load"{% endif %}>
-    {% include "_lh_sql.html" %}
+    {% if o %}{% include "_lh_overview.html" %}{% elif query %}{% include "_lh_sql.html" %}{% else %}<p class="muted">Loading…</p>{% endif %}
   </section>
 </div>
+<script>
+// on a phone the tree is folded behind its button, so what's open comes first; picking something folds it again
+(() => {
+  const side = document.querySelector(".explorer > aside"), b = side.querySelector(".side-fold");
+  const open = (on) => { side.classList.toggle("unfolded", on); b.setAttribute("aria-expanded", String(on)); };
+  b.addEventListener("click", () => open(!side.classList.contains("unfolded")));
+  side.addEventListener("click", (e) => { if (e.target.closest(".side-folded a")) open(false); });
+})();
+</script>
 <script>
 // the list of tables as it is now: with its button, and after whatever may have changed it (also what failed: half of it may have happened)
 (() => {
@@ -115,8 +125,8 @@ document.body.addEventListener("htmx:afterSwap", (e) => {
     at = `${base}?schema=${encodeURIComponent(q.get("schema"))}&table=${encodeURIComponent(q.get("table"))}`;
     const now = new URLSearchParams(location.search);
     if (now.get("schema") === q.get("schema") && now.get("table") === q.get("table")) at += location.hash;     // (the same table: its tab too)
-  } else if (["sql", "files", "files-sql", "lakeviews", "maintenance", "bin", "excel"].includes(what))
-    at = `${base}?pane=${what}` + (what === "files" && q.get("path") ? `&path=${encodeURIComponent(q.get("path"))}` : "")
+  } else if (["overview", "sql", "files", "files-sql", "lakeviews", "maintenance", "bin", "excel"].includes(what))
+    at = what === "overview" ? base : `${base}?pane=${what}` + (what === "files" && q.get("path") ? `&path=${encodeURIComponent(q.get("path"))}` : "")
       + (what === "excel" && q.get("schema") ? `&schema=${encodeURIComponent(q.get("schema"))}` : "");
   if (at && window.poldrixTabAt) window.poldrixTabAt(at);
 });

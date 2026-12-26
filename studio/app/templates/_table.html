@@ -1,9 +1,6 @@
 {% from "_macros.html" import icon, mark_badges, mark_form %}
-<div class="page-head">
-  <div style="display:flex;gap:10px;align-items:center">{{ icon(kind, 'lg') }}
-    <div><h1>{{ schema }}.{{ table }} {{ mark_badges(mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table)) }}</h1><div class="sub">{{ kind }} in lakehouse <code>{{ catalog }}</code> · {{ columns | length }} columns{% if facts %}{% if facts.rows is not none %} · {{ '{:,}'.format(facts.rows) }} row{{ 's' if facts.rows != 1 }}{% endif %}{% if facts.bytes is not none %} · {{ facts.bytes | filesizeformat }}{% endif %}{% if facts.changed %} · changed {{ facts.changed | rel }}{% endif %} <small class="muted">(as of {{ facts.at | rel }})</small>{% endif %}</div>
-      {% if gov and (gov.description or gov.owner_name or gov.steward_name) %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">{% if gov.description %}{{ gov.description | truncate(160) }}{% endif %}{% if gov.owner_name %}{{ ' · ' if gov.description }}Owner {{ gov.owner_name }}{% endif %}{% if gov.steward_name %} · Steward {{ gov.steward_name }}{% endif %}</a>{% if not gov.description and can_write %} · <a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a>{% endif %}</div>
-      {% elif gov and can_write %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a></div>{% endif %}</div></div>
+<div class="page-head table-head">
+  <div class="table-title">{{ icon(kind, 'lg') }}<h1>{{ schema }}.{{ table }} {{ mark_badges(mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table)) }}{% if checks and checks.state in ('failing', 'warning') %} <a class="badge gov-issue{{ ' bad' if checks.state == 'failing' }}" href="#quality" onclick="document.querySelector('.table-tabs [data-tab=quality]').click(); return false">{{ checks.text }}</a>{% endif %}</h1></div>
   <div class="actions">
     <a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/visualize?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Visualize</a>
     <a role="button" class="secondary" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/excel?schema={{ schema | urlencode }}&table={{ table | urlencode }}" hx-target="#pane" title="Its schema as an OData feed, for Excel and Power BI Desktop">Use in Excel</a>
@@ -25,6 +22,11 @@
       <button class="danger small" type="submit">Drop this {{ kind }}…</button></form>
     {% endif %}
     </div></details>{% endif %}
+  </div>
+  <div class="table-about">
+    <div class="sub">{{ kind }} in lakehouse <code>{{ catalog }}</code> · {{ columns | length }} columns{% if facts %}{% if facts.rows is not none %} · {{ '{:,}'.format(facts.rows) }} row{{ 's' if facts.rows != 1 }}{% endif %}{% if facts.bytes is not none %} · {{ facts.bytes | filesizeformat }}{% endif %}{% endif %}{% if checks and checks.data_to %} · <span title="The newest value its freshness check read">data to {{ (checks.data_to | ts)[:10] }}</span>{% endif %}{% if changed %} · changed <span title="{{ changed | ts }}">{{ changed | rel }}</span>{% elif facts and facts.changed %} · changed {{ facts.changed | rel }}{% endif %}{% if facts %} <small class="muted">({{ 'size ' if changed }}as of {{ facts.at | rel }})</small>{% endif %}</div>
+      {% if gov and (gov.description or gov.owner_name or gov.steward_name) %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">{% if gov.description %}{{ gov.description | truncate(160) }}{% endif %}{% if gov.owner_name %}{{ ' · ' if gov.description }}Owner {{ gov.owner_name }}{% endif %}{% if gov.steward_name %} · Steward {{ gov.steward_name }}{% endif %}</a>{% if not gov.description and can_write %} · <a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a>{% endif %}</div>
+      {% elif gov and can_write %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a></div>{% endif %}
   </div>
 </div>
 {% set q = "?schema=" ~ (schema | urlencode) ~ "&table=" ~ (table | urlencode) %}

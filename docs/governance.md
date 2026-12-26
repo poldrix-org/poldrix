@@ -167,6 +167,8 @@ of scope except for "no empty values") against a target %, a dimension (complete
 accuracy, timeliness) and a weight. A table shows "n of m checks pass" and a quality score (its checks' %, weighted);
 workspaces, domains and data products average their tables (`qualityscores.py`).
 
+- A lakehouse opens on its tables' state (failing checks first, then certified tables; rows and last change as nightly
+  maintenance measured them), and a table's heading says how many of its checks fail, next to its endorsement.
 - **Data Governance > Data quality**: every domain's score and trend, and **rule templates** (`qualitytemplates.py`): a check
   written once with `{column}`, applied to every column of a glossary term, every table of a domain (or those with a named
   column) or columns by hand. Platform admins make templates; a domain's owners and stewards make their domain's.

@@ -8,7 +8,8 @@
 {% set P = ws['project-id'] %}
 <div class="explorer">
   <aside>
-    <ul class="tree">
+    <div class="side-actions side-fold-bar"><button type="button" class="small secondary side-fold" aria-expanded="false" aria-controls="eh-tree">☰ Tables</button></div>
+    <ul class="tree side-folded" id="eh-tree">
       {% for kind, names in objects.items() %}
       <li><details open><summary>{{ kind }}</summary>
         <ul>{% for n in names %}<li><a href="#" title="{{ 'Show its definition' if kind == 'sinks' else 'Show the latest rows' }}"
@@ -100,4 +101,13 @@
     {% endif %}
   </section>
 </div>
+<script>
+// on a phone the tree is folded behind its button, so what's open comes first; picking something folds it again
+(() => {
+  const side = document.querySelector(".explorer > aside"), b = side.querySelector(".side-fold");
+  const open = (on) => { side.classList.toggle("unfolded", on); b.setAttribute("aria-expanded", String(on)); };
+  b.addEventListener("click", () => open(!side.classList.contains("unfolded")));
+  side.addEventListener("click", (e) => { if (e.target.closest(".side-folded a")) open(false); });
+})();
+</script>
 {% endblock %}

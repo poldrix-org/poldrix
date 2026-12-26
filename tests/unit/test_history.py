@@ -87,3 +87,17 @@ def test_restore_moves_the_current_state_only_if_unchanged(h, monkeypatch):
     assert (r["from_id"], r["to_id"], r["who"]) == ("30", "10", "ann")
     hs.forget_lakehouse("lh")
     assert not db.q("select 1 from table_restores")
+
+
+def test_a_rebuild_isnt_shown_as_rows_added():
+    from app import history
+    s = lambda added, total: {"what": history.WORDS["append"], "added": added, "total": total}                 # noqa: E731
+    states = [s(10, 10), s(10, 10), s(8, 8), s(2, 9), s(7, 7)]
+    history._rebuilt(states)
+    assert [x["what"] for x in states] == ["Rebuilt, same number of rows", "Rebuilt, 2 more rows", "Rebuilt, 1 fewer row", history.WORDS["append"], history.WORDS["append"]]
+    first = [s(7, 7)]
+    history._rebuilt(first, lake_view=True)
+    assert first[0]["what"] == "Rebuilt"
+    empty_before = [s(7, 7), s(0, 0)]
+    history._rebuilt(empty_before)
+    assert empty_before[0]["what"] == history.WORDS["append"]

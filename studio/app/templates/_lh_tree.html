@@ -1,5 +1,6 @@
 {% from "_macros.html" import icon %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
 <ul class="tree" id="lh-tree" data-base="{{ base }}">
+      <li><a href="{{ base }}" hx-get="{{ base }}/overview" hx-target="#pane">{{ icon('lakehouse', 'sm') }} <span class="tree-label">Overview</span></a></li>
       <li><details open data-k="tables"><summary>Tables</summary>
         {% for s in tree %}
         <details open data-k="s:{{ s.schema }}"><summary title="{{ s.schema }}">{{ icon('folder', 'sm') }} <span class="tree-label">{{ s.schema }}</span></summary>

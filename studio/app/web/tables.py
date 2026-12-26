@@ -24,10 +24,12 @@ async def _quality_tab(request, user, pid, catalog, schema, table, message="", e
         columns = await svc.describe(user, catalog, schema, table) if can_write else []
     except ApiError as e:                            # (dropped: its checks can still be removed)
         columns, error = [], error or str(e)
+    if q:
+        q["checks"] = quality.worst_first(q["checks"])
     conns = [c["name"] for c in connections.list_for(pid) if c["kind"] in connections.QUERY_KINDS] if can_write else []
     return _part(request, "_table_quality.html", user, pid=pid, catalog=catalog, schema=schema, table=table, q=q, columns=columns, can_write=can_write,
                  state=quality.state(q["checks"]) if q else "", message=message, error=error, mail=mailer.enabled(), connections=conns,
-                 kinds=qualityrules.KINDS, dimensions=qualityrules.DIMENSIONS, incidents=_open_incidents(pid, q))
+                 kinds=qualityrules.KINDS, cant_run=quality.cant_run, dimensions=qualityrules.DIMENSIONS, incidents=_open_incidents(pid, q))
 
 
 def _open_incidents(pid, q) -> list:
@@ -433,6 +435,11 @@ async def lh_table_lineage(request: Request, pid: str, catalog: str, schema: str
                            user: User = Depends(current_user)):
     await _workspace(user, pid)
     lin = await governance.lineage(catalog, schema, table)
+    try:
+        prods = await governance.products_of(user, catalog, schema, table)
+    except Exception as e:                           # noqa: BLE001 — the rest of the tab still shows, and says so
+        print(f"studio: products of {catalog}.{schema}.{table}: {e!r}", flush=True)
+        prods = None
     wss = await svc.workspaces(user)
     mine = {w["project-id"] for w in wss}
     folder_pid = {f: p for p, f in nbstore.folder_names(wss).items()}
@@ -464,7 +471,8 @@ async def lh_table_lineage(request: Request, pid: str, catalog: str, schema: str
             s, _, t = rest.partition(".")
             if where.get(lh) in mine:                # a link only where the person can go
                 it["url"] = f"/w/{where[lh]}/lh/{lh}?schema={quote(s)}&table={quote(t)}"
-    return _part(request, "_table_lineage.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table, lin=lin)
+    return _part(request, "_table_lineage.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table, lin=lin, products=prods,
+                 reaches=governance.reaches(lin["downstream"], prods or []))
 
 
 # ── table history (history.py) ──

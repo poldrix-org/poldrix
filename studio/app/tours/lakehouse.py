@@ -257,8 +257,8 @@ TOUR = Tour(
              check=lakehouse_check, do=lakehouse_do, fabric="New item → Lakehouse (wwilakehouse)"),
         Step("upload", "Upload a file",
              "Fabric starts small: one CSV, uploaded into <b>Files</b>. Download it from the link below and "
-             "<b>Upload</b> it, or paste the link into <b>Get from link</b>.",
-             where="/w/{pid}/lh/{lh}?pane=files", highlight="#upload-url", snippet=CUSTOMER_CSV, snippet_label="dimension_customer.csv",
+             "<b>Upload</b> it, or open <b>Upload</b> and paste the link under <b>From a link</b>.",
+             where="/w/{pid}/lh/{lh}?pane=files", highlight="#files-upload > summary", snippet=CUSTOMER_CSV, snippet_label="dimension_customer.csv",
              check=upload_check, do=upload_do, fabric="Files → Upload → dimension_customer.csv"),
         Step("load", "Load it to a table",
              "On the file, open <b>Load to table</b>: schema <code>dbo</code> (Fabric's default), table "

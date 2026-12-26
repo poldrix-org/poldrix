@@ -40,7 +40,7 @@ def test_the_overview_lists_failing_tables_first_then_certified(checked):
 
 def test_checks_worst_first():
     c = lambda i, sev, last: {"id": i, "severity": sev, "last": last}                                         # noqa: E731
-    bad, cant = {"ok": 0, "pct": 50.0}, {"ok": 0, "pct": None, "in_scope": None, "value": None}
+    bad, cant = {"ok": 0, "pct": 50.0}, {"ok": 0, "pct": None, "broken": 1}
     rows = [c(1, "fail", {"ok": 1}), c(2, "fail", None), c(3, "fail", cant), c(4, "warn", bad), c(5, "fail", bad)]
     assert [x["id"] for x in quality.worst_first(rows)] == [5, 4, 3, 1, 2]
 

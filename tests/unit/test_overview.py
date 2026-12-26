@@ -148,13 +148,12 @@ def test_what_needs_a_person_is_counted_at_most_once_a_minute(w, monkeypatch):
     async def mine(user):
         return [{"project-id": "p", "project-name": "Sales"}]
 
-    async def runs_of(user, wss, *a, **k):
+    def runs_of(wss, *a, **k):
         assert wss == {"p": "Sales"}                             # (only workspaces they're in)
-        return []
+        return {"p": {"last": None, "failed": 1}}
     monkeypatch.setattr(ov, "all_alerts", alerts_of)
     monkeypatch.setattr(svc, "my_workspaces", mine)
-    monkeypatch.setattr(monitor, "runs", runs_of)
-    monkeypatch.setattr(monitor, "filter_runs", lambda user, rows, *a, **k: [{"workspace": "Sales"}])
+    monkeypatch.setattr(monitor, "per_workspace", runs_of)
     monkeypatch.setattr(datagov, "todo_count", lambda user: 0)
     monkeypatch.setattr(ov, "_needs", {})
     assert ov.needs_known(U) is None

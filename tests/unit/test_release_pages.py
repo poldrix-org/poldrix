@@ -168,9 +168,9 @@ def test_the_setting_goes_along_with_an_agents_definition(site):
     assert agents.get("w", aid)["certified_only"] is False
 
 
-# ── a report's badge ──
-@pytest.mark.parametrize("tables,badge", [({"lh.gold.deals"}, "Ready for meeting"), ({"lh.gold.deals", "lh.gold.other"}, "1 of 2 tables checked"), (set(), None)])
-def test_a_reports_badge_counts_every_table_it_reads(site, monkeypatch, tables, badge):
+# ── the line above a report ──
+@pytest.mark.parametrize("tables,line", [({"lh.gold.deals"}, "The check on its data passes"), ({"lh.gold.deals", "lh.gold.other"}, "1 of its tables has no checks"), (set(), None)])
+def test_the_line_above_a_report_counts_every_table_it_reads(site, monkeypatch, tables, line):
     run(quality.save(WRITER, "w", "lh", "gold", "deals", [{"kind": "drift", "column": "stage"}]))
     run(quality.run("w", quality.find("w", "lh", "gold", "deals")["id"], WRITER))
 
@@ -193,8 +193,4 @@ def test_a_reports_badge_counts_every_table_it_reads(site, monkeypatch, tables, 
     site.who = VIEWER
     r = site.http.get("/w/w/report/7")
     assert r.status_code == 200, r.text[:500]
-    labels = ["Ready for meeting", "tables checked", "Data issue"]
-    if badge:
-        assert badge in r.text
-    else:
-        assert not any(x in r.text for x in labels)
+    assert (line in r.text) if line else ('class="data-line' not in r.text)

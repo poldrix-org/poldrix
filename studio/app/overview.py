@@ -133,10 +133,11 @@ async def _count_needs(user) -> list[dict]:
                     "about": "Tables behind or failing their checks" if kinds["quality"] == len(firing) else
                     ", ".join(f"{n} {KINDS[k][0].lower() + KINDS[k][1:] if k != 'alert' else KINDS[k]}" for k, n in kinds.items() if n)})
     wss = {w["project-id"]: w["project-name"] for w in await svc.my_workspaces(user)}
-    failed = monitor.filter_runs(user, await monitor.runs(user, wss), "failed", range_="7d")      # (what Monitor shows behind the link)
+    per = await asyncio.to_thread(monitor.per_workspace, wss)                # (what Monitor shows behind the link)
+    failed = sum(x["failed"] for x in per.values())
     if failed:
-        where = sorted({r["workspace"] for r in failed}, key=str.lower)
-        out.append({"n": len(failed), "what": f"run{'' if len(failed) == 1 else 's'} failed in 7 days", "url": "/monitor?view=runs&status=failed", "level": "bad",
+        where = sorted({wss[pid] for pid, x in per.items() if x["failed"]}, key=str.lower)
+        out.append({"n": failed, "what": f"run{'' if failed == 1 else 's'} failed in 7 days", "url": "/monitor?view=runs&status=failed", "level": "bad",
                     "about": f"In {' and '.join(where)}" if len(where) < 3 else f"In {len(where)} workspaces"})
     todo = datagov.todo_count(user)
     if todo:

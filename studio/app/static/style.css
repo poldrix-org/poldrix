@@ -542,15 +542,15 @@ code.sql-snippet { font-size: 12px; white-space: normal; word-break: break-word;
 .nav-badge { margin-left: auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; background: var(--danger, #b42318); color: #fff; font-size: 11px; font-weight: 700; text-align: center; }
 .status.idle { background: var(--panel-2); color: var(--muted); border-color: var(--border); }
 .rate.warn { color: var(--warn); }
-.monitor-runs td:nth-child(n+4):nth-child(-n+8) { white-space: nowrap; }
+.monitor-runs td:nth-child(2), .monitor-runs td:nth-child(n+4):nth-child(-n+7) { white-space: nowrap; }
 .monitor-runs td.name { min-width: 220px; }
-.monitor-runs td:nth-child(7):nth-child(7) { white-space: normal; overflow-wrap: anywhere; min-width: 110px; }
+.monitor-runs td:nth-child(6):nth-child(6) { white-space: normal; overflow-wrap: anywhere; min-width: 110px; }
 .auto-refresh { flex-direction: column; align-items: flex-end; gap: 2px; }
 .auto-refresh label.check { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 550; white-space: nowrap; }
 .auto-refresh label.check input { margin: 0; }
-.auto-refresh { min-width: 300px; flex-shrink: 0; }
+.auto-refresh { min-width: 300px; flex-shrink: 0; text-align: right; }
 #refresh-state { white-space: nowrap; }
-@media (max-width: 640px) { .auto-refresh { min-width: 0; align-items: flex-start; } #refresh-state { white-space: normal; } }
+@media (max-width: 640px) { .auto-refresh { min-width: 0; align-items: flex-start; text-align: left; } #refresh-state { white-space: normal; } }
 
 /* notebook page while the person's server starts (_starting.html) */
 .nb-starting { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; flex: 1 1 auto; min-height: 0; }
@@ -1925,7 +1925,7 @@ table.items tr.group-more:hover > td { background: var(--panel-2); }
 .gw-used { min-width: 130px; } .gw-used > div + div { margin-top: 6px; }
 
 /* ── govern ── */
-.run-count { font-size: 13px; margin: 0 0 8px; } .run-pages { display: flex; gap: 14px; align-items: baseline; }
+.run-pages { display: flex; gap: 14px; align-items: baseline; }
 /* alerts: the message has the room, the rest stays short */
 #alerts td.name { width: 30%; min-width: 260px; } #alerts .alert-what { width: 34%; min-width: 240px; } #alerts .alert-what div { font-size: 13.5px; line-height: 1.45; }
 /* a check that can't run (not failing data), and a query of one's own behind Details */
@@ -2039,8 +2039,7 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 .fold-card { display: block; padding: 12px 14px; margin: 14px 0; } .fold-card > summary { cursor: pointer; font-weight: 600; } .fold-card > summary small { font-weight: 400; }
 .fold-card[open] > summary { margin-bottom: 10px; }
 .run-stop { min-width: 180px; }
-.monitor-runs .fold-toggle { display: block; margin: 3px 0 0 30px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--accent-2); }
-.monitor-runs tbody td.run-span.run-span { white-space: normal; } .run-to { white-space: nowrap; }
+.monitor-runs .fold-toggle { margin: 0 0 0 10px; white-space: nowrap; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--accent-2); }
 .monitor-runs .fold-toggle:hover { text-decoration: underline; } .monitor-runs tr[data-fold] > td:first-child { padding-left: 34px; }
 .need-card .need-line { font-size: 13px; overflow-wrap: anywhere; }
 /* alerts */
@@ -2206,3 +2205,9 @@ details.item-menu.drop { align-self: end; } details.item-menu.drop > summary { f
 .audit details.audit-on > summary small { color: var(--muted); } .audit details.audit-on > summary:hover b { text-decoration: underline; } .audit details.audit-on[open] > summary { margin-bottom: 4px; }
 .audit-on dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0; font-size: 12.5px; } .audit-on dt { color: var(--muted); } .audit-on dd { margin: 0; }
 .audit-sql { font-size: 12.5px; } .audit-sql pre { margin: 2px 0 8px; padding: 6px 8px; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* monitor: what still fails on top, then the runs with their counts beside the heading */
+.runs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin: 18px 0 0; } .runs-head h2 { margin: 0; } .runs-head .status-chips { margin: 0; }
+#monitor-top h2 small { font-size: 13px; font-weight: 400; margin-left: 4px; } .monitor-still td { vertical-align: middle; } .monitor-still .still-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.monitor-runs td { vertical-align: middle; } .phone-filters { display: none; }
+@media (max-width: 640px) { .phone-filters { display: inline-block; margin: 12px 0 0; } #monitor-filters:not(.open) { display: none; } }
+.page-head .actions.auto-refresh { align-items: flex-end; } .monitor-still td.name { min-width: 250px; } @media (max-width: 640px) { .page-head .actions.auto-refresh { align-items: flex-start; } .phone-filters { margin-bottom: 10px; } }

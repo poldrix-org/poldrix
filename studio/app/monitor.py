@@ -7,10 +7,12 @@ Runs come from three places: pipeline runs (runs.py; scheduled notebooks, mirror
 view schedules are pipelines too), lake view refreshes people start (SQL, notebooks), and
 Studio's background jobs (Load to table, Refresh all). Only the workspaces a person belongs to
 (platform admins: all of them); one seen only through a shared table isn't theirs to watch."""
+import datetime as dt
 import json
 import re
 import time
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -123,6 +125,7 @@ def recent(wss: dict[str, str], limit: int = 8, per: int = 8) -> list[dict]:
 
 def _named(sql: str, **args) -> list[dict]:
     with db.conn() as c:
+        c.create_function("day", 1, _day, deterministic=True)
         return [dict(r) for r in c.execute(sql, args).fetchall()]
 
 
@@ -175,18 +178,20 @@ def still_failing(wss: dict[str, str], days: int = 7) -> dict:
     return {"failing": [{**row, "id": r["id"], "times": r["times"], "since": r["first"]} for r, row in zip(got, _rows(got, pipes, wss))], "recovered": fine}
 
 
-FOLD = 3                             # so many good runs of one pipeline in a row share a line
-_BY = "trigger || ' ' || coalesce(who, '')"
-# the list as lines: `line` is 1 for a run with a line of its own and for the newest of a fold; n, first, took (median), one: of its fold
+FOLD = 2                             # so many good runs of one pipeline on one day share a line
+# the list as lines: a line for the good runs of a pipeline, refresh or job on one day, where its newest one stands, with their n, first, last,
+# took (the median) and bys ([[trigger, who], …]); every other run has its own. `before`: the runs of the lines above it
 _LINES = f"""
-with f as materialized (select *, {_WHAT} what from ({_ALL_RUNS}) where {{where}}),
-a as (select *, case when status='success' and lag(status) over w='success' and lag(what) over w=what then 0 else 1 end fresh from f window w as (order by start desc, id desc)),
-g as (select *, sum(fresh) over (order by start desc, id desc rows unbounded preceding) grp from a),
-n as (select *, count(*) over (partition by grp) n, row_number() over (partition by grp order by start desc, id desc) nth,
-  row_number() over (partition by grp order by finish - start) slow from g),
-m as (select *, min(start) over (partition by grp) first, max(case when slow = (n + 1) / 2 then finish - start end) over (partition by grp) took,
-  min({_BY}) over (partition by grp) = max({_BY}) over (partition by grp) one from n)
-select *, case when n < {FOLD} or nth = 1 then 1 else 0 end line, sum(1) over (order by start desc, id desc rows unbounded preceding) at from m"""
+with f as materialized (select *, case when status='success' then {_WHAT} || ' ' || day(start) else kind || ' ' || id end grp from ({_ALL_RUNS}) where {{where}}),
+r as (select *, count(*) over (partition by grp) n, row_number() over (partition by grp order by start desc, id desc) nth,
+  row_number() over (partition by grp order by finish - start) slow from f),
+g as (select grp, min(start) first, max(start) last, max(case when slow = (n + 1) / 2 then finish - start end) took, json_group_array(distinct json_array(trigger, who)) bys from r group by grp)
+select r.*, g.first, g.last, g.took, g.bys, sum(n) over (order by start desc, id desc rows unbounded preceding) - n before from r join g on g.grp=r.grp where nth=1"""
+
+
+def _day(t) -> str:
+    """The day of a run, in the platform's time zone (as the page writes its time)."""
+    return dt.datetime.fromtimestamp(float(t or 0), ZoneInfo(schedules.TZ)).strftime("%Y-%m-%d")
 
 
 def runs(user: User, wss: dict[str, str], status="", ws="", type_="", range_="7d", by="", q="", page: int = 0, size: int = PAGE, fold: bool = False,
@@ -194,8 +199,8 @@ def runs(user: User, wss: dict[str, str], status="", ws="", type_="", range_="7d
     """The runs of these workspaces ({pid: name}) in a period, newest first, one page of them:
     {rows, counts ({status: n} of the whole period, whatever the status filter), all, total (with the status filter), page, pages, from, to}.
     status "still": only the last run of what still fails (still_failing). All numbers count runs.
-    fold: FOLD or more good runs of one pipeline in a row are one row, its newest run with fold: {n, first, last, took, mixed}; a page has
-    `size` such rows then. one: only the runs of one fold ({kind, pid, item, name, first, last}), not folded."""
+    fold: FOLD or more good runs of one pipeline on one day are one row, its newest run with fold: {n, first, last, took, bys}; a page has
+    `size` such rows then (from, to: runs still, as the lines before and on this page hold them). one: only the runs of one fold ({kind, pid, item, name, first, last}), not folded."""
     mine = {ws: wss[ws]} if ws in wss else {} if ws else wss
     pipes = {p["id"]: p for pid in mine for p in pl.list_for(pid)}
     where, args = _where(user, pipes, mine, type_, by, q)
@@ -218,17 +223,17 @@ def runs(user: User, wss: dict[str, str], status="", ws="", type_="", range_="7d
     out = {"counts": {s: per.get(s, 0) for s in STATUSES}, "all": sum(per.values()), "total": total}
     if fold:
         lines = _LINES.format(where=where)
-        ask = f"select *, count(*) over () lines from ({lines}) where line=1 order by start desc, id desc limit :size offset :skip"
+        ask = f"select *, count(*) over () lines from ({lines}) order by start desc, id desc limit :size offset :skip"
         page = max(0, int(page))
         got = _named(ask, **args, size=size, skip=page * size)
         if page and not got:                               # (past the end: the last page)
-            n = _named(f"select sum(line) n from ({lines})", **args)[0]["n"] or 0
+            n = _named(f"select count(*) n from ({lines})", **args)[0]["n"]
             page = max(0, (n - 1) // size)
             got = _named(ask, **args, size=size, skip=page * size)
-        rows = [{**row, "fold": {"n": r["n"], "first": r["first"], "last": r["start"], "took": r["took"], "mixed": not r["one"], "item": r["item"] or "",
-                                 "name": r["name"] if not r["item"] else ""} if r["n"] >= FOLD else None} for r, row in zip(got, _rows(got, pipes, mine))]
-        end = got[-1]["at"] + (got[-1]["n"] - 1 if got[-1]["n"] >= FOLD else 0) if got else 0
-        return {**out, "rows": rows, "page": page, "pages": ((got[0]["lines"] - 1) // size + 1) if got else 0, "from": got[0]["at"] if got else 0, "to": end}
+        rows = [{**row, "fold": {"n": r["n"], "first": r["first"], "last": r["last"], "took": r["took"], "bys": [{"trigger": t, "by": w} for t, w in json.loads(r["bys"])],
+                                 "item": r["item"] or "", "name": r["name"] if not r["item"] else ""} if r["n"] >= FOLD else None} for r, row in zip(got, _rows(got, pipes, mine))]
+        return {**out, "rows": rows, "page": page, "pages": ((got[0]["lines"] - 1) // size + 1) if got else 0, "from": got[0]["before"] + 1 if got else 0,
+                "to": got[-1]["before"] + got[-1]["n"] if got else 0}
     page = max(0, min(int(page), max(0, (total - 1) // size)))
     got = _named(f"select * from ({_ALL_RUNS}) where {where} order by start desc, id desc limit :size offset :skip", **args, size=size, skip=page * size)
     return {**out, "rows": _rows(got, pipes, mine), "page": page, "pages": (total - 1) // size + 1, "from": page * size + 1 if got else 0, "to": page * size + len(got)}
@@ -254,6 +259,18 @@ def _rows(got: list[dict], pipes: dict[int, dict], wss: dict[str, str]) -> list[
         elif j := work.get(r["id"]):
             row |= {"url": j["url"], "message": (j["message"] or "") if r["status"] == "failed" else "", "explain": f"job/{r['id']}"}
         out.append(row)
+    return out
+
+
+def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
+    """What still fails (still_failing), each with why in a line: what a viewer may read of it too."""
+    out = still_failing(wss, days)["failing"]
+    ids = [r["run_id"] for r in out if r["kind"] == "pipeline"]
+    errors = {r["id"]: r["error"] for r in _named("select id, error from runs where id in (select value from json_each(:ids))", ids=json.dumps(ids))} if ids else {}
+    for r in out:
+        text = pl.readable(errors.get(r["run_id"]) or "") if r["kind"] == "pipeline" else r["message"]
+        line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        r["why"] = line if len(line) <= 300 else line[:299] + "…"
     return out
 
 

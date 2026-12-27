@@ -48,6 +48,12 @@ def _monitor_back(back: str) -> str:
     return back if back.startswith("/monitor") and "//" not in back and "\\" not in back else "/monitor"
 
 
+async def _people(rows: list[dict], wss: dict[str, str]) -> dict[str, str]:
+    """The names of who started these runs."""
+    from .. import shownames
+    return await shownames.of({r["by"] for r in rows} | {b["by"] for r in rows for b in (r.get("fold") or {}).get("bys", [])}, wss)
+
+
 @router.get("/monitor", response_class=HTMLResponse)
 async def monitor_page(request: Request, view: str = "runs", status: str = "", ws: str = "", type: str = "",
                        range: str = "7d", by: str = "", q: str = "", p: int = 0, user: User = Depends(current_user)):
@@ -68,7 +74,9 @@ async def monitor_page(request: Request, view: str = "runs", status: str = "", w
         got = await asyncio.to_thread(mon.runs, user, wss, status, ws, type, range, by, q, p, mon.PAGE, True)
         ctx |= {"runs": got["rows"], "total": got["total"], "counts": got["counts"], "all_runs": got["all"], "p": got["page"], "size": mon.PAGE,
                 "pages": got["pages"], "first": got["from"], "last": got["to"]}
-        ctx["resumable"] = pl.resumable(r["run_id"] for r in got["rows"] if r["status"] == "failed")
+        ctx["failing"] = [] if status == mon.STILL else await asyncio.to_thread(mon.failing_now, {ws: wss[ws]} if ws else wss, mon.RANGES[range][1] // 86400)
+        ctx["resumable"] = pl.resumable({r["run_id"] for r in got["rows"] + ctx["failing"] if r["status"] == "failed" and r["run_id"]})
+        ctx["people"] = await _people(got["rows"], wss)
     elif view == "health":
         ctx["health"] = await asyncio.to_thread(mon.health, wss, ws)
     elif view == "upcoming":
@@ -95,7 +103,7 @@ async def monitor_fold(request: Request, key: str, kind: str, pid: str, first: f
     here = {**f, **one, "key": key}
     return tpl.TemplateResponse(request, "_monitor_rows.html", {
         "runs": got["rows"], "mine": set(wss), "writable": {pid} if write else set(), "resumable": set(), "types": mon.TYPES, "statuses": mon.STATUSES, "f": f,
-        "back": "/monitor?" + tpl.env.globals["qs"](f, view="runs"), "fold_key": key, "left": got["total"] - got["to"],
+        "back": "/monitor?" + tpl.env.globals["qs"](f, view="runs"), "fold_key": key, "people": await _people(got["rows"], wss), "left": got["total"] - got["to"],
         "more": "/monitor/fold?" + tpl.env.globals["qs"](here, p=got["page"] + 1) if got["page"] + 1 < got["pages"] else ""})
 
 

@@ -29,7 +29,7 @@ def test_the_reason_opens_in_a_full_width_row_above_its_run():
     body = [r for r in rows if "<th>" not in r]
     assert len(body) == 5                                                    # ok, (why, run) × 2
     why1, run1, why2, run2 = body[1:]
-    assert 'class="why-row"' in why1 and "hidden" in why1.split(">", 1)[0] and 'colspan="8"' in why1
+    assert 'class="why-row"' in why1 and "hidden" in why1.split(">", 1)[0] and 'colspan="7"' in why1
     assert "Table &lt;orders&gt; not found" in why1 and "Load sales" in run1 and "Table" not in run1
     assert f'data-why="{re.search(r"id=\"(why-\d+)\"", why1).group(1)}"' in run1   # (the toggle in the run's row opens that one)
     assert 'hx-get="/monitor/error?pid=p&pipeline_id=7&run_id=r9"' in why2 and 'hx-trigger="why-open once"' in why2

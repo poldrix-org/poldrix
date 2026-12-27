@@ -145,7 +145,10 @@ Shut the server down in order (`qm shutdown`, `systemctl poweroff`), never by cu
   and the owner. Of someone who can still sign in, tables need an admin of the workspace or an owner or steward of its
   domain, products an owner of the domain, and the page says beforehand what you can't hand over and who can. Each table
   and product has its own audit entry. Roles in domains change on the domain's page, or in the group they come from.
-  Nothing changes hands by itself.
+  Nothing changes hands by itself. Of an account that was deleted in Keycloak, Studio can only say **No account found**
+  (it may not look up platform admins either, so one who hasn't been here for 30 days shows the same): it asks you to
+  confirm that the account was deleted, and the audit log keeps that you did. Disabling an account first, and deleting it
+  after the hand-over, avoids the question.
 - **Someone lost their second factor** (a new laptop, a lost phone, no recovery codes): check it's really them asking (a
   call, in person), then reset it. A guest or creator: Configuration › People → **Reset 2FA** (or MCP
   `reset_second_factor`). A platform admin, also the only one, on the server: `./poldrix reset-2fa <username or email>`

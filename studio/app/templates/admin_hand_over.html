@@ -6,7 +6,7 @@
 {% block content %}
 {% set own = plan.tables | length + plan.products | length %}
 <div class="page-head"><div><h1>What {{ p.name }} looks after</h1>
-  <div class="sub">{% if p.email %}{{ p.email }} · {% endif %}{{ 'active' if p.enabled else ('disabled' if p.listed else 'no account any more') }}. Tables and products in their name stay theirs until you hand them over here, or their own page names someone else.</div></div></div>
+  <div class="sub">{% if p.email %}{{ p.email }} · {% endif %}{{ 'active' if p.enabled else ('disabled' if p.listed else 'no account found') }}. Tables and products in their name stay theirs until you hand them over here, or their own page names someone else.</div></div></div>
 {% if result %}<div class="notice" role="status">{% if result.done %}{{ result.to }} has {{ result.done }} now.{% else %}Nothing was handed over.{% endif %}
   {% for why, names in result.failed.items() %}<div>Not {{ names[:5] | join(', ') }}{% if names | length > 5 %} and {{ names | length - 5 }} more{% endif %}: {{ why }}</div>{% endfor %}</div>{% endif %}
 {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
@@ -16,6 +16,7 @@
   <h2>Hand {{ n(plan.can, 'thing') if plan.can != own else 'everything' }} to {{ who.name or who.email }}?</h2>
   <p>{{ who.name or who.email }}{% if who.email and who.email != who.name %} ({{ who.email }}){% endif %} becomes what {{ p.name }} is now, for what's listed below{% if plan.can != own %} except what's marked{% endif %}. Each change is in the audit log.</p>
   <div class="actions">{% if plan.can %}<form method="post" action="/admin/people/{{ p.sub }}/hand-over" class="inline"><input type="hidden" name="to" value="{{ to }}"><input type="hidden" name="mark" value="{{ plan.mark }}">
+    {% if plan.unsure %}<label style="display:block;margin-bottom:10px"><input type="checkbox" name="deleted" value="1" required> Their account was deleted: I checked in Keycloak or know it</label>{% endif %}
     <button type="submit">Hand over {{ n(plan.can, 'thing') if plan.can != own else 'all ' ~ own if own > 1 else 'it' }}</button></form>{% endif %}
     <a role="button" class="secondary" href="/admin/people/{{ p.sub }}/hand-over">Pick someone else</a></div>
   {% else %}
@@ -25,6 +26,7 @@
     <button type="submit" class="secondary">Show what goes to them</button></form>
   <small class="muted">Nothing changes yet: you see it first.</small>
   {% endif %}
+  {% if plan.unsure %}<p><small class="muted">Studio finds no account for {{ p.name }}. It was probably deleted, but a platform admin who hasn't been here for 30 days looks the same from here.</small></p>{% endif %}
   {% if plan.as_admin %}<p><small class="muted">{{ 'All' if plan.as_admin == own else plan.as_admin }} of this is outside your own workspaces and domains. You can hand it over because {{ p.name }} can't sign in any more; the audit log says you did it as platform admin.</small></p>{% endif %}
   {% if plan.refused %}<div class="hand-over-no"><b>You can't hand over</b>
     <ul>{% for r in plan.refused %}<li>{{ r.what }} of {{ r.workspace }}: {% if r.domain %}an owner{{ ' or steward' if not r.products }} of the domain {{ r.domain }} can{% if not r.products %}, or an admin of the workspace{% endif %}{% elif r.products %}it's in no domain, so only its owner can: put the workspace in a domain first{% else %}an admin of the workspace can{% endif %}.</li>{% endfor %}</ul>

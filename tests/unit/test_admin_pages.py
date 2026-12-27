@@ -738,6 +738,37 @@ def test_a_platform_admin_hands_over_what_an_account_that_is_gone_left(leaver, m
     assert "not by you" not in leaver.get(f"/admin/people/{GONE}/hand-over").text
 
 
+def test_an_account_keycloak_wont_speak_of_is_handed_over_once_someone_says_it_was_deleted(leaver, monkeypatch):
+    from app import audit, people
+    answer = {"status": 403}
+
+    async def kc(method, path, **k):                                        # (what it answers for deleted accounts and for platform admins alike)
+        return type("R", (), {"status_code": answer["status"] if path.endswith(GONE) else 200, "json": lambda self: {"enabled": True}})()
+    monkeypatch.setattr(people, "_kc", kc)
+    db.x("update asset_info set project_id='w-log' where owner_sub=?", GONE)
+    url = f"/admin/people/{GONE}/hand-over"
+    rows = re.findall(r"<tr>.*?</tr>", leaver.get("/admin/people").text, re.S)
+    assert ["No account found" in r for r in rows if "Lee &lt;Gone&gt;" in r] == [True]
+    ask = leaver.get(url, params={"to": "noor@example.org"}).text
+    assert 'name="deleted"' in ask and "no account found" in ask and "not by you" not in ask
+    mark = re.search(r'name="mark" value="(\w+)"', ask)[1]
+    owner = lambda: db.q("select owner_sub from asset_info where ref='table:sales.gold.lost'")[0]["owner_sub"]     # noqa: E731
+    r = leaver.post(url, data={"to": "noor@example.org", "mark": mark}, follow_redirects=False)
+    assert r.status_code == 303 and "notice=" not in r.headers["location"] and owner() == GONE            # (said why, changed nothing)
+    # a platform admin seen lately, a workspace's identity, and an answer that isn't about this account: they left nothing
+    for add, drop in (("insert into platform_admins (sub, email, name, seen) values (?, '', 'Lee', 1)", "delete from platform_admins where sub=?"),
+                      ("insert into identities (project_id, client_id, client_uuid, secret, sa_user_id) values ('w-x', 'c', 'u', '', ?)", "delete from identities where sa_user_id=?")):
+        db.x(add, GONE)
+        assert "No account found" not in leaver.get("/admin/people").text
+        assert "Not sales.gold.lost:" in leaver.post(url, data={"to": "noor@example.org", "mark": mark, "deleted": "1"}).text and owner() == GONE
+        db.x(drop, GONE)
+    answer["status"] = 500
+    assert "No account found" not in leaver.get("/admin/people").text and "not by you" in leaver.get(url).text
+    answer["status"] = 403
+    assert "Noor Haddad has 1 table now." in leaver.post(url, data={"to": "noor@example.org", "mark": mark, "deleted": "1"}).text and owner() == NEW
+    assert any("says who handed it over" in str(e["detail"]) for e in audit.entries() if e["ok"])
+
+
 def test_only_platform_admins_hand_over(leaver, monkeypatch):
     leaver.as_("u1")
     assert leaver.get(f"/admin/people/{LEFT}/hand-over").status_code == 403 and leaver.post(f"/admin/people/{LEFT}/hand-over", data={"to": "x", "mark": "x"}).status_code == 403

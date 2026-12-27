@@ -49,13 +49,13 @@ async def admin_hand_over(request: Request, sub: str, to: str = "", user: User =
 
 
 @router.post("/admin/people/{sub}/hand-over")
-async def admin_hand_over_do(sub: str, to: str = Form(...), mark: str = Form(...), user: User = Depends(current_user)):
+async def admin_hand_over_do(sub: str, to: str = Form(...), mark: str = Form(...), deleted: str = Form(""), user: User = Depends(current_user)):
     """Hand it over, as the page showed it."""
     _admin(user)
     people._sub_or_raise(sub)
     back = f"/admin/people/{sub}/hand-over"
     try:
-        res = await leaving.hand_over(user, sub, to, mark)
+        res = await leaving.hand_over(user, sub, to, mark, bool(deleted))
     except ApiError as e:
         return flash_redirect(back, str(e), "error")
     return RedirectResponse(f"{back}?notice={people.stash(user.sub, res)}", status_code=303)

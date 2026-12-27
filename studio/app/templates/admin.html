@@ -69,7 +69,7 @@ password and set up 2FA at the first sign-in.{% endif %}</div>
   <tbody>{% for p in people %}
   {% set after %}<td>{% if p.still %}<span class="badge gov-issue bad">{{ p.still }} still theirs</span>{% if p.also %}<div><small class="muted">also {{ p.also }}</small></div>{% endif %}<div style="margin-top:6px"><a role="button" class="btn small" href="/admin/people/{{ p.sub }}/hand-over">Hand over…</a></div>
       {% elif p.after %}<small><a class="after" href="/admin/people/{{ p.sub }}/hand-over" title="See it, or hand it over">{{ p.after }}</a></small>{% else %}<small class="muted">nothing</small>{% endif %}</td>{% endset %}
-  {% if p.gone %}<tr><td class="name">{{ p.name }}<div class="meta">their account is gone</div></td><td></td><td><span class="muted">—</span></td>{{ after }}<td><span class="error">no account</span></td><td></td></tr>
+  {% if p.gone %}<tr><td class="name">{{ p.name }}<div class="meta">{{ 'their account is gone' if p.gone == 'gone' else "No account found: deleted, or a platform admin who hasn't been here for 30 days" }}</div></td><td></td><td><span class="muted">—</span></td>{{ after }}<td><span class="error">{{ 'no account' if p.gone == 'gone' else 'not found' }}</span></td><td></td></tr>
   {% else %}<tr>
     <td class="name">{{ p.name }}<div class="meta">{{ p.email }}{% if p.invited_by %} · invited by {{ p.invited_by }}{% endif %}</div></td>
     <td>{% if p.directory %}{{ p.kind }}<div class="meta">from the directory</div>{% else %}<form method="post" action="/admin/people/{{ p.sub }}/kind" class="inline">

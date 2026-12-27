@@ -1,7 +1,7 @@
 """SQL databases (sqldb.py) and the "new item" pages."""
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from .. import dataroles, sqldb, audit, connections as cn, db, sharing, items as itm, pipelines as pl, realtime as rt, reports as rpt
+from .. import dataroles, sqldb, audit, connections as cn, db, monitor, sharing, items as itm, pipelines as pl, realtime as rt, reports as rpt
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _alert_ctx, _endpoints, _workspace, _writer, page, tpl
@@ -27,7 +27,8 @@ async def _sqldb_page(request, user, pid, did, **extra):
     except Exception as e:                                   # noqa: BLE001
         tables, extra["error"] = [], extra.get("error") or f"The database can't be reached right now ({type(e).__name__})."
     mirror = db.q("select id from pipelines where project_id=? and name=?", pid, f"Mirror of {d['name']}")
-    return await page(request, "sqldb.html", user, ws=ws, P=pid, d=d, tables=tables, role=role, can_write=role in sqldb.WRITERS,
+    last = (monitor.latest([pid], 1, [mirror[0]["id"]]).get(mirror[0]["id"]) or [None])[0] if mirror else None
+    return await page(request, "sqldb.html", user, ws=ws, mirror_when=itm._when(pl.get(pid, mirror[0]["id"])) if mirror else "", mirror_run=last, P=pid, d=d, tables=tables, role=role, can_write=role in sqldb.WRITERS,
                       can_read=role in (*sqldb.WRITERS, "viewer"), max_bytes=sqldb.MAX_BYTES, mirror=mirror[0]["id"] if mirror else None,
                       lakehouses=[r["catalog"] for r in db.q("select catalog from lakehouses where project_id=? order by catalog", pid)], **extra)
 

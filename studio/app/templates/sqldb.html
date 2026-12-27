@@ -22,7 +22,7 @@
 </section>
 <section class="card">
   <h2>Into a lakehouse</h2>
-  {% if mirror %}<p>Mirrored: <a href="/w/{{ P }}/pipelines/{{ mirror }}">Mirror of {{ d.name }}</a>, its changes follow every 5 minutes.</p>
+  {% if mirror %}<p>Mirrored: <a href="/w/{{ P }}/pipelines/{{ mirror }}">Mirror of {{ d.name }}</a>, {{ mirror_when }}.{% if mirror_run %} Last run <a href="/w/{{ P }}/pipelines/{{ mirror }}/runs/{{ mirror_run.run_id }}">{{ mirror_run.start | ts }}</a>: {{ 'succeeded' if mirror_run.status == 'success' else mirror_run.status }}.{% else %} It hasn't run yet.{% endif %}</p>
   {% elif can_write and lakehouses %}
   <form method="post" action="/w/{{ P }}/sqldb/{{ d.id }}/mirror" class="inline">
     <label>Lakehouse <select name="lakehouse">{% for l in lakehouses %}<option>{{ l }}</option>{% endfor %}</select></label>

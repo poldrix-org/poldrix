@@ -23,7 +23,7 @@ _TEMPLATE = """{% extends 'lab/index.html.j2' %}
 body.jp-Notebook { padding-top: 0; }
 .jp-InputPrompt.jp-InputArea-prompt, .jp-OutputPrompt.jp-OutputArea-prompt { color: #5b6470 !important; opacity: 1 !important; }
 .highlight :is(.c, .c1, .ch, .cm, .cpf, .cs) { color: #2f6666; }
-@media (max-width: 640px) { .px-head { padding: 9px 12px; } .px-right { margin-left: 0; } .px-code > summary { padding-left: 0; } }
+@media (max-width: 640px) { .px-head { padding: 9px 12px; } .px-right { margin-left: 0; } .px-head a { display: inline-flex; align-items: center; min-height: 40px; } .px-code > summary { padding: calc((40px - 1lh) / 2) 0; } }
 @media print { .px-head { position: static; } }
 </style>{{ resources.poldrix.dark }}{% endblock html_head_css %}
 """

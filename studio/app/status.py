@@ -406,14 +406,28 @@ def jobs_activity(now: float | None = None) -> dict:
     return {"running": running, "failed": failed[0]["n"]}
 
 
+async def _realtime_counts() -> dict:
+    """What all eventhouses have (each its own database: one's catalog only knows what is in it); {} when one doesn't answer."""
+    few = asyncio.Semaphore(4)
+
+    async def one(tag: str):
+        async with few:
+            _, rows = await rt._root(f"ws_{tag}", ["SELECT (SELECT count(*) FROM rw_catalog.rw_sources), "
+                                                   "(SELECT count(*) FROM rw_catalog.rw_materialized_views), "
+                                                   "(SELECT count(*) FROM rw_catalog.rw_sinks)"], fetch_last=True)
+        return rows[0]
+    try:
+        got = await asyncio.wait_for(asyncio.gather(*(one(r["tag"]) for r in db.q("select tag from realtime where tag <> ''"))), 8)
+    except (svc.ApiError, asyncio.TimeoutError):
+        return {}
+    return dict(zip(("sources", "views", "sinks"), (sum(x) for x in zip(*got))))
+
+
 async def realtime_activity() -> dict:
     enabled = db.q("select count(*) n from realtime")[0]["n"]
     out = {"workspaces": enabled}
     if enabled:
-        _, rows = await rt._root("dev", ["SELECT (SELECT count(*) FROM rw_catalog.rw_sources), "
-                                         "(SELECT count(*) FROM rw_catalog.rw_materialized_views), "
-                                         "(SELECT count(*) FROM rw_catalog.rw_sinks)"], fetch_last=True)
-        out.update(zip(("sources", "views", "sinks"), rows[0]))
+        out |= await _cached("realtime", 60, _realtime_counts)
     return out
 
 

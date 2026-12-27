@@ -31,19 +31,19 @@
       {% set grp = parts[0] if parts | length == 2 else '' %}
       {% set short = parts[1] if parts | length == 2 else t %}
       {% if ns.cur is none or ns.cur.grp != grp %}
-        {% set ns.cur = {'grp': grp, 'rows': [], 'sel': 0, 'ok': 0} %}
+        {% set ns.cur = {'grp': grp, 'rows': [], 'sel': 0, 'ok': 0, 'own': 0} %}
         {% set _ = ns.groups.append(ns.cur) %}
       {% endif %}
       {% set is_sel = t in selected_set %}
       {% if is_sel %}{% set _ = ns.cur.update({'sel': ns.cur.sel + 1}) %}{% endif %}
-      {% if certs.get(t, {}).certified %}{% set _ = ns.cur.update({'ok': ns.cur.ok + 1}) %}{% endif %}
+      {% if certs.get(t, {}).certified %}{% set _ = ns.cur.update({'ok': ns.cur.ok + 1, 'own': ns.cur.own + (0 if certs[t].source == 'product' else 1)}) %}{% endif %}
       {% set _ = ns.cur.rows.append({'full': t, 'short': short, 'sel': is_sel}) %}
     {% endfor %}
     <div class="agent-tables-list" id="agent-tables-list">
       {% for g in ns.groups %}
       <details class="agent-tgroup" data-group="{{ g.grp | lower }}"{{ ' open' if g.sel > 0 or (not selected_set and (g.ok > 0 or ns.groups | length <= 2)) }}{{ ' hidden' if sure and not g.ok and not g.sel }}>
         <summary>
-          <span class="agent-tgroup-name"><code>{{ g.grp | replace('.', ' · ') }}</code> <small class="muted">({{ g.ok ~ ' of ' if g.ok }}{{ g.rows | length }}{{ ' certified' if g.ok }})</small>{% if g.sel %} <span class="badge agent-tgroup-sel">{{ g.sel }} selected</span>{% else %}<span class="badge agent-tgroup-sel" hidden></span>{% endif %}</span>
+          <span class="agent-tgroup-name"><code>{{ g.grp | replace('.', ' · ') }}</code> <small class="muted">({{ g.ok ~ ' of ' if g.ok }}{{ g.rows | length }}{{ (' certified' if g.own == g.ok else ' in a certified product' if not g.own else ' certified or in a certified product') if g.ok }})</small>{% if g.sel %} <span class="badge agent-tgroup-sel">{{ g.sel }} selected</span>{% else %}<span class="badge agent-tgroup-sel" hidden></span>{% endif %}</span>
           <span class="agent-tgroup-acts">
             <button type="button" class="as-link agent-tgroup-all">All</button>
             <span class="muted">·</span>

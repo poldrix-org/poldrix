@@ -274,3 +274,8 @@ body.obs-resizing { cursor: col-resize; user-select: none; }
   .obs-mcp { display: none; } .obs-stats { position: static; width: auto; margin: 6px 16px; } .obs-side { order: 2; padding: 10px 16px 24px; } .obs-machine { order: 3; margin: 0 16px 20px; }
   .obs-inspect { z-index: 5; }
 }
+/* a small laptop: the top bar on one line, the machine's numbers inside their cards */
+@media (min-width: 821px) and (max-width: 1420px) {
+  .obs-top { gap: 12px; } .obs-sub { display: none; } .obs-title, .obs-live, .obs-actions button, .obs-actions a { white-space: nowrap; } .obs-actions button, .obs-actions a { padding: 4px 7px; }
+  .obs-machine { gap: 7px; right: calc(var(--obs-side) + 12px); } .obs-machine .mc { padding: 6px 6px 4px; } .obs-machine .hd { font-size: 9.5px; letter-spacing: -.02em; }
+}

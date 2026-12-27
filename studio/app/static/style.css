@@ -2517,8 +2517,8 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
   .ml-phone { display: block; margin: 14px 18px; } .content.full > iframe.ml-frame { display: none; }
 }
 /* ── round 4: work ── */
-/* a workspace's list: details get the room, a day is enough of when something changed */
-@media (min-width: 701px) { .ws-items.has-runs th:nth-child(1) { width: 25%; } .ws-items.has-runs th:nth-child(2) { width: 11%; } .ws-items.has-runs th:nth-child(3) { width: auto; } .ws-items.has-runs th:nth-child(4) { width: 196px; }
+/* a workspace's list: names and the time of a run are whole, details take the rest (in full on hovering), a day is enough of when something changed */
+@media (min-width: 701px) { .ws-items.has-runs th:nth-child(1) { width: 32%; } .ws-items.has-runs th:nth-child(2) { width: 11%; } .ws-items.has-runs th:nth-child(3) { width: auto; } .ws-items.has-runs th:nth-child(4) { width: 212px; }
   .ws-items.has-runs th:nth-child(5) { width: 96px; } .ws-items.has-runs th:nth-child(6) { width: 50px; } }
 .content button.fold-rows:disabled { opacity: 1; cursor: default; }
 .home-about { font-size: 12.5px; }
@@ -2564,4 +2564,9 @@ table.items td small.goal-still:not(.menu-list *) { color: var(--warn); font-wei
   .cards-phone .rule-did a { display: inline-flex; align-items: center; min-height: 40px; }
   .ai-fine button.linklike { display: block; width: 100%; min-height: 40px; } .ai-fine button.linklike small { display: block; margin: 2px 0 0 16px; }
   .monitor-still button.still-full { display: flex; align-items: center; min-height: 40px; margin: 0; }
+}
+/* ── round 6 ── */
+@media (max-width: 700px) {
+  label.agent-trow { flex-wrap: wrap; } .agent-trow .agent-tname { flex: 1 1 calc(100% - 40px); white-space: normal; overflow-wrap: anywhere; } .agent-trow .badge { margin-left: 24px; }
+  .cards-phone .cat-views > summary, .cards-phone details.dm-more > summary { padding-block: calc((40px - 1lh) / 2); }
 }

@@ -71,7 +71,7 @@
       return shown.length <= 1 || shown.every((x) => x.offsetTop === shown[0].offsetTop);
     };
     const mark = () => {                              // (the open tab is under "…": its name stands there)
-      const t = list.querySelector(".active"), said = t && t.textContent.trim().replace(/\s+/g, " ");
+      const t = list.querySelector(".active"), said = t && t.textContent.trim().replace(/\s+/g, " ").replace(/ ?\([^)]*\)$/, "");
       sum.classList.toggle("active", !!t);
       sum.textContent = t ? said + " …" : "…";
       sum.setAttribute("aria-label", t ? `${said}, more tabs` : "More tabs");
@@ -82,7 +82,7 @@
       more.hidden = true;
       if (!fits()) {
         more.hidden = false; mark();
-        for (let i = all.length - 1; i > 0 && !fits(); i--) { list.prepend(all[i]); mark(); }
+        for (let i = all.length - 1; i >= 0 && !fits(); i--) { list.prepend(all[i]); mark(); }
       }
       mark();
       if (all.includes(had)) (list.contains(had) && !more.open ? sum : had).focus({preventScroll: true});

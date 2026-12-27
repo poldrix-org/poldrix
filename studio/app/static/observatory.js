@@ -1409,6 +1409,7 @@ function wide() {                               // the default view: the whole s
   const f = freeRect();
   let best = null;                              // (the tilt that shows it largest: steeper on a wide screen, flatter on a tall one)
   for (let el = 0.42; el <= 0.86; el += 0.04) { const r = fitAt(el, pts, f); if (!best || r.d < best.d) best = r; }
+  if (controls) controls.maxDistance = Math.max(240, best.d * 1.15);            // (a small screen needs more: the floor would end under the charts)
   want.target.copy(best.target); want.pos.copy(best.pos); want.on = true;
 }
 function focusOn(p, d = 34) {

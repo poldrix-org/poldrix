@@ -309,8 +309,9 @@ async def peek(request: Request, pid: str, topic: str, user: User = Depends(curr
     _, can_write, _ = await _rt(user, pid)
     if not can_write:
         raise ApiError("Viewers can't read raw topics; query the eventhouse instead.")
-    msgs = await rt.peek(pid, topic)
-    return tpl.TemplateResponse(request, "_peek.html", {"msgs": msgs, "topic": topic})
+    short = topic.removeprefix(rt.info(pid)["prefix"])
+    first = [f for x in streamrules.list_for(pid, short) for f in streamrules.tested(x["definition"])]
+    return tpl.TemplateResponse(request, "_peek.html", {"t": rt.event_table(await rt.peek_at(pid, topic), first)})
 
 
 @router.post("/w/{pid}/realtime/sql", response_class=HTMLResponse)

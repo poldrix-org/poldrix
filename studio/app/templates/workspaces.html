@@ -16,7 +16,7 @@
 {% if workspaces | length > 6 %}<div class="list-head" style="margin-top:14px"><input type="search" class="list-filter" data-filter="#ws-rows" data-filter-items="tr[data-name]" placeholder="Filter {{ workspaces | length }} workspaces…" aria-label="Filter workspaces by name"></div>{% endif %}
 <div class="scroll-list{{ '' if deleted else ' whole' }} table-scroll" style="margin-top:{{ '8px' if workspaces | length > 6 else '14px' }}">
 <table class="items panel ws-list">
-  <thead><tr><th>Name</th><th>Your role</th><th class="num">Members</th><th>Contents</th><th>Last run</th><th class="num">Failed (7 days)</th></tr></thead>
+  <thead><tr><th>Name</th><th>Your role</th><th class="num">Members</th><th>Contents</th><th>Last run</th><th class="num">Still failing</th></tr></thead>
   <tbody id="ws-rows">{% for w in workspaces | sort(attribute='project-name', case_sensitive=false) %}
     {% set d = info.get(w['project-id'], {}) %}
     {% set on = w['project-id'] in (pinned_ids or []) %}
@@ -27,7 +27,7 @@
       <td class="num"><small>{{ d.members if d.members is not none else '' }}</small></td>
       <td class="contents">{% set c = (d.contents or []) | join(' · ') %}<small title="{{ c }}">{{ c or ('empty' if d.contents is not none else '') }}</small></td>
       <td>{% if d.last %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(d.last.status, d.last.status) }}">{{ {'success': 'succeeded'}.get(d.last.status, d.last.status) }}</span> <small title="{{ d.last.name }} · {{ d.last.start | ts if d.last.start else '' }}">{{ d.last.start | rel if d.last.start else '' }}</small>{% endif %}</td>
-      <td class="num">{% if d.failed %}<a href="/monitor?view=runs&status=failed&range=7d&ws={{ w['project-id'] }}">{{ d.failed }}</a>{% endif %}</td></tr>
+      <td class="num">{% if d.still %}<a href="/monitor?view=runs&status=still&range=7d&ws={{ w['project-id'] }}" title="Pipelines and jobs whose last run failed; {{ d.failed }} failed run{{ 's' if d.failed != 1 }} in 7 days">{{ d.still }}</a>{% endif %}</td></tr>
   {% else %}<tr><td colspan="6" class="muted">No workspaces.</td></tr>{% endfor %}
   <tr class="list-none" hidden><td colspan="6" class="muted">No workspace matches.</td></tr></tbody>
 </table></div>

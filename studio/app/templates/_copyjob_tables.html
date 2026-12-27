@@ -18,7 +18,7 @@
   <tr data-name="{{ t.source }}" data-cj-row>
     <td class="cj-pin"><input type="checkbox" name="table" value="{{ t.source }}" {{ 'checked' if h }} {{ 'disabled' if not t.usable }}
         aria-label="Copy {{ t.source }}"{% if not t.usable %} aria-describedby="cj-u{{ loop.index }}"{% endif %}></td>
-    <td class="name cj-pin cj-pin2"><code>{{ t.source }}</code>{% if t.view %} <small class="muted">view</small>{% endif %}
+    <td class="name cj-pin cj-pin2"><code>{{ t.source }}</code>{% if t.view %} <small class="muted">view</small>{% endif %}{% if t['keys'] %}<input type="hidden" name="{{ k }}.pk" value="{{ t['keys'] | join(',') }}">{% endif %}
       {% if not t.usable %}<div><small class="muted" id="cj-u{{ loop.index }}">Its name has characters a copy job can't use.</small></div>{% endif %}</td>
     <td><input name="{{ k }}.target" value="{{ (h.target if h else target_name(t.table)) }}" pattern="[a-z][a-z0-9_]{0,62}" title="lowercase letters, digits and _, starting with a letter"
         aria-label="Table in the lakehouse for {{ t.source }}" class="cj-in" data-cj-field></td>

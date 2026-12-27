@@ -1936,7 +1936,7 @@ table.items tr.group-more:hover > td { background: var(--panel-2); }
 /* ── govern ── */
 .run-count { font-size: 13px; margin: 0 0 8px; } .run-pages { display: flex; gap: 14px; align-items: baseline; }
 /* alerts: the message has the room, the rest stays short */
-#alerts td.name { width: 27%; } #alerts .alert-what { width: 34%; min-width: 240px; } #alerts .alert-what div { font-size: 13.5px; line-height: 1.45; }
+#alerts td.name { width: 30%; min-width: 260px; } #alerts .alert-what { width: 34%; min-width: 240px; } #alerts .alert-what div { font-size: 13.5px; line-height: 1.45; }
 /* a check that can't run (not failing data), and a query of one's own behind Details */
 .dq-broken { margin-top: 4px; font-size: 12.5px; } .dq-broken a { white-space: nowrap; }
 details.dq-sql { border: 0; background: none; box-shadow: none; padding: 0; margin: 2px 0 0; } details.dq-sql > summary { padding: 0; color: var(--accent); cursor: pointer; }
@@ -2041,3 +2041,31 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 /* a lakehouse on its overview */
 #lh-tables td.name { min-width: 190px; }
 .conn-name { font-weight: 600; }
+/* ── runs ── */
+/* a pipeline's page: why its last run failed */
+.last-why { flex: 1 1 100%; margin: 0; font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; } .last-why > div:first-child { color: var(--danger); }
+.last-next { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; flex: 1 1 100%; } .last-next form { margin: 0; }
+.fold-card { display: block; padding: 12px 14px; margin: 14px 0; } .fold-card > summary { cursor: pointer; font-weight: 600; } .fold-card > summary small { font-weight: 400; }
+.fold-card[open] > summary { margin-bottom: 10px; }
+.run-stop { min-width: 180px; }
+.monitor-runs .fold-toggle { display: block; margin: 3px 0 0 30px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--accent-2); }
+.monitor-runs tbody td.run-span.run-span { white-space: normal; } .run-to { white-space: nowrap; }
+.monitor-runs .fold-toggle:hover { text-decoration: underline; } .monitor-runs tr[data-fold] > td:first-child { padding-left: 34px; }
+.need-card .need-line { font-size: 13px; overflow-wrap: anywhere; }
+/* alerts */
+#alerts .alert-where a { font-size: 13px; font-weight: 400; color: var(--accent-2); display: inline; } #alerts .alert-who { min-width: 190px; font-size: 13px; }
+.nobody { color: var(--danger); }
+#alerts .alert-tables { font-size: 13px; font-weight: 400; margin-top: 4px; } #alerts .alert-tables ul { margin: 6px 0 0; padding-left: 18px; } #alerts .alert-tables li + li { margin-top: 6px; }
+/* events: what fired, and a stream's latest */
+.rule-events .rule-what { min-width: 220px; overflow-wrap: anywhere; } .rule-events .rule-did + .rule-did { margin-top: 4px; }
+.rule-events pre.code, .peek pre.code { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; margin: 6px 0; }
+.peek td { overflow-wrap: anywhere; } .peek td:first-child { white-space: nowrap; } .peek .peek-open { text-align: right; }
+.peek-open button { padding: 0; border: 0; background: none; color: var(--accent-2); font-weight: 400; cursor: pointer; } .peek-open button:hover { text-decoration: underline; background: none; }
+/* what a pipeline depends on, and what uses an item */
+.pipe-uses { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; padding: 12px 16px; margin: 0 0 12px; font-size: 13.5px; overflow-wrap: anywhere; }
+.pipe-uses h3 { margin: 0 0 3px; font-size: 12px; font-weight: 600; color: var(--muted); } .pipe-uses small.muted { display: block; font-size: 12.5px; } .pipe-uses div > div + div, .pipe-uses details { margin-top: 5px; }
+@media (max-width: 640px) { .pipe-uses { grid-template-columns: minmax(0, 1fr); } }
+.used-by { margin-top: 4px; font-size: 12.5px; font-weight: 400; } .used-by > summary, .rule-what summary, .pipe-uses summary { font-weight: 400; } .used-by > summary { cursor: pointer; color: var(--accent-2); } .used-by ul { margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.6; } .mb-used { padding: 0 14px 6px; }
+#vl-table td { vertical-align: top; } #vl-table .vl-note { min-width: 270px; min-height: 0; font-size: 13px; }
+dialog.confirm p { white-space: pre-line; }
+.pe-more { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); display: block; } .pe-more > summary { cursor: pointer; } .pe-more > summary small { color: var(--muted); font-weight: 400; } .pe-more > * + * { margin-top: 10px; }

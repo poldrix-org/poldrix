@@ -130,7 +130,7 @@ def test_the_monitor_links_only_the_persons_own_workspaces():
     html = _tpl().get_template("monitor.html").render(
         request=_req("/monitor"), user=None, nav_workspaces=[], view="runs", runs=runs, total=2, all_runs=2, p=0, size=100, mine={"mine"},
         f={"status": "", "ws": "", "type": "", "range": "7d", "by": "", "q": ""}, workspaces={"mine": "Sales", "theirs": "Finance"},
-        ranges=mon.RANGES, types=mon.TYPES, statuses=mon.STATUSES, counts={s: 0 for s in mon.STATUSES}, writable=set(), resumable=set(),
+        ranges=mon.RANGES, types=mon.TYPES, statuses=mon.STATUSES, counts={s: 0 for s in mon.STATUSES}, pages=1, writable=set(), resumable=set(),
         back="/monitor").split('class="items panel monitor-runs"')[1].split("</table>")[0]
     assert 'href="/w/mine/lh/sales?pane=maintenance"' in html and 'href="/w/mine"' in html and "pid=mine&" in html
     assert "/w/theirs" not in html and "pid=theirs" not in html and "not your workspace" in html and "Theirs" in html

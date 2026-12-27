@@ -12,6 +12,7 @@
     <label>Active set <select id="vl-active"></select></label>
     <button type="button" class="small secondary" id="vl-set">+ Value set</button></div>
   <div class="table-scroll" tabindex="0" role="region" aria-label="Variables"><table class="items panel" id="vl-table"></table></div>
+  {% if lib %}<div id="vl-used" hx-get="/w/{{ P }}/used-by/library?ref={{ lib.id }}" hx-trigger="load"></div>{% endif %}
   <p><button type="button" class="small secondary" id="vl-add">+ Variable</button></p>
   <p class="notice error" id="vl-error" hidden></p>
   {% if can_write %}<button type="submit">{{ 'Save' if lib else 'Create' }}</button>{% endif %}
@@ -25,15 +26,20 @@
   const el = (t, a = {}, ...k) => { const e = document.createElement(t); for (const [n, v] of Object.entries(a)) if (n.startsWith("on")) e.addEventListener(n.slice(2), v); else if (v !== false && v !== undefined) e.setAttribute(n, v); e.append(...k.filter(x => x !== null)); return e; };
   if (!D.variables.length) D.variables.push({name: "", type: "string", value: "", note: "", values: {}});
   const input = (get, set, label, ph, type) => { const e = el("input", {"aria-label": label, placeholder: ph || "", class: "code", spellcheck: "false"}); e.value = get() === undefined || get() === null ? "" : String(get()); e.title = e.value; e.addEventListener("input", () => { set(e.value); e.title = e.value; }); return e; };
+  const used = {};                                       // {variable: its "Used by" line}, once looked up
+  const box = document.getElementById("vl-used");
+  if (box) box.addEventListener("htmx:afterSettle", () => { box.querySelectorAll("[data-used]").forEach(d => { used[d.dataset.used] = d; d.remove(); }); draw(); });
+  const note = (v) => { const e = el("textarea", {"aria-label": `Note on ${v.name || "the variable"}`, class: "vl-note", rows: "2"}); e.value = v.note || ""; e.addEventListener("input", () => { v.note = e.value.replace(/\n/g, " "); }); return e; };
+  D.variables.forEach(v => { v.was = v.name; });          // (what's looked up goes by the saved name)
   function draw() {
     active.replaceChildren(el("option", {value: ""}, "default"), ...D.sets.map(s => el("option", {value: s}, s)));
     active.value = D.sets.includes(D.active) ? D.active : "";
     const head = el("tr", {}, el("th", {}, "Name"), el("th", {}, "Type"), el("th", {}, "Default"), ...D.sets.map((s, i) => el("th", {}, s + " ", el("button", {type: "button", class: "pe-x", "aria-label": `Remove value set ${s}`, onclick: () => { D.sets.splice(i, 1); D.variables.forEach(v => delete v.values[s]); if (D.active === s) D.active = ""; draw(); }}, "✕"))), el("th", {}, "Note"), el("th", {}));
     const rows = D.variables.map((v, i) => {
       const t = el("select", {"aria-label": `Type of ${v.name || "the variable"}`}, ...D.types.map(x => el("option", {value: x}, x))); t.value = v.type; t.addEventListener("change", () => { v.type = t.value; });
-      return el("tr", {}, el("td", {}, input(() => v.name, x => { v.name = x.trim(); }, "Name", "api_host")), el("td", {}, t), el("td", {}, input(() => v.value, x => { v.value = x; }, `Default of ${v.name || "the variable"}`)),
+      return el("tr", {}, el("td", {}, input(() => v.name, x => { v.name = x.trim(); }, "Name", "api_host"), used[v.was] || null), el("td", {}, t), el("td", {}, input(() => v.value, x => { v.value = x; }, `Default of ${v.name || "the variable"}`)),
         ...D.sets.map(s => el("td", {}, input(() => v.values[s], x => { v.values[s] = x; }, `${v.name || "the variable"} in ${s}`, "default"))),
-        el("td", {}, input(() => v.note, x => { v.note = x; }, "Note")), el("td", {}, el("button", {type: "button", class: "pe-x", "aria-label": `Remove ${v.name || "the variable"}`, onclick: () => { D.variables.splice(i, 1); draw(); }}, "✕")));
+        el("td", {}, note(v)), el("td", {}, el("button", {type: "button", class: "pe-x", "aria-label": `Remove ${v.name || "the variable"}`, onclick: () => { D.variables.splice(i, 1); draw(); }}, "✕")));
     });
     table.replaceChildren(el("thead", {}, head), el("tbody", {}, ...rows));
   }
@@ -48,7 +54,7 @@
   });
   document.getElementById("vl").addEventListener("submit", async (e) => {
     e.preventDefault(); err.hidden = true;
-    const body = {name: document.getElementById("vl-name").value, active: D.active, definition: {sets: D.sets, variables: D.variables.filter(v => v.name || v.value)}};
+    const body = {name: document.getElementById("vl-name").value, active: D.active, definition: {sets: D.sets, variables: D.variables.filter(v => v.name || v.value).map(({was, ...v}) => v)}};
     const r = await fetch(e.target.dataset.url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     const d = await r.json().catch(() => ({}));
     if (r.ok) location.href = d.url; else { err.textContent = d.error || d.detail || `It wasn't saved (${r.status}).`; err.hidden = false; }

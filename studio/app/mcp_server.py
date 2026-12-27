@@ -7041,7 +7041,7 @@ async def list_source_tables(workspace: str, connection: str) -> dict:
 
 @tool("destroys")
 async def save_copy_job(workspace: str, name: str, connection: str, lakehouse: str, schema: str, tables: list[dict],
-                        schedule: str = "0 * * * *", parallel: int = 2) -> dict:
+                        schedule: str = "0 * * * *", parallel: int = 2, checks: bool | None = None) -> dict:
     """Create a copy job, or replace the one with this name (Fabric: Copy job): chosen tables of one database into
     <lakehouse>.<schema>, each its own way, side by side (parallel: 1-4 at a time). tables: [{"source": "schema.table",
     "target": "table in the lakehouse (default: the source's name)", "mode": "overwrite" | "append" | "upsert",
@@ -7050,6 +7050,8 @@ async def save_copy_job(workspace: str, name: str, connection: str, lakehouse: s
     optional: "columns": "id,name,..." (only these; must include the watermark and keys), "where": "a filter on the rows",
     or "sql": "one SELECT of its own" (not with columns/where; no WITH)}]. SQL Server geography/geometry points arrive as
     <col>_latitude/<col>_longitude (<col>_x/_y), other shapes left out (use sql with .STAsText()); varbinary as binary.
+    checks: true checks each table after its copy, as warnings that stop nothing (rows arrive as usual, keys are filled and
+    unique; made for tables that weren't there before the job); left out, a job keeps what it has and a new one has none.
     list_source_tables suggests modes and lists the columns. schedule: cron, or "" for on demand. Run it with run_pipeline."""
     from . import copyjobs
     w = await _writer(workspace)
@@ -7057,10 +7059,14 @@ async def save_copy_job(workspace: str, name: str, connection: str, lakehouse: s
     job = copyjobs.clean(pid_, {"connection": connection, "lakehouse": lakehouse, "schema": schema, "tables": tables})
     if lakehouse not in [lh["sql_endpoint"] for lh in await svc.lakehouses(me(), pid_) if lh.get("sql_endpoint")]:
         raise ToolError(f"no lakehouse {lakehouse!r} in this workspace")
+    old = pl.same_name(pid_, name.strip(), None)
+    was = (old["settings"].get("copy_job") if old else None) or None
+    if checks or (checks is None and was and was.get("checks")):
+        there = await copyjobs.there(me(), lakehouse, job["schema"])
+        job = copyjobs.clean(pid_, {**job, "checks": copyjobs.to_check(job, was, there, {})})
     steps = copyjobs.steps_of(job, cn.get_usable(pid_, connection)["kind"])
     if pl.identity(pid_) is None:
         await pl.enable(me(), pid_, w["project-name"])
-    old = pl.same_name(pid_, name.strip(), None)
     if old and not copyjobs.is_copy_job(old):
         raise ToolError(f"{name!r} is a pipeline, not a copy job: choose another name")
     settings = {**(old["settings"] if old else {}), "copy_job": job, "parallel": parallel}

@@ -45,6 +45,7 @@
     if (c.kind === "foreach" || c.kind === "until") { try { c.inner = JSON.parse(c.inner || "[]"); } catch (e) { c.inner = []; } }
     return c;
   }
+  let moreOpen = false;              // "More settings", as they left it
   let addTo = null;                  // "+ Add step" from a step's branch: {step, on}
   const settings = {parameters: (D.settings.parameters || []).map(p => ({...p})), notify: {...(D.settings.notify || {})},
     parallel: D.settings.parallel || 2, triggers: (D.settings.triggers || []).map(t => ({...t})),
@@ -1133,22 +1134,32 @@
       const r = await fetch(D.notifyTest, {method: "POST", body: new URLSearchParams({url: note_.url, name: name || "pipeline", id: D.id})});
       out.innerHTML = await r.text();
     });
+    const brief = el("small", {}), tell = () => {
+      const m = settings.parameters.filter(p => p.name).length;
+      brief.textContent = `${settings.parallel} step${settings.parallel === 1 ? "" : "s"} at a time, ${{skip: "skips a run while one is going", queue: "a run waits while one is going", allow: "runs may go side by side"}[settings.overlap || "skip"]}, `
+        + `${settings.memory_gb || D.memory.default} GB, ${m ? m + " parameter" + (m === 1 ? "" : "s") : "no parameters"}`;
+    };
+    tell();
+    memIn.addEventListener("change", tell);
+    const more = el("details", {class: "pe-card pe-more"}, el("summary", {}, el("b", {}, "More settings "), brief),
+      el("div", {class: "pe-f"}, el("span", {}, "Steps at the same time"), segmented(String(settings.parallel), [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], (v) => { settings.parallel = +v; renderPane(); }, "Steps at the same time")),
+      note(`Steps that don't run after one another start together. They share the run's ${settings.memory_gb || D.memory.default} GB of memory; notebooks and scripts run one at a time.`),
+      el("div", {class: "pe-f"}, el("span", {}, "When a run is still going"), segmented(settings.overlap || "skip", [["skip", "Skip"], ["queue", "Wait"], ["allow", "Run anyway"]],
+        (v) => { settings.overlap = v; renderPane(); }, "When a run is still going")),
+      note({skip: "Schedules, other pipelines and alerts don't start a run while one is going (it's noted); runs by hand, files and events wait their turn.",
+            queue: "Every new run waits until the one going has ended.", allow: "Runs go side by side: a long load can then process the same data twice."}[settings.overlap || "skip"]),
+      field("Memory (GB)", memIn, `a run's memory, Spark's included: ${D.memory.default} GB unless set, at most ${D.memory.max}`),
+      card("Parameters", note("Values each run can set; a schedule uses the defaults. Use one in a step as {{ name }}."),
+        pairs(settings.parameters.map(p => [p.name, p.default]), {keyHint: "region", valueHint: "default value", add: "+ Add parameter",
+          change: (r) => { settings.parameters = r.map(([a, b]) => ({name: a, default: b})); tell(); }})));
+    more.open = moreOpen;
+    more.addEventListener("toggle", () => { moreOpen = more.open; });
     pane.append(el("header", {class: "pe-head"}, icon("trigger"), el("b", {}, "Pipeline")),
-      el("div", {class: "pe-start"}, el("div", {class: "pe-stack"}, card("Pipeline", field("Name", n), note("Runs as the workspace identity. You can always run it by hand."),
-          el("div", {class: "pe-f"}, el("span", {}, "Steps at the same time"), segmented(String(settings.parallel), [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], (v) => { settings.parallel = +v; renderPane(); }, "Steps at the same time")),
-          note(`Steps that don't run after one another start together. They share the run's ${settings.memory_gb || D.memory.default} GB of memory; notebooks and scripts run one at a time.`),
-          el("div", {class: "pe-f"}, el("span", {}, "When a run is still going"), segmented(settings.overlap || "skip", [["skip", "Skip"], ["queue", "Wait"], ["allow", "Run anyway"]],
-            (v) => { settings.overlap = v; renderPane(); }, "When a run is still going")),
-          note({skip: "Schedules, other pipelines and alerts don't start a run while one is going (it's noted); runs by hand, files and events wait their turn.",
-                queue: "Every new run waits until the one going has ended.", allow: "Runs go side by side: a long load can then process the same data twice."}[settings.overlap || "skip"]),
-          field("Memory (GB)", memIn, `a run's memory, Spark's included: ${D.memory.default} GB unless set, at most ${D.memory.max}`)),
-        card("Parameters", note("Values each run can set; a schedule uses the defaults. Use one in a step as {{ name }}."),
-          pairs(settings.parameters.map(p => [p.name, p.default]), {keyHint: "region", valueHint: "default value", add: "+ Add parameter",
-            change: (r) => { settings.parameters = r.map(([a, b]) => ({name: a, default: b})); }})),
+      el("div", {class: "pe-start"}, el("div", {class: "pe-stack"}, card("Pipeline", field("Name", n), note("Runs as the workspace identity. You can always run it by hand.")),
         card("Notify", field("Webhook", url, "ntfy, Slack, Discord, Teams or any URL"),
           D.mail ? field("Email", people(mails), "members of this workspace") : note("This platform has no email set up (an admin sets it), so there are no emails: use a webhook."),
           el("div", {class: "pe-f"}, el("span", {}, "Send"), segmented(note_.on === "always" ? "always" : "failure", [["failure", "When a run fails"], ["always", "After every run"]],
-            (v) => { note_.on = v; renderPane(); }, "When")), el("div", {class: "pe-row-btns"}, test, out), note("Webhooks: public addresses only."))), starts));
+            (v) => { note_.on = v; renderPane(); }, "When")), el("div", {class: "pe-row-btns"}, test, out), note("Webhooks: public addresses only.")), more), starts));
     if (window.poldrixSchedule) window.poldrixSchedule.init(pane);     // else schedule.js does it on load
   }
   const GROUPS = [
@@ -1209,7 +1220,7 @@
   // an error goes once something is changed
   const errBox = document.getElementById("pe-error");
   for (const t of [pane, canvas]) for (const ev of ["input", "change"]) t.addEventListener(ev, () => { if (!errBox.hidden) errBox.hidden = true; });
-  let sameName = false;
+  let sameName = false, breaksOk = false;
   document.getElementById("pe-save").addEventListener("click", async function save() {
     const err = document.getElementById("pe-error");
     err.hidden = true;
@@ -1221,6 +1232,7 @@
         body: JSON.stringify(
           {
             same_name: sameName,
+            breaks_ok: breaksOk,
             name,
             schedule: schedules.length ? schedules[0].cron : "",
             steps: clean,
@@ -1238,7 +1250,12 @@
       if (await window.poldrixConfirm(j.error + " Save it anyway?", "Save anyway", "Change the name")) { sameName = true; return save(); }
       pick(0); const f = pane.querySelector("input"); if (f) f.focus(); return;
     }
+    if (j.breaks) {                                 // something used goes away: said once, saved when they say so
+      if (await window.poldrixConfirm(j.breaks.join("\n") + "\n\nSave it anyway?", "Save anyway", "Keep editing")) { breaksOk = true; await save(); breaksOk = false; }
+      return;
+    }
     const at = j.step ?? (/^Step (\d+)\b/.exec(j.error || "") || [])[1];
+    if (/parameter|memory/i.test(j.error || "")) moreOpen = true;
     if (at !== undefined && +at <= steps.length) pick(+at);
     err.textContent = j.error || (r ? `Couldn't save (${r.status}).` : "Couldn't save: the server can't be reached. Your changes are still here; try again.");
     err.hidden = false;

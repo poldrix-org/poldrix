@@ -5,7 +5,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'function:' ~ x.id) }}{% endif %}{{ icon('function', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('function', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Python functions to call from pipelines, notebooks and here. A call runs with the rights of whoever makes it.</div></div></div>
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('function', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Python functions to call from pipelines, notebooks and here. A call runs with the rights of whoever makes it.</div>{% if x %}<div hx-get="/w/{{ P }}/used-by/function?ref={{ x.id }}" hx-trigger="load"></div>{% endif %}</div></div>
   {% if x and can_write %}<div class="actions">{{ item_menu(P, 'function:' ~ x.id, x.name, 'function', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
 <form id="fx" data-base="/w/{{ P }}/functions" data-id="{{ x.id if x }}">
   <div class="filters"><label>Name <input id="fx-name" required pattern="[a-z][a-z0-9_]*" maxlength="63" value="{{ x.name if x }}" placeholder="pricing" {{ 'readonly' if not can_write }}></label></div>

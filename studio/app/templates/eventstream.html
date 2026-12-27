@@ -14,10 +14,14 @@
 
 <div class="card" hx-get="/w/{{ P }}/eventstreams/{{ short }}/numbers" hx-trigger="load, every 30s" id="stream-numbers"><small class="muted">Counting…</small></div>
 <div class="card" hx-get="/w/{{ P }}/eventstreams/{{ short }}/flow" hx-trigger="load" id="stream-flow"><small class="muted">Counting…</small></div>
+<h2>Latest events {% if can_write %}<a href="#" hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-target="#peek" class="small" style="font-size:13px;font-weight:400">refresh</a>{% endif %}</h2>
+<div id="peek" {% if can_write %}hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-trigger="load"{% endif %}>{% if not can_write %}<p class="muted">Viewers query streams through the eventhouse.</p>{% endif %}</div>
+<p id="feeds">{% if tables_from_topic %}<b>Feeds</b> {% for t in tables_from_topic %}<a href="/w/{{ P }}/eventhouse"><code>{{ t }}</code></a>{{ ', ' if not loop.last }}{% endfor %} in the eventhouse.{% else %}<span class="muted">No eventhouse table keeps its events yet.</span>{% endif %}{% if not rules %} <span class="muted">No streaming alert listens yet.</span>{% endif %}</p>
+{% if fed_by %}<p class="notice">Fed by the eventhouse: {% for n, src in fed_by %}<code>{{ src }}</code> (sink <code>{{ n }}</code>){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
 {% if can_write %}
-<div class="grid stream-cards">
-  <div class="card">
-    <h3 style="margin-top:0" id="kafka">Sources: send events</h3>
+{% set n_keys = kafka_keys | length + event_keys | length %}
+<details class="card fold-card" id="send"{{ ' open' if new_kafka or new_key }}><summary>Send events to it <small class="muted">addresses, {{ n_keys or 'no' }} key{{ 's' if n_keys != 1 }}, outside sources, sample data{% if sample %}</small> <small class="status started">sample running</small>{% else %}</small>{% endif %}</summary>
+    <h4 id="kafka">Kafka</h4>
     <div class="kv">
       <div>Bootstrap</div><div><code>{{ rt.bootstrap }}</code></div>
       <div>Security</div><div><code>SASL_SSL</code> · <code>SCRAM-SHA-256</code>, with a Kafka key</div>
@@ -86,26 +90,33 @@ p.produce("{{ topic }}", b'{"id": 1, "item": "apple"}'); p.flush()</pre></div>{%
       <input name="value" aria-label="Test event" placeholder='{"id": 1, "item": "apple"}' required>
       <button class="secondary" type="submit">Send test event</button><span id="sent"></span>
     </form>
-  </div>
-  <div class="card">
-    <h3 style="margin-top:0">Destination: eventhouse table</h3>
-    {% if tables_from_topic %}<p>Feeding: {% for t in tables_from_topic %}<code>{{ t }}</code> {% endfor %}</p>{% endif %}
+</details>
+<details class="card fold-card" id="feed"><summary>Feed {{ 'another' if tables_from_topic else 'an' }} eventhouse table</summary>
     <form method="post" action="/w/{{ P }}/realtime/ingest">
       <input type="hidden" name="topic" value="{{ topic }}">
       <label>Table <input name="table" required pattern="[a-z][a-z0-9_]{0,62}" value="{{ short | replace('-', '_') | replace('.', '_') }}"></label>
       <label>Columns <small>(JSON fields → columns, e.g. <code>id int, item varchar, ts timestamptz</code>)</small><input name="columns" required placeholder="id int, item varchar"></label>
       <button type="submit">Create streaming table</button>
     </form>
-  </div>
-</div>
+</details>
 {% endif %}
 
-{% if fed_by %}<p class="notice">Fed by the eventhouse: {% for n, src in fed_by %}<code>{{ src }}</code> (sink <code>{{ n }}</code>){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+
 <h2>Streaming alerts {% if can_write %}<a href="/w/{{ P }}/rules/new?stream={{ short | urlencode }}" class="small" style="font-size:13px;font-weight:400">new</a>{% endif %}</h2>
 {% if rules %}<table class="items panel"><tbody>{% for r in rules %}<tr><td class="name"><a href="/w/{{ P }}/rules/{{ r.id }}">{{ icon('streamrule', 'sm') }} {{ r.name }}</a></td><td><small>{{ r.text }}</small></td><td><span class="status {{ 'success' if r.enabled and not r.error else 'failure' if r.error else '' }}">{{ 'watching' if r.enabled and not r.error else 'trying again' if r.enabled else 'off' }}</span></td></tr>{% endfor %}</tbody></table>
 {% else %}<p class="muted">None yet: a streaming alert reacts to this stream's events within seconds.</p>{% endif %}
 <h2>Event schema</h2>
 <div hx-get="/w/{{ P }}/eventstreams/{{ short | urlencode }}/schema" hx-trigger="load" hx-swap="outerHTML"><small class="muted">…</small></div>
-<h2>Latest events {% if can_write %}<a href="#" hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-target="#peek" class="small" style="font-size:13px;font-weight:400">refresh</a>{% endif %}</h2>
-<div id="peek" {% if can_write %}hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-trigger="load"{% endif %}>{% if not can_write %}<p class="muted">Viewers query streams through the eventhouse.</p>{% endif %}</div>
+<script>
+document.addEventListener("click", (e) => {                 // an event of the latest: opens under its row
+  const b = e.target.closest && e.target.closest("[data-peek]");
+  if (!b) return;
+  const row = b.closest("tr").nextElementSibling, open = row.hidden;
+  row.hidden = !open; b.setAttribute("aria-expanded", String(open)); b.textContent = open ? "Close" : "Open";
+});
+(() => {                                                    // a link to a part of what's folded (#http) opens it there
+  const show = () => { const el = location.hash && document.getElementById(location.hash.slice(1)), d = el && el.closest("details.fold-card"); if (d) { d.open = true; el.scrollIntoView(); } };
+  addEventListener("hashchange", show); show();
+})();
+</script>
 {% endblock %}

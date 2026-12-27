@@ -9,6 +9,7 @@
 {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
 {% if shared_from %}<p class="notice" role="status">Shared from <b>{{ shared_from }}</b>: you can look{{ ' and ask' if x }}, not change it here.</p>{% endif %}
 {% include "_share_gap.html" %}
+{% if x and not shared_from %}<div class="mb-used" hx-get="/w/{{ P }}/used-by/semantic?ref={{ x.id }}" hx-trigger="load"></div>{% endif %}
 {% if x and x.published %}<details class="mb-published"><summary><small class="muted">Published as {{ x.published | length }} view{{ 's' if x.published | length != 1 }} in {{ x.lakehouse }}.{{ x.schema_name }}</small></summary><small>{% for v in x.published %}<code>{{ v }}</code> {% endfor %}</small></details>{% endif %}
 {% if x and x.definition.draft_measures %}<details id="drafts" class="mb-published" open><summary><small><b>{{ x.definition.draft_measures | length }} draft measure{{ 's' if x.definition.draft_measures | length != 1 }} to confirm</b>: imported, not used by queries, reports or agents until confirmed</small></summary>
 {% for m in x.definition.draft_measures %}<div class="panel" style="padding:8px 14px;margin:6px 0"><b>{{ m.name }}</b>{% if m.table %} <small class="muted">of {{ m.table }}</small>{% endif %} <small class="muted">{{ m.why }}</small>

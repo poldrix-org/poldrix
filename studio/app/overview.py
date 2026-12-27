@@ -65,6 +65,10 @@ def alerts_of(w: dict, visible: set[str] = frozenset()) -> list[dict]:
              "last": max((c["last"]["at"] for c in bad), default=None), "last_text": "; ".join(f"{c['text']}: {c['last']['text']}" for c in bad)[:200], "looked": t["checked"], "off": ""}
         a["under"] = a["what"]
         a["lines"] = findings(bad) if state else []
+        if state and all(c["kind"] == "fresh" and not c["broken"] for c in bad):      # (only late: grouped() puts what's late together)
+            ages = [(c["last"]["at"] - c["last"]["value"]) / 3600 for c in bad if c["last"].get("value") is not None]
+            a["late"] = {"catalog": t["catalog"], "schema": t["schema_name"], "table": t["table_name"], "age": max(ages, default=None),
+                         "every": sorted({c["params"]["hours"] for c in bad})}
         if state:
             i = incidents.get(t["id"])
             began = [_began(c["history"]) for c in bad]
@@ -78,6 +82,66 @@ def alerts_of(w: dict, visible: set[str] = frozenset()) -> list[dict]:
                 a["found"], a["last"] = f"{len(bad)} check{'' if len(bad) == 1 else 's'} failed", t["checked"]
         out.append(a)
     return out
+
+
+def grouped(found: list[dict]) -> list[dict]:
+    """The alerts as the page lists them: tables of one schema that are late together, and filled by the same pipeline (tablefill), are
+    one line where the first of them was, with `tables` (their own alerts), `pipe` (that pipeline: tablefill.state, what starts it, and
+    whether its last run brought in nothing) and `incidents`. A table whose pipeline isn't known, or that has more wrong, keeps its own."""
+    from . import tablefill
+    late: dict[tuple, list[dict]] = {}
+    for a in found:
+        if a.get("late"):
+            late.setdefault((a["pid"], a["late"]["catalog"], a["late"]["schema"], a["state"]), []).append(a)
+    fills, first, inside = {}, {}, set()
+    for (pid, catalog, schema, _), rows in late.items():
+        if len(rows) < 2:
+            continue
+        if catalog not in fills:
+            fills[catalog] = tablefill.of_lakehouse(catalog)
+        by: dict[int, tuple[dict, list]] = {}
+        for a in rows:
+            p = fills[catalog].get((schema, a["late"]["table"])) or fills[catalog].get((schema, "*"))
+            if p:
+                by.setdefault(p["id"], (p, []))[1].append(a)
+        for p, together in by.values():
+            if len(together) > 1:
+                first[id(together[0])] = _late_together(pid, catalog, schema, p, together)
+                inside |= {id(a) for a in together}
+    return [first.get(id(a), a) for a in found if id(a) in first or id(a) not in inside]
+
+
+def _late_together(pid: str, catalog: str, schema: str, p: dict, rows: list[dict]) -> dict:
+    from . import runs as rq, tablefill
+    pipe = {**tablefill.state(p), "starts": " · ".join(pl.trigger_lines(p)), "nothing": False}
+    if pipe["status"] == "SUCCESS":                       # (known for the tables its own copy steps load)
+        came = {t["into"]: t["changed"] for t in rq.moved(rq.get(pipe["run"]) or {}) if t["lakehouse"] == catalog}
+        pipe["nothing"] = all(came.get(f"{schema}.{a['late']['table']}") == 0 for a in rows)
+    since = [a["since"] for a in rows]
+    who, free = sorted({a["with"] for a in rows} - {None, "nobody yet"}), sum(a["with"] == "nobody yet" for a in rows)
+    has = ", ".join(who[:2]) + (f" and {len(who) - 2} more" if len(who) > 2 else "")
+    return {**rows[0], "name": f"{catalog}.{schema}", "url": f"/w/{pid}/lh/{catalog}?schema={schema}", "lines": [_late_words([a["late"] for a in rows])], "pipe": pipe,
+            "since": min(since) if all(since) else None, "with": f"{has}; nobody yet for {free}" if has and free else has or "nobody yet", "incident": None, "tables": rows,
+            "incidents": len({a["incident"]["id"] for a in rows if a["incident"]})}
+
+
+def _late_words(late: list[dict]) -> str:
+    """"Nothing new for 5 to 21 days; they should change every hour"."""
+    ages = sorted(x["age"] for x in late if x["age"] is not None)
+    if not ages:
+        what = "They never changed"
+    else:
+        (n, unit), (m, unit2) = _length(ages[0]), _length(ages[-1])
+        what = "Nothing new for " + (f"{n} {unit}" if (n, unit) == (m, unit2) else f"{n} to {m} {unit}" if unit == unit2 else f"{n} {unit} to {m} {unit2}")
+        if len(ages) < len(late):
+            what += f", {len(late) - len(ages)} never changed"
+    every = {h for x in late for h in x["every"]}
+    return what + (f"; they should change every {qr.span(min(every))}" if len(every) == 1 else "")
+
+
+def _length(hours: float) -> tuple[str, str]:
+    n, unit = (hours * 60, "minutes") if hours < 2 else (hours, "hours") if hours < 48 else (hours / 24, "days")
+    return f"{n:.0f}", unit
 
 
 def findings(bad: list[dict], most: int = 4) -> list[str]:
@@ -123,22 +187,48 @@ def needs_known(user) -> list[dict] | None:
     return rows if time.time() - at < NEEDS_TTL else None
 
 
+def _still_failing(runs: dict, status: str) -> dict:
+    """Home's card of what still fails (monitor.still_failing): what, for how long; the failures that came right in one line."""
+    bad, now = runs["failing"], time.time()
+    n, fine = len(bad), sum(runs["recovered"].values())
+    one = "pipeline" if all(r["kind"] == "pipeline" for r in bad) else "job"
+
+    def long(r):
+        if r["times"] == 1:
+            return f"since {_ago(now - r['since'])} ago"
+        if r["name"].startswith("Nightly maintenance"):                # (at most one a night)
+            return f"{r['times']} nights in a row"
+        return f"{r['times']} times in a row, for {_ago(now - r['since'])}"
+    lines = [f"{r['name']}, {long(r)}" for r in bad[:3]] + ([f"and {n - 3} more"] if n > 3 else [])
+    # one pipeline: its page, which says why; else Monitor's list of exactly these
+    url = f"/w/{bad[0]['pid']}/pipelines/{bad[0]['pipeline_id']}" if n == 1 and bad[0]["pipeline_id"] else f"/monitor?view=runs&status={status}"
+    return {"n": n, "what": f"{one}{'' if n == 1 else 's'} still failing", "url": url, "level": "bad", "lines": lines,
+            "about": f"{fine:,} other failure{'' if fine == 1 else 's'} in 7 days, {'fine' if fine == 1 else 'all fine'} since" if fine else ""}
+
+
+def _ago(seconds: float) -> str:
+    """A length of time in its biggest unit: "3 h", "2 days"."""
+    m = max(0, seconds) / 60
+    if m < 60:
+        return f"{max(1, round(m))} min"
+    if m < 48 * 60:
+        return f"{round(m / 60)} h"
+    return f"{round(m / 1440)} days"
+
+
 async def _count_needs(user) -> list[dict]:
     from . import datagov, monitor, services as svc
     out = []
-    firing = await all_alerts(user, state="firing")
+    firing = grouped(await all_alerts(user, state="firing"))        # (the lines the page shows behind the link)
     if firing:
         kinds = {k: sum(a["kind"] == k for a in firing) for k in KINDS}
         out.append({"n": len(firing), "what": f"alert{'' if len(firing) == 1 else 's'} firing", "url": "/alerts?state=firing", "level": "bad",
                     "about": "Tables behind or failing their checks" if kinds["quality"] == len(firing) else
                     ", ".join(f"{n} {KINDS[k][0].lower() + KINDS[k][1:] if k != 'alert' else KINDS[k]}" for k, n in kinds.items() if n)})
     wss = {w["project-id"]: w["project-name"] for w in await svc.my_workspaces(user)}
-    per = await asyncio.to_thread(monitor.per_workspace, wss)                # (what Monitor shows behind the link)
-    failed = sum(x["failed"] for x in per.values())
-    if failed:
-        where = sorted({wss[pid] for pid, x in per.items() if x["failed"]}, key=str.lower)
-        out.append({"n": failed, "what": f"run{'' if failed == 1 else 's'} failed in 7 days", "url": "/monitor?view=runs&status=failed", "level": "bad",
-                    "about": f"In {' and '.join(where)}" if len(where) < 3 else f"In {len(where)} workspaces"})
+    runs = await asyncio.to_thread(monitor.still_failing, wss)
+    if runs["failing"]:
+        out.append(_still_failing(runs, monitor.STILL))
     todo = datagov.todo_count(user)
     if todo:
         out.append({"n": todo, "what": f"table{'' if todo == 1 else 's'} need{'s' if todo == 1 else ''} you", "url": "/governance", "level": "warn", "about": "Your Data Governance to-do"})
@@ -146,7 +236,7 @@ async def _count_needs(user) -> list[dict]:
 
 
 async def needs(user) -> list[dict]:
-    """What needs this person: firing alerts, failed runs, their governance to-do ([{n, what, about, url, level}], without
+    """What needs this person: firing alerts, what still fails, their governance to-do ([{n, what, about, url, level, lines}], without
     what there's none of). Alerts look at every workspace, so it's counted at most once a minute per person."""
     if (known := needs_known(user)) is not None:
         return known

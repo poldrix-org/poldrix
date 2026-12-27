@@ -335,14 +335,17 @@ async def run_quality(catalog: str, body: dict, user: User = Depends(bearer_user
     if not (await nbstore.access(user, pid))[1]:
         raise HTTPException(403, "viewers can't run checks")
     try:
-        target = str(body.get("target") or "")
+        target, unmade = str(body.get("target") or ""), ""
+        if target and body.get("mode") == "warn":            # (a copy job's new table: its first checks)
+            from . import copyjobs
+            unmade = await copyjobs.make_checks(user, pid, catalog, target)
         try:
             tables = await quality.run_lakehouse(pid, catalog, target, user, "pipeline", user.username or "")
         except quality.NoChecks as e:
             if body.get("mode") != "warn":
                 raise
             # (in warn mode a step with nothing left to check warns and goes on: its tables may have moved to another workspace)
-            return {"tables": [], "warning": f"{e} Nothing was checked."}
+            return {"tables": [], "warning": unmade or f"{e} Nothing was checked."}
         if body.get("mode") == "quarantine" and target and any(not c["ok"] for t in tables for c in t["checks"]):
             q = await quality.quarantine(user, pid, catalog, target)
             if any(q["moved"].values()):

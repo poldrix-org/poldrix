@@ -1,6 +1,7 @@
 """Copy jobs (copyjobs.py): the job as saved, the steps made from it, suggestions per table, each table's last result, the pages."""
 import asyncio
 import json
+import re
 
 import pytest
 
@@ -165,3 +166,106 @@ def test_some_columns_a_filter_or_a_query_of_its_own(conn):
                   {"copy_job": cj.clean("p", job(columns="id"))})
     assert cj.is_copy_job(pl.get("p", p))
     pl.delete("p", p)
+
+
+# ── names and checks of a new job ───────────────────────────────────────────────────────────────────────────────────
+def test_a_new_job_is_named_by_the_platforms_rules(conn):
+    from app import bestpractice as bp
+    first = cj.named("p", "CRM (EU) 2")
+    assert first == {"name": "pl_bronze_crm_eu_2", "schema": "bronze_crm_eu_2"}
+    assert bp.name_ok("pipeline", first["name"]) and bp.schema_ok(first["schema"]) and cj.TGT.match(cj.named("p", "x" * 200)["schema"])
+    i = pl.create("p", "pl_bronze_crm_eu_2", [{"kind": "wait", "value": "1", "name": "w"}], "", type("U", (), {"username": "ann"})(), {})
+    assert cj.named("p", "CRM (EU) 2") == {"name": "pl_bronze_crm_eu_2_2", "schema": "bronze_crm_eu_2"}
+    pl.delete("p", i)
+
+
+def test_checked_tables_get_a_step_that_only_warns(conn):
+    raw = {**job(), "tables": [{"source": "public.orders"}, {"source": "public.lines"}], "checks": {"orders": "id", "gone": "x"}}
+    j = cj.clean("p", raw)
+    assert j["checks"] == {"orders": "id"} and "checks" not in cj.clean("p", {**raw, "checks": {}})
+    steps = cj.steps_of(j, "postgres")
+    assert [(s["kind"], s["name"]) for s in steps] == [("copy", "t_orders"), ("copy", "t_lines"), ("quality", "c_orders")]
+    assert steps[2]["mode"] == "warn" and steps[2]["target"] == "copy.orders" and json.loads(steps[2]["after"]) == [{"step": "t_orders", "on": "success"}]
+    i = pl.create("p", "Checked", steps, "", type("U", (), {"username": "ann"})(), {"copy_job": j})
+    p = pl.get("p", i)
+    assert cj.is_copy_job(p)                                                       # (kept: its steps are what the job makes)
+    from app import schemamove
+    moved = json.loads(schemamove.retarget(json.dumps(p["steps"]), {("copy", "orders"): "bronze_crm", ("copy", "lines"): "bronze_crm"}))
+    assert cj.matches("p", {**j, "schema": "bronze_crm"}, moved)
+    pl.delete("p", i)
+
+
+def test_tables_that_were_there_are_left_as_they_are(conn):
+    j = cj.clean("p", {**job(), "tables": [{"source": "public.orders"}, {"source": "public.lines"}, {"source": "public.new", "mode": "upsert", "keys": "a,b"}]})
+    assert cj.to_check(j, None, {"orders"}, {"public.lines": "id"}) == {"lines": "id", "new": "a,b"}
+    made = {**j, "checks": {"lines": "id"}}
+    assert cj.to_check(j, made, {"orders", "lines", "new"}, {}) == {"lines": "id"}              # saved again: the same ones
+    assert set(cj.to_check(j, j, {"orders", "lines", "new"}, {})) == {"orders", "lines", "new"}   # ticked on a job that had none
+    assert cj.to_check(j, {**j, "schema": "other"}, {"orders", "lines", "new"}, {}) == {}
+
+
+def test_the_first_checks_are_made_once_and_never_beside_others(conn, monkeypatch):
+    from app import quality, services as svc
+    saved, has = [], {}
+
+    async def describe(user, *names):
+        return [{"name": "Id", "type": "bigint"}, {"name": "note", "type": "varchar"}]
+
+    async def save(user, pid, catalog, schema, table, checks, **k):
+        saved.append((table, [quality.clean(c) for c in checks]))
+    monkeypatch.setattr(svc, "describe", describe)
+    monkeypatch.setattr(quality, "save", save)
+    monkeypatch.setattr(quality, "find", lambda pid, c, s, t: has.get(t))
+    j = cj.clean("p", {**job(), "tables": [{"source": "public.orders", "mode": "append", "watermark": "id"}, {"source": "public.lines"}, {"source": "public.had"}],
+                       "checks": {"orders": "id", "lines": "id,line", "had": ""}})
+    i = pl.create("p", "Made", cj.steps_of(j, "postgres"), "", type("U", (), {"username": "ann"})(), {"copy_job": j})
+    has["had"] = {"checks": [1]}
+    for t in ("orders", "orders", "lines", "had", "stranger"):
+        assert run(cj.make_checks(None, "p", "sales", f"copy.{t}")) == ""
+    assert [t for t, _ in saved] == ["orders", "lines"]
+    assert [(c["kind"], c["columns"], c["severity"]) for c in saved[0][1]] == [("volume", [], "warn"), ("not_null", ["Id"], "warn"), ("unique", ["Id"], "warn")]
+    assert saved[0][1][0]["params"]["what"] == "added" and [c["kind"] for c in saved[1][1]] == ["volume"]     # (a key that wasn't copied: not checked)
+
+    async def broken(*a, **k):
+        raise ApiError("engine away")
+    db.x("delete from copy_checks")
+    monkeypatch.setattr(svc, "describe", broken)
+    assert "couldn't be made: engine away" in run(cj.make_checks(None, "p", "sales", "copy.orders"))        # (said, not raised; tried again next time)
+    assert not db.q("select 1 from copy_checks")
+    pl.delete("p", i)
+
+
+def test_a_table_that_is_there_isnt_replaced_by_the_filled_in_schema(conn, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.auth import User, current_user
+    from app.web import sparkjobs as ws
+
+    async def writer(user, pid):
+        return {"project-id": "p", "project-name": "P"}
+
+    async def endpoints(user, pid):
+        return ["sales"]
+
+    async def there(user, lakehouse, schema):
+        return {"orders"} if schema == "bronze_crm" else set()
+    monkeypatch.setattr(ws, "_writer", writer)
+    monkeypatch.setattr(ws, "_endpoints", endpoints)
+    monkeypatch.setattr(ws, "_file_new", lambda *a: None)
+    monkeypatch.setattr(pl, "identity", lambda pid: {"x": 1})
+    monkeypatch.setattr(cj, "there", there)
+    main.app.dependency_overrides[current_user] = lambda: User(sid="", sub="a", username="ann", name="Ann", token="")
+    try:
+        c = TestClient(main.app)
+        assert 'value="pl_bronze_crm"' in (page := c.get("/w/p/copyjobs/new").text) and 'value="bronze_crm"' in page and re.search(r'name="checks" value="1" checked', page)
+        form = {"name": "pl_bronze_crm", "connection": "crm", "lakehouse": "sales", "schema": "bronze_crm", "checks": "1", "schedule": "", "table": ["public.orders", "public.lines"],
+                "t.public.orders.target": "orders", "t.public.lines.target": "lines", "t.public.lines.pk": "id"}
+        page = c.post("/w/p/copyjobs", data=form).text
+        assert "bronze_crm has orders already" in page and 'name="into_existing"' in page and not pl.same_name("p", "pl_bronze_crm", None)
+        r = c.post("/w/p/copyjobs", data={**form, "into_existing": "1"}, follow_redirects=False)
+        assert r.status_code == 303
+        made = pl.same_name("p", "pl_bronze_crm", None)
+        assert made["settings"]["copy_job"]["checks"] == {"lines": "id"} and [s["name"] for s in made["steps"]] == ["t_orders", "t_lines", "c_lines"]
+        pl.delete("p", made["id"])
+    finally:
+        main.app.dependency_overrides.clear()

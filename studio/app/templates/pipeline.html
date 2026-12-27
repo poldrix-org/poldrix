@@ -34,7 +34,14 @@
 <div class="card last-runs">{{ run_status(last.status) }}
   <span>{% if row.n > 1 %}<b>Failed {{ row.n }}{{ ' or more' if row.n == marks | length and row.n >= 20 }} times in a row</b> {% endif %}<small class="muted">last run {{ last.start | rel if last.start else 'not started yet' }}{% if last.status != 'success' and row.ok %} · last success {{ row.ok | rel }}{% endif %}</small></span>
   {{ run_marks(marks | reverse | list) }}
-  <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ runs[0].id }}">See the last run</a></div>{% endif %}
+  <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ runs[0].id }}">Open the last run</a>
+  {% if failure %}<div class="notice error last-why" id="last-why">{% set w = failure.why %}
+    <div>{% if failure.n %}<b>Step {{ failure.n }}, {{ failure.title }}{{ ':' if w or failure.text else ' failed.' }}</b>{% elif w or failure.text %}<b>Error:</b>{% else %}<b>The run failed.</b>{% endif %}
+      {% if w %}{% if w.type %}{{ w.type }}{{ ': ' ~ w.message if w.message }}{% else %}{{ w.message }}{% endif %}{% elif failure.text %}{{ failure.text }}{% elif can_write %}Open the run for its log.{% else %}The workspace's contributors, members and admins see why in the run's log.{% endif %}</div>
+    {% if w and (w.cell or w.tries > 1) %}<div>{% if w.cell %}Cell {{ w.cell }}{% if w.line %}, line {{ w.line }}{% endif %}.{% endif %}{% if w.tries > 1 %} {{ 'The same on ' ~ ('both' if w.tries == 2 else 'all ' ~ w.tries) ~ ' tries' if w.same else 'After ' ~ w.tries ~ ' tries' }}.{% endif %}</div>{% endif %}</div>
+  {% if failure.resume or failure.others %}<div class="last-next">{% if failure.resume %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ runs[0].id }}/resume">
+      <button type="submit" class="small secondary" title="Keeps the steps that finished, with their outputs; uses the pipeline as it is now">{{ 'Rerun the failed items' if failure['items'] else 'Rerun from the failed step' }}</button></form>{% endif %}
+    {% if failure.others %}<small class="muted">{{ failure.others }}</small>{% endif %}</div>{% endif %}{% endif %}</div>{% endif %}
 {% set es = pl_schedules(p) %}{% if es %}{% set n_off = es | reject('switched_on') | list | length %}
 {% if n_off == es | length %}<p class="notice">Schedule off: {{ 'its schedules are' if es | length > 1 else 'its schedule is' }} switched off, so it runs only when someone or something starts it.</p>{% endif %}
 <table class="items" id="schedules"><caption class="sr-only">Schedules</caption>
@@ -82,8 +89,9 @@
 <p><small class="muted">Each table is copied on its own, {{ p.settings.parallel }} at a time; one that fails doesn't stop the others.</small></p>
 {% else %}
 {% from "_canvas.html" import canvas %}
-{{ canvas(p, P) }}
+{{ canvas(p, P, stopped=failure.here if failure else none) }}
 {% endif %}
+<div hx-get="/w/{{ P }}/pipelines/{{ p.id }}/uses" hx-trigger="load"></div>
 {% if p.steps | selectattr('kind', 'equalto', 'alert') | list %}{% set fired = alert_events(p.id) %}
 <h2>Fired</h2>
 <table class="items panel"><thead><tr><th>When</th><th class="num">Rows</th><th>What happened</th><th>Run</th></tr></thead><tbody>{% for e in fired %}
@@ -103,26 +111,31 @@
     <td class="num">{{ '{:,}'.format(t.rows) if t.rows is defined else '' }}</td><td><small>{% if t.changed is defined or t.deleted is defined %}{{ '{:,}'.format(t.changed or 0) }} changed or new, {{ '{:,}'.format(t.deleted or 0) }} deleted{% endif %}</small></td>
     <td><small title="{{ t.at | ts }}">{{ t.at | rel }}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
 {% endif %}
+<h2 id="runs">Runs <small class="muted"><a href="/w/{{ P }}/pipelines/{{ p.id }}/series">Run series</a></small></h2>
+<div class="table-scroll"><table class="items panel" id="pipeline-runs">
+  <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th>{% if stops %}<th>Stopped at</th>{% endif %}{% set any_moved = can_write and runs | selectattr('moved') | list %}{% if any_moved %}<th>Brought in</th>{% endif %}<th>Started by</th></tr></thead>
+  <tbody>{% for r in runs %}
+    <tr><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
+        <td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
+        <td><small>{{ r.start | ts if r.start else '' }}</small></td>
+        <td><small>{{ (r.end - r.start) | dur if r.start and r.end else '' }}</small></td>
+        {% if stops %}<td class="run-stop"><small>{% if stops.get(r.id) %}{% set at = stops[r.id] %}{{ at.n }} · {{ at.title | breakable }}{% if at.more %} <span class="muted">and {{ at.more }} more</span>{% endif %}{% endif %}</small></td>{% endif %}
+        {% if any_moved %}<td><small>{% if r.moved %}{% set w = moved_words(r.moved) %}{{ w.what }} {{ w.where }}{% endif %}</small></td>{% endif %}
+        <td><small>{% if r.trigger in by_person %}{{ names.get(r.by, r.by) or 'by hand' }}{{ ' · after an approval' if r.trigger == 'approval' }}{% elif r.trigger == 'pipeline' %}after {{ r.by }}{% elif r.trigger == 'alert' %}alert {{ r.by }}{% elif r.trigger == 'schedule' or not r.by %}{{ r.trigger or '' }}{% else %}{{ r.by }}{% endif %}</small></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
+</table></div>
 {% if grants %}
-<h2 id="grants">Other workspaces that may start it</h2>
+{% set stale = grants.grants | selectattr('changed') | list %}
+<details class="card fold-card" id="grants"{{ ' open' if stale and grants.admin }}><summary>Other workspaces that may start it: {{ grants.grants | map(attribute='name') | join(', ') or 'none' }}{% if stale %} <small class="status failure">{{ stale | length }} wait{{ 's' if stale | length == 1 }} for an admin</small>{% endif %}</summary>
 <p class="muted"><small>Their Run pipeline steps, alerts and streaming alerts may start this pipeline. It runs here, as this workspace's identity; they give its parameters and get back only the run's id and how it ended, nothing of its data. A grant is for the pipeline as it was then: once it's changed, they can't start it until an admin here grants it again (an admin's own save does).</small></p>
 <table class="items panel" id="pipeline-grants"><thead><tr><th>Workspace</th><th>Since</th><th>By</th>{% if grants.admin %}<th></th>{% endif %}</tr></thead><tbody>
-{% for g in grants.grants %}<tr><td class="name">{{ g.name }}{% if g.changed %} <small class="status failure" title="It can't start it until an admin grants it again">changed since: waits for an admin</small>{% endif %}</td><td><small title="{{ g.at | ts }}">{{ g.at | rel }}</small></td><td><small>{{ g.by }}</small></td>
+{% for g in grants.grants %}<tr><td class="name">{{ g.name }}{% if g.changed %} <small class="status failure" title="It can't start it until an admin grants it again">changed since: waits for an admin</small>{% endif %}</td><td><small title="{{ g.at | ts }}">{{ g.at | rel }}</small></td><td><small>{{ names.get(g.by, g.by) }}</small></td>
   {% if grants.admin %}<td>{% if g.changed %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/grants" style="display:inline"><input type="hidden" name="to" value="{{ g.from_pid }}"><button type="submit">Grant again</button></form> {% endif %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/grants/{{ g.id }}/stop" style="display:inline"><button type="submit" class="secondary">Stop</button></form></td>{% endif %}</tr>
 {% else %}<tr><td colspan="{{ 4 if grants.admin else 3 }}" class="muted">Only this workspace starts it.</td></tr>{% endfor %}</tbody></table>
 {% if grants.admin and grants.others %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/grants" style="display:flex;gap:8px;align-items:end">
   <label>Let a workspace start it <select name="to">{% for w, n in grants.others %}<option value="{{ w }}">{{ n }}</option>{% endfor %}</select></label>
   <button type="submit">Allow</button></form>{% endif %}
+</details>
+<script>if (location.hash === "#grants") document.getElementById("grants").open = true;</script>
 {% endif %}
-<h2>Runs <small class="muted"><a href="/w/{{ P }}/pipelines/{{ p.id }}/series">Run series</a></small></h2>
-<table class="items panel">
-  <thead><tr><th>Run</th><th>Status</th><th>Started</th>{% set any_moved = can_write and runs | selectattr('moved') | list %}{% if any_moved %}<th>Brought in</th>{% endif %}<th>Trigger</th></tr></thead>
-  <tbody>{% for r in runs %}
-    <tr><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
-        <td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
-        <td><small>{{ r.start | ts if r.start else '' }}</small></td>
-        {% if any_moved %}<td><small>{% if r.moved %}{% set w = moved_words(r.moved) %}{{ w.what }} {{ w.where }}{% endif %}</small></td>{% endif %}
-        <td><small>{{ r.trigger }}{% if r.by and r.by != 'schedule' %} · {{ r.by }}{% endif %}</small></td></tr>
-  {% else %}<tr><td colspan="5" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
-</table>
 {% endblock %}

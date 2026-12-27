@@ -65,8 +65,9 @@ async def monitor_page(request: Request, view: str = "runs", status: str = "", w
     accesses = await asyncio.gather(*(nbstore.access(user, pid) for pid in wss))
     ctx["writable"] = {pid for pid, (_, w) in zip(wss, accesses) if w}
     if view == "runs":
-        got = await asyncio.to_thread(mon.runs, user, wss, status, ws, type, range, by, q, p)
-        ctx |= {"runs": got["rows"], "total": got["total"], "counts": got["counts"], "all_runs": got["all"], "p": got["page"], "size": mon.PAGE}
+        got = await asyncio.to_thread(mon.runs, user, wss, status, ws, type, range, by, q, p, mon.PAGE, True)
+        ctx |= {"runs": got["rows"], "total": got["total"], "counts": got["counts"], "all_runs": got["all"], "p": got["page"], "size": mon.PAGE,
+                "pages": got["pages"], "first": got["from"], "last": got["to"]}
         ctx["resumable"] = pl.resumable(r["run_id"] for r in got["rows"] if r["status"] == "failed")
     elif view == "health":
         ctx["health"] = await asyncio.to_thread(mon.health, wss, ws)
@@ -77,6 +78,25 @@ async def monitor_page(request: Request, view: str = "runs", status: str = "", w
     failures = await mon.unseen_failures(user, wss)
     mon.mark_seen(user)
     return await page(request, "monitor.html", user, unseen=failures, monitor_failures=0, **ctx)
+
+
+@router.get("/monitor/fold", response_class=HTMLResponse)
+async def monitor_fold(request: Request, key: str, kind: str, pid: str, first: float, last: float, item: int = 0, name: str = "", status: str = "", ws: str = "",
+                       type: str = "", range: str = "7d", by: str = "", q: str = "", p: int = 0, user: User = Depends(current_user)):
+    """The runs one line of the list stands for, a page at a time, with the list's own filters."""
+    wss = {w["project-id"]: w["project-name"] for w in await svc.my_workspaces(user)}
+    if pid not in wss:
+        raise ApiError("Workspace not found.")
+    range = range if range in mon.RANGES else "7d"
+    one = {"kind": kind, "pid": pid, "item": item, "name": name, "first": first, "last": last}
+    got = await asyncio.to_thread(mon.runs, user, wss, status, ws if ws in wss else "", type, range, by, q, max(0, p), mon.PAGE, False, one)
+    _, write = await nbstore.access(user, pid)
+    f = {"status": status, "ws": ws, "type": type, "range": range, "by": by, "q": q}
+    here = {**f, **one, "key": key}
+    return tpl.TemplateResponse(request, "_monitor_rows.html", {
+        "runs": got["rows"], "mine": set(wss), "writable": {pid} if write else set(), "resumable": set(), "types": mon.TYPES, "statuses": mon.STATUSES, "f": f,
+        "back": "/monitor?" + tpl.env.globals["qs"](f, view="runs"), "fold_key": key, "left": got["total"] - got["to"],
+        "more": "/monitor/fold?" + tpl.env.globals["qs"](here, p=got["page"] + 1) if got["page"] + 1 < got["pages"] else ""})
 
 
 @router.get("/monitor/error", response_class=HTMLResponse)

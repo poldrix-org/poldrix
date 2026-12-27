@@ -117,3 +117,13 @@ def test_the_words_go_with_the_history(h):
     assert db.q("select 1 from git_words")
     lg.forget_workspace(SALES)
     assert not db.q("select 1 from git_words")
+
+
+def test_when_git_cant_say_the_list_still_shows(h, monkeypatch):
+    h.commit(**{LH: lakehouse(V1)})
+    h.commit(**{LH: lakehouse()})
+
+    async def broken(*a):
+        raise gc.GitError("no such object")
+    monkeypatch.setattr(hw, "_touched", broken)
+    assert listing(h)[0][0] == ["Change lakehouse service", "Ann Bell"]

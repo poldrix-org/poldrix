@@ -11,7 +11,6 @@ import json
 import re
 
 from . import db, definitions as df, gitcmd as gc, localgit
-from .gitcmd import GitError
 
 BYTES, BLOBS = 24_000_000, 200
 PLAIN = re.compile(r"^Change (?:lakehouse|pipeline|table) .+?(?P<more> and \d+ more)?$")

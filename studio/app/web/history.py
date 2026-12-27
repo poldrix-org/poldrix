@@ -1,17 +1,23 @@
 """The workspace's own history (localgit.py), and taking things out of it."""
+import logging
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
-from .. import audit, gitsync, historywords, jobs, branch, gitserve, localgit, definitions, db, nbstore, recycle, services as svc
+from .. import audit, gitsync, historywords, jobs, branch, gitcmd, gitserve, localgit, definitions, db, nbstore, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _part, _workspace, _writer, flash_redirect, page, tpl
 
 router = APIRouter()
+log = logging.getLogger("studio.history")
 
 
 # ── the workspace's own history (localgit.py) ──
 async def _in_words(pid, ws, rows):
-    await historywords.words(pid, rows)
+    try:
+        await historywords.words(pid, rows)
+    except gitcmd.GitError as e:                              # (the list still shows, with the messages as they were written)
+        log.warning("history words of %s: %s", pid, e)
     await historywords.people(pid, rows, {pid: ws["project-name"]})
 
 
@@ -42,7 +48,10 @@ async def _history_page(request, user, pid, path="", skip=0, sha="", **extra):
             rows = await localgit.commits(pid, path, 51, skip, ids=True)
             await _in_words(pid, ws, rows[:50])
             ctx["rows"], ctx["more"] = historywords.fold(rows[:50]), len(rows) > 50
-            await historywords.now(pid, ctx["rows"])
+            try:
+                await historywords.now(pid, ctx["rows"])
+            except gitcmd.GitError as e:
+                log.warning("history words of %s: %s", pid, e)
             ctx["versions"] = (await localgit.versions(pid))[:20] if not path else []
         ctx["held"] = localgit.held(pid)
     except (ApiError, localgit.GitError, OSError) as e:

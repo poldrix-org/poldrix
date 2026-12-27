@@ -1,9 +1,8 @@
 {% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
 <div class="page-head"><div><h1>Data access</h1>
-  <div class="sub">What the workspace's <b>readers</b> may read in <code>{{ catalog }}</code>. A reader sees the workspace's items but no data, except what a
-    role here gives: schemas (all their tables, new ones too), single tables, and Files folders. Viewers and up read everything; row and
-    column rules hold for readers as for viewers. Readers do see the workspace's items, notebooks with their saved outputs too, and
-    table names; and they don't read the eventhouse.</div></div>
+  <div class="sub">Who may read the data in <code>{{ catalog }}</code>. Viewers and up read everything; readers only what a role gives them.
+    <details class="sub-more"><summary>How it works</summary><span>A reader sees the workspace's items but no data, except what a role here gives: schemas (all their tables, new ones too), single tables,
+      and Files folders. Row and column rules hold for readers as for viewers. Readers do see the workspace's items, notebooks with their saved outputs too, and table names; and they don't read the eventhouse.</span></details></div></div>
   {% if manage and editing == 0 %}<div class="actions"><button class="small" hx-get="{{ base }}/access?edit=-1" hx-target="#pane">New role</button></div>{% endif %}</div>
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% elif message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
 
@@ -31,7 +30,21 @@
 {% endmacro %}
 
 {% if manage and editing == -1 %}{{ role_form(None) }}{% endif %}
-<table class="items panel" id="data-roles"><thead><tr><th>Role</th><th>Reads</th><th>Readers</th><th></th></tr></thead><tbody>
+{% if manage and (reads or robots) %}<h2>Who reads it now</h2>
+{% set limits = limited | length > 0 %}
+<table class="items panel" id="data-readers"><thead><tr><th>Person</th><th>Role</th><th>Reads</th></tr></thead><tbody>
+{% for title, ms in [('Everything, unmasked' if limits else 'Everything', reads | selectattr('writer') | list if limits else reads | rejectattr('role', 'eq', 'reader') | list),
+                     ('Everything, within row rules and masks', reads | rejectattr('writer') | rejectattr('role', 'eq', 'reader') | list if limits else []),
+                     ('Nothing or only parts', reads | rejectattr('writer') | selectattr('role', 'eq', 'reader') | list)] if ms %}
+<tr class="row-group"><td colspan="3">{{ title }} <span>({{ ms | length }})</span></td></tr>
+{% for m in ms %}<tr><td class="name">{{ m.name }}</td><td><span class="badge">{{ m.role }}</span></td>
+  <td>{% if m.role == 'reader' and not m.writer %}<small>{% if m.roles %}what {{ m.roles | join(', ') }} give{{ 's' if m.roles | length == 1 }}{{ ', within row rules and masks' if limits }}{% else %}<span class="muted">no role below has them</span>{% endif %}</small>{% endif %}</td></tr>{% endfor %}
+{% else %}<tr><td colspan="3" class="muted">Nobody but service accounts.</td></tr>{% endfor %}</tbody></table>
+{% if limits %}<details class="access-limited"><summary><small><span class="as-link">{{ limited | length }} table{{ 's' if limited | length != 1 }}</span> <span class="muted">{{ 'have' if limited | length != 1 else 'has' }} row rules or masks here</span></small></summary>
+  <ul>{% for s, t in limited %}<li><a href="{{ base }}?schema={{ s | urlencode }}&table={{ t | urlencode }}#security">{{ s }}.{{ t }}</a></li>{% endfor %}</ul></details>
+{% else %}<p class="muted"><small>No table here has row rules or masks.</small></p>{% endif %}{% endif %}
+<h2>Roles for readers</h2>
+{% if roles %}<table class="items panel" id="data-roles"><thead><tr><th>Role</th><th>Reads</th><th>Readers</th><th></th></tr></thead><tbody>
 {% for r in roles %}
   {% if manage and editing == r.id %}<tr><td colspan="4">{{ role_form(r) }}</td></tr>{% else %}
   <tr><td><b>{{ r.name }}</b><div><small class="muted">by {{ r.by }}, {{ r.at | rel }}</small></div></td>
@@ -41,12 +54,6 @@
     <td style="text-align:right;white-space:nowrap">{% if manage %}<button class="small secondary" hx-get="{{ base }}/access?edit={{ r.id }}" hx-target="#pane" aria-label="Edit {{ r.name }}">Edit</button>
       <form class="inline" hx-post="{{ base }}/access/delete" hx-target="#pane" data-confirm="Delete the role {{ r.name }}? Its readers stop reading what it gave (in about a minute)." data-confirm-yes="Delete role">
         <input type="hidden" name="role" value="{{ r.id }}"><button class="small danger" aria-label="Delete {{ r.name }}">Delete</button></form>{% endif %}</td></tr>{% endif %}
-{% else %}<tr><td colspan="4" class="muted">No roles: readers of this workspace read nothing here.{% if not manage %} Workspace admins set roles.{% endif %}</td></tr>{% endfor %}
-</tbody></table>
-{% if manage and (reads or robots) %}<h2>Who reads it now</h2>
-<p class="muted"><small>{% if limited %}{{ limited }} table{{ 's have' if limited != 1 else ' has' }} row rules or masks here (each table's Security tab).{% else %}No table here has row rules or masks.{% endif %}</small></p>
-<table class="items panel" id="data-readers"><thead><tr><th>Person</th><th>Role</th><th>Reads</th></tr></thead><tbody>
-{% for m in reads %}<tr><td class="name">{{ m.name }}</td><td><span class="badge">{{ m.role }}</span></td>
-  <td><small>{% if m.writer %}every table, unmasked{% elif m.role != 'reader' %}every table{{ ', within row rules and masks' if limited }}{% elif m.roles %}what {{ m.roles | join(', ') }} give{{ 's' if m.roles | length == 1 }}{{ ', within row rules and masks' if limited }}{% else %}<span class="muted">nothing: no role above has them</span>{% endif %}</small></td></tr>
-{% else %}<tr><td colspan="3" class="muted">Nobody but service accounts.</td></tr>{% endfor %}</tbody></table>
-{% if robots %}<p class="muted"><small>Also with access: {% for m in robots %}{{ m.name }} ({{ m.role }}){{ ', ' if not loop.last }}{% endfor %}.</small></p>{% endif %}{% endif %}
+{% endfor %}
+</tbody></table>{% else %}<p class="muted">None yet, so readers of this workspace read nothing here. A role gives them schemas, tables or folders.{% if not manage %} Workspace admins set roles.{% endif %}</p>{% endif %}
+{% if manage and robots %}<p class="muted"><small>Also with access: {% for m in robots %}{{ m.name }} ({{ m.role }}){{ ', ' if not loop.last }}{% endfor %}.</small></p>{% endif %}

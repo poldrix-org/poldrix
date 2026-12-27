@@ -1,23 +1,13 @@
 {% from "_macros.html" import schedule_picker, people_pick %}
-{% from "_quality_macros.html" import pct_text, pct_class, sparkline, headline %}
+{% from "_quality_macros.html" import pct_text, pct_class, sparkline %}
 {% set base = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/table/quality" %}
 {% macro names() %}<input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}">{% endmacro %}
 {% if error %}<p class="notice error">{{ error }}</p>{% elif message %}<p class="notice">{{ message }}</p>{% endif %}
-{% if q %}
-<div class="dq-top">
-  {{ headline(q.score, dimensions) }}
-  <div class="dq-run">{% if state == 'failing' %}<span class="status failure">failing</span>{% elif state == 'broken' %}<span class="status started">can't run</span>{% elif state == 'warning' %}<span class="status started">warning</span>{% elif state == 'ok' %}<span class="status success">ok</span>{% else %}<span class="status">not checked yet</span>{% endif %}
-    {% if q.checked %}<small class="muted">checked <span title="{{ q.checked | ts }}">{{ q.checked | rel }}</span></small>{% endif %}
-    {% if can_write %}<button type="button" class="small" hx-post="{{ base }}/run" hx-vals='{{ {"schema": schema, "table": table} | tojson }}' hx-target="#tab-quality" hx-disabled-elt="this">Check now</button>{% endif %}</div>
-</div>
-{% for i in incidents %}<p class="notice {{ 'warning' if i.state == 'accepted' else 'error' }} dq-incident">{% if i.state == 'accepted' %}Accepted until {{ i.accepted_until }}: {% endif %}Incident #{{ i.id }}: {{ i.title }}{% if i.table_id != q.id %} <small>(this table is affected: it's written from {{ i.catalog }}.{{ i.schema_name }}.{{ i.table_name }})</small>{% endif %}
-  <small class="muted">· open since <span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% if i.owner_name %} · {{ i.owner_name }}{% endif %}</small> <a href="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}">Open it</a></p>{% endfor %}
-<table class="items panel" id="quality-checks"><thead><tr><th>Check</th><th>Dimension</th><th class="n">% correct</th><th class="n">Target</th><th>Trend</th><th>Found</th><th></th></tr></thead><tbody>
-{% for c in q.checks %}{% set last = c.last %}
-<tr data-check="{{ c.id }}"><td>{{ c.title }}{% if c.severity == 'warn' %} <span class="badge">warning only</span>{% endif %}{% if c.template_id %} <span class="badge" title="From a template: change it there">template</span>{% endif %}
-    <div><small class="muted">{{ kinds[c.kind] }}{% if c.weight != 2 %} · {{ {1: 'low', 3: 'high'}[c.weight] }} weight{% endif %}</small></div>
-    {% if c.title != c.text and not c.broken %}<details class="dq-sql"><summary><small>Details</small></summary>{% for k, v in c.own_sql %}<pre><code>{{ v }}</code></pre>{% endfor %}</details>{% endif %}</td>
-  <td><small>{{ dimensions[c.dimension] }}</small></td>
+{% set at = "schema=" ~ (schema | urlencode) ~ "&table=" ~ (table | urlencode) %}
+{% macro check_row(c, group, folded, opened=false) %}{% set last = c.last %}
+<tr data-check="{{ c.id }}" data-g="{{ group }}"{{ ' hidden' if folded }}><td>{{ c.title }}{% if c.severity == 'warn' %} <span class="badge">warning only</span>{% endif %}{% if c.template_id %} <span class="badge" title="From a template: change it there">template</span>{% endif %}
+    <div><small class="muted" title="{{ dimensions[c.dimension] }}">{{ kinds[c.kind] }}{% if c.weight != 2 %} · {{ {1: 'low', 3: 'high'}[c.weight] }} weight{% endif %}</small></div>
+    {% if c.title != c.text and not last %}<details class="dq-sql"><summary><small>Details</small></summary>{% for k, v in c.own_sql %}<pre><code>{{ v }}</code></pre>{% endfor %}</details>{% endif %}</td>
   <td class="n"><span class="dq-pct {{ pct_class(c.pct, c.target, last.ok if last else none, c.severity) }}">{% if c.broken %}<span class="status started">can't run</span>{% elif last %}{{ pct_text(c.pct) }}{% else %}–{% endif %}</span>
     {% if last and last.in_scope is not none and c.pct is not none %}<div><small class="muted">{{ '{:,}'.format(last.passed) }} of {{ '{:,}'.format(last.in_scope) }}</small></div>{% endif %}</td>
   <td class="n"><small>{% if c.kind in ('fresh', 'volume') %}on time{% elif c.params.target == 'learned' %}<span title="What's usual for this check, learned from its last runs">as usual{% if c.learned_target is not none %} (≥ {{ pct_text(c.learned_target) }}){% else %} (learning){% endif %}</span>{% else %}{{ pct_text(c.target) }}{% endif %}</small></td>
@@ -29,29 +19,35 @@
       <button type="submit" class="small">Save and check now</button></form>
     {% else %}{% for k, v in c.own_sql %}<pre><code>{{ v }}</code></pre>{% endfor %}{% if c.template_id and can_write %}<p><small>It comes from a template: change it on <a href="/governance/quality#templates">Data quality</a>.</small></p>{% elif can_write and not c.own_sql %}<p><small>Remove it, or add it again on a column the table has now.</small></p>{% endif %}{% endif %}
     <small class="muted">What it said: {{ last.text }}</small></details>{% else %}<small>{{ last.text if last }}</small>{% endif %}</td>
-  <td style="text-align:right;white-space:nowrap">{% if last and not c.broken %}<button type="button" class="small secondary" hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ c.id }}" hx-target="#quality-detail">{{ 'Why' if not last.ok else 'Details' }}</button>{% endif %}
-    {% if can_write and not c.template_id %}<button type="button" class="small secondary" hx-post="{{ base }}/remove" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#tab-quality" hx-confirm="Remove this check and its history?">Remove</button>{% endif %}</td></tr>{% endfor %}
-</tbody></table>
-{% set worst = q.checks[0] if q.checks and q.checks[0].last and not q.checks[0].last.ok %}
-<div id="quality-detail"{% if worst %} hx-get="{{ base }}/check?schema={{ schema | urlencode }}&table={{ table | urlencode }}&check={{ worst.id }}" hx-trigger="load"{% endif %}></div>
-<p class="muted"><small><a href="{{ base }}/odcs?schema={{ schema | urlencode }}&table={{ table | urlencode }}" download>Export as an ODCS data contract</a> (YAML: other tools read the rules they know)</small></p>
-{% else %}<p class="muted">No checks on this table yet. A check says what its data must keep to, and shows the % of it that does: no empty values, unique keys, values in a range or a pattern, a rule on every row or group, keys found in another table, the rows or totals matching another dataset (also a source database), fresh data, the usual number of rows, or a query of your own.</p>{% endif %}
-{% if can_write %}
+  <td class="dq-do">{% set look = last and not c.broken %}{% set remove = can_write and not c.template_id %}
+    {% if look and not last.ok and not opened %}<button type="button" class="small secondary" hx-get="{{ base }}/check?{{ at }}&check={{ c.id }}" hx-target="#dq-under-{{ c.id }}">Why</button>{% endif %}
+    {% if look or remove %}<details class="menu item-menu right"><summary role="button" class="btn small secondary" aria-label="More for: {{ c.title }}" title="More">⋯</summary><div class="menu-list">
+      {% if look %}<button type="button" class="small secondary" hx-get="{{ base }}/check?{{ at }}&check={{ c.id }}" hx-target="#dq-under-{{ c.id }}" onclick="this.closest('details').open = false">Details and history</button>{% endif %}
+      {% if remove %}<button type="button" class="small secondary" hx-post="{{ base }}/remove" hx-vals='{{ {"schema": schema, "table": table, "check": c.id} | tojson }}' hx-target="#tab-quality" hx-confirm="Remove this check and its history?">Remove</button>{% endif %}</div></details>{% endif %}</td></tr>
+{% if last and not c.broken %}<tr class="dq-under" data-g="{{ group }}"{{ ' hidden' if folded }}><td colspan="6" id="dq-under-{{ c.id }}"{% if opened %} hx-get="{{ base }}/check?{{ at }}&check={{ c.id }}" hx-trigger="load"{% endif %}></td></tr>{% endif %}
+{% endmacro %}
+{% if q %}
+{% for i in incidents %}<p class="notice {{ 'warning' if i.state == 'accepted' else 'error' }} dq-incident">{% if i.state == 'accepted' %}Accepted until {{ i.accepted_until }}: {% endif %}Incident #{{ i.id }}: {{ i.title }}{% if i.table_id != q.id %} <small>(this table is affected: it's written from {{ i.catalog }}.{{ i.schema_name }}.{{ i.table_name }})</small>{% endif %}
+  <small class="muted">· open since <span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% if i.owner_name %} · {{ i.owner_name }}{% endif %}</small> <a href="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}">Open it</a></p>{% endfor %}
+{% endif %}
+{% if q or can_write %}
+<div class="dq-line">{% if q %}
+  {% for n, word, how in [(g.bad | rejectattr('broken') | selectattr('severity', 'ne', 'warn') | list | length, 'fail', 'failure'), (g.bad | rejectattr('broken') | selectattr('severity', 'eq', 'warn') | list | length, 'warn', 'started'), (g.bad | selectattr('broken') | list | length, "can't run", 'started'), (g.good | length, 'pass', 'success'), (g.new | length, 'not run yet', '')] %}{% if n %}<span class="status {{ how }}">{{ n }} {{ word }}{{ {'fail': 's', 'warn': 's', 'pass': 'es'}.get(word, '') if n == 1 }}</span>{% endif %}{% endfor %}
+  {% if q.score.score is not none %}<small class="muted" title="The checks' % correct together, by their weight">score {{ pct_text(q.score.score) }}</small>{% endif %}{% endif %}
+  <div class="dq-run">{% if q and q.checked %}<small class="muted">checked <span title="{{ q.checked | ts }}">{{ q.checked | rel }}</span></small>{% endif %}
+    {% if can_write and q %}<button type="button" class="small secondary" hx-post="{{ base }}/run" hx-vals='{{ {"schema": schema, "table": table} | tojson }}' hx-target="#tab-quality" hx-disabled-elt="this">Check now</button>
+    <button type="button" class="small" data-opens="#quality-new" aria-expanded="false" aria-controls="quality-new">+ Add a check</button>{% endif %}</div>
+</div>
+{% endif %}
+{% if not q %}<p class="muted">No checks on this table yet. A check says what its data must keep to, and shows the % of it that does: no empty values, unique keys, values in a range or a pattern, a rule on every row or group, keys found in another table, the rows or totals matching another dataset (also a source database), fresh data, the usual number of rows, or a query of your own.</p>{% endif %}
+{% if can_write %}<div id="quality-new"{{ ' hidden' if q }}>
 <form class="card dq-ai" hx-post="{{ base }}/suggest" hx-target="#quality-suggest" hx-disabled-elt="find button" style="padding:12px 14px">{{ names() }}
   <b>✦ Suggest checks</b> <small class="muted">(AI drafts them; each is measured on the data before you add it)</small>
   <div class="gov-row"><label class="grow"><span class="sr-only">What must hold</span><input name="ask" maxlength="1000" placeholder="Every invoice has a customer, and its total is the sum of its lines (empty: what matters most for this table)"></label>
   <button type="submit" class="small">Suggest</button></div>
   <div id="quality-suggest"><span class="htmx-indicator muted"><small>Drafting and measuring…</small></span></div>
 </form>
-<details class="card dq-odcs" style="padding:8px 14px"><summary>Import checks from an ODCS data contract</summary>
-  <form hx-post="{{ base }}/odcs" hx-target="#tab-quality">{{ names() }}
-    <textarea name="text" rows="6" required placeholder="apiVersion: v3.0.2&#10;kind: DataContract&#10;schema:&#10;  - name: {{ table }}&#10;    properties:&#10;      - name: id&#10;        quality:&#10;          - metric: nullValues&#10;            mustBe: 0" style="width:100%;font-family:var(--mono, monospace)"></textarea>
-    <button type="submit" class="small">Import</button> <small class="muted">Library metrics (nullValues, duplicateValues, invalidValues, rowCount), SQL counts that must be 0 and Poldrix's own come in; the rest is listed.</small></form>
-</details>
-{% if q %}<div class="sec-acts"><button type="button" class="small secondary" data-opens="#quality-add" aria-expanded="false">Add a check…</button>
-  <button type="button" class="small secondary" data-opens="#quality-settings" aria-expanded="false">Schedule and alerts…</button>
-  <small class="muted">{% if q.schedule %}Checked {% set w = q.schedule | schedule %}{{ w[:1] | lower }}{{ w[1:] }}{% else %}No schedule: checked when somebody or a pipeline does it{% endif %}</small></div>{% endif %}
-<form class="card dq-add" hx-post="{{ base }}/add" hx-target="#tab-quality" style="padding:12px 14px" id="quality-add"{{ ' hidden' if q }}>{{ names() }}
+<form class="card dq-add" hx-post="{{ base }}/add" hx-target="#tab-quality" style="padding:12px 14px" id="quality-add">{{ names() }}
   <b>Add a check</b>
   <h4>1. What to check</h4>
   <div class="grid">
@@ -114,6 +110,11 @@
     <button type="button" class="small secondary" hx-post="{{ base }}/preview" hx-include="#quality-add" hx-target="#quality-preview" hx-disabled-elt="this">Preview</button></div>
   <div id="quality-preview"></div>
 </form>
+<details class="card dq-odcs" style="padding:8px 14px"><summary>Import checks from an ODCS data contract</summary>
+  <form hx-post="{{ base }}/odcs" hx-target="#tab-quality">{{ names() }}
+    <textarea name="text" rows="6" required placeholder="apiVersion: v3.0.2&#10;kind: DataContract&#10;schema:&#10;  - name: {{ table }}&#10;    properties:&#10;      - name: id&#10;        quality:&#10;          - metric: nullValues&#10;            mustBe: 0" style="width:100%;font-family:var(--mono, monospace)"></textarea>
+    <button type="submit" class="small">Import</button> <small class="muted">Library metrics (nullValues, duplicateValues, invalidValues, rowCount), SQL counts that must be 0 and Poldrix's own come in; the rest is listed.</small></form>
+</details>
 <script>
 function dqKind(sel) {
   const f = sel.form, k = sel.value;
@@ -122,7 +123,22 @@ function dqKind(sel) {
 }
 dqKind(document.querySelector('#quality-add [name=kind]'));
 </script>
+</div>{% endif %}
 {% if q %}
+{# what fails, warns or can't run is always there, with why the worst one fails under it; the rest is folded when there is any #}
+{% set worst = g.bad[0].id if g.bad and not g.bad[0].broken %}
+<table class="items panel" id="quality-checks"><thead><tr><th>Check</th><th class="n">% correct</th><th class="n">Target</th><th>Trend</th><th>Found</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+{% for c in g.bad %}{{ check_row(c, 'bad', false, c.id == worst) }}{% endfor %}
+{% for key, cs, words in [('good', g.good, 'check passes' if g.good | length == 1 else 'checks pass'), ('new', g.new, 'not run yet')] %}{% if cs %}{% set folded = (g.bad or (key == 'new' and g.good)) and true or false %}
+{% if g.bad or (g.good and g.new) %}<tr class="row-group dq-rest"><td colspan="6"><button type="button" data-folds="{{ key }}" aria-expanded="{{ 'false' if folded else 'true' }}">{{ cs | length }} {{ words }} <small class="muted">{{ cs[:3] | map(attribute='title') | join(' · ') }}{% if cs | length > 3 %} and {{ cs | length - 3 }} more{% endif %}</small></button></td></tr>{% endif %}
+{% for c in cs %}{{ check_row(c, key, folded) }}{% endfor %}{% endif %}{% endfor %}
+</tbody></table>
+{% if g.dims | length > 1 %}<div class="dq-by"><small class="muted">By dimension</small><div class="dq-dims">{% for d, v, how in g.dims %}<span class="dq-dim {{ how }}" title="{{ dimensions[d] }}: the {{ dimensions[d] | lower }} checks' % correct, weighted">{{ dimensions[d] }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</div></div>{% endif %}
+<div class="sec-acts dq-foot"><small class="muted">{% if q.schedule %}Checked {% set w = q.schedule | schedule %}{{ w[:1] | lower }}{{ w[1:] }}{% else %}No schedule: checked when somebody or a pipeline does it{% endif %}</small>
+  {% if can_write %}<button type="button" class="small secondary" data-opens="#quality-settings" aria-expanded="false" aria-controls="quality-settings">Schedule and alerts…</button>{% endif %}
+  <small class="muted"><a href="{{ base }}/odcs?{{ at }}" download>Export as an ODCS data contract</a> (YAML: other tools read the rules they know)</small></div>
+{% endif %}
+{% if can_write %}{% if q %}
 <form class="card" hx-post="{{ base }}/settings" hx-target="#tab-quality" style="padding:12px 14px" id="quality-settings" hidden>{{ names() }}
   <b>When, and who hears of it</b>
   {{ schedule_picker(q.schedule, allow_none=true, label="Check") }}
@@ -134,4 +150,4 @@ dqKind(document.querySelector('#quality-add [name=kind]'));
   <div style="margin-top:8px"><button type="submit" class="small">Save</button></div>
 </form>
 {% endif %}
-{% elif q and q.schedule %}<p class="muted"><small>Schedule: {{ q.schedule | schedule }}</small></p>{% endif %}
+{% endif %}

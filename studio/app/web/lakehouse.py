@@ -77,6 +77,15 @@ async def lh_bin_one(request: Request, pid: str, catalog: str, tid: str, what: s
         return await _bin_pane(request, user, pid, catalog, str(e), True)
 
 
+# The layers of a lakehouse, in the order people look for their tables; those that are only plumbing are folded where there is anything else.
+LAYERS = ("gold", "silver", "other", "bronze", "product", "monitoring")
+FOLDED = ("bronze", "product", "monitoring")
+
+
+def _layer(schema: str) -> str:
+    return "monitoring" if schema == "monitoring" else next((x for x in ("gold", "silver", "bronze", "product") if schema.split("_")[0] == x), "other")
+
+
 async def _lh_tree(user, catalog: str):
     """A lakehouse's schemas with their tables and views, as the explorer lists them."""
     tree, bin_ = await asyncio.gather(svc.explore(user, catalog), _lh_dropped(user, catalog))
@@ -90,12 +99,17 @@ async def _lh_tree(user, catalog: str):
         for t in s_["tables"]:
             t["shown"], t["version"] = top.get(t["name"]) or (t["name"], "")
         s_["older"] = [t for t in s_["tables"] if t["name"] in set(old)]          # (a product's earlier versions: folded, still there)
+    has = any(s_["tables"] and _layer(s_["schema"]) not in FOLDED for s_ in tree)
+    for s_ in tree:
+        s_["folded"] = has and _layer(s_["schema"]) in FOLDED
+    tree.sort(key=lambda s_: (LAYERS.index(_layer(s_["schema"])), not s_["tables"]))                       # (as given within a layer; empty ones last)
     return tree, mlv, bin_ or []
 
 
 def _overview(pid: str, catalog: str, tree: list[dict]) -> dict:
-    """The lakehouse's tables as they stand, from what Studio keeps (no query on the lakehouse): failing checks first, then
-    certified ones, then by name. Product views are counted, not listed."""
+    """The lakehouse's tables as they stand, from what Studio keeps (no query on the lakehouse): those whose checks fail, can't run
+    or warn first, then by layer, certified ones first, then by name. Product views are counted, not listed.
+    groups: the same rows under a heading each; is_: what the chips above the list pick them by."""
     facts, checks, infos, marked = maintenance.facts([catalog]), quality.briefs(pid, catalog), datagov.all_info(pid), marks.all_for(pid)
     rows, views = [], 0
     for s_ in tree:
@@ -107,9 +121,19 @@ def _overview(pid: str, catalog: str, tree: list[dict]) -> dict:
             m = marked.get(ref) or {}
             rows.append({"schema": s_["schema"], "name": t["name"], "kind": t["kind"], "mark": m, "checks": checks.get((s_["schema"], t["name"])),
                          "rows": f.get("rows"), "changed": f.get("changed"), "owner": (infos.get(ref) or {}).get("owner_name") or ""})
-    rank = {"failing": 0, "warning": 1}
-    rows.sort(key=lambda r: (rank.get((r["checks"] or {}).get("state"), 2), not (r["mark"].get("state") == "certified" and not r["mark"].get("expired")), r["schema"], r["name"]))
-    return {"rows": rows, "views": views, "failing": sum((r["checks"] or {}).get("state") == "failing" for r in rows),
+    look = ("failing", "broken", "warning")
+    for r in rows:
+        r["state"] = state = (r["checks"] or {}).get("state") or ""
+        r["group"] = "look" if state in look else _layer(r["schema"])
+        r["is_"] = [state] * (state in look) + ["noowner"] * (not r["owner"]) + ["nochecks"] * (not r["checks"])
+    order, names = ("look", *LAYERS), {"look": "Needs a look", "product": "Data products", "other": "Other schemas"}
+    rows.sort(key=lambda r: (order.index(r["group"]), look.index(r["state"]) if r["group"] == "look" else 0,
+                             not (r["mark"].get("state") == "certified" and not r["mark"].get("expired")), r["schema"], r["name"]))
+    have = [k for k in order if any(r["group"] == k for r in rows)]
+    groups = [{"key": k, "name": names.get(k, k.capitalize()), "rows": [r for r in rows if r["group"] == k], "folded": k in FOLDED and not set(have) <= {"look", *FOLDED}} for k in have]
+    chips = [(k, word, sum(k in r["is_"] for r in rows), tone) for k, word, tone in (
+        ("failing", "Failing", "bad"), ("broken", "Can't run", "bad"), ("warning", "Warning", "warn"), ("noowner", "No owner", ""), ("nochecks", "No checks", ""))]
+    return {"rows": rows, "groups": groups, "chips": [c for c in chips if c[2]], "views": views, "failing": sum(r["state"] == "failing" for r in rows),
             "measured": max((f["at"] for f in facts.values() if f.get("at")), default=None)}
 
 

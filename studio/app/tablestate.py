@@ -26,6 +26,22 @@ async def newest(user, catalog: str, schema: str, table: str, wait: float = 5) -
         return None
 
 
+async def standing(user, catalog: str, schema: str, table: str, wait: float = 5) -> dict:
+    """A table as it is now: {"at": when its contents last changed, "rows": how many it has}, each None when not known. The rows are
+    the current state's own count, as its History tab counts them (history.listing): read from the table's metadata, not its data."""
+    el = lambda k: f"TRY_CAST(element_at(s.summary, '{k}') AS bigint)"                  # noqa: E731
+    sql = (f"SELECT to_unixtime(max(s.committed_at) FILTER (WHERE s.operation <> 'replace')), max({el('total-records')}) FILTER (WHERE r.name = 'main'), "
+           f"max({el('total-position-deletes')}) FILTER (WHERE r.name = 'main'), max({el('total-equality-deletes')}) FILTER (WHERE r.name = 'main') "
+           f"FROM {svc._q(catalog, schema, table + '$snapshots')} s LEFT JOIN {svc._q(catalog, schema, table + '$refs')} r ON r.snapshot_id = s.snapshot_id AND r.name = 'main'")
+    try:
+        _, got = await asyncio.wait_for(svc.run_sql(user, sql, limit=1), wait)
+        at, total, gone, by_value = (list(got[0]) + [None] * 4)[:4] if got else (None,) * 4
+        return {"at": float(at) if at else None,                     # (rows deleted by value: unknown how many)
+                "rows": None if total is None or int(by_value or 0) else int(total) - int(gone or 0)}
+    except (ApiError, asyncio.TimeoutError, ValueError, TypeError):          # (not theirs to read, or slow)
+        return {"at": None, "rows": None}
+
+
 async def changed(user, names) -> dict[str, float]:
     """{lakehouse.schema.table: when it last changed} of these tables, as far as it's known."""
     gate = asyncio.Semaphore(AT_ONCE)

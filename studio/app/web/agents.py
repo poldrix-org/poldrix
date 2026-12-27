@@ -124,13 +124,13 @@ async def lh_table(request: Request, pid: str, catalog: str, schema: str, table:
             return (*await svc.run_sql(user, f"SELECT * FROM {svc._q(catalog, schema, table)} LIMIT 100"), None)
         except ApiError as e:
             return [], [], str(e)
-    # (when it changed comes from the table itself: maintenance's measure is last night's)
-    (cols, rows, error), newest = await asyncio.gather(preview(), tablestate.newest(user, catalog, schema, table) if kind == "table" else asyncio.sleep(0))
+    # (when it changed and its rows come from the table itself: maintenance's measure is last night's)
+    (cols, rows, error), now = await asyncio.gather(preview(), tablestate.standing(user, catalog, schema, table) if kind == "table" else asyncio.sleep(0))
     fill = tablefill.of(catalog, schema, table)
     return _part(request, "_table.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table,
                  fill=fill and {**fill, "brought": tablestate.brought(fill["run"], catalog, schema, table), "next": tablestate.soon(fill["next"])},
                  facts=maintenance.facts([catalog]).get((catalog, schema, table)),
-                 changed=newest, checks=quality.briefs(pid, catalog, schema, table).get((schema, table)),
+                 now=now or {}, checks=quality.briefs(pid, catalog, schema, table).get((schema, table)),
                  kind=kind, columns=columns, cols=cols, rows=rows, error=error,
                  can_write=can_write, gov=datagov.info(pid, datagov.table_ref(catalog, schema, table)))
 

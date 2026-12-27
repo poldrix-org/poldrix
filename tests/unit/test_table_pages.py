@@ -40,25 +40,36 @@ MOVED = {"step": 1, "lakehouse": "sales", "into": "bronze_erp.sales", "rows": 12
 
 
 def filled(web):  # noqa: F811
-    got = re.search(r'<div class="table-fill">(.*?)</div>', web.get(f"{LH}/table?{FACT}").text, re.S)
+    got = re.search(r'<span class="table-fill">(.*?)</span>(?=</div>|<span>)', web.get(f"{LH}/table?{FACT}").text, re.S)
     return said(got[1]) if got else None
 
 
 def test_the_header_names_the_pipeline_its_last_run_and_the_next(lake):
-    assert re.fullmatch(r"Filled by pl_bronze_erp_sales · hasn't run yet · next run (today|tomorrow) 03:30", filled(lake))
+    assert re.fullmatch(r"Filled by pl_bronze_erp_sales , hasn't run yet, next (today|tomorrow) 03:30", filled(lake))
     run("r1", lake.pipe, moved=[MOVED])
     page = lake.get(f"{LH}/table?{FACT}").text
     assert f'href="/w/{SALES}/pipelines/{lake.pipe}"' in page and f'href="/w/{SALES}/pipelines/{lake.pipe}/runs/r1"' in page
-    assert re.match(r"Filled by pl_bronze_erp_sales · last run 6 min ago succeeded and brought in new rows · next run", filled(lake))
+    assert re.match(r"Filled by pl_bronze_erp_sales succeeded 6 min ago , next ", filled(lake)) and "It brought in new rows." in page
 
 
 def test_new_rows_are_only_said_when_the_run_recorded_them(lake):
     for rid, ended, status, moved, words in (("a", 400, "SUCCESS", None, ""), ("b", 300, "SUCCESS", [{**MOVED, "changed": 0}], ""), ("c", 200, "SUCCESS", [{**MOVED, "changed": None}], ""),
                                              ("d", 100, "FAILURE", [MOVED], "")):
         run(rid, lake.pipe, status, time.time() - ended, moved)
-        assert tablestate.brought(rid, "sales", "gold", "fact_sales") == words and "brought" not in filled(lake)
+        assert tablestate.brought(rid, "sales", "gold", "fact_sales") == words and "It brought" not in lake.get(f"{LH}/table?{FACT}").text
     assert "failed" in filled(lake)
     assert tablestate.brought("b", "sales", "bronze_erp", "sales") == "found nothing new"
+
+
+def test_the_head_counts_the_rows_of_the_current_state(lake):
+    db.x("insert into table_maintenance (catalog, schema_name, table_name, rows, bytes, changed, at) values ('sales','gold','fact_sales',267813,6000000,?,?)", *[time.time() - 50000] * 2)
+    head = lambda: said(re.search(r'<div class="table-facts">(.*?)</div>', lake.get(f"{LH}/table?{FACT}").text, re.S)[1])      # noqa: E731
+    lake.counts["sales.gold.fact_sales"] = (270560, 8, 0)
+    assert "4 columns 270,552 rows 6.0 MB" in head() and "changed 7 min ago" in head() and "267,813" not in head()
+    lake.counts["sales.gold.fact_sales"] = (270560, 8, 3)                           # (rows deleted by value: the last count, and when that was)
+    assert "267,813 rows 13 h ago" in head()
+    del lake.counts["sales.gold.fact_sales"]
+    assert "267,813 rows 13 h ago" in head()
 
 
 def test_no_pipeline_no_line(lake):
@@ -76,6 +87,30 @@ def test_lineage_shows_the_failing_table_first_and_when_each_changed(lake):
     assert "changed 7 min ago" in said(re.search(r'id="ln-w-0".*', late)[0]) and "changed 18 days ago" in said(re.search(r'id="ln-w-1".*', late)[0])
     way = [said(x) for x in re.findall(r"<li>(.*?)</li>", late, re.S)]
     assert way == ["shop_erp SQL Server, read by pl_bronze_erp_sales", "bronze_erp.sales changed 7 min ago", "silver.sales changed 7 min ago", "gold.fact_sales changed 7 min ago"]
+
+
+def test_lineage_names_a_product_views_product_and_leaves_out_its_own_lakehouse(lake):
+    db.x("insert into products (slug, name, project_id, catalog, status, tables) values ('codes', 'Reference codes', ?, 'finance', 'published', '[]')", FINANCE)
+    db.x("update lake_views set deps=? where schema_name='gold' and name='fact_sales'", json.dumps([["sales", "product_codes", "units__v1_2"], ["sales", "silver", "sales"], ["finance", "core", "ledger"]]))
+    tab = lake.get(f"{LH}/table/lineage?{FACT}").text
+    text = said(tab)
+    assert "Built from (3)" in text and "units__v1_2 from Reference codes" in text and "silver.sales" in text and "sales.silver.sales" not in text
+    assert "finance.core.ledger" in text and "Used by (1) gold.monthly lake view" in text
+
+
+def test_maintenance_says_how_the_night_went_with_what_failed_and_small_files_first(lake):
+    from app import maintenance
+    maintenance.init()
+    day = 1798000000
+    db.x("delete from table_maintenance")
+    for name, at, status, message, small in (("a", day, "success", "", 1), ("b", day, "success", "1 snapshot expired; statistics refreshed", 7), ("c", day, "failed", "compact: no", 0),
+                                             ("d", day, "success", "statistics refreshed", 3), ("old", day - 200000, "success", "", 0)):
+        db.x("insert into table_maintenance (catalog, schema_name, table_name, at, status, message, files, bytes, small, deletes, snapshots) values ('sales','gold',?,?,?,?,9,10,?,0,1)",
+             name, at, status, message, small)
+    text = said(lake.get(f"{LH}/maintenance").text)
+    assert re.search(r"1 failed 4 tables maintained on 20\d\d-\d\d-\d\d , 1 cleaned up\. 1 last maintained before that\. Earlier states are kept", text)
+    at = [text.index(f"gold.{n} ") for n in ("c", "b", "d", "a", "old")]
+    assert at == sorted(at)
 
 
 def test_the_way_back_follows_the_freshness_column_else_the_newest_input(lake):
@@ -146,7 +181,7 @@ def test_others_get_a_count_without_names(web):  # noqa: F811
     for sub in ("bob", "cleo"):
         got = who(web.as_(sub))
         assert got.startswith("3 people in this workspace can read all of it No rows are limited") and not any(n in got for n in ("Ann", "Cleo", "Bob"))
-    assert "data-opens" not in web.get(SECURITY).text and "Look for private data now" not in web.get(SECURITY).text
+    assert "data-opens" not in web.get(SECURITY).text and "Look for private data" not in web.get(SECURITY).text
 
 
 def test_a_reader_counts_where_a_role_gives_them_the_table():
@@ -171,7 +206,74 @@ def test_rules_and_shares_are_in_the_answer(web, monkeypatch):  # noqa: F811
 
 def test_the_quality_tabs_forms_open_on_request_once_there_are_checks(web):  # noqa: F811
     url = f"{LH}/table/quality?{FACT}"
-    assert 'id="quality-add">' in web.get(url).text                               # (nothing yet: the form is what the tab is for)
+    assert '<div id="quality-new">' in web.get(url).text                               # (nothing yet: the form is what the tab is for)
     table_checks("sales.gold.fact_sales", ("not_null", ["sale_id"], {}, 1, "fail", {}))
     page = web.get(url).text
-    assert 'id="quality-add" hidden>' in page and 'id="quality-settings" hidden>' in page and "No schedule: checked when somebody or a pipeline does it" in said(page)
+    assert '<div id="quality-new" hidden>' in page and 'id="quality-settings" hidden>' in page and "No schedule: checked when somebody or a pipeline does it" in said(page)
+
+
+def test_the_quality_tab_opens_what_fails_and_folds_the_rest(web):  # noqa: F811
+    fine = [("not_null", [c], {}, 1, "fail", {"pct": 100.0}) for c in ("sale_id", "day", "amount", "margin_pct")]
+    tid, ids = table_checks("sales.gold.fact_sales", FRESH[:5] + ({"pct": 44.0, "text": "newest value 3 hours ago"},), *fine, ("unique", ["sale_id"], {}, 0, "fail", {"pct": 90.0, "in_scope": 10, "passed": 9}))
+    db.x("insert into quality_checks (table_id, kind, columns, params, severity) values (?,'unique','[\"day\"]','{}','fail')", tid)
+    page = web.get(f"{LH}/table/quality?{FACT}").text
+    assert "1 fails 5 pass 1 not run yet score" in said(page)
+    assert re.findall(r'data-check="(\d+)" data-g="(\w+)"( hidden)?', page)[:2] == [(str(ids[-1]), "bad", ""), (str(ids[0]), "good", " hidden")]
+    assert re.findall(r'id="dq-under-(\d+)" hx-get', page) == [str(ids[-1])]                      # (only the failing one is looked up by itself)
+    assert "5 checks pass" in said(page) and "and 2 more" in said(page)
+    assert 'dq-ok" title="Timeliness' in page                    # (it passes: green, as in its row, whatever its %)
+    assert 'dq-bad" title="Uniqueness' in page
+
+
+# ── its governance information: read first, one fact saved at a time ──
+GOV = f"/governance/t/{SALES}/sales/gold/fact_sales"
+REF = "table:sales.gold.fact_sales"
+
+
+def test_saving_one_fact_leaves_the_others(web, monkeypatch):  # noqa: F811
+    async def none(*a, **k):
+        return ""
+    monkeypatch.setattr(datagov, "write_comments", none)
+    web.as_("ann")
+    for part, form in (("about", {"description": "Sales, one row per line"}), ("about", {"contact": "#sales"}), ("people", {"owner": "bob"}), ("people", {"steward": "cleo"})):
+        assert "Saved" in web.post(f"{GOV}/{part}", form).text
+    i = datagov.info(SALES, REF)
+    assert (i["description"], i["contact"], i["owner_name"], i["steward_name"]) == ("Sales, one row per line", "#sales", "Bob Lind", "Cleo Diaz")
+    web.post(f"{GOV}/about", {"contact": ""}), web.post(f"{GOV}/people", {"steward": ""})          # (emptied: gone, and only that)
+    i = datagov.info(SALES, REF)
+    assert (i["description"], i["contact"], i["owner_name"], i["steward_name"] or "") == ("Sales, one row per line", "", "Bob Lind", "")
+
+
+def test_columns_are_read_first_and_the_undescribed_come_first_to_edit(web):  # noqa: F811
+    datagov.save_column(SALES, REF, "sale_id", "One line", "", "bob", None, None)
+    page = web.get(GOV).text
+    assert 'name="d:amount"' not in page and "4, 1 described" in said(page)
+    fields = re.findall(r'name="d:(\w+)"', web.get(f"{GOV}?edit=columns").text)
+    assert fields == ["day", "amount", "margin_pct", "sale_id"]
+    assert "name=\"d:" not in web.as_("cleo").get(f"{GOV}?edit=columns").text                     # (who only reads gets no fields)
+
+
+def test_what_is_missing_comes_before_the_description(web):  # noqa: F811
+    order = lambda: [web.get(GOV).text.index(f'id="gov-{x}"') for x in ("people", "about")]      # noqa: E731
+    assert order() == sorted(order(), reverse=True)                                              # (no description either: that first)
+    datagov.save_info(SALES, REF, "x", description="Sales")
+    assert order() == sorted(order())
+    datagov.save_info(SALES, REF, "x", owner={"sub": "ann", "name": "Ann Bell"}, steward={"sub": "bob", "name": "Bob Lind"})
+    assert order() == sorted(order(), reverse=True)
+
+
+def test_the_next_table_of_the_to_do(web, monkeypatch):  # noqa: F811
+    rows = [{"pid": SALES, "catalog": "sales", "schema": "gold", "table": t} for t in ("a", "b")]
+
+    async def todo(user, names, known=None):
+        return rows
+    monkeypatch.setattr(datagov, "todo", todo)
+    ask = lambda t: re.findall(r'href="([^"]+)"', web.get(f"/governance/next?after={SALES}/sales/gold/{t}").text)       # noqa: E731
+    assert [ask(t) for t in ("a", "b", "x")] == [[f"/governance/t/{SALES}/sales/gold/{t}"] for t in ("b", "a", "a")]
+    rows.pop()
+    assert ask("a") == []
+
+
+def test_who_only_reads_starts_with_the_tables_folded(web):  # noqa: F811
+    folded = lambda sub: 'class="explorer folded"' in web.as_(sub).get(LH).text                 # noqa: E731
+    assert [folded(s) for s in ("ann", "bob", "cleo")] == [False, False, True]

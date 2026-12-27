@@ -50,6 +50,13 @@ def test_an_incidents_next_steps_come_first(failing):
     assert "Open it again" in page and "Accept it until" not in page
 
 
+def test_the_count_of_an_incident_leads_to_the_failing_rows(failing):
+    ask = f'/table/quality/check?schema=gold&table=fact_sales&check={failing.ids[0]}"'
+    assert ask in failing.get(failing.url).text
+    db.x("update quality_incidents set state='closed'")
+    assert ask not in failing.get(failing.url).text
+
+
 def test_only_who_may_act_gets_the_buttons(failing):
     db.x("update quality_incidents set owner_sub='ann', owner_name='Ann Bell'")
     page = failing.as_("cleo").get(failing.url).text                               # (a viewer who has no part in it)
@@ -77,7 +84,7 @@ def test_owners_of_what_is_affected_as_far_as_the_person_may_see(failing):
     assert f'hx-get="{failing.url}/affected" hx-trigger="load"' in failing.get(failing.url).text       # (after the page: it asks for the reports)
     out = failing.get(failing.url + "/affected").text
     text = said(out)
-    assert "What Kind How Owner" in text and "sales model semantic model reads this table live Ann Bell" in text
+    assert text.index("Copy a message") < text.index("What Kind How Owner") and "sales model semantic model reads this table live Ann Bell" in text
     assert "secret model" not in out and "Dan Vos" not in out and "1 more in a workspace you aren't in" in text
     assert "Copy a message for them" in text and "1 person to tell. Email isn't set up here, so paste it in your chat." in text
     message = re.search(r"<textarea[^>]*>(.*?)</textarea>", out, re.S)[1]

@@ -6,8 +6,10 @@
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'lakehouse:' ~ catalog) }}{{ icon('lakehouse', 'sm') }}<span class="here">{{ catalog }}</span>{% endblock %}
 {% block content %}
 {% set P = ws['project-id'] %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
-<div class="explorer">
-  <aside>
+<div class="explorer{{ ' folded' if not can_write }}">
+  {# who only reads starts with the list of tables folded; what somebody chose themselves holds (localStorage) #}
+  <script>(() => { try { const k = localStorage.getItem("poldrix-lh-panel"); if (k) document.currentScript.parentElement.classList.toggle("folded", k === "folded"); } catch (e) { /* no storage */ } })();</script>
+  <aside aria-label="Tables">
     <div class="side-actions lh-bar">
       <button type="button" class="small secondary side-fold" aria-expanded="false" aria-controls="lh-treebox">☰ Tables</button>
       <details class="menu item-menu lh-menu">
@@ -39,6 +41,7 @@
         </details>
       </div>
 
+      <button type="button" class="small secondary lh-fold" id="lh-fold" aria-label="Hide the list of tables" title="Hide the list of tables">«</button>
       <details class="menu item-menu lh-menu lh-gear">
         <summary role="button" class="small secondary" aria-label="Manage lakehouse" title="Manage lakehouse">{{ icon('settings', 'sm flat') }}</summary>
         <div class="menu-list lh-pop lh-pop-compact">
@@ -65,7 +68,7 @@
       </form>
     </dialog>
     {% endif %}
-    <div class="lh-treebox side-folded" id="lh-treebox"><button type="button" class="small secondary" id="lh-refresh" aria-label="Refresh the list of tables" title="Refresh the list of tables">↻</button>
+    <div class="lh-treebox side-folded" id="lh-treebox"><input type="search" id="lh-find" placeholder="Find a table" aria-label="Find a table" autocomplete="off"><button type="button" class="small secondary" id="lh-refresh" aria-label="Refresh the list of tables" title="Refresh the list of tables">↻</button>
     {% include "_lh_tree.html" %}</div>
   </aside>
   <section id="pane"
@@ -74,12 +77,57 @@
   </section>
 </div>
 <script>
-// on a phone the tree is folded behind its button, so what's open comes first; picking something folds it again
+// on a phone the tree is folded behind its button, so what's open comes first; picking something folds it again. On a wide
+// screen « folds the whole panel, and it stays that way
 (() => {
-  const side = document.querySelector(".explorer > aside"), b = side.querySelector(".side-fold");
+  const all = document.querySelector(".explorer"), side = all.querySelector(":scope > aside"), b = side.querySelector(".side-fold"), hide = document.getElementById("lh-fold");
+  const phone = matchMedia("(max-width: 860px)");
   const open = (on) => { side.classList.toggle("unfolded", on); b.setAttribute("aria-expanded", String(on)); };
-  b.addEventListener("click", () => open(!side.classList.contains("unfolded")));
+  const fold = (on) => {
+    all.classList.toggle("folded", on); (on ? b : hide).focus();
+    try { localStorage.setItem("poldrix-lh-panel", on ? "folded" : "open"); } catch (e) { /* no storage */ }
+    dispatchEvent(new Event("resize"));                                 // (what fits itself to the page)
+  };
+  b.addEventListener("click", () => phone.matches ? open(!side.classList.contains("unfolded")) : fold(false));
+  hide.addEventListener("click", () => fold(true));
   side.addEventListener("click", (e) => { if (e.target.closest(".side-folded a")) open(false); });
+})();
+// the list of tables: which schemas are open is remembered, and "Find a table" opens those with a hit while it's typed in
+window.lhTree = (() => {
+  const key = "poldrix-lh-open:" + {{ catalog | tojson }}, box = document.getElementById("lh-find"), tree = () => document.getElementById("lh-tree");
+  let kept = {};
+  try { kept = JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch (e) { /* no storage */ }
+  const schemas = () => [...tree().querySelectorAll('details[data-k^="s:"]')];
+  const place = () => schemas().forEach((d) => { if (d.dataset.was === undefined) d.dataset.was = d.open; const k = kept[d.dataset.k]; d.open = k === undefined ? d.dataset.was === "true" : k; });
+  const find = () => {
+    const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let hits = 0;
+    if (!words.length) place();
+    for (const d of schemas()) {
+      const schema = d.dataset.k.slice(2).toLowerCase();
+      let here = 0;
+      for (const a of d.querySelectorAll("ul a")) {
+        const ok = words.every((w) => `${schema}.${a.title.toLowerCase()}`.includes(w));
+        a.parentElement.hidden = !ok; here += ok;
+      }
+      d.hidden = words.length > 0 && !here; hits += here;
+      const old = d.querySelector(".tree-older"); if (old) old.parentElement.hidden = !old.querySelector("li:not([hidden])");
+      if (words.length && here) { d.open = true; if (old) old.open = !d.querySelector("ul > li:not([hidden]) > a:not(.tree-older a)"); }
+    }
+    tree().querySelector(".tree-none").hidden = !words.length || hits > 0;
+  };
+  box.addEventListener("input", find);
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && box.value) { box.value = ""; find(); }
+    if (e.key === "Enter" && box.value) [...tree().querySelectorAll('details[data-k^="s:"] ul a')].find((a) => a.offsetParent)?.click();
+  });
+  document.querySelector(".explorer > aside").addEventListener("click", (e) => {
+    const s = e.target.closest('details[data-k^="s:"] > summary');
+    if (s && !box.value) setTimeout(() => { kept[s.parentElement.dataset.k] = s.parentElement.open; try { localStorage.setItem(key, JSON.stringify(kept)); } catch (x) { /* no storage */ } });
+  });
+  place();
+  {% if open_schema and open_table %}const now = schemas().find((d) => d.dataset.k === {{ ('s:' ~ open_schema) | tojson }}); if (now) now.open = true;{% endif %}
+  return { again: find };
 })();
 </script>
 <script>
@@ -96,7 +144,7 @@
       if (!r.ok || !n) throw Error();
       const were = new Map([...old.querySelectorAll("details[data-k]")].map(d => [d.dataset.k, d.open])), top = side.scrollTop, at = old.contains(document.activeElement) ? document.activeElement.getAttribute("hx-get") : null;
       n.querySelectorAll("details[data-k]").forEach(d => { if (were.has(d.dataset.k)) d.open = were.get(d.dataset.k); });
-      old.replaceWith(n); htmx.process(n); side.scrollTop = top;
+      old.replaceWith(n); htmx.process(n); if (document.getElementById("lh-find").value) lhTree.again(); side.scrollTop = top;
       if (at) [...n.querySelectorAll("a")].find(a => a.getAttribute("hx-get") === at)?.focus({preventScroll: true});
       btn.title = "Refreshed at " + new Date().toLocaleTimeString();
     } catch (e) { if (asked) document.body.dispatchEvent(new CustomEvent("toast", {detail: {text: "The list of tables couldn't be refreshed. Try again in a moment.", kind: "error"}})); }

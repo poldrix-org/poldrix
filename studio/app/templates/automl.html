@@ -4,7 +4,7 @@
 {% block title %}Train a model on {{ table }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><a href="/w/{{ P }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">{{ schema }}.{{ table }}</a><span class="sep">/</span><span class="here">Train a model</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('experiment', 'lg') }}
+<div class="page-head"><div class="h-title">{{ icon('experiment', 'lg') }}
   <div><h1>Train a model on {{ schema }}.{{ table }}</h1>
   <div class="sub">Pick the column to predict. Studio writes a notebook that tries several kinds of models (FLAML) for as long as you allow,
     keeps the best, and registers it as an ML model of this workspace, ready to score other tables. You can read and change the notebook first.</div></div></div></div>

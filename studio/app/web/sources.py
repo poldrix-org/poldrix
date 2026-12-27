@@ -97,11 +97,12 @@ async def connections_page(request: Request, pid: str, user: User = Depends(curr
         for g in gs:
             there = uses.get(name, {}).get("there", {}).get(g["to_pid"], [])
             g["runs_n"], g["runs"] = len(there), there if g["to_pid"] in seen else []
+    n = lambda c: len(uses.get(c["name"], {}).get("here", [])) + len(used.get(c["name"], []))      # noqa: E731  (most used first)
     others = []
     if can_manage:                                    # (the workspaces it may be shared with: the ones this admin is in)
         others = sorted([w for w in await svc.workspaces(user) if w["project-id"] != pid], key=lambda w: w["project-name"].lower())
     return await page(request, "connections.html", user, ws=ws, can_write=can_write, can_manage=can_manage,
-                      connections=cn.list_for(pid), limits_of=sourceguard.of, limits_said=sourceguard.said, kinds=cn.KINDS, for_functions=set(cn.for_functions(pid)), query_kinds=cn.QUERY_KINDS,
+                      connections=sorted(cn.list_for(pid), key=lambda c: (-n(c), c["name"])), limits_of=sourceguard.of, limits_said=sourceguard.said, kinds=cn.KINDS, for_functions=set(cn.for_functions(pid)), query_kinds=cn.QUERY_KINDS,
                       shared_in=await cn.owner_names(cn.shared_in(pid)), used_by=used, uses=uses, used_words=cn.used_words, others=others, shareable=cn.SHAREABLE,
                       unverified_warning=cn.UNVERIFIED_WARNING)
 

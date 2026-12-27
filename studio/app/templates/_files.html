@@ -1,11 +1,11 @@
 {% from "_macros.html" import icon, when, size %}
 {% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
 <div class="page-head">
-  <div style="display:flex;gap:10px;align-items:center">{{ icon('folder', 'lg') }}
+  <div class="h-title">{{ icon('folder', 'lg') }}
     <div><h1>Files</h1>
-      <div class="sub"><a href="#" hx-get="{{ base }}/files" hx-target="#pane">Files</a>
+      {% if path.strip('/') %}<div class="sub"><a href="#" hx-get="{{ base }}/files" hx-target="#pane">Files</a>
         {% set acc = namespace(p='') %}{% for part in path.split('/') if part %}{% set acc.p = (acc.p ~ '/' ~ part).strip('/') %}
-        / <a href="#" hx-get="{{ base }}/files?path={{ acc.p | urlencode }}" hx-target="#pane">{{ part }}</a>{% endfor %}</div></div></div>
+        / <a href="#" hx-get="{{ base }}/files?path={{ acc.p | urlencode }}" hx-target="#pane">{{ part }}</a>{% endfor %}</div>{% endif %}</div></div>
 </div>
 {% if message %}<p class="notice">{{ message }}</p>{% endif %}
 {% if error %}<p class="notice error">{{ error }}</p>{% endif %}

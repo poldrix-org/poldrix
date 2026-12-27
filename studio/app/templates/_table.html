@@ -1,6 +1,6 @@
 {% from "_macros.html" import icon, mark_badges, mark_form %}
 <div class="page-head table-head">
-  <div class="table-title">{{ icon(kind, 'lg') }}<h1>{{ schema }}.{{ table }} {{ mark_badges(mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table)) }}{% if checks and checks.state in ('failing', 'broken', 'warning') %} <a class="badge gov-issue{{ ' bad' if checks.state == 'failing' }}" href="#quality" onclick="document.querySelector('.table-tabs [data-tab=quality]').click(); return false">{{ checks.text }}</a>{% endif %}</h1></div>
+  <div class="table-title">{{ icon(kind, 'lg') }}<h1>{{ schema }}.{{ table }} {{ mark_badges(mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table)) }}{% if checks and checks.state in ('failing', 'broken', 'warning') %} <a class="badge gov-issue{{ ' bad' if checks.state == 'failing' }}" href="#quality" data-table-tab="quality">{{ checks.text }}</a>{% endif %}</h1></div>
   <div class="actions">
     <a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/visualize?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Visualize</a>
     <a role="button" class="secondary" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/excel?schema={{ schema | urlencode }}&table={{ table | urlencode }}" hx-target="#pane" title="Its schema as an OData feed, for Excel and Power BI Desktop">Use in Excel</a>
@@ -23,12 +23,22 @@
     {% endif %}
     </div></details>{% endif %}
   </div>
-  <div class="table-about">
-    <div class="sub">{{ kind }} in lakehouse <code>{{ catalog }}</code> · {{ columns | length }} columns{% if facts %}{% if facts.rows is not none %} · {{ '{:,}'.format(facts.rows) }} row{{ 's' if facts.rows != 1 }}{% endif %}{% if facts.bytes is not none %} · {{ facts.bytes | filesizeformat }}{% endif %}{% endif %}{% if checks and checks.data_to %} · <span title="The newest value its freshness check read">data to {{ (checks.data_to | ts)[:10] }}</span>{% endif %}{% if changed %} · changed <span title="{{ changed | ts }}">{{ changed | rel }}</span>{% elif facts and facts.changed %} · changed {{ facts.changed | rel }}{% endif %}{% if facts %} <small class="muted">({{ 'size ' if changed }}as of {{ facts.at | rel }})</small>{% endif %}</div>
-      {% if fill %}<div class="table-fill">Filled by <a href="/w/{{ fill.pid }}/pipelines/{{ fill.id }}">{{ fill.name | breakable }}</a>{% if fill.run %} · <a class="quiet" href="/w/{{ fill.pid }}/pipelines/{{ fill.id }}/runs/{{ fill.run }}">last run <span title="{{ fill.at | ts }}">{{ fill.at | rel }}</span></a> <span class="status {{ {'SUCCESS': 'success', 'FAILURE': 'failure', 'CANCELED': 'idle'}.get(fill.status, 'started') }}">{{ fill.status | run_word }}</span>{% if fill.brought %} and {{ fill.brought }}{% endif %}{% else %} · hasn't run yet{% endif %}{% if fill.next %} · next run {{ fill.next }}{% endif %}</div>{% endif %}
-      {% if gov and (gov.description or gov.owner_name or gov.steward_name) %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">{% if gov.description %}{{ gov.description | truncate(160) }}{% endif %}{% if gov.owner_name %}{{ ' · ' if gov.description }}Owner {{ gov.owner_name }}{% endif %}{% if gov.steward_name %} · Steward {{ gov.steward_name }}{% endif %}</a>{% if not gov.description and can_write %} · <a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a>{% endif %}</div>
-      {% elif gov and can_write %}<div class="gov-line"><a href="#about" onclick="document.querySelector('.table-tabs [data-tab=about]').click(); return false">Add a description</a></div>{% endif %}
-  </div>
+  {# what's known about it, in two lines (on a phone behind one line, so the tab comes first); the description in full on Preview only #}
+  <details class="table-about" open><summary>About this {{ kind }}</summary>
+    {% if gov and gov.description %}<p class="table-desc description">{{ gov.description }}</p>{% endif %}
+    {% set who = gov and (gov.owner_name or gov.steward_name) %}{% set add = can_write and gov and not gov.description %}
+    {% if who or fill or add %}<div class="table-who">{% if gov and gov.owner_name %}<span>Owner <a class="quiet" href="#about" data-table-tab="about"><b>{{ gov.owner_name }}</b></a></span>{% endif %}
+      {%- if gov and gov.steward_name %}<span>Steward <a class="quiet" href="#about" data-table-tab="about"><b>{{ gov.steward_name }}</b></a></span>{% endif %}
+      {%- if fill %}<span class="table-fill">Filled by <a href="/w/{{ fill.pid }}/pipelines/{{ fill.id }}">{{ fill.name | breakable }}</a>{% if fill.run %} <a class="status {{ {'SUCCESS': 'success', 'FAILURE': 'failure', 'CANCELED': 'idle'}.get(fill.status, 'started') }}" href="/w/{{ fill.pid }}/pipelines/{{ fill.id }}/runs/{{ fill.run }}" title="{{ 'It ' ~ fill.brought ~ '. ' if fill.brought }}Open the run">{{ fill.status | run_word }}</a> <span title="{{ fill.at | ts }}">{{ fill.at | rel }}</span>{% else %}, hasn't run yet{% endif %}{% if fill.next %}, next {{ fill.next }}{% endif %}</span>{% endif %}
+      {%- if add %}<span><a href="#about" data-table-tab="about">Add a description</a></span>{% endif %}</div>{% endif %}
+    {% set counted = now.rows is not none and now.rows is defined %}{% set n = now.rows if counted else (facts.rows if facts else none) %}
+    <div class="table-facts">{% if kind != 'table' %}<span>{{ kind }}</span>{% endif %}<span>{{ columns | length }} column{{ 's' if columns | length != 1 }}</span>
+      {%- if n is not none %}<span title="{{ 'As it is now' if counted else 'Counted ' ~ (facts.at | ts) }}">{{ '{:,}'.format(n) }} row{{ 's' if n != 1 }}{% if not counted %} {{ facts.at | rel }}{% endif %}</span>{% endif %}
+      {%- if facts and facts.bytes is not none %}<span title="Measured {{ facts.at | ts }}">{{ facts.bytes | filesizeformat }}</span>{% endif %}
+      {%- if checks and checks.data_to %}<span title="The newest value its freshness check read">data to {{ (checks.data_to | ts)[:10] }}</span>{% endif %}
+      {%- set at = now.at or (facts.changed if facts) %}{% if at %}<span title="{{ at | ts }}">changed {{ at | rel }}</span>{% endif %}</div>
+  </details>
+  <script>if (matchMedia("(max-width: 700px)").matches) document.querySelector(".table-about").open = false;</script>
 </div>
 {% set q = "?schema=" ~ (schema | urlencode) ~ "&table=" ~ (table | urlencode) %}
 <div class="tabs table-tabs"><div role="tablist" aria-label="Table" style="display:contents">
@@ -45,13 +55,13 @@
 </div>
 <div data-pane="preview">
 {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
-<div class="results">
+<div class="results table-preview">
 <table>
   <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
   <tbody>{% for r in rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ cols | length or 1 }}" class="muted">no rows</td></tr>{% endfor %}</tbody>
 </table>
 </div>
-<small class="muted">first {{ rows | length }} rows</small>
+{% if rows %}<small class="muted">{% if n is not none and n <= rows | length %}all {{ rows | length }} row{{ 's' if rows | length != 1 }}{% else %}first {{ rows | length }} rows{% endif %}</small>{% endif %}
 </div>
 {# Columns and About come in one request (_gov_table.html, split): About into #tab-about, the columns part into #tab-columns.
    Until then, the columns with their types. #}
@@ -68,6 +78,12 @@
 <div data-pane="quality" hidden id="tab-quality"><p class="muted">Loading…</p></div>
 <div data-pane="lineage" hidden id="tab-lineage"><p class="muted">Loading…</p></div>
 <script>
+(() => {                                // the preview reaches the bottom of the window
+  const box = document.querySelector(".table-preview");
+  const fit = () => { if (!box.isConnected) return removeEventListener("resize", fit);
+    if (box.offsetParent) box.style.maxHeight = Math.max(320, innerHeight - box.getBoundingClientRect().top - scrollY - 40) + "px"; };
+  addEventListener("resize", fit); document.querySelector(".table-about").addEventListener("toggle", fit); requestAnimationFrame(fit);
+})();
 document.querySelectorAll(".table-tabs [data-tab]").forEach(t => t.addEventListener("click", (e) => {
   e.preventDefault();
   const gov = document.getElementById("tab-columns");
@@ -76,6 +92,7 @@ document.querySelectorAll(".table-tabs [data-tab]").forEach(t => t.addEventListe
   }
   document.querySelectorAll(".table-tabs [data-tab]").forEach(x => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", x === t); });
   document.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== t.dataset.tab);
+  document.querySelector(".table-head").classList.toggle("on-tab", t.dataset.tab !== "preview");     // (the description: on Preview only)
   if (window.poldrixTabAt && location.search.includes("table=")) window.poldrixTabAt(location.pathname + location.search + (t.dataset.tab === "preview" ? "" : "#" + t.dataset.tab));
 }));
 (() => {                                // the tabs that don't fit on the row go under "…" (again whenever its width changes)
@@ -95,18 +112,10 @@ document.querySelectorAll(".table-tabs [data-tab]").forEach(t => t.addEventListe
   new ResizeObserver(() => { if (bar.clientWidth !== w) { w = bar.clientWidth; fit(); } }).observe(bar);
   fit();
 })();
-document.addEventListener("click", (e) => {    // a link to a part in another tab (the contract, the AI drafts) opens that tab
-  const a = e.target.closest('a[href^="#gov-"]'), el = a && document.querySelector(a.getAttribute("href"));
-  const pane = el && el.closest("[data-pane]");
-  if (!pane || !pane.hidden) return;
-  e.preventDefault();
-  document.querySelector(`.table-tabs [data-tab="${pane.dataset.pane}"]`).click();
-  setTimeout(() => el.scrollIntoView({block: "start"}), 60);
-});
 (() => {                                // the tab in the address opens (once htmx knows the new tabs)
   const q = new URLSearchParams(location.search), same = q.get("schema") === {{ schema | tojson }} && q.get("table") === {{ table | tojson }};
   const want = location.hash === "#schema" ? "columns" : location.hash.slice(1);      // (the Columns tab was Schema)
   const t = same && /^[a-z]+$/.test(want) && document.querySelector(`.table-tabs [data-tab="${want}"]`);
-  if (t) setTimeout(() => t.click(), 50);
+  if (t) { if (want !== "preview") document.querySelector(".table-head").classList.add("on-tab"); setTimeout(() => t.click(), 50); }
 })();
 </script>

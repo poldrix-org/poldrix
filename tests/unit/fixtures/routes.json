@@ -3127,6 +3127,13 @@
 ],
 [
 [
+"GET"
+],
+"/governance/next",
+"gov_next"
+],
+[
+[
 "POST"
 ],
 "/governance/t/{pid}/{catalog}/{schema}/{table}/about",

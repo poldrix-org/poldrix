@@ -2,6 +2,7 @@
 import asyncio
 import datetime
 import time
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from .. import datagov, audit, governance, privatedata, marks, config, db, quality, lakefiles, services as svc, tablesecurity
@@ -62,7 +63,7 @@ def _gov_names(catalog: str, schema: str, table: str):
         raise ApiError("No such table.") from None
 
 
-async def _gov_table(request, user, pid, catalog, schema, table, message="", error="", note="", saved="", split=False):
+async def _gov_table(request, user, pid, catalog, schema, table, message="", error="", note="", saved="", split=False, edit=""):
     _gov_names(catalog, schema, table)
     if lakefiles.project_of(catalog) != pid or pid not in await _all_workspaces(pid):
         raise ApiError("No such table in this workspace.")
@@ -102,17 +103,21 @@ async def _gov_table(request, user, pid, catalog, schema, table, message="", err
     drafts = aidocs.open_drafts(pid, ref)
     contract, changes = contracts.state(catalog, schema, table), contracts.history(catalog, schema, table, 10)
     may_draft = datagov.may_describe(p, info, user.sub) and aiconfig.model_for("docs") is not None and aiconfig.allowed(user)
-    from .. import copyflags, readiness
+    from .. import copyflags, readiness, shownames
     cinfo, req = datagov.columns_info(pid, ref), datagov.open_request(pid, ref)
     evidence = readiness.evidence(pid, (catalog, schema, table), info, [c[0] for c in columns], {c for c, x in cinfo.items() if x["description"]},
                                   facts["quality"], contract, facts["owner_left"]) if req and datagov.may_assign(p) else []
-    return _part(request, "_gov_table.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table, ref=ref, info=info, saved=saved,
+    may, mark = datagov.may_describe(p, info, user.sub), marks.get(pid, ref)
+    shown = await shownames.of([x for x in (info["by"], mark.get("who")) if x], {})
+    editing = may and bool(columns) and (edit == "columns" or (saved == "columns" and bool(error)))      # (what couldn't be saved stays open)
+    return _part(request, "_gov_table.html", user=user, edit=editing,
+                 edit_cols=sorted(columns, key=lambda c: bool(cinfo.get(c[0], {}).get("description"))) if editing else [], pid=pid, catalog=catalog, schema=schema, table=table, ref=ref, info=info, saved=saved,
                  copies=copyflags.of_table(catalog, schema, table), may_dismiss=copyflags.may_dismiss(p, info, user.sub),
                  drafts=drafts, may_draft=may_draft, may_decide=aidocs.may_decide(p, info, user.sub),
                  contract=contract, changes=changes, may_contract=contracts.may_set(p, info, user.sub), readers=contracts.readers(catalog, schema, table),
-                 cols=columns, cinfo=cinfo, evidence=evidence, mark=marks.get(pid, ref), p=p,
-                 uncertified=not marks.endorsed(marks.get(pid, ref)) and ref in marks.relied_on(pid),
-                 may_describe=datagov.may_describe(p, info, user.sub), may_assign=datagov.may_assign(p), may_endorse=datagov.may_endorse(p), facts=facts,
+                 cols=columns, cinfo=cinfo, evidence=evidence, mark={**mark, "who": shown.get(mark.get("who"), mark.get("who"))}, by=shown.get(info["by"], info["by"]), p=p,
+                 uncertified=not marks.endorsed(mark) and ref in marks.relied_on(pid),
+                 may_describe=may, may_assign=datagov.may_assign(p), may_endorse=datagov.may_endorse(p), facts=facts,
                  req=req, last_req=datagov.last_request(pid, ref), me=user.sub,
                  terms=datagov.linkable_terms(pid, ref), col_formats=datagov.FORMATS, number_types=datagov.NUMBER_TYPES,
                  private={c["column_name"]: c["label"] for c in privatedata.columns_of(catalog, schema, table)}, split=split,
@@ -120,13 +125,26 @@ async def _gov_table(request, user, pid, catalog, schema, table, message="", err
 
 
 @router.get("/governance/t/{pid}/{catalog}/{schema}/{table}", response_class=HTMLResponse)
-async def gov_table(request: Request, pid: str, catalog: str, schema: str, table: str, user: User = Depends(current_user)):
-    """A table's governance information on its own page (for domain owners and stewards who can't open the table itself)."""
-    part = await _gov_table(request, user, pid, catalog, schema, table)
+async def gov_table(request: Request, pid: str, catalog: str, schema: str, table: str, edit: str = "", user: User = Depends(current_user)):
+    """A table's governance information on its own page (for domain owners and stewards who can't open the table itself).
+    edit=columns: its columns as fields."""
+    part = await _gov_table(request, user, pid, catalog, schema, table, edit=edit)
     if request.headers.get("HX-Request"):
         return part
     return await page(request, "governance_table.html", user, part=part.body.decode(), pid=pid, catalog=catalog, schema=schema, table=table,
                       workspace=(await _all_workspaces(pid)).get(pid, ""), member=(await datagov.powers(user, pid, datagov.table_ref(catalog, schema, table)))["member"])
+
+
+@router.get("/governance/next", response_class=HTMLResponse)
+async def gov_next(after: str = "", user: User = Depends(current_user)):
+    """The way from one table to the next in the person's to-do (production's, as Data Governance lists it): asked for once the page
+    is there, as the whole to-do is worked out for it. Nothing when no other table waits."""
+    from markupsafe import escape
+    at = lambda t: "/".join(quote(t[k]) for k in ("pid", "catalog", "schema", "table"))              # noqa: E731
+    todo = [at(t) for t in datagov.in_production(await datagov.todo(user, await _all_workspaces()))]
+    here = todo.index(after) + 1 if after in todo else 0
+    left = [t for t in todo[here:] + todo[:here] if t != after]
+    return HTMLResponse(f'<a role="button" class="secondary" href="/governance/t/{escape(left[0])}">Next in your to-do →</a>' if left else "")
 
 
 async def _gov_change(request, user, pid, catalog, schema, table, work, part=""):
@@ -148,24 +166,30 @@ async def _gov_change(request, user, pid, catalog, schema, table, work, part="")
 
 
 @router.post("/governance/t/{pid}/{catalog}/{schema}/{table}/about", response_class=HTMLResponse)
-async def gov_table_about(request: Request, pid: str, catalog: str, schema: str, table: str, description: str = Form(""),
-                          contact: str = Form(""), user: User = Depends(current_user)):
+async def gov_table_about(request: Request, pid: str, catalog: str, schema: str, table: str, user: User = Depends(current_user)):
+    """Its description or its contact, or both: what the form doesn't hold stays."""
+    form = await request.form()
+    given = {k: str(form[k]) for k in ("description", "contact") if k in form}
+
     async def work(p, ref, info):
         if not datagov.may_describe(p, info, user.sub):
             raise Forbidden("Only the workspace's contributors, the table's owner and steward, and the domain's owners and stewards describe it.")
-        new = datagov.save_info(pid, ref, user.username, description=description, contact=contact)
+        new = datagov.save_info(pid, ref, user.username, **given)
         note = await datagov.write_comments(user, pid, catalog, schema, table, description=new["description"], may_write_data=p["write"]) \
             if new["description"] != info["description"] else ""
         return "Saved.", note
-    return await _gov_change(request, user, pid, catalog, schema, table, work, "about")
+    return await _gov_change(request, user, pid, catalog, schema, table, work, "reach" if set(given) == {"contact"} else "about")
 
 
 @router.post("/governance/t/{pid}/{catalog}/{schema}/{table}/people", response_class=HTMLResponse)
-async def gov_table_people(request: Request, pid: str, catalog: str, schema: str, table: str, owner: str = Form(""),
-                           steward: str = Form(""), user: User = Depends(current_user)):
+async def gov_table_people(request: Request, pid: str, catalog: str, schema: str, table: str, user: User = Depends(current_user)):
+    """Its owner or its steward, or both: who the form doesn't name stays."""
+    form = await request.form()
+    given = {k: str(form[k]) for k in ("owner", "steward") if k in form}
+
     async def work(p, ref, info):
-        new = await datagov.name_people(user, pid, ref, p, info, owner=owner, steward=steward)
-        return f"Saved: owner {new['owner_name'] or 'nobody'}, steward {new['steward_name'] or 'nobody'}.", ""
+        new = await datagov.name_people(user, pid, ref, p, info, **given)
+        return "Saved: " + ", ".join(f"{k} {new[f'{k}_name'] or 'nobody'}" for k in given or ("owner", "steward")) + ".", ""
     return await _gov_change(request, user, pid, catalog, schema, table, work, "people")
 
 

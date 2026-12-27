@@ -38,6 +38,32 @@ def test_the_overview_lists_failing_tables_first_then_certified(checked):
     assert "4 tables" in html and "1 of 3 checks fail" in html and "1 product view" in html
 
 
+def test_the_overview_groups_by_layer_and_folds_the_plumbing(checked):
+    db.x("insert into asset_info (project_id, ref, owner_sub, owner_name) values ('p', 'table:lh.gold.good', 'ann', 'Ann')")
+    T = lambda *names: [{"name": n, "kind": "table"} for n in names]                                         # noqa: E731
+    tree = [{"schema": "bronze_erp", "tables": T("raw")}, {"schema": "gold", "tables": T("bad", "good")}, {"schema": "goldfish", "tables": T("x")}]
+    o = lakehouse._overview("p", "lh", tree)
+    assert [(g["name"], [r["name"] for r in g["rows"]], g["folded"]) for g in o["groups"]] == \
+        [("Needs a look", ["bad"], False), ("Gold", ["good"], False), ("Other schemas", ["x"], False), ("Bronze", ["raw"], True)]
+    assert [(k, n) for k, _, n, _ in o["chips"]] == [("failing", 1), ("noowner", 3), ("nochecks", 2)]
+    only = lakehouse._overview("p", "lh", tree[:1])                                                          # (nothing else: nothing to fold it for)
+    assert [g["folded"] for g in only["groups"]] == [False]
+
+
+def test_the_tree_puts_gold_first(monkeypatch, checked):
+    import asyncio
+
+    async def explore(user, catalog):
+        return [{"schema": s, "tables": [{"name": "t", "kind": "table"}] if s != "dbo" else []} for s in ("bronze_erp", "dbo", "gold_core", "monitoring", "silver", "stage")]
+
+    async def none(*a):
+        return []
+    monkeypatch.setattr(lakehouse.svc, "explore", explore)
+    monkeypatch.setattr(lakehouse, "_lh_dropped", none)
+    tree, _, _ = asyncio.run(lakehouse._lh_tree(None, "lh"))
+    assert [(s["schema"], s["folded"]) for s in tree] == [("gold_core", False), ("silver", False), ("stage", False), ("dbo", False), ("bronze_erp", True), ("monitoring", True)]
+
+
 def test_checks_worst_first():
     c = lambda i, sev, last: {"id": i, "severity": sev, "last": last}                                         # noqa: E731
     bad, cant = {"ok": 0, "pct": 50.0}, {"ok": 0, "pct": None, "broken": 1}
@@ -49,8 +75,12 @@ def test_who_reads_it_now():
     ctx = dict(pid="p", catalog="lh", roles=[], manage=True, editing=0, schemas=[], readers=[], robots=[{"name": "Workspace identity", "role": "contributor"}],
                reads=[{"name": "Ann", "role": "admin", "writer": True, "roles": []}, {"name": "Bo", "role": "viewer", "writer": False, "roles": []},
                       {"name": "Cas", "role": "reader", "writer": False, "roles": ["Sales readers"]}, {"name": "Di", "role": "reader", "writer": False, "roles": []}])
-    html = lakehouse.tpl.env.get_template("_lh_access.html").render(limited=2, **ctx)
-    assert "every table, unmasked" in html and "every table, within row rules and masks" in html and "what Sales readers gives, within" in html
-    assert "nothing: no role above has them" in html and "Also with access: Workspace identity (contributor)" in html
-    assert "within row rules" not in lakehouse.tpl.env.get_template("_lh_access.html").render(limited=0, **ctx)
-    assert "Who reads it now" not in lakehouse.tpl.env.get_template("_lh_access.html").render(limited=0, **{**ctx, "manage": False})
+    import re
+    show = lambda **k: " ".join(re.sub(r"<[^>]+>", " ", lakehouse.tpl.env.get_template("_lh_access.html").render(**{**ctx, **k})).split())     # noqa: E731
+    text = show(limited=[("gold", "pay"), ("gold", "people")])
+    assert "Everything, unmasked (1) Ann admin Everything, within row rules and masks (1) Bo viewer Nothing or only parts (2) Cas reader what Sales readers gives, within" in text
+    assert "Di reader no role below has them" in text and "Also with access: Workspace identity (contributor)" in text and "2 tables have row rules or masks here gold.pay gold.people" in text
+    assert "None yet, so readers of this workspace read nothing here." in text
+    text = show(limited=[])
+    assert "Everything (2) Ann admin Bo viewer Nothing or only parts (2)" in text and "within row rules" not in text
+    assert "Who reads it now" not in show(limited=[], manage=False)

@@ -7,6 +7,7 @@
   <div><h1>{{ schema }}.{{ table }}</h1>
     <div class="sub">In lakehouse <code>{{ catalog }}</code> of {{ workspace }}.
       {% if member %}<a href="/w/{{ pid }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Open the table</a>{% else %}You look after its description and people here; its data stays with the workspace's members.{% endif %}</div></div>
+  <div class="actions" hx-get="/governance/next?after={{ (pid ~ '/' ~ catalog ~ '/' ~ schema ~ '/' ~ table) | urlencode }}" hx-trigger="load" hx-swap="innerHTML"></div>
 </div>
 {{ part | safe }}
 <script src="/static/page-tabs.js?v={{ static_v }}" defer></script>

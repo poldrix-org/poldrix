@@ -5,11 +5,11 @@
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ icon('connection', 'sm') }}<span class="here">Connections</span>{% endblock %}
 {% block content %}
 {% set P = ws['project-id'] %}
-<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('connection', 'lg') }}
-  <div><h1>Connections</h1><div class="sub">External databases, APIs and SFTP servers this workspace's pipelines can copy and mirror from, and secrets
-  (API keys, tokens) for Web steps. Passwords and secrets are encrypted and only handed to this workspace's pipeline
-  runs that use the connection; a secret only ever goes to the API host and port stored with it, over HTTPS. Admins can let other workspaces use a
-  database, API, SFTP or S3 connection in their Copy steps, copy jobs and mirrors: they never see its secret.</div></div></div>
+<div class="page-head"><div class="h-title">{{ icon('connection', 'lg') }}
+  <div><h1>Connections</h1><div class="sub">Databases, APIs and servers that pipelines here read from and write to. Secrets are encrypted.
+    <details class="sub-more"><summary>More</summary><span>A secret (an API key, a token) is for Web steps and only ever goes to the API host and port stored with it, over HTTPS. Passwords and
+      secrets are only handed to this workspace's pipeline runs that use the connection. Admins can let other workspaces use a database, API, SFTP or S3 connection in their Copy steps, copy jobs and
+      mirrors: they never see its secret.</span></details></div></div></div>
   {% if can_write %}<div class="actions"><button type="button" id="conn-new-open" aria-controls="conn-new" aria-expanded="false">+ New connection</button></div>{% endif %}</div>
 {% if can_write %}
 <div class="card" id="conn-new" style="max-width:720px;margin:0 0 18px" hidden>
@@ -51,10 +51,17 @@
 </div>
 {% endif %}
 <div class="table-scroll"><table class="items panel conn-table">
-  <thead><tr><th>Name</th><th>Server</th><th>Database / user</th><th>Added</th><th>Used by</th><th></th></tr></thead>
-  <tbody>{% for c in connections %}{% set own = c.name.startswith('sqldb-') %}{% set lim = limits_of(c) if c.kind in query_kinds and not own else none %}
+  <thead><tr><th>Name</th><th>Server</th><th>Database / user</th><th>Used by</th><th></th></tr></thead>
+  <tbody>{% macro use(u) %}<span class="conn-pipe">{% if u.last %}{{ run_marks([u.last]) }} {% endif %}<a href="{{ u.url }}"{% if u.last %} title="last run {{ u.last.status | run_word }}, {{ u.last.start | ts }}"{% endif %}>{{ u.name }}</a>{% if u.last and u.last.status == 'failed' %} <small class="error">failed</small>{% endif %}</span>{% endmacro %}
+  {% set secrets = connections | selectattr('kind', 'eq', 'secret') | list %}{% set servers = connections | rejectattr('kind', 'eq', 'secret') | list %}
+  {% for part in [servers, secrets] if part %}{% set key = 'secrets' if part is sameas secrets else 'servers' %}
+  {% set of = namespace(n=0, failed=0) %}{% for c in part %}{% for u in ((uses or {}).get(c.name) or {}).get('here', []) %}{% set of.n = of.n + 1 %}{% if u.last and u.last.status == 'failed' %}{% set of.failed = of.failed + 1 %}{% endif %}{% endfor %}{% endfor %}
+  {% set fold = key == 'secrets' and not of.failed and servers %}
+  <tr class="row-group"><td colspan="5">{% if key == 'servers' %}Databases, APIs and servers <span>{{ part | length }}</span>{% else %}{% macro head() %}Secrets for Web steps <span>{{ part | length }}{% if of.n %}, {{ of.n }} use{{ 's' if of.n != 1 }}, {{ of.failed ~ ' failing' if of.failed else 'none failing' }}{% endif %}</span>{% endmacro %}
+    {% if servers %}<button type="button" class="conn-fold" data-folds="secrets" aria-expanded="{{ 'false' if fold else 'true' }}"><b>{{ head() }}</b></button>{% else %}{{ head() }}{% endif %}{% endif %}</td></tr>
+  {% for c in part %}{% set own = c.name.startswith('sqldb-') %}{% set lim = limits_of(c) if c.kind in query_kinds and not own else none %}
   {% set users = (used_by or {}).get(c.name, []) %}{% set here = ((uses or {}).get(c.name) or {}).get('here', []) %}{% set fx = c.name in for_functions %}
-  <tr><td class="name">{{ icon('connection', 'sm') }} <span class="conn-name">{{ c.name }}</span><small class="conn-type muted">{{ kinds[c.kind][0] }}</small></td>
+  <tr{% if key == 'secrets' %} data-g="secrets"{{ ' hidden' if fold }}{% endif %}><td class="name">{{ icon('connection', 'sm') }} <span class="conn-name">{{ c.name }}</span><small class="conn-type muted">{{ kinds[c.kind][0] }}</small></td>
     <td><code>{% if c.kind == 'secret' %}{{ 'http' if '"plain": true' in (c.options or '') else 'https' }}://{% endif %}{{ c.host | breakable }}:{{ c.port }}</code>{% if c.kind in ('postgres', 'mysql') and '"tls_unverified": true' in (c.options or '') and not own %}
       <br><span class="badge gov-issue" title="{{ unverified_warning }}">certificate not checked</span>{% endif %}
       {% if lim is not none %}{% set q = lim.get('closed') or {} %}<details class="conn-limits"><summary><small>{{ limits_said(lim) or 'no limits' }}</small></summary>
@@ -72,18 +79,21 @@
       {% elif c.kind == 'sftp' %}<small class="muted">host key</small> {% if c.database %}<code title="{{ c.database }}">{{ c.database[:20] }}…</code>{% else %}not pinned{% endif %}<small class="conn-user muted">{{ c.username }}</small>
       {% elif c.database or c.username %}{% if c.database %}<code>{{ c.database | breakable }}</code>{% endif %}{% if c.username %}<small class="conn-user muted">{{ c.username | breakable }}</small>{% endif %}
       {% else %}<span class="muted">—</span>{% endif %}</td>
-    <td style="white-space:nowrap"><small>{{ c.created_at | ts }}<br><span class="muted">{{ c.created_by }}</span></small></td>
-    <td class="conn-used-col">{% if here %}<div class="conn-here"><b>{{ used_words(here) }} here</b>
-        <div>{% for u in here[:8] %}<span class="conn-pipe">{% if u.last %}{{ run_marks([u.last]) }} {% endif %}<a href="{{ u.url }}"{% if u.last %} title="last run {{ u.last.status | run_word }}, {{ u.last.start | ts }}"{% endif %}>{{ u.name }}</a>{% if u.last and u.last.status == 'failed' %} <small class="error">failed</small>{% endif %}</span>{% endfor %}
-        {% if here | length > 8 %}<details><summary><small>{{ here | length - 8 }} more</small></summary>{% for u in here[8:] %}<span class="conn-pipe">{% if u.last %}{{ run_marks([u.last]) }} {% endif %}<a href="{{ u.url }}">{{ u.name }}</a></span>{% endfor %}</details>{% endif %}</div></div>
-      {% elif not users %}<span class="muted conn-this-ws">no pipeline here</span>{% endif %}
+    {% set failed = [] %}{% for u in here if u.last and u.last.status == 'failed' %}{% set _ = failed.append(u) %}{% endfor %}
+    {% set shown = failed[:1] or (here if here | length == 1 else []) %}{% set more = here | length > shown | length or users %}
+    <td class="conn-used-col">{% if here or users %}<div class="conn-here">{% if here %}<b>{{ used_words(here) }} here</b>{% endif %}{% if users %}{{ ', shared' if here else 'Shared' }} with {{ users | length }} workspace{{ 's' if users | length != 1 }}{% endif %}</div>
+      {% else %}<span class="muted conn-this-ws">no pipeline here</span>{% endif %}
       {% if fx %}<div><small class="muted" title="@udf.connection(argName, alias=&quot;{{ c.name }}&quot;)">functions use it</small></div>{% endif %}
-      {% set taken = users | map(attribute='to_pid') | list %}{% if c.kind in (shareable or []) %}
-      {% if users %}{% if here %}<small class="muted">and shared with</small>{% else %}<small class="muted">shared with</small>{% endif %}<div class="conn-used">{% for g in users %}<span class="conn-share-chip" title="{% if g.runs %}{{ g.runs | join(', ') }}; {% elif g.runs_n %}{{ g.runs_n }} pipeline{{ 's' if g.runs_n != 1 }} there use{{ 's' if g.runs_n == 1 }} it; {% else %}no pipeline there uses it; {% endif %}since {{ g.shared_at | ts }}, by {{ g.shared_by }}"><span class="conn-share-name">{{ g.label }}</span><small class="muted">{{ g.runs_n }}</small>{% if can_manage %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/unshare" class="inline" data-confirm="Stop {{ g.label }} using {{ c.name }}? {% if g.runs_n %}{{ g.runs_n }} pipeline{{ 's' if g.runs_n != 1 }} there use{{ 's' if g.runs_n == 1 }} it: their next runs fail.{% else %}No pipeline there uses it now.{% endif %}" data-confirm-yes="Stop" data-confirm-no="Not now"><input type="hidden" name="to" value="{{ g.to_pid }}"><button class="conn-share-stop" title="Stop {{ g.label }} using {{ c.name }}" aria-label="Stop {{ g.label }}">&times;</button></form>{% endif %}</span>{% endfor %}</div>{% endif %}
-      {% if can_manage and others and not own %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/share" class="conn-share-form">
-        <select name="to" aria-label="Workspace to share {{ c.name }} with" required><option value="">Another workspace…</option>{% for w in others if w['project-id'] not in taken %}<option value="{{ w['project-id'] }}">{{ w['project-name'] }}</option>{% endfor %}</select>
-        <button class="small secondary" title="It can use {{ c.name }} in Copy steps, copy jobs and mirrors; it never sees the secret">Share</button></form>{% endif %}{% endif %}</td>
+      {% for u in shown %}{{ use(u) }}{% endfor %}<details class="conn-all"><summary aria-label="{{ 'Show all that use' if more else 'Details of' }} {{ c.name }}">{{ 'Show all' if more else 'Details' }}</summary>
+        {% if here | length > shown | length %}<div>{% for u in here if u not in shown %}{{ use(u) }}{% endfor %}</div>{% endif %}
+        {% if users %}<div><small class="muted">Shared with</small> {% for g in users %}<span class="conn-pipe">{{ g.label }} <small class="muted">({{ g.runs_n or 0 }} use{{ 's' if g.runs_n != 1 }}{% if g.runs %}: {{ g.runs | join(', ') }}{% endif %})</small></span>{% endfor %}</div>{% endif %}
+        <div><small class="muted">Added {{ c.created_at | ts }} by {{ c.created_by }}</small></div></details></td>
     <td class="item-actions">{% if can_write or can_manage %}<details class="menu item-menu right"><summary role="button" class="btn small secondary" aria-label="More actions for {{ c.name }}" title="More actions">⋯</summary><div class="menu-list im">
+      {% if can_manage and c.kind in (shareable or []) and not own %}{% set taken = users | map(attribute='to_pid') | list %}<div class="im-sec"><span class="im-label">Workspaces that may use it</span>
+        {% if users %}<div class="conn-used">{% for g in users %}<span class="conn-share-chip" title="since {{ g.shared_at | ts }}, by {{ g.shared_by }}"><span class="conn-share-name">{{ g.label }}</span><form method="post" action="/w/{{ P }}/connections/{{ c.name }}/unshare" class="inline" data-confirm="Stop {{ g.label }} using {{ c.name }}? {% if g.runs_n %}{{ g.runs_n }} pipeline{{ 's' if g.runs_n != 1 }} there use{{ 's' if g.runs_n == 1 }} it: their next runs fail.{% else %}No pipeline there uses it now.{% endif %}" data-confirm-yes="Stop" data-confirm-no="Not now"><input type="hidden" name="to" value="{{ g.to_pid }}"><button class="conn-share-stop" title="Stop {{ g.label }} using {{ c.name }}" aria-label="Stop {{ g.label }}">&times;</button></form></span>{% endfor %}</div>{% endif %}
+        {% if others %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/share" class="conn-share-form">
+          <select name="to" aria-label="Workspace to share {{ c.name }} with" required><option value="">Another workspace…</option>{% for w in others if w['project-id'] not in taken %}<option value="{{ w['project-id'] }}">{{ w['project-name'] }}</option>{% endfor %}</select>
+          <button class="small secondary" title="It can use {{ c.name }} in Copy steps, copy jobs and mirrors; it never sees the secret">Share</button></form>{% endif %}</div>{% endif %}
       {% if can_write and '"tls_unverified": true' in (c.options or '') and c.kind in ('postgres', 'mysql') and not own %}<form method="post" action="/w/{{ P }}/connections/{{ c.name | urlencode }}/tls" class="im-sec"><input type="hidden" name="check" value="1">
         <button type="submit" class="small secondary im-wide" title="Tried with the check first: nothing changes if the server's certificate doesn't pass">Check the certificate</button></form>{% endif %}
       {% if can_manage and c.kind in query_kinds %}<form method="post" action="/w/{{ P }}/connections/{{ c.name }}/functions" class="im-sec"{% if not fx %} data-confirm="Let this workspace's functions use {{ c.name }}? They run statements on it with its login, for whoever calls them (an app's viewers too): what that login may do, they may do." data-confirm-yes="Let them" data-confirm-no="Not now"{% endif %}>
@@ -94,7 +104,7 @@
         <div class="im-inline"><input name="confirm_name" required autocomplete="off" pattern="{{ c.name }}" aria-label="Connection name, to confirm"><button class="small danger">Delete</button></div>
         {% else %}<button class="small danger im-wide">Delete…</button>{% endif %}</form>{% endif %}{% endif %}
       </div></details>{% endif %}</td></tr>
-  {% else %}<tr><td colspan="6" class="muted">No connections yet.</td></tr>{% endfor %}</tbody>
+  {% endfor %}{% else %}<tr><td colspan="5" class="muted">No connections yet.</td></tr>{% endfor %}</tbody>
 </table></div>
 {% if shared_in %}
 <h2 style="margin-top:22px">Shared with this workspace</h2>

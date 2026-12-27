@@ -1,20 +1,27 @@
 {% from "_macros.html" import icon %}
 {% set base = "/w/" ~ pid ~ "/lh/" ~ catalog %}
 <div class="page-head"><div><h1>Maintenance</h1>
-  <div class="sub">Keeps the tables of <code>{{ catalog }}</code> fast and small: compacts small files, drops old history, deletes leftover files, refreshes statistics.</div></div>
+  <div class="sub">Every night: joins small files, clears old states and leftover files, refreshes statistics.
+    <details class="sub-more"><summary>More</summary><span>Every lakehouse is maintained every night, between {{ '%02d' % start }}:00 and {{ '%02d' % end }}:00 ({{ schedule_tz }}). Leftover files are deleted once they are {{ orphan_days }} days old.{% if s.last_night %} Last night run: {{ s.last_night }}.{% endif %}</span></details></div></div>
   {% if can_write %}<div class="actions"><button hx-post="{{ base }}/maintenance/run" hx-target="#pane" {{ 'disabled' if not identity }}>Maintain all now</button></div>{% endif %}</div>
 {% if message %}<p class="notice{{ ' error' if error }}">{{ message }}</p>{% endif %}
 {% if job %}{% with j=job, elapsed=0 %}{% include "_job.html" %}{% endwith %}{% endif %}
 {% if not identity %}<p class="notice">Maintenance runs as the workspace identity, which this workspace doesn't have yet (Settings).</p>{% endif %}
-<form class="card" hx-post="{{ base }}/maintenance" hx-target="#pane">
-  <label>Keep history for <span class="pe-unit"><input type="number" name="keep_days" min="1" max="{{ max_days }}" value="{{ s.keep_days }}" required {{ 'disabled' if not can_write }}><small>days</small></span></label>
-  <p class="muted"><small>Every lakehouse is maintained every night, between {{ '%02d' % start }}:00 and {{ '%02d' % end }}:00 ({{ schedule_tz }}). Earlier states of a table (time travel, restoring) are kept for these days, 1 to {{ max_days }}; lowering it removes older ones for good that night. Leftover files are deleted once they are {{ orphan_days }} days old.
-    {% if s.changed %}Changed by {{ s.changed_by }} {{ s.changed | rel }}.{% endif %}{% if s.last_night %} Last night run: {{ s.last_night }}.{% endif %}</small></p>
-  {% if can_write %}<button type="submit" class="small">Save</button>{% endif %}
-</form>
-<table class="items panel" style="margin-top:14px"><thead><tr><th>Table</th><th class="num">Size</th><th class="num">Files</th><th class="num">Snapshots</th><th>Last maintained</th><th>Result</th></tr></thead><tbody>
-{% for t in tables %}<tr><td><a href="#" hx-get="{{ base }}/table?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}" hx-target="#pane">{{ t.schema_name }}.{{ t.table_name }}</a></td>
-  <td class="num"><small>{{ t.bytes | filesizeformat }}</small></td><td class="num"><small>{{ t.files }}{% if t.small %} <span class="muted">({{ t.small }} small)</span>{% endif %}{% if t.deletes %} <span class="muted">+ {{ t.deletes }} delete files</span>{% endif %}</small></td>
-  <td class="num"><small>{{ t.snapshots }}{% if t.oldest %} <span class="muted">since {{ t.oldest | rel }}</span>{% endif %}</small></td>
-  <td><small title="{{ t.at | ts }}">{{ t.at | rel }}</small></td><td><small>{% if t.status != 'success' %}<span class="status failure">failed</span> {% endif %}{{ t.message or 'nothing needed' }}</small></td></tr>
-{% else %}<tr><td colspan="6" class="muted">Nothing maintained yet: the first night or "Maintain all now" fills this in.</td></tr>{% endfor %}</tbody></table>
+{% macro days() %}{{ s.keep_days }} day{{ 's' if s.keep_days != 1 }}{% endmacro %}
+<div class="mt-line">{% if night.n %}<span class="status {{ 'failure' if night.failed else 'success' }}">{{ night.failed ~ ' failed' if night.failed else 'fine' }}</span>
+  <span><b>{{ night.n }} table{{ 's' if night.n != 1 }} maintained on {{ night.day }}</b>, {{ night.cleaned }} cleaned up.{% if night.older %} {{ night.older }} last maintained before that.{% endif %}</span>{% endif %}
+  <span>Earlier states are kept {{ days() }}.</span>{% if can_write %} <button type="button" class="as-link" data-opens="#mt-keep" aria-controls="mt-keep" aria-expanded="false">Change</button>{% endif %}</div>
+{% if can_write %}<form class="card mt-keep" id="mt-keep" hidden hx-post="{{ base }}/maintenance" hx-target="#pane">
+  <label>Keep history for <span class="pe-unit"><input type="number" name="keep_days" min="1" max="{{ max_days }}" value="{{ s.keep_days }}" required><small>days</small></span></label>
+  <p class="muted"><small>Earlier states of a table (time travel, restoring) are kept for these days, 1 to {{ max_days }}; lowering it removes older ones for good that night.
+    {% if s.changed %}Changed by {{ s.changed_by }} {{ s.changed | rel }}.{% endif %}</small></p>
+  <button type="submit" class="small">Save</button> <button type="button" class="small secondary" data-closes="#mt-keep">Cancel</button>
+</form>{% endif %}
+<div class="table-scroll"><table class="items panel mt-table"><thead><tr><th>Table</th><th class="num">Size</th><th class="num">Files, small ones first</th><th class="num">States kept</th><th>Result</th></tr></thead><tbody>
+{% for t in tables %}<tr><td><a href="{{ base }}?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}" hx-get="{{ base }}/table?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}" hx-target="#pane">{{ t.schema_name }}.{{ t.table_name }}</a></td>
+  <td class="num"><small>{{ t.bytes | filesizeformat }}</small></td><td class="num"><small>{{ t.files }}{% if t.small %} <span class="muted">({{ t.small }} small)</span>{% endif %}{% if t.deletes %} <span class="muted">+ {{ t.deletes }} delete file{{ 's' if t.deletes != 1 }}</span>{% endif %}</small></td>
+  <td class="num"><small{% if t.oldest %} title="since {{ t.oldest | ts }}"{% endif %}>{{ t.snapshots }}</small></td>
+  <td>{% if t.status != 'success' %}<span class="status failure">failed</span> <small>{{ t.message }}</small>
+    {% elif t.message %}<details class="mt-did"><summary><small>{{ 'cleaned up' if t.cleaned else t.message }}</small></summary><small class="muted">{{ t.message }}, {{ t.at | ts }}</small></details>
+    {% else %}<small class="muted" title="{{ t.at | ts }}">nothing needed</small>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">Nothing maintained yet: the first night or "Maintain all now" fills this in.</td></tr>{% endfor %}</tbody></table></div>

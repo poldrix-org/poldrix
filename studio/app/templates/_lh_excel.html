@@ -1,18 +1,25 @@
-{% from "_excel.html" import feed_box, how_to, open_note %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
+{% from "_excel.html" import feed_box, how_to %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
 <div class="panel xl-pane">
-  <h2 style="margin-top:0">Use in Excel</h2>
+  <h1>Use in Excel</h1>
   {% if not schemas %}<p class="muted">This lakehouse has no tables you can read yet.</p>{% else %}
-  <p>One feed is one schema: its tables and views, refreshed from here. Pick the layer people should read (gold, a product's schema).</p>
-  <label>Schema <select name="schema" hx-get="{{ base }}/excel" hx-target="#pane" hx-trigger="change">{% for s in schemas %}<option {{ 'selected' if s == schema }}>{{ s }}</option>{% endfor %}</select></label>
-  {{ feed_box(url) }}
+  <p>Your Excel opens with these tables in it, and Refresh brings the newest rows.</p>
+  <label class="xl-schema">Schema <select name="schema" hx-get="{{ base }}/excel" hx-target="#pane" hx-trigger="change">{% for s in schemas %}<option {{ 'selected' if s == schema }}>{{ s }}</option>{% endfor %}</select></label>
   <p><small class="muted">Tables and views ({{ tables | length }}): {% for t in tables[:12] %}<code>{{ t.name }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if tables | length > 12 %} and {{ tables | length - 12 }} more{% endif %}</small></p>
   {% set wb = "/odata-workbook/lakehouses/" ~ catalog ~ "/" ~ schema ~ "/" %}
-  <p class="inline xl-open" style="flex-wrap:wrap;gap:8px;align-items:center">{% if table %}<a role="button" href="{{ wb }}?sets={{ table | urlencode }}" download>Open {{ table }} in Excel</a>{% endif %}
+  <div class="xl-open"><div class="xl-open-btns">{% if table %}<a role="button" href="{{ wb }}?sets={{ table | urlencode }}" download>Open {{ table }} in Excel</a>{% endif %}
     {% if tables | length <= 50 %}<a role="button" class="{{ 'secondary' if table }}" href="{{ wb }}" download>Open {{ 'all ' ~ tables | length if tables | length > 1 else tables[0].name }} in Excel</a>{% endif %}
-    {{ open_note() }}</p>
-  {% if private %}<p class="notice {{ 'error' if policy == 'block' else '' }}"><small>{% if policy == 'block' %}The private data policy blocks these tables' unmasked private columns:
+</div>
+    <ol><li>In Excel, press <b>Enable Content</b>.</li>
+      <li>Sign in with <b>Basic</b>: any user name, and a token as the password. <a href="/tokens" target="_blank" rel="noopener">Make an access token</a>.</li></ol></div>
+  {% if private %}<p class="notice {{ 'error' if policy == 'block' else 'warning' }}"><small>{% if policy == 'block' %}The private data policy blocks these tables' unmasked private columns:
     Excel gets them only without those columns (Power Query's <i>Choose Columns</i>), or once they're masked.{% elif policy == 'warn' %}These tables have private columns that aren't masked: Excel gets them, with a warning in the audit log.{% else %}These tables have private columns that aren't masked.{% endif %}
     {% for t, cols in private %}<br><code>{{ t }}</code>: {{ cols | join(', ') }}{% endfor %}</small></p>{% endif %}
-  {{ how_to(downloads) }}
+  {% if not downloads %}<p class="notice warning"><small>Downloads are turned off on this platform, so Excel gets no rows until a platform admin turns them on (Admin › Tenant settings).</small></p>{% endif %}
+  <details class="xl-other"><summary>Another way: with the address <small class="muted">Power BI, or an Excel you already have open</small></summary>
+    <p>One feed is one schema: its tables and views. Pick the layer people should read (gold, a product's schema).</p>
+    {{ feed_box(url) }}
+    {{ how_to(downloads) }}
+    <p class="muted"><small>The workbook of the button above holds the query and no rows: Excel reads the feed when it opens. Made for Excel for Windows. Columns are headed by their display names
+      where the table has them (<code>?heads=technical</code> on the link: by the columns' own names).</small></p></details>
   {% endif %}
 </div>

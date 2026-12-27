@@ -80,8 +80,10 @@ an outside address or a channel (#sales-data). Over MCP they're still named by e
   it travels with the workspace's definitions) and private-data mark, the
   AI drafts and the contract with its schema changes; its **About** tab the table's description, contact, owner and
   steward, domain and endorsement. Both come in one request (`_gov_table.html`, split). The governance page of a table
-  (`/governance/t/...`, for people who look after it without opening the data) has the facts above tabs: About, Columns,
-  Contract and, when something copies data into it, Copied data. Old `#schema`
+  (`/governance/t/...`, for people who look after it without opening the data) has the tabs About, Columns,
+  Contract and, when something copies data into it, Copied data. Both are read first: About lists the facts, a row each, with
+  what's missing on top, and each is changed and saved on its own; **Edit** turns the columns into fields, those without a
+  description first. **Next in your to-do** goes on to the next table that needs you. Old `#schema`
   links open the Columns tab.
 - Descriptions are also written to the table as SQL comments (`COMMENT ON`), so any SQL tool, and the catalog's sync,
   sees them.

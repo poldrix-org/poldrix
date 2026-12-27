@@ -306,6 +306,11 @@ def test_the_page_shows_values_as_text_and_who_may_answer(ws):
     html = block("dave")
     assert "&lt;script&gt;x" in html and "<script>x" not in html and "<th>items</th>" in html and 'value="approve"' in html
     assert 'value="approve"' not in block("bob") and "you asked for it" in block("bob")
+    assert '<section class="card" id="request-' in html and "wb-over" not in html          # (what waits is never folded)
+    db.x("update app_writeback_requests set status='done'")
+    assert "<details class=\"card wb-over\" id=\"request-" in block("dave") and "<section" not in block("dave")
+    db.x("update app_writeback_requests set status='failed'")
+    assert "wb-over" not in block("dave")
 
 
 def test_the_app_helper_sends_the_rows(monkeypatch):

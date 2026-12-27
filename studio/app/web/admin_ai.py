@@ -55,13 +55,12 @@ async def admin_ai_apps(request: Request, brand: str = "", user: User = Depends(
     docs = {k: {"text": appguides.get(k), "meta": appguides.meta(k), "history": appguides.history(k),
                 "proposed": k == "safety" and appguides.get(k) == appguides.SAFETY} for k in ("guidelines", "safety")}
     from .. import apppackages
-    want = ("streamlit", "pandas", "numpy", "altair", "plotly", "pyarrow")
     have = {k.lower(): v for k, v in (apppackages.base().get("packages") or {}).items()}
     fn_want = ("pandas", "numpy", "python-dateutil", "pydantic")
     fn_have = {k.lower(): v for k, v in (apppackages.base("functions").get("packages") or {}).items()}
     return await page(request, "admin_ai_apps.html", user, docs=docs, app_theme=appguides.theme(), fonts=appguides.FONTS,
                       checks={"modules": sorted(appguides.BANNED_MODULES), "calls": sorted(appguides.BANNED_CALLS)},
-                      packages=apppackages.approved(), base_pkgs=[f"{k} {have[k]}" for k in want if k in have],
+                      packages=apppackages.approved(), base_pkgs=[f"{k} {have[k]}" for k in apppackages.SHOWN if k in have],
                       fn_packages=apppackages.approved("functions"), fn_base_pkgs=[f"{k} {fn_have[k]}" for k in fn_want if k in fn_have])
 
 

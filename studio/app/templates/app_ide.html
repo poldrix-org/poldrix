@@ -14,6 +14,8 @@
     <button type="button" class="ide-state" id="ide-state" aria-describedby="ide-state-help" aria-expanded="false"></button>
     <div class="ide-pop ide-help" id="ide-state-help" role="note" hidden><b>Draft</b>: what you see here, saved as you go. <b>Published</b>: what everyone who opens the app gets. <b>Publish</b> copies the draft to them; earlier versions stay under Versions.</div>
     <span style="flex:1"></span>
+    <a class="act-link" href="/w/{{ P }}/apps/rules" target="_blank" rel="noopener" title="What every app is held to, and the packages it may import">App rules</a>
+    <button type="button" class="secondary small" id="ide-fold" aria-expanded="true" aria-controls="ide-chat">Hide the chat</button>
     <details class="ide-menu" id="ide-about"><summary class="btn secondary small" role="button">Description</summary>
       <div class="ide-pop"><label for="ide-desc">What the app is for, in a sentence <small class="muted">(the Apps list shows it; saved as you type)</small></label>
         <textarea id="ide-desc" class="ide-desc" maxlength="500" rows="3" placeholder="For the sales director: territories and customers, against last year">{{ x.description or '' }}</textarea></div></details>
@@ -23,8 +25,8 @@
     <button type="button" class="small" id="ide-publish">Publish</button>
     {{ item_menu(P, 'app:' ~ x.id, x.name, 'app', can_rename=false, move=true, return_to=request.url.path) }}
   </header>
-  <div class="ide-body">
-    <aside class="ide-chat" aria-label="Build with AI">
+  <div class="ide-body" id="ide-body">
+    <aside class="ide-chat" id="ide-chat" aria-label="Build with AI">
       <div class="ide-chat-log" id="ide-log" aria-live="off"></div>
       {% if ai_on %}
       <form class="ide-ask" id="ide-ask">

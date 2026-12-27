@@ -13,9 +13,10 @@ RUN grep -v '^pillow==' /tmp/constraints.txt > /tmp/constraints-first.txt \
  && PIP_CONSTRAINT=/tmp/constraints-first.txt pip install --no-cache-dir "streamlit==1.56.0" "plotly==5.24.1" "pyarrow==23.0.1" \
  && pip install --no-cache-dir --no-deps "pillow==13.0.0" \
  && python -c "import streamlit, plotly, pandas, altair"
-COPY runner.py sandbox.py compat.py /opt/apps/
+COPY runner.py sandbox.py compat.py theme.py /opt/apps/
 COPY geo /opt/apps/geo
 COPY poldrix_app.py /usr/local/lib/python3.13/site-packages/poldrix_app.py
+RUN python /opt/apps/theme.py
 RUN python -m compileall -q /opt/apps /usr/local/lib/python3.13/site-packages/poldrix_app.py && chmod -R a+rX,go-w /opt/apps
 HEALTHCHECK --interval=15s --retries=5 CMD ["python", "/opt/apps/runner.py", "check"]
 CMD ["python", "/opt/apps/runner.py"]

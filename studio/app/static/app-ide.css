@@ -15,6 +15,7 @@
 .ide-version:hover { background: var(--panel-2); } .ide-version button { margin: 0; flex: none; }
 
 .ide-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
+.ide-body.no-chat { grid-template-columns: minmax(0, 1fr); } .ide-body.no-chat .ide-chat { display: none; }
 .ide-chat { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--panel); }
 .ide-chat-log { flex: 1 1 auto; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .ide-msg { font-size: 13.5px; line-height: 1.45; } .ide-msg p { margin: 0 0 6px; } .ide-msg p:last-child { margin-bottom: 0; }

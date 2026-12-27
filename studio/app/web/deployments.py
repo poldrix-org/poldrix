@@ -1,7 +1,7 @@
 """Deployment pipelines (deployments.py)."""
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from .. import audit, deployments, nbstore, services as svc
+from .. import audit, deployments, nbstore, services as svc, shownames
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _part, flash_redirect, page
@@ -27,18 +27,26 @@ async def new_deployment(request: Request, user: User = Depends(current_user)):
 
 async def _deployment_page(request, user, did, step, error="", log=None):
     d = await deployments.get(user, did)
-    c, can = None, False
-    try:
-        c = await deployments.compare(user, did, step)
-        can = (await nbstore.access(user, c["target"]["pid"]))[1]
-    except ApiError as e:
-        error = error or str(e)
-    return await page(request, "deployment.html", user, d=d, i=step, c=c, can_deploy=can, error=error, log=log, runs=deployments.runs(d),
+    c, can, ask = None, False, None
+    st = d["stages"]
+    seen = [bool(a["name"] and b["name"]) for a, b in zip(st, st[1:])]             # (the steps whose two workspaces they have a role in)
+    if step is None:
+        step = seen.index(True) if True in seen else 0
+    if 0 <= step < len(seen) and not seen[step]:
+        by = d["created_by"]
+        ask = {"stages": [s["label"] for s in st[step:step + 2] if not s["name"]], "by": (await shownames.of([by])).get(by, by) if by and by != user.username else ""}
+    else:
+        try:
+            c = await deployments.compare(user, did, step)
+            can = (await nbstore.access(user, c["target"]["pid"]))[1]
+        except ApiError as e:
+            error = error or str(e)
+    return await page(request, "deployment.html", user, d=d, i=step, c=c, ask=ask, can_deploy=can, error=error, log=log, runs=deployments.runs(d),
                       workspaces=await svc.my_workspaces(user))
 
 
 @router.get("/deployments/{did}", response_class=HTMLResponse)
-async def deployment_page(request: Request, did: int, step: int = 0, user: User = Depends(current_user)):
+async def deployment_page(request: Request, did: int, step: int | None = None, user: User = Depends(current_user)):
     return await _deployment_page(request, user, did, step)
 
 

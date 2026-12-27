@@ -2919,6 +2919,13 @@
 [
 "GET"
 ],
+"/w/{pid}/apps/rules",
+"app_rules"
+],
+[
+[
+"GET"
+],
 "/w/{pid}/apps/new",
 "new_app"
 ],

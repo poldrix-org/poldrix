@@ -2484,3 +2484,8 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
   .embed-bar.slim #add-chart > .menu-list { left: 14px; right: 14px; width: auto; }
   .content.full > .data-line.notice { margin: 8px 14px; padding: 6px 10px; font-size: 13px; } .data-line:not(.all) .dl-rest { display: none; } .data-line:not(.all) .dl-more { display: inline; text-decoration: underline; }
 }
+/* deployments, the pipeline editor, run series, write-backs, app rules */
+.act-link { align-self: center; font-size: 13.5px; } .wb-over { padding: 9px 14px; margin-bottom: 8px; } .wb-over > summary { font-weight: 400; } .wb-over[open] > summary { margin-bottom: 8px; }
+.uses-line { border: 0; background: none; padding: 0; margin: 0 0 10px; font-size: 13.5px; } .uses-line > summary { font-weight: 400; color: var(--muted); } .uses-line > .pipe-uses { margin: 8px 0 0; }
+.series-days { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
+#diff:not(:empty) { margin: 14px 0; }

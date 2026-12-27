@@ -280,7 +280,7 @@ function tableList(chosen, upd, skip = []) {
                   }
                 ),
                 t.split(".")[2],
-                sure.has(t) ? h("span", {class: "badge success"}, "Certified") : null
+                sure.has(t) ? h("span", {class: "badge success"}, (X.by_product || []).includes(t) ? "in a certified product" : "Certified") : null
               )
             )
           ]
@@ -318,8 +318,21 @@ function tableList(chosen, upd, skip = []) {
 function pick() {
   const b = h("button", {class: "mb-main", id: "mb-draft", onclick: make}),
     note = h("p", {class: "muted", role: "status", style: "margin:0"}),
+    count = h("h2", {id: "mb-picked", tabindex: "-1"}), picked = h("ul", {"aria-labelledby": "mb-picked"}),
+    drop = (t, i) => {
+      V.pick.delete(t);
+      const c = document.getElementById("pk-" + t);
+      if (c) c.checked = false;
+      upd();
+      (picked.querySelectorAll("button")[Math.min(i, V.pick.size - 1)] || count).focus();
+    },
     upd = () => {
       const n = V.pick.size;
+      count.textContent = `Picked (${n})`;
+      picked.replaceChildren(...[...V.pick].map((t, i) => h("li", {},
+        h("div", {}, t.split(".")[2], h("small", {class: "muted"}, t.split(".").slice(0, 2).join("."))),
+        h("button", {class: "mb-unpick", "aria-label": `Leave out ${t}`, title: "Leave out", disabled: !!V.busy, onclick: () => drop(t, i)}, "×"))));
+      if (!n) picked.append(h("li", {class: "muted"}, "Nothing yet: tick tables in the list."));
       b.textContent = V.busy || `Make a draft from ${n} table${n === 1 ? "" : "s"}`;
       b.disabled = !n || n > 30 || !!V.busy;
       note.textContent = V.busy ? "Looking at the columns and the data…" : n > 30 ? "At most 30 tables." : "";
@@ -352,19 +365,14 @@ function pick() {
       ),
       h("small", {class: "muted", style: "font-weight:400"}, "Small letters, digits and _")
     ),
-    list,
+    list[0], h("div", {class: "mb-pick2"}, h("div", {}, list.slice(1)), h("div", {class: "mb-picked"}, count, picked,
     V.error ? h("div", {class: "mb-ev mb-b", role: "alert"}, V.error) : null,
+    b, note,
     h(
-      "div",
-      {class: "mb-row"},
-      b,
-      h(
-        "button",
-        {class: "mb-link", disabled: !!V.busy, onclick: () => { V.screen = "work"; V.tab = "code"; codeText = ""; draw(); loadCode(); }},
-        "Write it as YAML"
-      ),
-      note
-    )
+      "button",
+      {class: "mb-link", disabled: !!V.busy, onclick: () => { V.screen = "work"; V.tab = "code"; codeText = ""; draw(); loadCode(); }},
+      "Write it as YAML"
+    )))
   );
 }
 async function make() {

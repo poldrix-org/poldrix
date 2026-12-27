@@ -29,6 +29,7 @@ log = logging.getLogger("studio.apppackages")
 DIR, BASE = "/srv/app-packages", "/run/poldrix-apps/base.json"
 FN_DIR, FN_BASE = "/srv/fn-packages", "/run/poldrix-fn/base.json"
 TARGETS = ("apps", "functions")
+SHOWN = ("streamlit", "pandas", "numpy", "altair", "plotly", "pyarrow")      # (what apps have by themselves, the ones people ask about)
 SCHEMA = """
 create table if not exists app_packages (name text primary key, version text, modules text, status text, error text,
   bytes integer, by text, at real);

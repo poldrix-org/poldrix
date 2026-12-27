@@ -7,6 +7,8 @@
 <div class="page-head"><div><h1>{{ d.name }}</h1><div class="sub">{% for s in d.stages %}{{ s.label }}: {% if s.name %}<a href="/w/{{ s.pid }}">{{ s.name }}</a>{% else %}(hidden){% endif %}{{ ' → ' if not loop.last }}{% endfor %}</div></div></div>
 <div class="tabs" role="tablist">{% for s in d.stages[:-1] %}<a role="tab" class="{{ 'active' if i == loop.index0 }}" aria-selected="{{ 'true' if i == loop.index0 else 'false' }}" href="/deployments/{{ d.id }}?step={{ loop.index0 }}">{{ s.label }} → {{ d.stages[loop.index0 + 1].label }}</a>{% endfor %}</div>
 {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+{% if ask %}<p class="muted">You have no role in the workspace of {{ ask.stages | join(' or ') }}, so this step can't be compared for you.
+  {{ ask.by ~ ' made this deployment pipeline and can tell you who to ask.' if ask.by else 'Ask an admin of that workspace, or a platform admin, for a role there.' }}</p>{% endif %}
 {% if log %}<section class="notice"><b>Deployed.</b><ul>{% for x in log %}<li>{{ 'Failed: ' if not x.ok }}{{ x.path }}: {{ x.message }}</li>{% endfor %}</ul></section>{% endif %}
 {% if c %}
 <details class="card" {{ 'open' if c.rows | selectattr('unmapped') | list }}><summary>Lakehouses{% if c.mapping %}: {% for a, b in c.mapping.items() %}{{ a }} → {{ b }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</summary>

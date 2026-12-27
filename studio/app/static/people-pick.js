@@ -81,7 +81,11 @@
         opts.push(option(shown.length - 1, typed, `· ${box.getAttribute("data-people-outside") || "not on the platform"}`, ""));
         opts[opts.length - 1].classList.add("people-pick-outside");
       }
-      if (only && words.length && !shown.length) {
+      if (!shown.length && EMAIL.test(typed) && people.some((p) => p.sub && skip.has(p.sub) && norm(p.value) === norm(typed))) {    // (left out of the list: say why)
+        const o = document.createElement("div");
+        o.className = "people-pick-none"; o.setAttribute("role", "presentation"); o.textContent = "Already in the list";
+        opts.push(o);
+      } else if (only && words.length && !shown.length) {
         const o = document.createElement("div");
         o.className = "people-pick-none"; o.setAttribute("role", "presentation"); o.textContent = "Nobody on the platform by that name or address";
         opts.push(o);

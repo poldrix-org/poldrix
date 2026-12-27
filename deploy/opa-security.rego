@@ -50,3 +50,10 @@ batchColumnMasks contains {"index": i, "viewExpression": {"expression": m}} if {
 	security_limited(r.column)
 	m := _security_rights(r.column).masks[r.column.columnName]
 }
+
+# The one session setting a query may change: how many writers it uses. One writer lets Studio's nightly compaction of a table with
+# many partitions fit its memory (maintenance.maintain); a query's memory limit holds whatever the number.
+allow_default_access if {
+	input.action.operation == "SetSystemSessionProperty"
+	input.action.resource.systemSessionProperty.name == "task_max_writer_count"
+}

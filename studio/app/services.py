@@ -644,10 +644,10 @@ def stop_run(sub: str, run_id: str) -> int:
     return n
 
 
-def _run_sql(token, query, catalog, schema, limit):
+def _run_sql(token, query, catalog, schema, limit, session=None):
     conn = trino.dbapi.connect(host=config.TRINO_HOST, port=443, http_scheme="https",
                                auth=trino.auth.JWTAuthentication(token),
-                               catalog=catalog, schema=schema, source=SOURCE.get())
+                               catalog=catalog, schema=schema, source=SOURCE.get(), session_properties=session)
     cur = conn.cursor()
     rows, size = [], 0
     run = RUN.get()

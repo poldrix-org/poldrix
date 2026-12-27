@@ -48,7 +48,8 @@ def test_table_steps_only_when_needed(m, monkeypatch):
     async def stats(*a):
         return dict(st)
 
-    async def sql(tok, q, catalog):
+    async def sql(tok, q, catalog, session=None):
+        assert session == (mt.ONE_WRITER if "EXECUTE optimize" in q else None)
         ran.append(q.split("EXECUTE ")[-1].split("(")[0] if "EXECUTE" in q else q.split()[0])
         return []
 
@@ -67,6 +68,9 @@ def test_table_steps_only_when_needed(m, monkeypatch):
     ran.clear(); st["small"] = 2
     go(force=True)
     assert ran == ["optimize", "remove_orphan_files"]
+    ran.clear(); st["small"] = 0
+    go(force=True)
+    assert ran == ["remove_orphan_files"]                         # by hand too: nothing to merge, nothing rewritten
 
     def boom(*a):
         raise RuntimeError("no")
@@ -111,3 +115,24 @@ def test_expiring_after_a_restore_follows_what_was_current():
     assert mt.expirable(snaps, {1}, 350, [(1, 100), (2, 200), (3, 300), (1, 400)]) == [2]
     assert mt.expirable(snaps, {3}, 350, [(1, 100), (2, 200), (3, 300)]) == [1, 2]
     assert mt.expirable(snaps, {3}, 350) == [1, 2]
+
+
+def test_small_files_alone_in_their_partition_dont_count(m, monkeypatch):
+    shared = [0]
+
+    async def sql(tok, q, catalog):
+        if "GROUP BY partition" in q:
+            if isinstance(shared[0], Exception):
+                raise shared[0]
+            return [[shared[0]]]
+        return [[90, 10, 90, 0, 7, 0]] if "$files" in q else [[2, 1.0, 5, 5.0]]
+    monkeypatch.setattr(mt, "_sql", sql)
+    st = lambda: asyncio.run(mt.stats(mt.Token("w"), "lh", "dbo", "t"))
+    assert st()["small"] == 0 and not mt.needs_compacting(st())            # one file per partition: nothing to merge
+    shared[0] = 9
+    assert mt.needs_compacting(st())
+    shared[0] = RuntimeError("Column 'partition' cannot be resolved")      # a table without partitions: all of them count
+    assert st()["small"] == 90
+    shared[0] = RuntimeError("no connection")
+    with pytest.raises(RuntimeError):
+        st()

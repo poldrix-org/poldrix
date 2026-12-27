@@ -30,6 +30,7 @@ SMALL = 32 * 1024 * 1024
 MANY_SMALL, MANY_DELETES = 8, 5
 ORPHAN_DAYS = 7
 WEEK = 7 * 86400
+ONE_WRITER = {"task_max_writer_count": "1"}      # each writer keeps a file open per partition: more of them fill the query's memory
 TABLE_LIMIT = 3600               # seconds per statement
 
 SCHEMA = """
@@ -102,12 +103,12 @@ class Token:
         return self.value
 
 
-async def _sql(tok: Token, sql: str, catalog: str) -> list:
+async def _sql(tok: Token, sql: str, catalog: str, session: dict | None = None) -> list:
     from . import insights, services as svc
     token = await tok.get()
     was = svc.SOURCE.set(insights.UPKEEP)                 # (query insights tells it from people's queries)
     try:
-        _, rows = await asyncio.wait_for(asyncio.to_thread(svc._run_sql, token, sql, catalog, None, 0), TABLE_LIMIT)
+        _, rows = await asyncio.wait_for(asyncio.to_thread(svc._run_sql, token, sql, catalog, None, 0, session), TABLE_LIMIT)
     finally:
         svc.SOURCE.reset(was)
     return rows
@@ -127,9 +128,17 @@ async def stats(tok: Token, catalog: str, schema: str, table: str) -> dict:
                          f"count_if(content = 0 AND file_size_in_bytes < {SMALL}), count_if(content > 0), "
                          f"coalesce(sum(record_count) FILTER (WHERE content = 0), 0) - coalesce(sum(record_count) FILTER (WHERE content = 1), 0), "
                          f"count_if(content = 2) FROM {f}", catalog))[0]
+    small = r[2]
+    if small >= MANY_SMALL:                           # a partition's only file has nothing to be merged with
+        try:
+            small = (await _sql(tok, f"SELECT coalesce(sum(small), 0) FROM (SELECT count_if(file_size_in_bytes < {SMALL}) small FROM {f} "
+                                     "WHERE content = 0 GROUP BY partition HAVING count(*) > 1)", catalog))[0][0]
+        except Exception as e:                        # noqa: BLE001 — a table without partitions has no such column
+            if "partition" not in str(getattr(e, "message", "") or e):
+                raise
     n = (await _sql(tok, f"SELECT count(*), to_unixtime(min(committed_at)), max_by(snapshot_id, committed_at), "
                          f"to_unixtime(max(committed_at) FILTER (WHERE operation <> 'replace')) FROM {s}", catalog))[0]
-    return {"files": r[0], "bytes": r[1], "small": r[2], "deletes": r[3], "snapshots": n[0], "oldest": n[1], "current": str(n[2] or ""),
+    return {"files": r[0], "bytes": r[1], "small": small, "deletes": r[3], "snapshots": n[0], "oldest": n[1], "current": str(n[2] or ""),
             "rows": None if r[5] else r[4], "changed": n[3]}        # (deletes by value: how many rows is unknown)
 
 
@@ -195,7 +204,7 @@ async def maintain(tok: Token, catalog: str, schema: str, table: str, keep_days:
     before, orphans_at, analyzed = dict(st), prev.get("orphans_at"), prev.get("analyzed") or ""
 
     async def compact():
-        await _retry(lambda: _sql(tok, f"ALTER TABLE {ident} EXECUTE optimize", catalog))
+        await _retry(lambda: _sql(tok, f"ALTER TABLE {ident} EXECUTE optimize", catalog, ONE_WRITER))
         return "compacted"
 
     async def expire():
@@ -217,7 +226,7 @@ async def maintain(tok: Token, catalog: str, schema: str, table: str, keep_days:
             analyzed = (await stats(tok, catalog, schema, table))["current"]
             return "statistics refreshed"
         return ""
-    if needs_compacting(st) or (force and st["files"] > 1):
+    if needs_compacting(st) or (force and st["files"] > 1 and (st["small"] or st["deletes"])):
         await step("compact", compact)
     await step("expire", expire)
     if force or not orphans_at or time.time() - orphans_at > WEEK:

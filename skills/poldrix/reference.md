@@ -348,7 +348,7 @@ description is in the MCP server's tool list (and `/api/rest/openapi.json`).
 - `list_recycle_bin` / `restore_from_recycle_bin` / `restore_dropped_table` — what was deleted in the last 7 days, put back (dropped tables with their data and history).
 - `list_deleted_workspaces` / `restore_workspace` — deleted workspaces you were an admin of (7 days), put back with everything in them.
 - `audit_log` — who did what in Studio, its API and MCP (90 days); workspace admins their workspace, platform admins everything.
-- `query_insights` — SQL queries on the lakehouses (90 days): frequent, slow, failed, recent, people.
+- `query_insights` — SQL queries on the lakehouses (90 days): heaviest, frequent, slow, failed, recent, people.
 - `enable_workspace_identity` — Enable pipelines (the workspace identity that runs them) and real-time for an older workspace.
 - `delete_workspace` — Delete a workspace with everything in it: it waits in the recycle bin for 7 days (its admins: list_deleted_workspaces, restore_workspace). confirm_name must equal the workspace name.
 - `copy_workspace` — Export a workspace and import it into another (created if `target` doesn't exist): lakehouses (empty), notebooks and files, pipelines, queries, eventstreams, connection definitions (passwords are not copied). Lakehouse names are global, so give a suffix (e.g. "_test") or renames "old=new, old2=new2". Data is not copied: rerun the pipelines.

@@ -55,7 +55,7 @@ for everyone (no "Keep me signed in" box):
   `CONFIGURE_RECOVERY_AUTHN_CODES`; "Not now" skips it; new ones later under Account → Password and 2FA). At the
   sign-in, *Try another way* → a code instead of the second factor, in every flow (Studio's, the other apps', the admin
   console's). They don't count as a second factor on their own: whoever has only codes is asked to choose one.
-* **A lost second factor** without codes: a platform admin resets it (Configuration › People → *Reset 2FA*, MCP
+* **A lost second factor** without codes: a platform admin resets it (Configuration › People → the person's ⋯ → *Reset 2FA*, MCP
   `reset_second_factor`; a platform admin's own on the server, `./poldrix reset-2fa`: Studio's Keycloak account may never
   change admins). Passkeys, apps and codes go, the person is signed out, the password stays; at the next sign-in Studio
   asks for a new one. In the audit log. See [operate.md](operate.md#people-and-admins).

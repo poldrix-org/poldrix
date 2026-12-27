@@ -152,7 +152,7 @@ Shut the server down in order (`qm shutdown`, `systemctl poweroff`), never by cu
   confirm that the account was deleted, and the audit log keeps that you did. Disabling an account first, and deleting it
   after the hand-over, avoids the question.
 - **Someone lost their second factor** (a new laptop, a lost phone, no recovery codes): check it's really them asking (a
-  call, in person), then reset it. A guest or creator: Configuration › People → **Reset 2FA** (or MCP
+  call, in person), then reset it. A guest or creator: Configuration › People → the person's ⋯ → **Reset 2FA** (or MCP
   `reset_second_factor`). A platform admin, also the only one, on the server: `./poldrix reset-2fa <username or email>`
   (it asks you to type the name again; `--yes` for a script). Their passkeys, authenticator apps and recovery codes go
   and they're signed out; their password stays, and at the next sign-in Studio asks them to set up a new one. Every

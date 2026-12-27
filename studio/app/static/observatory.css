@@ -44,7 +44,7 @@ body.obs::after { content: ""; position: fixed; inset: 0; pointer-events: none;
 
 .obs-top { position: fixed; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; gap: 18px; padding: 14px 20px;
   background: linear-gradient(var(--bg), transparent); }
-.obs-title { font: 600 13px var(--mono); letter-spacing: .28em; color: var(--ink); }
+.obs-title { margin: 0; font: 600 13px var(--mono); letter-spacing: .28em; color: var(--ink); }
 .obs-mark { color: var(--agent); }
 .obs-sub { font: 400 12px var(--sans); letter-spacing: .02em; color: var(--ink-3); margin-left: 10px; }
 .obs-live { font: 12px var(--mono); color: var(--ink-2); display: flex; align-items: center; gap: 7px; }

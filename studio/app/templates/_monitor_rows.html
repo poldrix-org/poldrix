@@ -11,7 +11,7 @@
         {% else %}<div class="why-body"><small class="muted">Loading…</small></div>{% endif %}
       </div></td></tr>{% endif %}
     <tr class="st-{{ r.status }}"{% if fold_key %} data-fold="{{ fold_key }}"{% endif %}>
-      <td class="name">{% if r.url and open %}<a href="{{ r.url }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}</a>{% else %}{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}{% if r.kind == 'pipeline' and not r.exists %} <small class="muted">(deleted)</small>{% endif %}{% endif %}
+      <td class="name">{% if r.url and open %}<a href="{{ r.url }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name | breakable }}</a>{% else %}{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name | breakable }}{% if r.kind == 'pipeline' and not r.exists %} <small class="muted">(deleted)</small>{% endif %}{% endif %}
         {% if why %}<button type="button" class="why-toggle" data-why="why-{{ loop.index }}" aria-expanded="false" aria-controls="why-{{ loop.index }}">Why it failed</button>{% endif %}
         {% if fold %}{% set key = r.run_id or r.kind ~ loop.index %}{% set all = 'Show all ' ~ '{:,}'.format(fold.n) ~ ' runs' %}<button type="button" class="fold-toggle" aria-expanded="false" data-key="{{ key }}" data-show="{{ all }}" data-hide="Hide the {{ '{:,}'.format(fold.n) }} runs"
           hx-get="/monitor/fold?{{ qs(f, key=key, kind=r.kind, pid=r.pid, item=fold['item'], name=fold.name, first=fold.first, last=fold.last) }}" hx-trigger="click once" hx-target="closest tr" hx-swap="afterend">{{ all }}</button>{% endif %}</td>

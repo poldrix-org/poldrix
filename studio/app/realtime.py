@@ -666,10 +666,16 @@ async def peek_at(pid, topic, n=10) -> list[tuple[str, float | None]]:
 _MOMENT = re.compile(r"^\d{4}-\d\d-\d\d([T ]\d\d:\d\d.*)?$")
 
 
+def _short(v, most: int = 110) -> str:
+    v = str(v)
+    return v if len(v) <= most else v[:most - 1].rstrip() + "…"
+
+
 def event_table(msgs: list[tuple[str, float | None]], first: list[str] = (), most: int = 4) -> dict:
     """Events as a table, newest first: {"cols": up to `most` fields, "rows": [{"at", "cells", "full": the whole event}]}. Nothing is assumed of
     what they hold: the fields in `first` (what the stream's alerts test) come before others, plain values that most events have
-    before long codes and moments; an event that isn't a JSON object is shown as its text."""
+    before long codes and moments, and a field that holds sentences (a message) always gets a column, the last; an event that isn't
+    a JSON object is shown as its text."""
     from . import streamrules
     events, seen = [streamrules._json(text) for text, _ in msgs], {}
     objects = [e for e in events if isinstance(e, dict)]
@@ -681,8 +687,11 @@ def event_table(msgs: list[tuple[str, float | None]], first: list[str] = (), mos
     named = [f for f in dict.fromkeys(first) if any(streamrules.field(e, f) is not None for e in objects)]
     rest = sorted((k for k, vs in seen.items() if k not in named and len(vs) * 2 >= len(objects)), key=lambda k: code(seen[k]))
     cols = (named + rest)[:most]
+    said = next((k for k in rest if sum(len(v) > 30 and v.count(" ") > 3 for v in seen[k]) * 2 > len(seen[k])), None)
+    if said:
+        cols = [c for c in cols if c != said] + [said]
     rows = [{"at": at, "text": "" if isinstance(e, dict) else text[:300], "full": json.dumps(e, indent=2, ensure_ascii=False) if e is not None else text,
-             "cells": [streamrules.said(e[c] if c in e else streamrules.field(e, c)) for c in cols] if isinstance(e, dict) else []} for (text, at), e in zip(msgs, events)]
+             "cells": [_short(streamrules.said(e[c] if c in e else streamrules.field(e, c))) for c in cols] if isinstance(e, dict) else []} for (text, at), e in zip(msgs, events)]
     return {"cols": cols, "rows": rows[::-1]}
 
 

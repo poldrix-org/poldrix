@@ -411,7 +411,7 @@ def test_a_domains_lowest_table_is_named_only_below_100(app, members, monkeypatc
     got = {"score": 70.0, "tables": 2, "tables_passing": 1, "worst": [low]}
     monkeypatch.setattr(qualityscores, "domain", lambda did: {**real(did), **got})
     app.who["u"] = SAM
-    assert "Lowest: prod_lh.dbo.orders" in words(app.get("/governance/quality").text)
+    assert "Lowest: prod_lh.dbo.orders" in words(app.get("/governance/quality").text.replace("<wbr>", ""))
     got.update(tables_passing=2, worst=[{**low, "score": 100.0}])
     assert "Lowest:" not in app.get("/governance/quality").text
 

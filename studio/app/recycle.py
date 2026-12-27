@@ -603,6 +603,8 @@ async def purge_workspace(user, pid: str) -> str:
         await items.delete_workspace(user, pid, r["name"])
         from . import nbcomments
         nbcomments.forget(pid)
+        from . import wsrequests
+        wsrequests.forget_workspace(pid)                                      # (who asked to join it; a domain proposed for it)
         await objstore.delete_prefix(f"{ROOT}/{pid}/")
         db.x("delete from recycle where id=?", r["id"])
     return r["name"]

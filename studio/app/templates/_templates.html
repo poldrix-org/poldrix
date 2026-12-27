@@ -1,5 +1,9 @@
-<form method="post" action="/workspaces" class="card" style="max-width:820px">
+{% from "_macros.html" import people_pick %}<form method="post" action="/workspaces" class="card" style="max-width:820px">
   <label>Name <input name="name" required placeholder="Sales analytics"></label>
+  <div class="ws-new-who">
+    {% if ws_domains %}<label>Domain <small class="muted">(whose data it holds)</small><select name="domain_id"><option value="">Pick one</option>{% for d in ws_domains %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></label>{% endif %}
+    {{ people_pick("ws-second-admin", "Second admin", "second_admin", only=true, hint="(for when you are away)", placeholder="Type a name") }}
+  </div>
   <div class="tpl-grid">
     <label class="tpl"><input type="radio" name="template" value="" checked><b>Empty workspace</b><small class="muted">Start from scratch.</small></label>
     {% for t in workspace_templates %}

@@ -1,5 +1,6 @@
 """Data Products (products.py, docs/data-products.md)."""
 import asyncio
+import logging
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from .. import datagov, audit, db, nbstore, semantic, services as svc
@@ -9,6 +10,7 @@ from .common import flash_redirect, page
 from .governance import _all_workspaces, _member_of
 
 router = APIRouter()
+log = logging.getLogger("studio.products")
 
 
 # ── Data Products (products.py, docs/data-products.md) ──────────────────────────────────────────────────────
@@ -40,14 +42,67 @@ async def products_page(request: Request, q: str = "", domain: str = "", user: U
             or (p["status"] != "published" and (p["project_id"] in mine_ws or roles.get((products.domain(p) or {}).get("id"))))]
     from .. import productscore, productsubs, productwarranty
     subs = [{**x, "product": products.get(x["product_id"])} for x in productsubs.of_workspaces(mine_ws)]
-    return await page(request, "products.html", user, found=found, q=q, dom_filter=domain, domains=datagov.domains(), names=names,
+    todo = productwarranty.to_do(user)
+    strays = await _strays(user, todo)
+    return await page(request, "products.html", user, strays=strays, found=found, q=q, dom_filter=domain, domains=datagov.domains(), names=names,
                       to_review=products.to_review(user), to_decide=productsubs.to_decide(user), subs=subs, sub_statuses=productsubs.STATUSES,
                       sub_workspaces=sorted({(x["to_pid"], names.get(x["to_pid"], x["to_pid"])) for x in subs}, key=lambda w: w[1].lower()),
-                      warranty_todo=productwarranty.to_do(user), wstatus={p["id"]: productwarranty.shown(p) for p in found},
+                      warranty_todo=[x for x in todo if x["product"]["id"] not in strays["ids"] or x["kind"] != "owner"], wstatus={p["id"]: productwarranty.shown(p) for p in found},
                       numbers=productscore.in_list(), certs={p["id"]: products.cert(p) for p in found},
                       domain_cards=[(d, productscore.domain_card(d["id"])) for d in datagov.domains() if datagov.may_view_domain(user, d)
                                     and any(x["project_id"] in set(datagov.workspaces_of(d["id"])) for x in products.all_products())], mine=[{**p, "version": products.latest(p["id"]), "domain": products.domain(p)} for p in mine],
                       statuses=products.STATUSES, tags=products.TAGS, can_draft=bool(await _writable_workspaces(user)))
+
+
+async def _strays(user, todo) -> dict:
+    """The products of the to-do this person owns without being in their workspaces: settled together (join them, or hand the
+    products over), not one by one. {"products", "ids", "ask": [workspaces to ask], "asked": [asked already], "hand": those they may hand over}"""
+    from .. import productsubs, wsrequests
+    ps = [x["product"] for x in todo if x["kind"] == "owner" and x["product"]["owner_sub"] == user.sub]
+    waits = wsrequests.asked_by(user.sub) if ps else {}
+    pids = list(dict.fromkeys(p["project_id"] for p in ps))
+    return {"products": ps, "ids": {p["id"] for p in ps}, "ask": [x for x in pids if x not in waits], "asked": [x for x in pids if x in waits],
+            "hand": [p for p in ps if await productsubs.decides(user, p)]}
+
+
+@router.post("/products/join")
+async def products_join(user: User = Depends(current_user)):
+    """Ask the admins of the workspaces whose products this person owns, without being in them, for a role there."""
+    from .. import productwarranty, wsrequests
+    s = await _strays(user, productwarranty.to_do(user))
+    names, sent, wrong = await _all_workspaces(), [], []
+    for pid in s["ask"]:
+        held = ", ".join(p["name"] for p in s["products"] if p["project_id"] == pid)
+        try:
+            if await wsrequests.ask_to_join(user, pid, f"I own its data product{'s' if ', ' in held else ''} {held}, and I'm not in the workspace."):
+                sent.append(names.get(pid, pid))
+        except ApiError as e:
+            wrong.append(f"{names.get(pid, pid)}: {e}")
+    if wrong:
+        return flash_redirect("/products#products-todo", " ".join([f"Asked the admins of {', '.join(sent)}." if sent else "", *wrong]).strip(), "error")
+    return flash_redirect("/products#products-todo", f"Asked the admins of {', '.join(sent)}: you hear what they answer." if sent else "Nothing to ask: you asked already.")
+
+
+@router.post("/products/hand-over")
+async def products_hand_over(person: str = Form(...), product: list[int] = Form([]), user: User = Depends(current_user)):
+    """Hand several products to one person: each by the single hand-over (its checks, its audit entry)."""
+    from .. import products
+    back, done, wrong = "/products#products-todo", [], []
+    try:
+        who = await datagov.person(person)
+    except ApiError as e:
+        return flash_redirect(back, str(e), "error")
+    for pid in dict.fromkeys(product):
+        try:
+            p, _ = await _product(user, pid)
+            await _hand_to(user, p, who)
+            done.append(p["name"])
+        except (ApiError, HTTPException) as e:
+            wrong.append(getattr(e, "detail", None) or str(e))
+    said = f"{datagov.label(who)} owns {', '.join(done)} now." if done else ""
+    if wrong or not done:
+        return flash_redirect(back, " ".join([said, *(f"Not handed over: {w}" for w in dict.fromkeys(wrong))]).strip() or "Pick the products to hand over.", "error")
+    return flash_redirect(back, said)
 
 
 @router.get("/products/new", response_class=HTMLResponse)
@@ -134,7 +189,15 @@ async def product_page(request: Request, ref: str, user: User = Depends(current_
             await productscore.refresh_product(p)
         except Exception:                                 # noqa: BLE001 — the hourly figures will do
             pass
-    return await page(request, "product.html", user, p=p, o=o, pw=pw, tables=picks, targets=targets, my_subs=mine, decide=decide,
+    subs = productsubs.of_product(p["id"]) if decide else []
+    names, asked = await _all_workspaces(), {}
+    for x in subs:                                        # (each request waiting for an answer: what saying yes means)
+        if x["status"] == "requested":
+            try:
+                asked[x["id"]] = await productsubs.asks_for(user, p, x, names)
+            except Exception as e:                        # noqa: BLE001 — the request can be answered without it
+                log.warning("what request %s means: %s", x["id"], e)
+    return await page(request, "product.html", user, asked=asked, p=p, o=o, pw=pw, tables=picks, targets=targets, my_subs=mine, decide=decide,
                       ws_=productwarranty.shown(p), wchecks=productwarranty.checks_for(p) if pw["edit"] else [],
                       lines=productlife.lines(p["id"]), today=productlife.today().isoformat(),
                       model_copy_name=products.model_copy_name(p, v["major"], v["minor"]) if v else "",
@@ -144,9 +207,9 @@ async def product_page(request: Request, ref: str, user: User = Depends(current_
                       wnames={c: r["name"] for c, r in productwarranty.check_results([c for c in (v or {}).get("warranty", {}).get("checks", []) if isinstance(c, int)]).items() if r},
                       watching=lambda x: productwarranty.watching(x["id"], user.sub), hand_over=productwarranty.may_hand_over(user, p),
                       last_move=lambda x: next((m for m in productmigrate.migrations(x["id"])[:1] if not m["undone_at"] and m["to_mm"] == x["version"]), None),
-                      subs=productsubs.of_product(p["id"]) if decide else [], sub_statuses=productsubs.STATUSES, sub_needs=productsubs.needs,
+                      subs=subs, sub_statuses=productsubs.STATUSES, sub_needs=productsubs.needs,
                       blocked=productsubs.blocked(p, v) if v else None, terms_changed=lambda x: productsubs.terms_changed(x, p),
-                      majors=sorted({(x["major"], x["minor"]) for x in products.versions(p["id"])}, reverse=True), lakehouse=p["catalog"], tags=products.TAGS, names=await _all_workspaces(),
+                      majors=sorted({(x["major"], x["minor"]) for x in products.versions(p["id"])}, reverse=True), lakehouse=p["catalog"], tags=products.TAGS, names=names,
                       v=products.latest(p["id"]), versions=products.versions(p["id"]), schema=products.view_schema(p),
                       cert=products.cert(p), may_certify=products.may_certify(user, p), year_on=(productlife.today() + __import__("datetime").timedelta(days=365)).isoformat(),
                       chosen={f"{t['schema']}.{t['table']}": t["columns"] for t in p["tables"]})
@@ -223,20 +286,28 @@ async def product_certify(ref: str, state: str = Form(""), reason: str = Form(""
                                  "promoted": f"Promoted {p['name']}."}.get(state, f"{p['name']} is no longer endorsed."))
 
 
+async def _hand_to(user, p: dict, who: dict):
+    """One product to someone else: its owner may (while in its workspace), and the domain's owners."""
+    from .. import productsubs, productwarranty
+    if not await productsubs.decides(user, p):
+        raise ApiError("Its owner, or the domain's owners, hand it to someone else.")
+    productwarranty.set_owner(p, who)
+    audit.record(user.username, user.sub, "studio", "Handed a data product to someone", pid=p["project_id"], detail={"product": p["name"], "to": datagov.label(who)})
+
+
 @router.post("/products/{ref}/owner")
 async def product_owner(ref: str, person: str = Form(...), user: User = Depends(current_user)):
     """Hand a product to someone else (its owner, or the domain's owners: when the owner left)."""
-    from .. import productsubs, productwarranty
+    from .. import productsubs
     p, pw = await _product(user, ref)
     back = f"/products/{p['id']}#owner"
     if not await productsubs.decides(user, p):
         return flash_redirect(back, "Its owner, or the domain's owners, hand it to someone else.", "error")
     try:
         who = await datagov.person(person)
-        productwarranty.set_owner(p, who)
+        await _hand_to(user, p, who)
     except ApiError as e:
         return flash_redirect(back, str(e), "error")
-    audit.record(user.username, user.sub, "studio", "Handed a data product to someone", pid=p["project_id"], detail={"product": p["name"], "to": datagov.label(who)})
     return flash_redirect(back, f"{datagov.label(who)} owns {p['name']} now.")
 
 

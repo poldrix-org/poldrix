@@ -210,6 +210,10 @@ The owner states, in the draft (a change is a patch version):
 - The **interface** is always measured: every published version's columns must still be in the tables with their types.
 
 Studio measures every published product every 10 minutes (or **Measure now** on its page; MCP `measure_product`).
+A draft says of each table how many other workspaces read it and how many of its columns, and warns when leaving out a table or
+column that is read, or that would make the next version a new major. A search in the **Catalog** also lists the published products
+that match and that none of your workspaces has yet, with **Ask for access**.
+
 The product shows **Warranty kept**, or **Degraded** with what's wrong and since when, on its page, in the catalog
 and over MCP (`get_product`'s `warranty_status`). A product that promises neither freshness, checks nor a
 minimum score says *columns only* in the list. Its page still shows what was measured, marked *not promised* (when its
@@ -223,7 +227,10 @@ mails: **Mail me if it breaks** on the product's **Use it** tab (MCP `watch_prod
 
 **When the owner leaves.** When the owner is no longer in the product's workspace, the product says so, the domain's
 owners act for it (they get the warranty mails, and can answer requests), and it's on their list until they **hand it
-to** someone (MCP `set_product_owner`; the owner can hand it over too).
+to** someone (MCP `set_product_owner`; the owner can hand it over too). An owner who isn't in the workspaces of their products
+finds them together under **Needs you** on the Data Products page: **Ask to join** sends a request to each workspace's admins, who
+give them a role or say why not (workspace Settings › Members, *Asking to join*); an owner who also owns the domain can hand
+them all over there.
 
 ## Using a product in your workspace (subscribing)
 
@@ -233,7 +240,9 @@ The subscriber is a **workspace**. On a product's page, **Use it in your workspa
    older major stays possible, and the subscription follows that major's newest minor).
 2. Read and **accept the terms** for the workspace: everyone who reads the product there is bound by them. Studio
    records who accepted, when, and which version's terms.
-3. **Ask for access**: the product's owner approves or declines (with a reason), and gets a mail. A **public** product
+3. **Ask for access**: the product's owner approves or declines (with a reason), and gets a mail. Under the request they see
+   who asked, how many people of the workspace would read it, which columns stay masked and which rows stay hidden for them (worked
+   out from the version's own rules), and the terms accepted. A **public** product
    needs no approval: accepting the terms is enough. The owner (or the domain's owners) makes a product public or not
    under **Subscribers** (`set_product_public`), once it's certified (below).
 

@@ -217,6 +217,19 @@ def _product_lines(tables: list[dict]) -> list[dict]:
     return out
 
 
+def _not_yet(q: str, domain: str, mine: set[str]) -> list[dict]:
+    """Published data products a catalog search finds that none of this person's workspaces has: what the Products page's
+    search finds, without their own workspaces' products and those they subscribe to. asked: a request waits for an answer."""
+    from .. import products, productsubs
+    if not q.split() or domain == "none":
+        return []
+    subs: dict[int, set[str]] = {}
+    for s in productsubs.of_workspaces(mine, ("requested", "waiting", "active")):
+        subs.setdefault(s["product_id"], set()).add(s["status"])
+    return [{**p, "cert": products.cert(p), "asked": p["id"] in subs} for p in products.search(q, domain or None)
+            if p["project_id"] not in mine and "active" not in subs.get(p["id"], ())]
+
+
 @router.get("/catalog", response_class=HTMLResponse)
 async def catalog_page(request: Request, q: str = "", mark: str = "", tag: str = "", quality_: str = Query("", alias="quality"), limited: str = "", private: str = "",
                        domain: str = "", owner: str = "", described: str = "", user: User = Depends(current_user)):
@@ -296,5 +309,7 @@ async def catalog_page(request: Request, q: str = "", mark: str = "", tag: str =
     for t in tables:
         t["facts"] = facts.get((t["endpoint"], t["schema"], t["name"]))
         t["contract_broken"] = (t["endpoint"], t["schema"], t["name"]) in broken
-    return await page(request, "catalog.html", user, tables=tables, q=q, mark=mark, tag=tag, all_tags=all_tags, quality=quality_, limited=limited, private=private,
+    # (a filter on what only a table has: tables only)
+    not_yet = _not_yet(q, domain, mine) if q and not (mark or tag or quality_ or limited or private or owner or described) else []
+    return await page(request, "catalog.html", user, tables=tables, not_yet=not_yet, q=q, mark=mark, tag=tag, all_tags=all_tags, quality=quality_, limited=limited, private=private,
                       dom_filter=domain, owner=owner, described=described, all_domains=all_domains)

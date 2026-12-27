@@ -749,6 +749,82 @@ async def _mail_owner(p: dict, s: dict, who: str):
         log.warning("mailing the owner of %s: %s", p["name"], e)
 
 
+async def asks_for(user, p: dict, s: dict, names: dict) -> dict:
+    """What a request means, for who answers it: who asked and as what, how many people get to read it, what they'd see (the
+    version's own row rules and masks, worked out for that workspace's people as the query engine will: tablesecurity.resolve),
+    and the terms accepted for them. Counts only: who the people are is their workspace's. What can't be worked out is said."""
+    from . import dataroles, datagov, productdefiner, sharing, services as svc, tablesecurity as ts
+    where = names.get(s["to_pid"], "that workspace")
+    v = version_of(p, s["major"], s["minor"])
+    # (the terms they accepted, as that version has them; not today's)
+    said = next((x["terms"] for x in pr.versions(p["id"]) if x["version"] == s["terms_version"] and _hash(x["terms"]) == s["terms_hash"]), None)
+    dom = datagov.domain_of(s["to_pid"])
+    tables = v.get("tables") or []
+    ncols = sum(len(t["columns"] or []) for t in tables)
+    out = {"where": where, "domain": dom["name"] if dom else "", "role": "", "people": None, "pipelines": False, "terms": said,
+           "holds": f"{len(tables)} table{'' if len(tables) == 1 else 's'}, {ncols} column{'' if ncols == 1 else 's'}.", "sees": []}
+    try:
+        roles = await dataroles.workspace_roles(s["to_pid"])
+        out["role"] = roles.get(f"oidc~{s['accepted_by_sub']}", "")
+        gets = await sharing.readers(await svc._ops(), s["to_pid"])
+        own = {f"oidc~{r['sa_user_id']}" for r in db.q("select sa_user_id from identities where project_id=? and coalesce(sa_user_id, '') <> ''", s["to_pid"])}
+        there = await dataroles.workspace_roles(p["project_id"])
+    except Exception as e:                                           # noqa: BLE001
+        log.warning("who a request for %s is for: %s", p["name"], e)
+        out["sees"] = ["Who is in the workspace can't be read right now, so what they'd see isn't known."]
+        return out
+    folk = sorted(m for m in gets if m not in own)
+    out["people"], out["pipelines"] = len(folk), bool(own)
+    if not productdefiner.ready(p, v):
+        out["sees"] = ["Its views don't carry its tables' row rules and masks yet, so what they'd see can't be worked out."]
+        return out
+    masked, spared, limited, nothing, pipes = {}, {}, {}, {}, False
+    ruled = False
+    members = ts.member_of()
+    for t in tables:
+        r = db.q("select definition, types from table_security where catalog=? and schema_name=? and table_name=?", *productdefiner._key(p, t))
+        if not r:
+            continue
+        ruled = True
+        d, types = json.loads(r[0]["definition"]), json.loads(r[0]["types"])
+        x = ts.resolve(d, types, {m: there.get(m) or "viewer" for m in [*folk, *own]}, {}, [], members)
+        for m in folk:
+            mine = x["users"].get(m.removeprefix("oidc~")) or {"rows": [], "masks": {}}      # (none: they write in the product's workspace, so no rule holds)
+            for c in mine["masks"]:
+                masked.setdefault(c, set()).add(m)
+            if mine["rows"]:
+                (nothing if "false" in mine["rows"] else limited).setdefault(t["table"], set()).add(m)
+        for m in own:
+            mine = x["users"].get(m.removeprefix("oidc~")) or {"rows": [], "masks": {}}
+            pipes = pipes or bool(mine["rows"] or mine["masks"])
+        for part in [d, d.get("model") or {}, *(d.get("restated") or [])]:
+            for c in part.get("columns") or []:
+                spared.setdefault(c["column"], set()).update(c.get("except") or [])
+    n = len(folk)
+
+    def who(k: int) -> str:
+        return ("for them" if n == 1 else f"for all {n} of them") if k == n else f"for {k} of the {n}"
+    if masked:
+        from . import groups
+        known = {f"group:{g['id']}": g["name"] for g in await groups.visible(user)}
+        for k in sorted({len(x) for x in masked.values()}, reverse=True):
+            cols = sorted(c for c, x in masked.items() if len(x) == k)
+            text = f"{', '.join(cols[:6])}{f' and {len(cols) - 6} more' if len(cols) > 6 else ''} {'stays' if len(cols) == 1 else 'stay'} masked {who(k)}"
+            let = set().union(*(spared.get(c, set()) for c in cols))
+            if k == n and let and let <= set(known):             # (only groups this person sees are named)
+                text += f": nobody there is in {' or '.join(sorted(known[g] for g in let))}"
+            out["sees"].append(text + ".")
+    out["sees"] += [f"{t}: no rows {who(len(x))}." for t, x in sorted(nothing.items())]
+    out["sees"] += [f"{t}: only some rows {who(len(x))}." for t, x in sorted(limited.items())]
+    if n and not ruled:
+        out["sees"].append("No row rules or masks: they see everything in it.")
+    elif n and not (masked or limited or nothing):
+        out["sees"].append("Its row rules and masks don't hold for anybody there: they see everything in it.")
+    if own and ruled:
+        out["sees"].append("Its pipelines are held to rules too." if pipes else "Its pipelines see everything in it.")
+    return out
+
+
 async def _mail_admins(pid: str, subject: str, text: str):
     from . import dataroles, mailer, people
     if not mailer.enabled():

@@ -97,7 +97,7 @@ group (`aggregate`).
   run" with the reason, left out of the "checks pass" count, and corrected in place with **Repair it** on the table's
   Quality tab, which checks the query, keeps the check's history and looks again. A serious one still alerts.
 - **Workspaces, domains and data products** average their tables' scores (each table once), with the tables that are
-  clean, the checks passing, the score per dimension, the lowest tables and a 30-day trend.
+  clean, the checks passing, the score per dimension, the lowest tables and a 30-day trend. The platform's overview names each domain's lowest table.
 - A data product's warranty can promise a minimum score ([data-products.md](data-products.md)).
 
 ## Learned targets

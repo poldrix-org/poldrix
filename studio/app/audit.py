@@ -41,6 +41,7 @@ FIELDS = ("name", "to", "ref", "role", "member", "member_id", "user_id", "email"
 NAMES = {
     "POST /workspaces": "Created a workspace", "POST /rename": "Renamed the workspace", "POST /delete": "Deleted the workspace",
     "POST /workspaces/{pid}/restore": "Restored the workspace", "POST /workspaces/{pid}/purge": "Deleted the workspace for good",
+    "POST /joins/{rid}": "Answered a request to join the workspace",
     "POST /members": "Added a member", "POST /members/role": "Changed a member's role", "POST /members/remove": "Removed a member",
     "POST /lakehouses": "Created a lakehouse", "POST /lh/{catalog}/delete": "Deleted a lakehouse", "POST /lakehouses/{wid}/delete": "Deleted a lakehouse",
     "POST /lh/{catalog}/drop": "Dropped a table", "POST /lh/{catalog}/new-table": "Created a table",
@@ -173,6 +174,7 @@ NAMES.update({
     "POST /me/query-lens": "Switched between the visual and SQL view",
     "POST /products": "Drafted a data product",
     "POST /products/{ref}": "Changed a data product",
+    "POST /products/join": "Asked to join the workspaces of data products they own", "POST /products/hand-over": "Handed several data products to someone",
     "POST /products/{ref}/certify": "Certified or promoted a data product",
     "POST /products/{ref}/changes": "Said how subscribers move to a new version",
     "POST /products/{ref}/measure": "Measured a data product",
@@ -283,7 +285,7 @@ NAMES.update({
 })
 READS = ("GET /w/{pid}/lh/{catalog}/files/download", "GET /w/{pid}/export")     # data leaving the platform
 # changes nothing, or is somebody's own comfort, or is the platform talking to itself
-SKIP = re.compile(r"/(complete|inline-ai|anomalies/alert|find/star|workspaces/\{pid\}/pin|git-(?:upload|receive)-pack|settings/history/(?:search|remove|wipe)|status/needs/(?:hide|show)|modeling/\{what\}|recent/gone|report/\{dash_id\}/alert|sql|files-sql|sql-ai|ask|explain|ai|close|code|panel|check|step|theme|table/preview|discover|test|notify-test|produce|realtime/sql|"
+SKIP = re.compile(r"/(complete|data-line|inline-ai|anomalies/alert|find/star|workspaces/\{pid\}/pin|git-(?:upload|receive)-pack|settings/history/(?:search|remove|wipe)|status/needs/(?:hide|show)|modeling/\{what\}|recent/gone|report/\{dash_id\}/alert|sql|files-sql|sql-ai|ask|explain|ai|close|code|panel|check|step|theme|table/preview|discover|test|notify-test|produce|realtime/sql|"
                   r"queries/\{qid\}/run|sql-history/clear)$|^\S+ /(tours|monitor/explain|mlflow|mcp)|^\S+ /api/v1/(openlineage|ai|events|pipelines|internal|lakehouses|trino)|^\S+ /api/(rest|cli)/|/lake-views/sql$|/governance/several/.*/people$")        # (the last: an entry per table, web/governance.py)
 
 

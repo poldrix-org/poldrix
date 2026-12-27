@@ -13,6 +13,7 @@
 <p class="muted">You become its admin; a workspace identity (pipelines, streams) and its real-time resources are set up with it.{% if quota_left is not none %} You can create {{ quota_left }} more.{% endif %}</p>
 {% include "_templates.html" %}
 {% endif %}
+{% if new %}<p><a href="/workspaces">All your workspaces</a></p>{% else %}
 {% if workspaces | length > 6 %}<div class="list-head" style="margin-top:14px"><input type="search" class="list-filter" data-filter="#ws-rows" data-filter-items="tr[data-name]" placeholder="Filter {{ workspaces | length }} workspaces…" aria-label="Filter workspaces by name"></div>{% endif %}
 <div class="scroll-list{{ '' if deleted else ' whole' }} table-scroll" style="margin-top:{{ '8px' if workspaces | length > 6 else '14px' }}">
 <table class="items panel ws-list">
@@ -64,5 +65,6 @@
   document.getElementById('purge-cancel').addEventListener('click', () => dlg.close());
 })();
 </script>
+{% endif %}
 {% endif %}
 {% endblock %}

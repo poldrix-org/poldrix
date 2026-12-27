@@ -47,7 +47,7 @@ def test_the_data_wranglers_kernel_values_are_text():
     assert not bad, f"kernel values put into the page as markup: {bad}"
 
 
-REVIEWED_INNERHTML = {"nb-ai.js", "nb-wrangler.js", "observatory.js", "pipeline-edit.js", "qstudio.js"}
+REVIEWED_INNERHTML = {"nb-ai.js", "nb-wrangler.js", "observatory.js", "pipeline-edit.js", "qstudio.js", "tables.js"}
 REVIEWED_SAFE = {"best_practices_guide.html", "governance_table.html"}
 
 

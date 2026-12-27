@@ -112,6 +112,8 @@ for everyone (no "Keep me signed in" box):
   put in such groups in Keycloak's admin console. Names starting with `poldrix` are refused: the claim below carries
   group names without their path. How rules use them: [security.md](security.md#row-and-column-security).
 - **Account kinds** come from the token's `groups` claim.
+- **A new workspace's domain and second admin** (both optional): the domain's owners confirm it ([governance.md](governance.md)); the
+  second admin is someone who already uses the platform. When either fails, the workspace is there all the same and Studio says what's left.
 - **Workspace creation**: Studio checks *creator* + quota (`quotas` table, admin page), creates the
   Lakekeeper project as `poldrix-ops` and makes the creator its admin. People can't create
   Lakekeeper projects with their own token, so nobody bypasses Studio.

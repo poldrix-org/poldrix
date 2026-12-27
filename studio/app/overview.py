@@ -232,6 +232,16 @@ async def _count_needs(user) -> list[dict]:
     todo = datagov.todo_count(user)
     if todo:
         out.append({"n": todo, "what": f"table{'' if todo == 1 else 's'} need{'s' if todo == 1 else ''} you", "url": "/governance", "level": "warn", "about": "Your Data Governance to-do"})
+    from . import wsrequests
+    try:
+        asks = await wsrequests.waiting_for(user)
+    except Exception as e:                               # noqa: BLE001 — the rest stands
+        log.info("requests about workspaces: %s", e)
+        asks = []
+    if asks:
+        kinds = {x["what"] for x in asks}
+        out.append({"n": len(asks), "what": f"request{'' if len(asks) == 1 else 's'} to answer", "url": asks[0]["url"], "level": "warn",
+                    "about": "To join your workspaces" if kinds == {"join"} else "Workspaces proposed for your domain" if kinds == {"domain"} else "About workspaces"})
     return out
 
 

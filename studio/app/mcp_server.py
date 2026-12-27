@@ -1593,7 +1593,8 @@ async def demand_map(lakehouse: str = "", workspace: str = "", domain: str = "")
     consumers (workspaces; people, queries and runs over 90 days of the query history; their items by kind), the columns each
     uses (columns_unused: none does), the joins they make (keys, which workspaces), measures rebuilt in two or more workspaces
     (the same expression over the same columns), and candidate products: tables the same consumers join together, with the
-    joins as relationships, the repeated measures and the consumers. Start a product from one with save_product_draft
+    joins as relationships, the repeated measures and the consumers (tables all in a published product already aren't
+    suggested: in_products names them). Start a product from one with save_product_draft
     (in the tables' workspace and lakehouse). For the workspace's admins, its domain's owners and stewards, platform admins;
     names and counts only, never the consumers' data or SQL. "limits" says what it can't see."""
     from . import demand
@@ -1997,7 +1998,9 @@ ROLES_HELP = "admin (everything, manage access), member (write + share), contrib
 @tool("reads")
 async def list_members(workspace: str) -> dict:
     """Members of a workspace (name, email, role), and for those who manage its people the open invitations (people
-    invited who haven't signed in yet, so aren't members yet: revoke_invitation takes one back). Add people by their exact email."""
+    invited who haven't signed in yet, so aren't members yet: revoke_invitation takes one back). Add people by their exact email.
+    "service" marks an account that isn't a person: the workspace's identity, the platform operator and the governance scanner
+    (leave these: without the identity no pipeline or stream runs), or another program."""
     from . import people
     w = await _ws(workspace)
     members = await svc.members(me(), w["project-id"])

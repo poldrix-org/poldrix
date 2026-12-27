@@ -274,6 +274,18 @@ async def lakehouses(user, project):
     return whs
 
 
+def service_kind(uid: str, name: str, app: bool, identities: set[str]) -> str:
+    """What a workspace's member is when it's no person: "identity" (its pipelines and streams run as it), "operator"
+    (Studio's own account), "scanner" (the governance catalog's), "program" (another one); "" for a person."""
+    if uid == f"oidc~{config.OPS_SUB}":
+        return "operator"
+    if uid in identities:
+        return "identity"
+    if app and name.startswith("Governance metadata scanner"):               # (images/metadata/sync.py names it)
+        return "scanner"
+    return "program" if app or name.startswith("service-account-") else ""
+
+
 async def members(user, project):
     a = (await lk(user, "GET", "/permissions/project/assignments", project))["assignments"]
     by_user: dict[str, set] = {}
@@ -281,12 +293,15 @@ async def members(user, project):
         if "user" in x:
             by_user.setdefault(x["user"], set()).add(x["type"])
     by_user.pop(TRINO_PRINCIPAL, None)
+    identities = {f"oidc~{r['sa_user_id']}" for r in db.q("select sa_user_id from identities where project_id=?", project)}
     gate = asyncio.Semaphore(8)
 
     async def one(uid, types):                                 # (each person looked up side by side, not one after another)
+        app = False
         try:
             async with gate:
                 u = await lk(user, "GET", f"/user/{uid}")
+            app = u.get("user-type", "human") != "human"
             label, email = u.get("name") or u.get("email") or uid, u.get("email") or ""
         except ApiError:
             label, email = uid, ""
@@ -296,7 +311,10 @@ async def members(user, project):
         if label.startswith("service-account-ws-"):           # (its own pipelines and real-time run as it: workspace settings)
             label = "Workspace identity (pipelines and real-time)"
         role = next((r for r, g in ROLE_GRANTS.items() if set(g) <= types), ", ".join(sorted(types)))
-        return {"id": uid, "name": label, "email": email, "role": role}
+        out = {"id": uid, "name": label, "email": email, "role": role}
+        if kind := service_kind(uid, label, app, identities):
+            out["service"] = kind
+        return out
     out = await asyncio.gather(*(one(uid, types) for uid, types in by_user.items()))
     return sorted(out, key=lambda m: m["name"])
 

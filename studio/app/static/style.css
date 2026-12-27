@@ -1343,7 +1343,7 @@ td.contents small { display: block; white-space: nowrap; overflow: hidden; text-
 .prod-form label.check input { margin: 0; width: auto; flex: none; }
 .prod-form fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px 10px; margin: 0; }
 .prod-table { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; padding: 3px 0; }
-.prod-table > label.check { flex: 0 0 280px; min-width: 0; padding-top: 6px; overflow-wrap: anywhere; }
+.prod-name { flex: 0 0 280px; min-width: 0; padding-top: 6px; overflow-wrap: anywhere; } .prod-name > small { display: block; margin: 2px 0 0 22px; } .prod-name > small:empty { display: none; }
 .prod-cols { flex: 1 1 320px; display: block; margin: 0; padding: 4px 10px; } .prod-cols summary { cursor: pointer; font-size: .85em; color: var(--muted, #666); }
 .prod-col-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; padding: 6px 0 4px; }
 .prod-col-list label.check { min-width: 0; font-size: .9em; }
@@ -2149,3 +2149,33 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 /* certifying: what speaks for and against it; a workspace's closed incidents */
 #gov-evidence { margin: 4px 0 10px; } #gov-evidence ul { margin: 6px 0 0; display: grid; gap: 6px; } #gov-evidence a { margin-left: 4px; text-decoration: underline; text-underline-offset: 2px; }
 .dq-closed { margin-top: 14px; padding: 12px 16px; } .dq-closed > summary { cursor: pointer; font-weight: 600; } .dq-closed .table-scroll { margin-top: 10px; }
+
+/* ── govern ── */
+/* the governance to-do: who waits for an answer, before the tables */
+.gov-waiting.card { margin: 10px 0 18px; } .gov-waiting li { grid-template-columns: 96px minmax(0, 1fr) auto; } .st-needs.gov-waiting li small.gov-where { display: inline; }
+#tab-todo > .dlp-note { margin: 0 0 10px; } #look-after { margin: 0 0 8px; }
+@media (max-width: 700px) { .gov-waiting li { grid-template-columns: 74px minmax(0, 1fr); } .gov-waiting li > a { justify-self: start; } }
+/* a domain's lowest table, under its name */
+.dq-lowest { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+/* the catalog: products the person doesn't have yet, before what they can read */
+.cat-table .cat-ask { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; white-space: normal; }
+/* a product's draft: who a table or column that goes is read by */
+.prod-warn { margin: 6px 0 10px; } .prod-warn a { white-space: nowrap; }
+/* handing tables over: the lakehouse's tables to tick */
+.ho-pick { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; } .ho-pick [type=search] { margin: 0 0 8px; }
+.ho-list { max-height: 340px; overflow-y: auto; } .ho-list label.check { display: flex; gap: 8px; align-items: center; margin: 5px 0; } .ho-list label.check[hidden] { display: none; }
+.ho-list label.check span { min-width: 0; overflow-wrap: anywhere; } .ho-list label.check small { margin-left: auto; text-align: right; flex: none; max-width: 45%; }
+/* workspace settings: the accounts the platform needs, apart from the people */
+#service-accounts { margin: 18px 0 8px; } .set-services-why { margin: 0 0 8px; } .set-services td:last-child { width: 14%; }
+/* a request to use a product: what saying yes means */
+.sub-asks > td { padding-top: 8px; } .sub-asks dl.notice.kv { margin: 0 0 6px; white-space: normal; }
+/* products somebody owns without being in their workspaces */
+.content .prod-strays-hand { margin: 0; padding: 0; border: 0; background: none; } .prod-strays > p { margin: 0 0 10px; }
+.prod-strays-acts { display: flex; gap: 8px 10px; flex-wrap: wrap; align-items: center; } .prod-strays-hand[open] { flex: 1 1 100%; }
+.prod-strays-hand summary { display: inline-block; list-style: none; } .prod-strays-hand form { margin: 10px 0 0; max-width: 460px; }
+.prod-strays-hand label.check { display: flex; gap: 8px; align-items: center; margin: 5px 0; }
+/* a new workspace: whose data, and who else */
+.ws-new-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 0 14px; margin: 4px 0 8px; align-items: start; }
+.join-ask { margin: 8px 0; } .content .join-ask .gov-row form.inline { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; } .content .join-ask .gov-row select, .content .join-ask .gov-row input { width: auto; min-width: 0; margin: 0; flex: 0 1 auto; }
+.notice.gov-row { align-items: center; } .notice.gov-row form { margin: 0; }
+@media (max-width: 700px) { .sub-asks dl.notice.kv { position: sticky; left: 0; width: calc(100vw - 118px); grid-template-columns: minmax(0, 1fr); gap: 2px; } .sub-asks dl.kv dd { margin-bottom: 8px; } }

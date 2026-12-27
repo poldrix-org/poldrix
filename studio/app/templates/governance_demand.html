@@ -21,6 +21,7 @@
 
 {% if m %}
 <h2 id="candidates">Candidate products <small class="muted">({{ m.candidates | length }})</small></h2>
+{% if m.in_products %}<p class="muted" id="in-products">Already in a product, so not suggested: {% for t in m.in_products[:12] %}<span title="{{ t }}">{{ t.rsplit('.', 1)[1] }}</span>{{ ', ' if not loop.last }}{% endfor %}{% if m.in_products | length > 12 %} and {{ m.in_products | length - 12 }} more{% endif %}. <a href="#tables">Who still reads the tables directly</a></p>{% endif %}
 {% if m.candidates %}
 <div class="cards dm-cards">{% for c in m.candidates %}
   <div class="card">
@@ -33,7 +34,7 @@
     {% else %}<small class="muted">Its tables are in {{ c.lakehouses | length }} lakehouses: a product holds one lakehouse's tables (bring the others in by shortcuts).</small>{% endif %}
   </div>{% endfor %}
 </div>
-{% else %}<p class="muted">None yet: a candidate is tables two or more workspaces join together, or a table three or more read.</p>{% endif %}
+{% else %}<p class="muted">{{ 'Nothing else' if m.in_products else 'None yet' }}: a candidate is tables two or more workspaces join together, or a table three or more read.</p>{% endif %}
 
 <h2 id="tables">Tables other workspaces read <small class="muted">({{ m.tables | length }})</small></h2>
 {% if m.tables %}

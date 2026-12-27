@@ -287,3 +287,31 @@ def test_a_workspace_made_a_moment_ago_is_read(monkeypatch):
     monkeypatch.setattr(datagov, "workspace_names", names)
     j = _table(_map(), SALES)["joins"]
     assert j[0]["workspaces"] == ["Finance", "Sales"] and "p-fin" in asked
+
+
+# ── who reads a table, for its own workspace's people (a product's draft, the hand-over form) ───────────────────────
+def test_readers_per_table_name_only_workspaces_the_person_sees(monkeypatch):
+    async def writes(user, pid):
+        return (user is EVE, user is EVE and pid == "p-it")
+
+    async def mine(user):
+        return [{"project-id": p, "project-name": NAMES[p]} for p in ("p-it", "p-fin")]
+    monkeypatch.setattr(nbstore, "access", writes)
+    monkeypatch.setattr(svc, "my_workspaces", mine)
+    got = asyncio.run(demand.readers(EVE, "gold"))
+    t = got["tables"]["core.fact_sales"]
+    assert not got["see"] and t["workspaces"] == 2 and t["hidden"] == 1 and t["of"] == 6
+    assert [x["name"] for x in t["by"]] == ["Finance", ""] and "Sales" not in json.dumps(got) and "revenue" in t["by"][0]["columns"]
+    assert [x["name"] for x in asyncio.run(demand.readers(ADMIN, "gold"))["tables"]["core.fact_sales"]["by"]] == ["Finance", "Sales"]
+    monkeypatch.setattr(nbstore, "access", lambda user, pid: asyncio.sleep(0, (True, False)))
+    with pytest.raises(ApiError, match="write"):
+        asyncio.run(demand.readers(EVE, "gold"))
+
+
+def test_a_candidate_that_is_a_product_already_isnt_made_again(monkeypatch):
+    before = _map()
+    assert before["candidates"] and before["in_products"] == []
+    demand.forget()
+    monkeypatch.setattr(demand, "in_products", lambda cats: {SALES, CUST, DATE})
+    after = _map()
+    assert after["candidates"] == [] and set(after["in_products"]) <= {SALES, CUST, DATE} and after["in_products"]

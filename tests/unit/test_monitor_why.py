@@ -18,7 +18,7 @@ def _render(runs):
     return tpl.get_template("monitor.html").render(
         request=_req("/monitor"), user=None, nav_workspaces=[], view="runs", runs=runs, total=len(runs), all_runs=len(runs), p=0, size=mon.PAGE,
         f={"status": "", "ws": "", "type": "", "range": "7d", "by": "", "q": ""}, workspaces={"p": "W"}, ranges=mon.RANGES,
-        types=mon.TYPES, statuses=mon.STATUSES, counts={s: 0 for s in mon.STATUSES}, writable=set(), resumable=set(), back="/monitor")
+        types=mon.TYPES, statuses=mon.STATUSES, counts={s: 0 for s in mon.STATUSES}, writable=set(), resumable=set(), back="/monitor", pages=1, first=1, last=len(runs), still=False)
 
 
 def test_the_reason_opens_in_a_full_width_row_above_its_run():

@@ -2087,3 +2087,8 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 .hist-fold { border: 0; padding: 0; margin: 2px 0 0; background: none; } .hist-fold > summary { font-size: 13px; font-weight: 400; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; list-style: none; } .hist-fold > summary::-webkit-details-marker { display: none; }
 .hist-fold ul { margin: 6px 0 0; font-weight: 400; } .hist-fold li { padding: 3px 0; }
 .hist-fold li a { font-weight: 400; font-size: 13.5px; }
+/* an incident: what to do with it, first */
+#inc-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 18px; margin: 0 0 16px; } #inc-next .sec-acts, #inc-next form { margin: 0; } #inc-next #inc-accept { flex: 1 0 100%; } #inc-accept[hidden] { display: none; } #inc-busy:not(.htmx-request) { display: none; } #dq-message { width: 100%; margin-top: 8px; font-size: 13px; }
+/* certifying: what speaks for and against it; a workspace's closed incidents */
+#gov-evidence { margin: 4px 0 10px; } #gov-evidence ul { margin: 6px 0 0; display: grid; gap: 6px; } #gov-evidence a { margin-left: 4px; text-decoration: underline; text-underline-offset: 2px; }
+.dq-closed { margin-top: 14px; padding: 12px 16px; } .dq-closed > summary { cursor: pointer; font-weight: 600; } .dq-closed .table-scroll { margin-top: 10px; }

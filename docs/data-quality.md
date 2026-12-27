@@ -122,8 +122,11 @@ Incidents are built so they can't pile up:
   back) and one daily digest of what's still open, not a mail per run. Incidents are also in the governance to-do.
 
 - **Who is affected**: the incident's page lists what reads the table (data products, reports, semantic models, data
-  agents, lake views and tables written from it), of the workspaces you're in; the rest is only counted. **Tell their
-  owners** shows who would get a mail and sends it once you confirm.
+  agents, lake views and tables written from it) and who owns each, of the workspaces you're in; the rest is only
+  counted. **Tell their owners** shows who would get a mail and sends it once you confirm. Without email, **Copy a message
+  for them** copies the failing checks and the items, to paste in a chat.
+- **What to do** is at the top of the incident's page: explain why it fails (writers), make it yours, accept it until a
+  date. The workspace's Quality page shows each table's open incident in its row; closed ones are folded under the list.
 
 **Why it fails** (`explain_quality_failure`) says since which run a check fails, where the failures concentrate (by
 slice), what writes the table and how its sources' checks do, and what reads it downstream.
@@ -141,6 +144,8 @@ failing check on the tables they read, with a link to the checks (`dataline.py`)
 
 - The day comes from a *fresh* check on a date column, from its last run. Of several tables it's the one furthest behind,
   named. Without such a check there's no date.
+- A person can close the warning for themselves. It comes back when the problem changes: another check, a new incident,
+  clearly worse, or late again after it was on time.
 - A report's tables are its charts' datasets, a scorecard's and an agent's those of their semantic models (and the agent's
   own), an app's the ones its code names as `lakehouse.schema.table`.
 - It covers only tables in the reader's own workspaces, and tables shared with the workspace. Tables without checks are counted.

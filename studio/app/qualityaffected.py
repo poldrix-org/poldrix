@@ -107,6 +107,33 @@ async def _reports(user, names: tuple[str, str, str]) -> list[dict] | None:
             for r in db.q("select * from reports order by title") if r["dashboard_id"] in ids]
 
 
+async def named(items: list[dict], visible: set[str], but: str = "") -> int:
+    """Give each item the name of who answers for it ("answers": its owner, or who made it; "" when nobody does). How many people that is, without
+    the one who asks and those who can't sign in any more."""
+    from . import people, shownames
+    keys = [x.get("owner_sub") or x.get("username") or "" for x in items]
+    try:
+        spaces = {k: v for k, v in (await datagov.workspace_names()).items() if k in visible}
+    except ApiError:
+        spaces = {}
+    said = await shownames.of(set(keys), spaces)
+    for x, k in zip(items, keys):
+        x["answers"] = x.get("owner") if x.get("owner") and said.get(k, k) == k else said.get(k, "")
+    try:
+        everyone = {k: p["sub"] for p in await people.people() if p.get("enabled", True) for k in (p["sub"], p.get("username")) if k}
+    except Exception:                                                      # noqa: BLE001 — (Keycloak away: the names still show)
+        everyone = {k: k for k in keys if k}
+    return len({everyone[k] for k in keys if k in everyone} - {but})
+
+
+def message(i: dict, items: list[dict]) -> str:
+    """What to paste in a chat where there is no mail: the checks that fail and the items, with who answers for each. No data."""
+    return (f"Checks fail on {i['catalog']}.{i['schema_name']}.{i['table_name']}, and these use it:\n"
+            + "\n".join(f"- {KINDS[x['kind']]} {x['name']}{' (' + x['answers'] + ')' if x.get('answers') else ''}: {config.PUBLIC_URL}{x['url']}" for x in items)
+            + "\n\nWhat fails:\n" + "\n".join(f"- {c['title']}" for c in i["checks"] if c["failing"])
+            + f"\n\nThe incident (for members of its workspace): {config.PUBLIC_URL}/w/{i['project_id']}/quality/incidents/{i['id']}")
+
+
 # ── telling their owners ────────────────────────────────────────────────────────────────────────────────────────────
 async def owners(items: list[dict], but: str = "") -> dict:
     """{"tell": [{sub, name, items}], "nobody": [items without an owner that can be mailed]}, each person once; but: the one who asks."""

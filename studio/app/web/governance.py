@@ -102,15 +102,18 @@ async def _gov_table(request, user, pid, catalog, schema, table, message="", err
     drafts = aidocs.open_drafts(pid, ref)
     contract, changes = contracts.state(catalog, schema, table), contracts.history(catalog, schema, table, 10)
     may_draft = datagov.may_describe(p, info, user.sub) and aiconfig.model_for("docs") is not None and aiconfig.allowed(user)
-    from .. import copyflags
+    from .. import copyflags, readiness
+    cinfo, req = datagov.columns_info(pid, ref), datagov.open_request(pid, ref)
+    evidence = readiness.evidence(pid, (catalog, schema, table), info, [c[0] for c in columns], {c for c, x in cinfo.items() if x["description"]},
+                                  facts["quality"], contract, facts["owner_left"]) if req and datagov.may_assign(p) else []
     return _part(request, "_gov_table.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table, ref=ref, info=info, saved=saved,
                  copies=copyflags.of_table(catalog, schema, table), may_dismiss=copyflags.may_dismiss(p, info, user.sub),
                  drafts=drafts, may_draft=may_draft, may_decide=aidocs.may_decide(p, info, user.sub),
                  contract=contract, changes=changes, may_contract=contracts.may_set(p, info, user.sub), readers=contracts.readers(catalog, schema, table),
-                 cols=columns, cinfo=datagov.columns_info(pid, ref), mark=marks.get(pid, ref), p=p,
+                 cols=columns, cinfo=cinfo, evidence=evidence, mark=marks.get(pid, ref), p=p,
                  uncertified=not marks.endorsed(marks.get(pid, ref)) and ref in marks.relied_on(pid),
                  may_describe=datagov.may_describe(p, info, user.sub), may_assign=datagov.may_assign(p), may_endorse=datagov.may_endorse(p), facts=facts,
-                 req=datagov.open_request(pid, ref), last_req=datagov.last_request(pid, ref), me=user.sub,
+                 req=req, last_req=datagov.last_request(pid, ref), me=user.sub,
                  terms=datagov.linkable_terms(pid, ref), col_formats=datagov.FORMATS, number_types=datagov.NUMBER_TYPES,
                  private={c["column_name"]: c["label"] for c in privatedata.columns_of(catalog, schema, table)}, split=split,
                  message=message, error=error, note=note, today=time.strftime("%Y-%m-%d"))

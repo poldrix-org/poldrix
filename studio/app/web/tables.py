@@ -213,7 +213,7 @@ async def quality_page(request: Request, pid: str, user: User = Depends(current_
     ws = await _workspace(user, pid)
     from .. import qualityincidents, qualityscores
     return await page(request, "quality.html", user, ws=ws, tables=quality.list_for(pid), rollup=qualityscores.workspace(pid), unusual=quality.unusual(pid),
-                      incidents=qualityincidents.for_workspace(pid) if hasattr(qualityincidents, "for_workspace") else [])
+                      now=qualityincidents.open_by_table(pid), mine={pid, *await _member_of(user)}, closed=[i for i in qualityincidents.for_workspace(pid) if i["state"] == "closed"])
 
 
 @router.get("/w/{pid}/lh/{catalog}/table/quality", response_class=HTMLResponse)
@@ -380,7 +380,28 @@ async def quality_incident(request: Request, pid: str, iid: int, user: User = De
         return flash_redirect(f"/w/{pid}/quality", "That incident isn't there.", "error")
     hist = {c["check_id"]: [r["pct"] for r in reversed(db.q("select pct from quality_results where check_id=? and pct is not null order by id desc limit 30", c["check_id"]))]
             for c in i["checks"]}
-    return await page(request, "quality_incident.html", user, ws=ws, i=i, hist=hist, may=await qualityincidents.may_act(user, i))
+    return await page(request, "quality_incident.html", user, ws=ws, i=i, hist=hist, may=await qualityincidents.may_act(user, i),
+                      explains=bool(_to_explain(pid, i)) and (await nbstore.access(user, pid))[1])
+
+
+def _to_explain(pid: str, i: dict) -> list[dict]:
+    """The checks an incident is about that fail and can run, of this workspace's tables: what "Explain why it fails" looks into."""
+    if i["state"] == "closed":
+        return []
+    here = {t["id"] for t in db.q("select id from quality_tables where project_id=?", pid)}
+    return [c for c in i["checks"] if c["role"] == "cause" and c["failing"] and not c["broken"] and c["table_id"] in here][:3]
+
+
+@router.post("/w/{pid}/quality/incidents/{iid}/explain", response_class=HTMLResponse)
+async def quality_incident_explain(request: Request, pid: str, iid: int, user: User = Depends(current_user)):
+    """Why its checks fail: the explanation the table's Quality tab gives (table_quality_explain), one card per check."""
+    from .. import qualityincidents
+    await _workspace(user, pid)
+    i = qualityincidents.get(iid)
+    if not i or i["project_id"] != pid:
+        raise HTTPException(404, "That incident isn't there.")
+    cards = [(await table_quality_explain(request, pid, c["catalog"], c["schema_name"], c["table_name"], c["check_id"], user)).body.decode() for c in _to_explain(pid, i)]
+    return HTMLResponse("".join(cards) or '<p class="notice">None of its checks fails now.</p>')
 
 
 async def _affected(request, user, pid: str, iid: int, tell: bool = False, msg: str = "", bad: bool = False):
@@ -390,10 +411,12 @@ async def _affected(request, user, pid: str, iid: int, tell: bool = False, msg: 
     i = qualityincidents.get(iid)
     if not i or i["project_id"] != pid:
         raise HTTPException(404, "That incident isn't there.")
-    a = await qualityaffected.of(user, i, await _member_of(user))
+    visible = await _member_of(user)
+    a = await qualityaffected.of(user, i, visible)
+    others = await qualityaffected.named(a["items"], visible, user.sub)
     may, mail = await qualityincidents.may_act(user, i), mailer.enabled()
     who = await qualityaffected.owners(a["items"], user.sub) if tell and may and mail else None
-    return _part(request, "_quality_affected.html", user, i=i, a=a, may=may, mail=mail, who=who, kinds=qualityaffected.KINDS, msg=msg, msg_bad=bad)
+    return _part(request, "_quality_affected.html", user, i=i, a=a, may=may, mail=mail, who=who, others=others, message=qualityaffected.message(i, a["items"]) if may and not mail else "", kinds=qualityaffected.KINDS, msg=msg, msg_bad=bad)
 
 
 @router.get("/w/{pid}/quality/incidents/{iid}/affected", response_class=HTMLResponse)

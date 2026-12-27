@@ -278,6 +278,11 @@ def columns_of(catalog: str, schema: str, table: str, all_=False) -> list[dict]:
             if all_ or not r["dismissed_by"]]
 
 
+def looked_at(catalog: str, schema: str, table: str) -> bool:
+    """Was the table looked at for private data, and did that work?"""
+    return bool(db.q("select 1 from private_scans where catalog=? and schema_name=? and table_name=? and coalesce(error, '')=''", catalog, schema, table))
+
+
 def tables_all() -> list[str]:
     """lakehouse.schema.table of every table with private columns (not dismissed), on the whole platform."""
     return sorted({f"{r['catalog']}.{r['schema_name']}.{r['table_name']}" for r in db.q("select catalog, schema_name, table_name from private_columns where dismissed_by=''")})

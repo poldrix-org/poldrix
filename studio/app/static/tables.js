@@ -2,6 +2,7 @@
 // Small things of the table, report and incident pages.
 // - "Used by" under a column (_gov_table.html): opens a row under it with where it comes from and what uses it, and closes it again.
 // - data-copy-from="#id": copies that field's text (a message to paste in a chat); without a clipboard the text is selected.
+// - data-table-tab="quality": a link to a tab of the table; on the table's own page it opens the tab.
 // - data-opens="#id": opens that form, and closes it and the others of its row again.
 (() => {
   const flip = (a, open) => { a.setAttribute("aria-expanded", open); a.textContent = open ? "Hide uses" : "Used by"; };
@@ -17,6 +18,8 @@
       htmx.ajax("GET", a.dataset.colUses, {target: td, swap: "innerHTML"});
       return;
     }
+    const t = e.target.closest("[data-table-tab]"), tab = t && document.querySelector(`.table-tabs [data-tab="${t.dataset.tableTab}"]`);
+    if (tab) { e.preventDefault(); tab.click(); return; }
     const o = e.target.closest("[data-opens]");
     if (o) {
       for (const x of o.parentElement.querySelectorAll("[data-opens]")) {

@@ -1288,8 +1288,6 @@ dialog.confirm h3 { margin: 0 0 8px; font-size: 16px; }
 .badge.warn { background: var(--warn-soft, #fff4e5); color: var(--warn, #9a5b00); }
 .dlp-policy .dlp-levels label { flex-direction: row; align-items: center; }
 /* the Workspaces lists: what each holds, most important first, on one line (the rest on hover) */
-td.contents { width: 32%; max-width: 0; }
-td.contents small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-tabs { margin: 4px 0 18px; } .stab > h2:first-child { margin-top: 0; }
 /* Home: a workspace's card with its favorite star (favorites first: web/workspaces.py home) */
 .ws-card { display: flex; align-items: center; gap: 8px; padding: 0; }
@@ -1888,7 +1886,7 @@ form fieldset + div.grid { margin-top: 14px; }
   /* what somebody taps in a list is 40 px high */
   .cards-phone > tbody > tr > td > :is(a, details:not(.item-menu)) { min-height: 40px; }
   .cards-phone > tbody > tr > td > a { display: inline-flex; align-items: center; }
-  .cards-phone > tbody > tr > td summary { min-height: 40px; display: inline-flex; align-items: center; }
+  :where(.cards-phone > tbody > tr > td) :where(summary) { min-height: 40px; display: inline-flex; align-items: center; }
   .cards-phone > tbody > tr > td.tc-menu summary { min-width: 40px; justify-content: center; }
   .content .cards-phone button.star { min-width: 40px; min-height: 40px; margin: -6px 0; }
 }
@@ -1896,7 +1894,7 @@ form fieldset + div.grid { margin-top: 14px; }
 /* ── admin ── */
 /* query insights: the table, then the query on one line; the whole query on a click */
 .iq-table { table-layout: fixed; min-width: 900px; }
-.iq-table th:first-child { width: 48%; }
+.iq-table th:first-child { width: 43%; } .iq-table th { padding-left: 6px; padding-right: 6px; } .iq-table th:first-child, .iq-table td:first-child { padding-left: 12px; } .iq-table td { padding-left: 6px; padding-right: 6px; } @media (min-width: 701px) { .iq-table :is(th, td):last-child { padding-left: 16px; padding-right: 12px; } }
 .iq > summary { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: baseline; list-style: none; font-weight: 400; color: var(--text); }
 .iq > summary::-webkit-details-marker { display: none; }
 .iq > summary::before { content: "▸"; font-size: 10px; color: var(--faint); }
@@ -1982,7 +1980,7 @@ details.item-menu .im .im-more form { display: flex; flex-wrap: wrap; gap: 8px; 
 .im-more a[role=button]:not(.secondary):hover { background: var(--accent-2); }
 .im-links { display: flex; flex-direction: column; gap: 8px; } details.item-menu .im-links a { padding: 0; color: var(--accent-2); }
 details.item-menu.wide .menu-list { width: min(620px, calc(100vw - 16px)); }
-details.item-menu.wide > summary { border: 1px solid var(--border-strong); letter-spacing: normal; font-size: 13px; padding: 9px 12px; }
+details.item-menu.wide > summary, .iq-more.item-menu > summary { border: 1px solid var(--border-strong); letter-spacing: normal; font-size: 13px; padding: 9px 12px; }
 #mb-more:empty { display: none; }
 .im .im-more input[type=checkbox] { width: auto; flex: none; margin: 0 6px 0 0; }
 .im .im-more input[type=file] { width: 100%; }
@@ -2214,3 +2212,16 @@ fieldset.agent-tables-box { min-width: 0; }
 .st-tile .st-bar { margin: 8px 0 4px; } .st-tile .st-sub { white-space: normal; } .st-livebox { margin: 0; display: inline-flex; align-items: center; white-space: nowrap; }
 #st-services > details.st-fold { margin-left: 16px; } #status-live > .st-folds { margin: 0 0 14px; } #status-live > .st-group { margin-bottom: 14px; }
 @media (max-width: 700px) { #status-live { display: flex; flex-direction: column; } #status-live > .st-tiles { order: 2; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin: 14px 0 0; } #status-live > .st-updated { order: 3; } .st-group h3 { flex-wrap: wrap; } }
+/* query insights: which queries, time and search on one line; what most failures share, closable */
+.iq-bar { align-items: center; margin: 0 0 12px; } .iq-bar .chips { margin: 0; } .iq-bar > select { width: 130px; min-width: 0; } .iq-bar > input[type=search] { flex: 1 1 220px; width: auto; }
+.iq-more label.check { align-items: flex-start; white-space: normal; padding: 4px 0; } .iq-more label.check small { display: block; }
+.iq-common { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; } .iq-common button { font-size: 18px; line-height: 1.2; min-width: 28px; color: inherit; } .iq-total { margin: 0 0 10px; font-size: 13px; }
+/* runs: limits folded, as the schedules that are off */
+.runs-off > summary h2 { display: inline; margin: 0; }
+/* a search on the title line; a count that opens a list; a list of workspaces with a line each */
+.page-head .head-find { width: 250px; margin: 0; } @media (max-width: 700px) { .page-head .head-find { width: 100%; } }
+details.item-menu.in-text > summary { font: inherit; letter-spacing: 0; padding: 2px 0; color: var(--accent); cursor: pointer; } details.item-menu.in-text > summary:hover { text-decoration: underline; }
+details.item-menu.in-text .menu-list { width: auto; min-width: 170px; } details.item-menu.in-text ul { margin: 0; padding: 0; list-style: none; line-height: 1.7; }
+table.items td.name a.status { display: inline; color: var(--danger); font-weight: 600; margin-left: 4px; white-space: nowrap; }
+@media (min-width: 701px) { .ws-all td.name, .ws-list td.name { white-space: nowrap; } .ws-all td.name > a:first-child, .ws-list td.name > a:first-of-type { max-width: 340px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; } .ws-all td:last-child { text-align: right; } }
+.content .ws-limit { border: 0; background: none; padding: 0; margin: 10px 0; } .ws-limit > summary { font-weight: 400; color: var(--muted); list-style: none; } .ws-limit > summary::-webkit-details-marker { display: none; } .ws-limit > summary .as-link { color: var(--accent); text-decoration: underline; } .ws-limit form.inline select { flex: 0 0 auto; }

@@ -138,7 +138,8 @@ def _time(v) -> float:
 
 # ── reading ───────────────────────────────────────────────────────────────
 RANGES = {"1d": ("24 hours", 1), "7d": ("7 days", 7), "30d": ("30 days", 30), "90d": ("90 days", 90)}
-VIEWS = {"frequent": "Frequent", "slow": "Slow", "failed": "Failed", "recent": "Recent", "people": "By person"}
+VIEWS = {"heaviest": "Heaviest", "slow": "Slow", "failed": "Failed", "recent": "Recent", "people": "By person", "frequent": "Frequent"}
+GROUPS = ("heaviest", "frequent", "slow")        # a line per query, not per run; "frequent" is "heaviest" sorted by its runs
 LIMIT = 100
 
 
@@ -157,7 +158,7 @@ COLUMNS = {  # view -> [(key, head, what it's sorted by)]; texts start with A, e
     "people": [("person", "Person", "who"), ("runs", "Queries", "n"), *((k, h, GROUPED[k]) for k, h in (("average", "Average"), ("longest", "Longest"), ("cpu", "CPU"), ("read", "Read"), ("failed", "Failed"), ("last", "Last")))],
     "recent": [("query", "Query", "lower(sql)"), ("person", "Who", "who"), ("when", "When", "at"), ("took", "Took", "wall"), ("read", "Read", "bytes"), ("rows", "Rows", "rows")],
 }
-COLUMNS["slow"], COLUMNS["failed"] = COLUMNS["frequent"], COLUMNS["recent"]
+COLUMNS["heaviest"], COLUMNS["slow"], COLUMNS["failed"] = COLUMNS["frequent"], COLUMNS["frequent"], COLUMNS["recent"]
 TEXT = ("query", "person")
 NAME = "lower(coalesce((select max(username) from sessions s where s.sub=trino_queries.sub), sub)) who"
 
@@ -165,7 +166,7 @@ NAME = "lower(coalesce((select max(username) from sessions s where s.sub=trino_q
 def ordered(view: str, sort: str, direction: str) -> tuple[str, str, str]:
     """(the sorted column, asc or desc, the order for the query): what the view starts with when nothing (valid) is asked."""
     by = {k: x for k, _, x in COLUMNS[view]}
-    start = {"frequent": ("runs", "n desc, total desc"), "slow": ("average", "avg desc"), "people": ("cpu", "cpu desc")}.get(view, ("when", "at desc"))
+    start = {"heaviest": ("cpu", "cpu desc"), "frequent": ("runs", "n desc, total desc"), "slow": ("average", "avg desc"), "people": ("cpu", "cpu desc")}.get(view, ("when", "at desc"))
     if sort not in by:
         return start[0], "desc", start[1]
     d = direction if direction in ("asc", "desc") else "asc" if sort in TEXT else "desc"
@@ -264,7 +265,7 @@ def rows(view: str, pid, days: int, q="", sub="", tests=True, sort="", direction
         a = [*a, *([""] if view == "failed" else []), json.dumps(shown)]
         if view != "people":
             return db.q(f"select *, {NAME} from trino_queries where {w} {'and error != ?' if view == 'failed' else ''} order by {order} limit ?", *a, LIMIT)
-    if view in ("frequent", "slow"):
+    if view in GROUPS:
         return db.q("select shape, count(*) n, avg(wall) avg, max(wall) max, sum(wall) total, sum(cpu) cpu, sum(bytes) bytes, sum(error != '') failed, "
                     f"count(distinct sub) people, max(at) at, sql, tables, source from trino_queries where {w} "
                     + ("and error='' " if view == "slow" else "") + f"group by shape order by {order} limit ?", *a, LIMIT)

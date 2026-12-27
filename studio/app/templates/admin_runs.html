@@ -2,7 +2,7 @@
 {% block title %}Runs{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Runs</h1>
-  <div class="sub">The pipeline runs that run or wait in every workspace, the limits they start within, and the schedules. Platform admins only. Each run's log and step times are on its page.</div></div>
+  <div class="sub">What runs or waits in every workspace, and why; then the schedules.</div></div>
   <div class="actions"><a role="button" class="secondary small" href="/admin/runs">Refresh</a></div></div>
 {% if q.paused %}<p class="notice" role="status">Runs are paused on this platform (POLDRIX_RUNS_PAUSED): they queue, none starts. Remove the setting and restart Studio to start them.</p>{% endif %}
 
@@ -15,16 +15,7 @@
   <td><small>{% if s.last %}<span class="status {{ s.last.status | lower }}">{{ s.last.status | run_word }}</span> <span title="{{ s.last.at | ts }}">{{ s.last.at | rel }}</span>{% if s.last.status != 'SUCCESS' %} <a class="open-run" href="/w/{{ s.pid }}/pipelines/{{ s.pipeline_id }}/runs/{{ s.last.id }}">Open the run</a>{% endif %}
     {% elif s.note %}{% if s.failed %}<span class="status failure">not started</span> {% endif %}{{ s.note }}{% if s.noted %} <span class="muted">· {{ s.noted | rel }}</span>{% endif %}{% elif not off %}<span class="muted">not yet</span>{% endif %}</small></td></tr>
 {% endfor %}</tbody></table></div>{% endmacro %}
-{% set on = q.schedules | selectattr('on') | list %}{% set off = q.schedules | rejectattr('on') | list %}{% set n_failed = on | selectattr('failed') | list | length %}
-<h2>Schedules <small class="muted">{% if n_failed %}{{ n_failed }} failed · {% endif %}{{ on | length }} on{% if off %} · {{ off | length }} off{% endif %}</small></h2>
-{% if q.schedules %}
-{% if on %}{{ schedules(on) }}{% else %}<div class="empty">Every schedule is switched off.</div>{% endif %}
-{% if off %}<details class="card runs-off"><summary>{{ off | length }} schedule{{ 's' if off | length != 1 }} switched off</summary>{{ schedules(off, true) }}</details>{% endif %}
-<p class="muted"><small>Each schedule runs once per due time, in its time zone. A run due while Studio was away starts if it's less than 15 minutes late; older ones are skipped and noted here. No new run starts while one of the same pipeline still waits in the queue.
-  A schedule that's off runs nothing; switched on again (on its pipeline's page), it runs from then on.</small></p>
-{% else %}<div class="empty">No pipeline has a schedule.</div>{% endif %}
-
-<h2>Running and waiting <small class="muted">{{ q.rows | selectattr('status', 'ne', 'QUEUED') | list | length }} running · {{ q.rows | selectattr('status', 'eq', 'QUEUED') | list | length }} queued</small></h2>
+<h2>Running and waiting <small class="muted">{{ q.rows | selectattr('status', 'ne', 'QUEUED') | list | length }} running · {{ q.rows | selectattr('status', 'eq', 'QUEUED') | list | length }} waiting · {{ q.limits[0].used }} of {{ q.limits[0].limit }} slots in use</small></h2>
 {% if q.rows %}
 <div class="table-scroll"><table class="items panel"><thead><tr><th>Status</th><th>Pipeline</th><th>Workspace</th><th>Started by</th><th>Queued</th><th>Started</th><th>Slot</th><th></th></tr></thead><tbody>
 {% for r in q.rows %}<tr>
@@ -37,9 +28,19 @@
   <td><small>{{ r.lane }}</small></td>
   <td>{% if r.status != 'CANCELING' %}<form method="post" action="/admin/runs/{{ r.id }}/cancel" data-confirm="Cancel this run of {{ r.pipeline or 'this pipeline' }}{% if r.workspace %} in {{ r.workspace }}{% endif %}?"><button class="small secondary" type="submit">Cancel</button></form>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
-{% else %}<div class="empty">Nothing runs or waits right now.</div>{% endif %}
+{% else %}<p class="muted">Nothing runs or waits right now.</p>{% endif %}
 
-<h2>Limits</h2>
+{% set on = q.schedules | selectattr('on') | list %}{% set off = q.schedules | rejectattr('on') | list %}{% set n_failed = on | selectattr('failed') | list | length %}
+<h2>Schedules <small class="muted">{% if n_failed %}{{ n_failed }} failed · {% endif %}{{ on | length }} on{% if off %} · {{ off | length }} off{% endif %}</small></h2>
+{% if q.schedules %}
+{% if on %}{{ schedules(on) }}{% else %}<div class="empty">Every schedule is switched off.</div>{% endif %}
+{% if off %}<details class="card runs-off"><summary>{{ off | length }} schedule{{ 's' if off | length != 1 }} switched off</summary>{{ schedules(off, true) }}</details>{% endif %}
+<p class="muted"><small>Each schedule runs once per due time, in its time zone. A run due while Studio was away starts if it's less than 15 minutes late; older ones are skipped and noted here. No new run starts while one of the same pipeline still waits in the queue.
+  A schedule that's off runs nothing; switched on again (on its pipeline's page), it runs from then on.</small></p>
+{% else %}<div class="empty">No pipeline has a schedule.</div>{% endif %}
+
+{% set full = (q.limits + q.lanes) | list %}
+<details class="card runs-off" id="limits"><summary><h2>Limits</h2> <small class="muted">{% for l in q.limits %}{{ l.name | lower }} {{ l.used }} of {{ l.limit }}{{ ' · ' if not loop.last }}{% endfor %}</small>{% for l in full if l.used >= l.limit %} <span class="status started">{{ l.name | default(l.workspace, true) | default('a workspace', true) }}: full</span>{% endfor %}</summary>
 <div class="table-scroll"><table class="items panel"><thead><tr><th>Slots</th><th class="num">In use</th><th class="num">At most</th><th>Set with</th></tr></thead><tbody>
 {% for l in q.limits %}<tr><td>{{ l.name }}</td><td class="num"><b>{{ l.used }}</b>{% if l.used >= l.limit %} <span class="status started">full</span>{% endif %}</td><td class="num">{{ l.limit }}</td><td><small class="muted"><code>{{ l.env }}</code></small></td></tr>{% endfor %}
 {% for w in q.lanes %}<tr><td>{% if w.workspace %}<a href="/w/{{ w.pid }}">{{ w.workspace }}</a>{% else %}<span class="muted">…{{ (w.pid or '')[-8:] }}</span>{% endif %} <small class="muted">its own limit</small></td>
@@ -47,4 +48,5 @@
 </tbody></table></div>
 <p class="muted"><small>Every run gets its own container: {{ q.launcher.image }}, network {{ q.launcher.network }}, at most {{ q.launcher.memory_mb }} MB.
   A run that hasn't got going within {{ q.start_wait // 60 }} minutes, or whose container stops without saying how the run ended, fails with the container's last lines. Logs are kept {{ q.log_days }} days.</small></p>
+</details>
 {% endblock %}

@@ -29,6 +29,7 @@ def _breakable(name) -> Markup:
     return Markup(f"<span>{cut}</span>" if cut != text else text)
 
 
+tpl.env.filters["leading_int"] = lambda s: int(m[0]) if (m := re.match(r"\d+", str(s))) else 0          # ("3 lakehouses": 3)
 tpl.env.filters["breakable"] = _breakable
 
 
@@ -191,12 +192,16 @@ async def page(request, template, user, **ctx):
         ctx["starred"], ctx["star_pin"] = ctx["ws"]["project-id"] in finder.pinned(user.sub), ctx["ws"]["project-id"]   # the workspace's star: pinned in the menu
     tab = WS_TAB.match(request.url.path)
     if user and tab and "ws" in ctx:
-        ctx["ws_tab"] = {None: "items", "storage": "usage", "report-usage": "usage", "git": "history", "audit": "settings", "insights": "settings", "recycle": "items"}.get(tab[2], tab[2])
+        ctx["ws_tab"] = {None: "items", "storage": "usage", "report-usage": "usage", "git": "history", "audit": "settings", "insights": "usage", "recycle": "items"}.get(tab[2], tab[2])
         ctx["ws_part"] = tab[2] or ""
         try:
             ctx["ws_write"] = (await nbstore.access(user, tab[1]))[1]
         except Exception:                                    # noqa: BLE001
             ctx["ws_write"] = False
+        try:                                                 # (query insights, beside Storage: for who may see everybody's queries)
+            ctx["ws_admin"] = ctx["ws_tab"] == "usage" and "read_grants" in await svc.allowed(user, tab[1])
+        except Exception:                                    # noqa: BLE001
+            ctx["ws_admin"] = False
     ctx.setdefault("tour_run", tours.active_run(user.sub) if user else None)
     flash = None
     if request.cookies.get(FLASH):

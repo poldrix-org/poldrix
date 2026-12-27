@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon %}
+{% from "_macros.html" import icon, contents_count %}
 {% block title %}Workspaces{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -17,20 +17,19 @@
 {% if workspaces | length > 6 %}<div class="list-head" style="margin-top:14px"><input type="search" class="list-filter" data-filter="#ws-rows" data-filter-items="tr[data-name]" placeholder="Filter {{ workspaces | length }} workspaces…" aria-label="Filter workspaces by name"></div>{% endif %}
 <div class="scroll-list{{ '' if deleted else ' whole' }} table-scroll" style="margin-top:{{ '8px' if workspaces | length > 6 else '14px' }}">
 <table class="items panel ws-list">
-  <thead><tr><th>Name</th><th>Your role</th><th class="num">Members</th><th>Contents</th><th>Last run</th><th class="num">Still failing</th></tr></thead>
+  <thead><tr><th>Name</th><th>Your role</th><th class="num">Members</th><th>Contents</th><th>Last run</th></tr></thead>
   <tbody id="ws-rows">{% for w in workspaces | sort(attribute='project-name', case_sensitive=false) %}
     {% set d = info.get(w['project-id'], {}) %}
     {% set on = w['project-id'] in (pinned_ids or []) %}
     <tr data-name="{{ w['project-name'] }}"><td class="name"><form method="post" action="/workspaces/{{ w['project-id'] }}/pin" class="inline pin-form"><input type="hidden" name="on" value="{{ '' if on else '1' }}">
         <button type="submit" class="star" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Star {{ w['project-name'] }} (pinned in the menu)" title="{{ 'Starred: pinned in the menu' if on else 'Star: pin it in the menu' }}">{{ '★' if on else '☆' }}</button></form>
-      <a href="/w/{{ w['project-id'] }}">{{ icon('workspace', 'sm') }} {{ w['project-name'] }}</a></td>
+      <a href="/w/{{ w['project-id'] }}">{{ icon('workspace', 'sm') }} {{ w['project-name'] }}</a>{% if d.still %} <a class="status failure" href="/monitor?view=runs&status=still&range=7d&ws={{ w['project-id'] }}" title="Pipelines and jobs whose last run failed; {{ d.failed }} failed run{{ 's' if d.failed != 1 }} in 7 days">{{ d.still }} still failing</a>{% endif %}</td>
       <td>{% if d.role %}<span class="badge">{{ d.role }}</span>{% elif account_kind == 'admin' %}<small class="muted" title="You see it as a platform admin; its data stays closed to you">not a member</small>{% endif %}</td>
       <td class="num"><small>{{ d.members if d.members is not none else '' }}</small></td>
-      <td class="contents">{% set c = (d.contents or []) | join(' · ') %}<small title="{{ c }}">{{ c or ('empty' if d.contents is not none else '') }}</small></td>
-      <td>{% if d.last %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(d.last.status, d.last.status) }}">{{ {'success': 'succeeded'}.get(d.last.status, d.last.status) }}</span> <small title="{{ d.last.name }} · {{ d.last.start | ts if d.last.start else '' }}">{{ d.last.start | rel if d.last.start else '' }}</small>{% endif %}</td>
-      <td class="num">{% if d.still %}<a href="/monitor?view=runs&status=still&range=7d&ws={{ w['project-id'] }}" title="Pipelines and jobs whose last run failed; {{ d.failed }} failed run{{ 's' if d.failed != 1 }} in 7 days">{{ d.still }}</a>{% endif %}</td></tr>
-  {% else %}<tr><td colspan="6" class="muted">No workspaces.</td></tr>{% endfor %}
-  <tr class="list-none" hidden><td colspan="6" class="muted">No workspace matches.</td></tr></tbody>
+      <td>{{ contents_count(d.contents, w['project-name']) }}</td>
+      <td>{% if d.last %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(d.last.status, d.last.status) }}">{{ {'success': 'succeeded'}.get(d.last.status, d.last.status) }}</span> <small title="{{ d.last.name }} · {{ d.last.start | ts if d.last.start else '' }}">{{ d.last.start | rel if d.last.start else '' }}</small>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No workspaces.</td></tr>{% endfor %}
+  <tr class="list-none" hidden><td colspan="5" class="muted">No workspace matches.</td></tr></tbody>
 </table></div>
 {% if deleted %}
 <section class="ws-deleted" id="deleted"><h2>Deleted <small class="muted">({{ deleted | length }})</small></h2>

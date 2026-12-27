@@ -30,7 +30,7 @@
       if (cells.length !== heads.length) { cells[0]?.classList.add("tc-name"); continue; }
       const name = cells.find((c) => c.matches(".name")) || cells.find((c) => says(c)) || cells.find((c) => outside(c, FIELDS + ", button, a").length) || cells[0];
       const state = cells.find((c) => c !== name && c.querySelector(":scope > .status, :scope > .badge") && c.textContent.trim().length < 30);
-      const menu = cells.find((c) => c !== name && c.querySelector("details.item-menu") && !outside(c, "a, button, input:not([type=hidden]), select").length);
+      const menu = cells.find((c) => c !== name && c.querySelector("details.item-menu:not(.in-text)") && !outside(c, "a, button, input:not([type=hidden]), select").length);
       tr.classList.toggle("tc-stated", !!state); tr.classList.toggle("tc-menued", !!menu);
       if (phone.matches) name.querySelectorAll(":scope > a, :scope > code").forEach(soften);
       cells.forEach((c, i) => {

@@ -1943,7 +1943,7 @@ async def admin_scan_workspaces(workspaces: list[str], lineage: bool = True, use
 
 @tool("reads")
 async def query_insights(workspace: str = "", view: str = "frequent", days: int = 7, search: str = "", limit: int = 30) -> dict:
-    """SQL queries on the lakehouses (Studio, notebooks, pipelines, reports; 90 days): view frequent | slow | failed | recent | people;
+    """SQL queries on the lakehouses (Studio, notebooks, pipelines, reports; 90 days): view heaviest | frequent | slow | failed | recent | people;
     seconds (wall, cpu) and bytes read. Workspace admins: their workspace; platform admins: workspace "" = everything."""
     from . import insights
     if view not in insights.VIEWS:

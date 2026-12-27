@@ -264,7 +264,8 @@ def test_schedules_show_how_their_last_run_went_failures_first(web):
     assert "2 failed · 3 on · 1 off" in html and "1 schedule switched off" in html
     assert html.index("b_broken") < html.index("a_fine") and html.index("c_refused") < html.index("a_fine") < html.index("d_off")
     assert f"/w/w-sales/pipelines/{ids['b_broken']}/runs/bbbb2222-x" in html and "started run" not in html and "not started: no identity" in html
-    assert html.index("<h2>Schedules") < html.index("<h2>Running and waiting") < html.index("<h2>Limits")
+    assert html.index("<h2>Running and waiting") < html.index("<h2>Schedules") < html.index("<h2>Limits")
+    assert f"0 of {rq.LIMITS['runs']} slots in use" in html and f"all runs 0 of {rq.LIMITS['runs']}" in html      # (folded, but it says how much is used)
 
 
 # ── Capacity ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -313,7 +314,7 @@ def test_workspaces_say_whom_to_call(web, monkeypatch):
     db.x("insert into workspace_owners values ('w-sales', 'someone-gone', 1)")
     html = web.get("/admin/workspaces").text
     assert "Made by" not in html and "Mia Berg" in html and "only a service account" in html and ">no admin</span>" in html
-    assert html.index("Logistics</a>") < html.index("Finance</a>") < html.index("Sales</a>")          # (a failed last run first, then by name)
+    assert html.index("Logistics</a>") < html.index("Finance</a>") < html.index("Sales</a>")          # (the most failures first, then by name)
 
 
 # ── Gateway ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -548,6 +549,36 @@ def test_pipelines_are_named_by_their_workspace(story):
     assert "Mia Berg" in story.get("/admin/queries?view=recent&sort=person").text and story.get("/admin/queries?view=failed&sort=person").status_code == 200
 
 
+def _query(i, sub, shape, cpu, wall=1.0, error=""):
+    db.x("insert into trino_queries (query_id, at, sub, source, type, state, catalog, projects, tables, sql, shape, wall, cpu, queued, bytes, rows, memory, error, own) "
+         "values (?,?,?,'','SELECT','FINISHED','sales',',w-sales,',?,?,?,?,?,0,1,1,1,?,0)", f"h{i}", time.time() - 60, sub, f"sales.gold.{shape}", f"select * from {shape}", shape, wall, cpu, error)
+
+
+def test_query_insights_opens_on_what_uses_the_most_and_leaves_out_people_when_each_has_one(story, monkeypatch):
+    from app import services as svc
+    db.x("delete from trino_queries")
+    for i in range(5):
+        _query(i, "u1", "often", 0.1)
+    _query(9, "u1", "heavy", 90)
+    html = story.get("/admin/queries").text
+    assert html.index("sales.gold.heavy") < html.index("sales.gold.often") and ">People</a>" not in html
+    assert '<span class="here">Query insights</span>' in html and "view=frequent" not in html
+    often = story.get("/admin/queries?view=frequent").text                       # (an older link still opens; sorted by runs)
+    assert often.index("sales.gold.often") < often.index("sales.gold.heavy")
+    _query(10, "u2", "often", 0.1)
+    assert ">People</a>" in story.get("/admin/queries").text
+    grants = {"read_grants"}
+
+    async def allowed(user, pid):
+        return grants
+    monkeypatch.setattr(svc, "allowed", allowed)
+    from app.web import common
+    monkeypatch.setattr(common, "WS_TAB", re.compile(r"^/w/([^/]+)/(insights|storage)$"))        # (these tests' workspaces have no real ids)
+    page = story.get("/w/w-sales/insights").text                                 # (in a workspace: under Usage, beside Storage)
+    assert page.index("sales.gold.heavy") < page.index("sales.gold.often") and re.search(r'class="chip active" href="/w/w-sales/insights">Queries', page)
+    assert re.search(r'/storage" class="active" *aria-current="page">Usage', page)
+
+
 # ── Whom to call; who uses a feature ────────────────────────────────────────────────────────────────────────────────
 def test_a_workspace_only_the_platforms_account_administers_names_its_domains_owner(web, monkeypatch):
     from app import config, dataroles, monitor as mon, people
@@ -570,7 +601,7 @@ def test_a_workspace_only_the_platforms_account_administers_names_its_domains_ow
         html = web.get("/admin/workspaces").text
         row = lambda name: html[html.index(f"{name}</a>"):html.index("</tr>", html.index(f"{name}</a>"))]   # noqa: E731
         assert "no admin of its own" in row("Sales") and "Call Elena &lt;Varga&gt;" in row("Sales") and "Old Owner" not in row("Sales")
-        assert "no admin of its own" not in row("Logistics") and "Mia Berg" in row("Logistics") and "Call" not in row("Logistics") and 'class="cap-failed"' in row("Logistics")
+        assert "no admin of its own" not in row("Logistics") and "Mia Berg" in row("Logistics") and "Call " not in row("Logistics") and ">1 failed</a>" in row("Logistics")
         assert "In no domain: nobody to call" in row("Finance")
         db.x("delete from domain_people where domain_id=901 and sub='own-1'")
         html = web.get("/admin/workspaces").text

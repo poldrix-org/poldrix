@@ -104,8 +104,8 @@ async def workspace_audit(request: Request, pid: str, f: dict = Depends(_audit_f
 
 
 async def _insights_page(request, user, pid, ws, view, range, q, person, tests=True, sort="", direction="", own=False):
-    # (a workspace's page opens on who uses its data; the platform's on what runs most)
-    view, range = view if view in insights.VIEWS else "people" if pid else "frequent", insights.chosen(user.sub, range)
+    # (opens on what uses the most of the SQL engine)
+    view, range = view if view in insights.VIEWS else "heaviest", insights.chosen(user.sub, range)
     days = insights.RANGES[range][1]
     mine = {w["project-id"]: w["project-name"] for w in await svc.workspaces(user)} if pid else None    # (a workspace's page: others' names stay out)
     shown = await insights.names(await asyncio.to_thread(insights.people_in, pid, days, q, person, tests, own), mine) if sort == "person" else None
@@ -113,7 +113,8 @@ async def _insights_page(request, user, pid, ws, view, range, q, person, tests=T
     total = await asyncio.to_thread(insights.totals, pid, days, q, person, tests, own)
     common = None if q or person else await asyncio.to_thread(insights.failing, pid, days, tests)
     people_ = await insights.names({r["sub"] for r in rows if r.get("sub")} | ({person} if person else set()), mine)
-    return await page(request, "insights.html", user, columns=insights.COLUMNS[view], order=insights.ordered(view, sort, direction), text=insights.TEXT, sorted_=sort, rows=rows, total=total, view=view, range=range, q=q, person=person, people=people_,
+    columns = [c for c in insights.COLUMNS[view] if c[0] != "people" or any(r["people"] > 1 for r in rows)] if view in insights.GROUPS else insights.COLUMNS[view]
+    return await page(request, "insights.html", user, columns=columns, grouped=view in insights.GROUPS, order=insights.ordered(view, sort, direction), text=insights.TEXT, sorted_=sort, rows=rows, total=total, view=view, range=range, q=q, person=person, people=people_,
                       views=insights.VIEWS, ranges=insights.RANGES, label=insights.source_label, days=insights.KEEP_DAYS, tests=tests, own=own, common=common, named=insights.named,
                       base=f"/w/{pid}/insights" if pid else "/admin/queries", **({"ws": ws} if ws else {}))
 

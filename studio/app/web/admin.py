@@ -277,7 +277,7 @@ async def _whom_to_call(info: dict[str, dict], user: User):
 
 @router.get("/admin/workspaces", response_class=HTMLResponse)
 async def admin_workspaces(request: Request, user: User = Depends(current_user)):
-    """Every workspace, those whose last run failed first: admins, members, contents, table sizes, last run (view only)."""
+    """Every workspace, most failed runs in 7 days first: admins, members, contents, table sizes, last run (view only)."""
     _admin(user)
     # every one, as the platform: a platform admin who isn't a member sees it too (that's what Join as admin is for)
     gone = recycle.workspaces()
@@ -289,7 +289,7 @@ async def admin_workspaces(request: Request, user: User = Depends(current_user))
         "select l.project_id, sum(t.bytes) b, count(*) n from table_maintenance t join lakehouses l on l.catalog = t.catalog group by l.project_id")}
     from .. import wslimits
     return await page(request, "admin_workspaces.html", user, info=info, sizes=sizes,
-                      workspaces=sorted(wss, key=lambda w: (((info[w["project-id"]].get("last") or {}).get("status") != "failed"), w["project-name"].lower())),
+                      workspaces=sorted(wss, key=lambda w: (-(info[w["project-id"]].get("failed") or 0), w["project-name"].lower())),
                       limits=wslimits.all_(), every=(wslimits.all_().get("*") or {}).get("runs"), slots=wslimits.SLOTS,
                       message=request.query_params.get("done", "") in ("joined", "deleted", "limit") and request.query_params.get("done"))
 

@@ -250,3 +250,9 @@
   {% for k, label, n in counts %}<a class="chip {{ 'active' if current == k }}" href="{{ base }}{{ '&' if '?' in base else '?' }}issue={{ k }}{{ '#' ~ anchor if anchor }}" {{ 'aria-current=true' if current == k }}>{{ label }} ({{ n }})</a>{% endfor %}{{ caller() if caller }}
 </div>{% endif %}
 {%- endmacro %}
+
+{# What a workspace holds, as a count that opens ("49 items": 3 lakehouses, 6 pipelines, …); contents: items.counts, None when it isn't known #}
+{% macro contents_count(contents, name) -%}
+{% if contents %}{% set n = contents | map('leading_int') | sum %}<details class="menu item-menu in-text"><summary aria-label="{{ n }} item{{ 's' if n != 1 }} in {{ name }}: show which">{{ n }} item{{ 's' if n != 1 }}</summary><div class="menu-list"><ul>{% for c in contents %}<li>{{ c }}</li>{% endfor %}</ul></div></details>
+{%- elif contents is not none %}<small class="muted">empty</small>{% endif %}
+{%- endmacro %}

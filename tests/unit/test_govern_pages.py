@@ -372,6 +372,50 @@ def test_a_member_that_isnt_a_person_says_what_it_is():
     assert k("oidc~p", "Governance metadata scanner fan") == ""                  # (a person's name doesn't make them a program)
 
 
+def test_settings_open_on_the_people_with_service_accounts_apart(app, members, monkeypatch):
+    from app.web import settings
+    people = [{"id": "oidc~s-priya", "name": "Priya", "email": "", "role": "admin"}, {"id": "oidc~b", "name": "Loader", "email": "", "role": "contributor", "service": "program"},
+              {"id": "oidc~ws", "name": "Sales pipelines", "email": "", "role": "contributor", "service": "identity"}]
+
+    async def ws(user, pid):
+        return {"project-id": pid, "project-name": "Sales"}
+
+    async def listed(user, pid):
+        return people
+
+    async def lk(user, method, path, *a, **k):
+        return {"allowed-actions": ["read_grants"], "users": [], "assignments": [], "warehouses": []}
+    monkeypatch.setattr(settings, "_workspace", ws)
+    monkeypatch.setattr(svc, "members", listed)
+    monkeypatch.setattr(svc, "lk", lk)
+    page = app.get(f"/w/{P}/settings").text
+    panel = lambda k: re.search(rf'<section[^>]*data-stab-panel="{k}"[^>]*>', page).group(0)          # noqa: E731
+    assert "hidden" not in panel("members") and "hidden" in panel("general")
+    people_, services = page.split('id="service-accounts"')
+    assert "Loader" in people_ and "Sales pipelines" not in people_.split('data-stab-panel="members"')[-1]
+    assert "Sales pipelines" in services.split("</table>")[0] and "Remove" not in services.split("</table>")[0]     # (removing it would stop every pipeline)
+
+
+# ── the worst first ─────────────────────────────────────────────────────────────────────────────────────────────────
+def test_unmasked_private_data_sorts_by_what_it_holds():
+    from app import privatedata
+    row = lambda t, kinds: {"table": t, "kinds": ["private"], "private": kinds, "issues": []}          # noqa: E731
+    assert [x["table"] for x in datagov.by_severity([row("a", ["email"]), row("b", ["name", "iban"]), row("c", ["postcode"])])] == ["b", "a", "c"]
+    assert privatedata.in_words(["email", "iban"]).endswith(privatedata.KINDS["email"])
+
+
+def test_a_domains_lowest_table_is_named_only_below_100(app, members, monkeypatch):
+    from app import qualityscores
+    real = qualityscores.domain
+    low = {"project_id": P, "catalog": "prod_lh", "schema": "dbo", "table": "orders", "name": "prod_lh.dbo.orders", "score": 40.0}
+    got = {"score": 70.0, "tables": 2, "tables_passing": 1, "worst": [low]}
+    monkeypatch.setattr(qualityscores, "domain", lambda did: {**real(did), **got})
+    app.who["u"] = SAM
+    assert "Lowest: prod_lh.dbo.orders" in words(app.get("/governance/quality").text)
+    got.update(tables_passing=2, worst=[{**low, "score": 100.0}])
+    assert "Lowest:" not in app.get("/governance/quality").text
+
+
 # ── best practices: what a finding is about ─────────────────────────────────────────────────────────────────────────
 def test_a_finding_keeps_its_text_and_says_what_its_about():
     c = bestpractice._check("k", "Label", 0, 1, ["lh.dbo.t has no contract"], [bestpractice._table_item("w1", "lh.dbo.t", "gov-contract")], "No contract")

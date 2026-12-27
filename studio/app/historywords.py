@@ -183,6 +183,25 @@ async def now(pid: str, rows: list[dict]) -> None:
             r["now"] = f"The {thing} {('on' if True in there else 'off') if r['section'] == 'security' else ('there' if True in there else 'gone')} now."
 
 
+async def search(pid: str, q: str, workspaces: dict[str, str]) -> list[dict]:
+    """The changes (localgit.every) about an item, a kind of item or a person, newest first: every word of q is in the names and kinds of
+    what a change touched, in its own words, its version's name or the names of who made it."""
+    asked = q.lower().split()
+    rows = await localgit.every(pid) if asked else []
+    if not rows:
+        return []
+    await people(pid, rows, workspaces)
+    kept = {r["sha"]: json.loads(r["words"]) for r in db.q("select sha, words from git_words where project_id=?", pid)}
+
+    def text(r):
+        w, touched = kept.get(r["sha"]) or {}, []
+        for f in r["files"]:
+            top, name = df.split(f)
+            touched.append(f"{df.KINDS[top][1]} {name}" if top else f)
+        return "\n".join([r["subject"], r["version"], w.get("title") or "", w.get("about") or "", *r["names"], *touched]).lower()
+    return [r for r in rows if all(x in (t := text(r)) for x in asked)]
+
+
 async def people(pid: str, rows: list[dict], workspaces: dict[str, str]) -> None:
     """Who made each commit, by their own name: "names" (rows from localgit.commits(…, ids=True))."""
     from . import shownames

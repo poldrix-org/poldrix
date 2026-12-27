@@ -374,6 +374,20 @@ async def commits(pid: str, path: str = "", n: int = 50, skip: int = 0, ids: boo
     return _rows(out, named, ids)
 
 
+async def every(pid: str) -> list[dict]:
+    """Every commit as commits(…, ids=True) has it, with "files": the paths it touched (to search them)."""
+    repo = await gc.make(pid)
+    if await head(repo) is None:
+        return []
+    named = {v["sha"]: v["name"] for v in await versions(pid)}
+    out = (await gc.git(repo, "log", "-z", "--name-only", FORMAT.replace("=", "=%x1e", 1), MAIN)).decode(errors="replace")
+    rows = []
+    for x in out.split("\x1e")[1:]:
+        said, *files = x.split("\0")
+        rows += [{**r, "files": [f for f in (f.strip("\n") for f in files) if f]} for r in _rows(said, named, True)]
+    return rows
+
+
 async def one(pid: str, sha: str, ids: bool = False) -> dict:
     repo, full = await resolve(pid, sha)
     named = {v["sha"]: v["name"] for v in await versions(pid)}

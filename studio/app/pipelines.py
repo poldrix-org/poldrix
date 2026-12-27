@@ -2392,6 +2392,21 @@ KIND_LABELS = {"notebook": "Notebook", "sql": "SQL", "script": "Script", "copy":
                "dataflow": "Dataflow", "semantic": "Refresh semantic model", "ai": "AI transform"}
 
 
+def step_line(s: dict) -> str:
+    """What a step does and what happens when it fails, in a line above its settings (a run's page)."""
+    if s.get("kind") == "copy":
+        into = {"upsert": f"updates rows with the same {s.get('keys') or 'keys'}", "append": "adds to what is there"}.get(s.get("mode"), "replaces what is there")
+        out = [f"copies from {s.get('connection') or (s.get('source_url') or '?').split('?')[0][:60]}, {into}"]
+    else:
+        out = [", ".join(x for x in step_summary(s) if x)]
+    n = str(s.get("retries") or "0")
+    if n != "0":
+        out.append("retries " + ("once" if n == "1" else f"{n} times"))
+    if str(s.get("timeout") or "0") != "0":
+        out.append(f"stops after {s['timeout']} min")
+    return " · ".join(x for x in out if x)
+
+
 def step_summary(s: dict) -> tuple[str, str]:
     """(title, one-line detail) for a step box on the pipeline canvas."""
     k = s.get("kind")

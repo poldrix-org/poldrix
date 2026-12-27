@@ -1,0 +1,2 @@
+<tr class="diff-row"><td colspan="{{ cols }}"><pre class="diff" tabindex="0" aria-label="The difference of {{ path }}">{% for k, t in lines %}<span class="{{ {'+': 'add', '-': 'del', '@': 'at'}.get(k, '') }}"{{ ' hidden' if loop.index > first and lines | length > first + 4 }}>{{ k if k != '@' else '' }}{{ t }}
+</span>{% else %}No differences.{% endfor %}</pre>{% if lines | length > first + 4 %}<button type="button" class="as-link diff-all">show all {{ lines | length }} lines</button>{% endif %}</td></tr>

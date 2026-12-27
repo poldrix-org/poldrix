@@ -362,19 +362,6 @@ def _lines() -> str:
     return "\n".join(sorted(set(out))) + ("\n" if out else "")
 
 
-def _allow_hosts_json() -> str:
-    """Structured allowlist for the Poldrix DNS-intercepting proxy (allow-hosts.json)."""
-    hosts: dict[str, list[int]] = {}
-    cidrs: list[dict] = []
-    for r in db.q("select host, port from gateway order by host, port"):
-        h, p = r["host"], int(r["port"])
-        if _parse_cidr(h) is not None:
-            cidrs.append({"cidr": h, "port": p})
-        elif not _is_ip(h):
-            hosts.setdefault(h, []).append(p)
-    return json.dumps({"version": 1, "hosts": hosts, "cidrs": cidrs}, indent=2, sort_keys=True) + "\n"
-
-
 def _write_if_changed(path: str, text: str) -> bool:
     try:
         if open(path).read() == text:
@@ -389,12 +376,10 @@ def _write_if_changed(path: str, text: str) -> bool:
 
 
 def write() -> bool:
-    """allow.txt: one 'address-or-cidr port' per line; allow-hosts.json: hostname->ports map for DNS proxy."""
+    """allow.txt: one 'address-or-cidr port' per line."""
     if not os.path.isdir(DIR):
         return False
-    changed = _write_if_changed(os.path.join(DIR, "allow.txt"), _lines())
-    _write_if_changed(os.path.join(DIR, "allow-hosts.json"), _allow_hosts_json())
-    return changed
+    return _write_if_changed(os.path.join(DIR, "allow.txt"), _lines())
 
 
 def _applied() -> dict | None:

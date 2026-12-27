@@ -34,5 +34,16 @@ def test_the_folders_opa_watches_stay():
 def test_a_query_may_only_change_how_it_writes():
     rules = re.findall(r"allow_default_access if \{(.*?)\n\}", repo_path("deploy/opa-security.rego").read_text(), re.S)
     assert [re.sub(r"\s+", " ", r).strip() for r in rules] == [
-        'input.action.operation == "SetSystemSessionProperty" input.action.resource.systemSessionProperty.name == "task_max_writer_count"',
-        'input.action.operation == "SetCatalogSessionProperty" input.action.resource.catalogSessionProperty.propertyName == "parquet_writer_row_group_max_row_count"']
+        'writes_as_upkeep input.action.operation == "SetSystemSessionProperty" input.action.resource.systemSessionProperty.name == "task_max_writer_count"',
+        'writes_as_upkeep input.action.operation == "SetCatalogSessionProperty" input.action.resource.catalogSessionProperty.propertyName == "parquet_writer_row_group_max_row_count"']
+
+
+def test_only_the_workspaces_identities_may():
+    import json
+    from app import db, pipelines, services as svc
+    pipelines.init()
+    db.x("insert or replace into identities (project_id, client_id, client_uuid, secret, sa_user_id) values ('up', 'ws-up', 'u', '', 'sub-up'), ('new', 'ws-new', 'n', '', '')")
+    try:
+        assert json.loads(svc.opa_payload())["upkeep"] == ["sub-up"]
+    finally:
+        db.x("delete from identities where project_id in ('up', 'new')")

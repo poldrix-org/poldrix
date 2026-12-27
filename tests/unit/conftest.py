@@ -128,6 +128,18 @@ def _fresh_access_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_storage_or_kafka_to_wait_for(request, monkeypatch):
+    """Unit tests have neither: what reaches for them fails at once, as it would after half a minute of trying."""
+    from app import objstore, realtime
+
+    def nobody(*a, **k):
+        raise ConnectionError("no such service in unit tests")
+    monkeypatch.setattr(realtime, "_kadmin", nobody)
+    if not request.module.__name__.endswith("test_objstore"):
+        monkeypatch.setattr(objstore, "_client", nobody)
+
+
+@pytest.fixture(autouse=True)
 def _nobody_is_a_reader(request, monkeypatch):
     """Files reads ask Lakekeeper who's a reader (dataroles.py; it fails closed); unit tests have no Lakekeeper: nobody is,
     except in the data access roles' own tests."""

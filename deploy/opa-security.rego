@@ -53,13 +53,18 @@ batchColumnMasks contains {"index": i, "viewExpression": {"expression": m}} if {
 
 # The two session settings a query may change, both about how it writes: the number of writers (one lets Studio's nightly compaction
 # of a table with many partitions fit its memory; a query's memory limit holds whatever the number), and the rows in a file's block
-# (Studio's compaction fits it to the notebooks' memory). See maintenance.maintain.
+# (Studio's compaction fits it to the notebooks' memory). See maintenance.maintain. Only for the workspaces' own identities, which
+# the compaction runs as (data.poldrix.upkeep, written by Studio): nobody else needs them.
+writes_as_upkeep if input.context.identity.user in object.get(data.poldrix, "upkeep", [])
+
 allow_default_access if {
+	writes_as_upkeep
 	input.action.operation == "SetSystemSessionProperty"
 	input.action.resource.systemSessionProperty.name == "task_max_writer_count"
 }
 
 allow_default_access if {
+	writes_as_upkeep
 	input.action.operation == "SetCatalogSessionProperty"
 	input.action.resource.catalogSessionProperty.propertyName == "parquet_writer_row_group_max_row_count"
 }

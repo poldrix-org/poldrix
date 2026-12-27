@@ -563,7 +563,14 @@ OPA_PUBLISHED = {"sha": "", "failed_since": 0.0, "error": ""}    # (what OPA's f
 def opa_payload() -> str:
     from . import tablesecurity
     return json.dumps({"catalogs": catalog_map(), "catalog_managers": [config.OPS_SUB], "security": tablesecurity.opa_data(),
-                       "guard": tablesecurity.guard_data()})
+                       "guard": tablesecurity.guard_data(), "upkeep": upkeep_identities()})
+
+
+def upkeep_identities() -> list[str]:
+    """The workspaces' own identities: nightly maintenance runs as them, and only they may change how a query writes."""
+    if not db.q("select 1 from sqlite_master where type='table' and name='identities'"):
+        return []
+    return sorted(r["sa_user_id"] for r in db.q("select sa_user_id from identities where sa_user_id != ''"))
 
 
 def write_opa_data(force: bool = True):

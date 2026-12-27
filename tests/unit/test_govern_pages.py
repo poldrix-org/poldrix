@@ -231,6 +231,17 @@ def test_ask_to_join_the_workspace_of_ones_products(app, members):
     assert {"Asked to join the workspace", "Let someone join the workspace"} <= {r["action"] for r in db.q("select action from audit where project_id=?", P)}
 
 
+def test_who_asks_to_join_is_shown_with_their_address_and_a_cut_off_answer_opens_again(app, members, monkeypatch):
+    who = U(sub="s-new", lakekeeper_id="oidc~s-new", username="new", name="New", claims={"email": "new@example.com"})
+    assert run(wsrequests.ask_to_join(who, P, "reports"))
+    j = wsrequests.open_joins(P)[-1]
+    assert j["email"] == "new@example.com"
+    db.x("update join_requests set status='answering' where id=?", j["id"])          # (Studio stopped in the middle of the answer)
+    wsrequests.init()
+    assert j["id"] in [x["id"] for x in wsrequests.open_joins(P)]
+    db.x("delete from join_requests where id=?", j["id"])
+
+
 def test_nobody_gives_a_role_above_their_own_or_answers_themselves(app, members, monkeypatch):
     run(wsrequests.ask_to_join(PRIYA, P, "I own a product"))
     rid = wsrequests.open_joins(P)[0]["id"]

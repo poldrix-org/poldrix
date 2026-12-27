@@ -396,7 +396,8 @@ async def on_connection(user, pid: str, m: dict, function: str = "") -> dict:
         audit.record(user.username, user.sub, "function", "A function used a connection", pid, name,
                      detail={"function": function[:100], "sql": sql[:300], "outcome": outcome, "rows": out["rowcount"] if out else 0})
     if len(out["rows"]) > MAX_ROWS or out.get("truncated"):
-        return {"error": f"More than {MAX_ROWS:,} rows: aggregate in SQL, or add LIMIT."}
+        cap = min(MAX_ROWS, sourceguard.of(c).get("rows") or MAX_ROWS)
+        return {"error": f"More than {cap:,} rows{', the most this connection gives' if cap < MAX_ROWS else ''}: aggregate in SQL, or add LIMIT."}
     return {"columns": list(out["columns"]), "types": [""] * len(out["columns"]), "rows": out["rows"], "rowcount": out["rowcount"]}
 
 

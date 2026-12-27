@@ -308,3 +308,11 @@ def test_the_connections_page_shows_limits():
     assert "2 at once · closed 08:00–18:00" in html and "no limits" in html and html.count('name="at_once"') == 2
     assert 'value="08:00"' in html and '<option value="every" selected>' in html
     assert 'name="at_once"' not in _page("connections.html", can_manage=False, **ctx)
+
+
+def test_a_named_environment_never_takes_the_place_of_requirements_txt():
+    from app import environments as e
+    from app.services import ApiError
+    with pytest.raises(ApiError, match="pick another name"):
+        e.named("requirements-txt")
+    assert e._archive("p", "requirements-txt", "0" * 16).endswith("/requirements-txt/" + "0" * 16 + ".tar.gz")

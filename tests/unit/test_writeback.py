@@ -317,3 +317,18 @@ def test_the_app_helper_sends_the_rows(monkeypatch):
     monkeypatch.setattr(sdk, "_ask", lambda x: sent.append(x) or {"status": "done"})
     assert sdk.writeback("approve", ROWS, "k", "n")["status"] == "done"
     assert sent[0]["writeback"] == {"action": "approve", "rows": ROWS, "idempotency_key": "k", "note": "n"}
+
+
+def test_who_asked_confirms_only_while_the_rules_and_their_role_still_allow_it(ws, monkeypatch):
+    define(ws)
+    first, second = (ask(ws, key=k, via="assistant")["request_id"] for k in ("a", "b"))
+    monkeypatch.setitem(ROLE, "bob", "viewer")                           # (a contributor's write-back; they were one when they asked)
+    with pytest.raises(ApiError, match="role no longer"):
+        say("bob", first)
+    monkeypatch.setitem(ROLE, "bob", "contributor")
+    define(ws, approval=True)                                            # (an admin wants a second person from now on)
+    with pytest.raises(ApiError, match="you asked"):
+        say("bob", first)
+    assert ws.calls == [] and say("dave", first)["status"] == "done"
+    define(ws, approval=False)
+    assert say("bob", second)["status"] == "done"

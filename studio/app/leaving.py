@@ -170,7 +170,7 @@ async def hand_over(user, sub: str, to: str, mark: str) -> dict:
                 raise ApiError("It's in someone else's name by now.")
             if t["as_admin"]:                            # (they left: plan() asked just now)
                 p = {**p, "admin": True}
-            await datagov.name_people(user, t["pid"], t["ref"], p, info, keep_empty=True, **{k: to for k in mine})
+            await datagov.name_people(user, t["pid"], t["ref"], p, info, keep_empty=True, **{k: who for k in mine})
             audit.record(user.username, user.sub, "studio", NAMED, t["pid"], target, detail=said)
             done["tables"] += 1
         except ApiError as e:

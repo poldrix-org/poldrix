@@ -840,7 +840,7 @@ async def readers(user, catalog: str) -> dict:
         known = datagov.known_columns(catalog, schema, table)
         out[f"{schema}.{table}"] = {"workspaces": len(by), "hidden": sum(1 for ws in by if ws not in seen), "of": len(known) or None,
                                     "used": None if any(x["all"] for x in by.values()) else len({c for x in by.values() for c in x["columns"]}),
-                                    "by": sorted(({"name": names[ws] if ws in seen else "", "columns": x["columns"], "all": x["all"]} for ws, x in by.items()),
+                                    "by": sorted(({"name": names.get(ws, "") if ws in seen else "", "columns": x["columns"], "all": x["all"]} for ws, x in by.items()),
                                                  key=lambda x: (not x["name"], x["name"].lower()))}
     return {"see": see, "tables": out}
 

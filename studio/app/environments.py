@@ -18,6 +18,7 @@ NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 KEY = re.compile(r"^[0-9a-f]{16}$")
 ARCHIVES = "_studio/environments"
 OPTIONS = ("--index-url", "--extra-index-url")
+DEFAULT = "requirements-txt"                               # (the workspace's requirements.txt, among the archives)
 MAX = 200                                                  # (lines)
 
 
@@ -25,6 +26,8 @@ def named(name: str) -> str:
     name = (name or "").strip()
     if not NAME.match(name):
         raise ApiError("Environment name: lower-case letters, digits and -, starting with a letter (at most 40), such as churn-lgbm.")
+    if name == DEFAULT:
+        raise ApiError(f"{DEFAULT} is where the workspace's own requirements.txt is kept ready: pick another name.")
     return name
 
 
@@ -109,7 +112,7 @@ async def remove(user, pid: str, name: str):
 def _archive(pid: str, name: str, key: str) -> str:
     if not KEY.match(key):
         raise ApiError("not an environment's key")
-    return f"{ARCHIVES}/{pid}/{named(name)}/{key}.tar.gz"
+    return f"{ARCHIVES}/{pid}/{name if name == DEFAULT else named(name)}/{key}.tar.gz"
 
 
 async def archive(pid: str, name: str, key: str):

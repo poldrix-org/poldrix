@@ -297,12 +297,15 @@ def domain_pids(did) -> list[str]:
 
 
 async def name_people(user, pid: str, ref: str, p: dict, info: dict, keep_empty: bool = False, **names) -> dict:
-    """Name a table's owner and steward (names: owner=, steward=, an address or username; empty: nobody, or as it is with
+    """Name a table's owner and steward (names: owner=, steward=, an address or username, or person()'s answer; empty: nobody, or as it is with
     keep_empty). p: powers() for this table. The table's new information."""
     if not may_assign(p):
         raise Forbidden("Only workspace admins and the domain's owners and stewards name a table's owner and steward.")
     who: dict = {}
     for role, text in names.items():
+        if isinstance(text, dict):                        # (a person looked up already: many tables, one person)
+            who[role] = text
+            continue
         cur, text = info[f"{role}_sub"], text.strip()
         if not text:
             if not keep_empty:

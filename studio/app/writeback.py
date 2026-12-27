@@ -370,7 +370,10 @@ def why_not(user, r: dict, w: dict | None, role: str) -> str:
     if r["status"] not in ("waiting", "unclear"):
         return "It's answered."
     if r["asked_sub"] == user.sub:
-        return "Somebody else answers: you asked for it." if r["needs_other"] or not role else ""
+        # (as it is now, not as it was when they asked: an approval switched on since, or a role they no longer have)
+        if r["needs_other"] or not role or (w and w["approval"]):
+            return "Somebody else answers: you asked for it."
+        return "" if not w or role in ROLES[w["who"]] else "Your role no longer allows this write-back: somebody else answers."
     return "" if _named(user, w, role) else "The write-back asks somebody else."
 
 

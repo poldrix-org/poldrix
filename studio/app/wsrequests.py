@@ -24,6 +24,7 @@ create table if not exists domain_proposals (project_id text primary key, domain
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
+        c.execute("update join_requests set status='open' where status='answering'")       # (Studio stopped halfway: asked again)
 
 
 def forget_workspace(pid: str):
@@ -69,7 +70,7 @@ async def ask_to_join(user, pid: str, why: str = "") -> bool:
     if not name:
         raise ApiError("No such workspace.")
     db.x("insert into join_requests (project_id, sub, name, email, why, at) values (?,?,?,?,?,?)",
-         pid, user.sub, _by(user), getattr(user, "email", "") or "", " ".join(why.split())[:300], time.time())
+         pid, user.sub, _by(user), str((getattr(user, "claims", None) or {}).get("email") or ""), " ".join(why.split())[:300], time.time())
     audit.record(user.username, user.sub, "studio", "Asked to join the workspace", pid=pid, detail={"why": why[:200]})
     await productsubs._mail_admins(pid, f"{_by(user)} asks to join {name}",
                                    f"{_by(user)} asks to join the workspace {name}: {why}\n\nGive them a role or say why not, under Settings, Members: "

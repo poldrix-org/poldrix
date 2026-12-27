@@ -34,7 +34,7 @@ workspace its person isn't a member of.
    cp -r skills/poldrix ~/.claude/skills/
    ```
    Other clients: copy the folder to where they read skills from.
-4. Restart the client. It lists `poldrix` with its tools (more than 300); ask "who am I on Poldrix?" to check.
+4. Restart the client. It lists `poldrix` with its tools (more than 400); ask "who am I on Poldrix?" to check.
 
 Tokens: Studio keeps only a hash of the token and the offline refresh token (encrypted). Revoke one
 on the same page (it stops working at once; Keycloak itself is told once the person has no
@@ -46,7 +46,7 @@ A plain Keycloak access token (`Authorization: Bearer <jwt>`) is accepted too, f
 
 ## What the tools cover
 
-More than 300 tools, grouped (the full catalog with descriptions is in
+More than 400 tools, grouped (the full catalog with descriptions is in
 [skills/poldrix/reference.md](../skills/poldrix/reference.md); the authoritative list is
 `grep -n "^@tool" -A1 studio/app/mcp_server.py`). Every tool is also `POST /api/rest/<tool>` with the
 same arguments as a JSON object.

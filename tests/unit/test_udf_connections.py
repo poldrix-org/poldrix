@@ -130,3 +130,13 @@ def test_the_runner_passes_the_connection_on():
     assert runner.relayed({"sql": "INSERT INTO po VALUES (?)", "connection": "shop", "params": [3], "extra": "x"}) == \
         {"sql": "INSERT INTO po VALUES (?)", "lakehouse": "", "connection": "shop", "params": [3]}
     assert "params" not in runner.relayed({"sql": "SELECT 1", "connection": "shop", "params": "1; DROP"})
+
+
+def test_too_many_rows_names_the_limit_that_counted(w, monkeypatch):
+    from app import sourceguard
+    run(cn.set_functions(U, "w", "shop", True))
+    monkeypatch.setattr(cn, "query_sync", lambda *a, **k: {"columns": ["n"], "rows": [[1]] * 500, "truncated": True, "rowcount": 500})
+    ask = lambda: run(udf.answer(U, "w", {"connection": "shop", "sql": "SELECT 1"}, "f"))["error"]              # noqa: E731
+    assert ask().startswith("More than 10,000 rows:")
+    monkeypatch.setattr(sourceguard, "of", lambda c: {"rows": 500})
+    assert ask().startswith("More than 500 rows, the most this connection gives:")

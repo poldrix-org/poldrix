@@ -303,6 +303,11 @@ def test_readers_per_table_name_only_workspaces_the_person_sees(monkeypatch):
     assert not got["see"] and t["workspaces"] == 2 and t["hidden"] == 1 and t["of"] == 6
     assert [x["name"] for x in t["by"]] == ["Finance", ""] and "Sales" not in json.dumps(got) and "revenue" in t["by"][0]["columns"]
     assert [x["name"] for x in asyncio.run(demand.readers(ADMIN, "gold"))["tables"]["core.fact_sales"]["by"]] == ["Finance", "Sales"]
+    async def before(pid=None):                                                     # (Finance was made a moment ago)
+        return {k: v for k, v in NAMES.items() if k != "p-fin"}
+    with monkeypatch.context() as mp:
+        mp.setattr(datagov, "workspace_names", before)
+        assert asyncio.run(demand.readers(EVE, "gold"))["tables"]["core.fact_sales"]["hidden"] == 1
     monkeypatch.setattr(nbstore, "access", lambda user, pid: asyncio.sleep(0, (True, False)))
     with pytest.raises(ApiError, match="write"):
         asyncio.run(demand.readers(EVE, "gold"))

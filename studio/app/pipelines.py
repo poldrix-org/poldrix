@@ -172,6 +172,8 @@ async def enable(user: User, pid: str, workspace_name: str):
         tok = await identity_token(pid)
         sub = jwt.decode(tok["access_token"], options={"verify_signature": False})["sub"]
         db.x("update identities set sa_user_id=? where project_id=?", sub, pid)
+        from .services import write_opa_data
+        write_opa_data()                                  # (its nightly maintenance may set how its queries write)
         ident = identity(pid)
     try:
         await ensure_grants(user, pid, f"oidc~{ident['sa_user_id']}", ["create", "write"])

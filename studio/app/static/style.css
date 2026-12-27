@@ -2186,5 +2186,6 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
   .monitor-runs td.item-actions button { max-width: 136px; white-space: normal; line-height: 1.35; }
   .monitor-runs td.name, .monitor-runs td.name a { white-space: normal; } .monitor-runs.items td.name.name { width: 32%; min-width: 236px; } .monitor-runs.items td.name.name > a { max-width: 100%; }
 }
+@media (min-width: 641px) { table.items.peek td, table.items.peek td small { overflow-wrap: break-word; word-break: normal; } }
 fieldset.agent-tables-box { min-width: 0; }
 @media (max-width: 640px) { main button.chip, .content button.chip, button[data-example] { max-width: 100%; white-space: normal; text-align: left; } }

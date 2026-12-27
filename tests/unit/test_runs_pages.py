@@ -297,8 +297,8 @@ def test_a_streams_latest_events_are_a_table_whatever_they_hold():
     assert json.loads(t["rows"][3]["full"])["id"] == code and rt.event_table([]) == {"cols": [], "rows": []}
     # a field with sentences gets the last column, however many come before it, cut to a line's length; the whole event keeps all of it
     long = "Breach 7 is over. 8 chiller lines worth $29,199 at cost stay quarantined until " + "somebody checks them " * 4
-    t = rt.event_table([(json.dumps({"a": "x", "b": "y", "message": long, "c": "z", "d": "w", "e": "v"}), 1.0)])
-    assert t["cols"] == ["a", "b", "c", "message"] and t["rows"][0]["cells"][-1].endswith("…") and len(t["rows"][0]["cells"][-1]) <= 110
+    t = rt.event_table([(json.dumps({"a": "x", "b": "y", "subject": "Cold room 1 is back below 5 degrees again", "message": long, "c": "z", "d": "w", "e": "v"}), 1.0)])
+    assert t["cols"] == ["a", "b", "subject", "message"] and t["rows"][0]["cells"][-1].endswith("…") and len(t["rows"][0]["cells"][-1]) <= 110
     assert json.loads(t["rows"][0]["full"])["message"] == long
 
 

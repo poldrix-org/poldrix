@@ -687,7 +687,8 @@ def event_table(msgs: list[tuple[str, float | None]], first: list[str] = (), mos
     named = [f for f in dict.fromkeys(first) if any(streamrules.field(e, f) is not None for e in objects)]
     rest = sorted((k for k, vs in seen.items() if k not in named and len(vs) * 2 >= len(objects)), key=lambda k: code(seen[k]))
     cols = (named + rest)[:most]
-    said = next((k for k in rest if sum(len(v) > 30 and v.count(" ") > 3 for v in seen[k]) * 2 > len(seen[k])), None)
+    prose = [k for k in rest if sum(len(v) > 30 and v.count(" ") > 3 for v in seen[k]) * 2 > len(seen[k])]
+    said = max(prose, key=lambda k: sum(map(len, seen[k])) / len(seen[k]), default=None)      # (a message rather than its subject)
     if said:
         cols = [c for c in cols if c != said] + [said]
     rows = [{"at": at, "text": "" if isinstance(e, dict) else text[:300], "full": json.dumps(e, indent=2, ensure_ascii=False) if e is not None else text,

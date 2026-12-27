@@ -86,7 +86,6 @@ async def products_join(user: User = Depends(current_user)):
 @router.post("/products/hand-over")
 async def products_hand_over(person: str = Form(...), product: list[int] = Form([]), user: User = Depends(current_user)):
     """Hand several products to one person: each by the single hand-over (its checks, its audit entry)."""
-    from .. import products
     back, done, wrong = "/products#products-todo", [], []
     try:
         who = await datagov.person(person)

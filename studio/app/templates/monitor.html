@@ -27,12 +27,15 @@
 <table class="items panel monitor-still"><thead><tr><th>Name</th><th>Workspace</th><th>Last failed</th><th>Why</th><th></th></tr></thead><tbody>
 {% for r in failing[:10] %}<tr><td class="name">{% if r.url %}<a href="{{ r.url }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name | breakable }}</a>{% else %}{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name | breakable }}{% endif %}</td>
   <td><a href="/w/{{ r.pid }}">{{ r.workspace }}</a></td>
-  <td><small>{{ r.start | ts }}{% if r.end and r.start %}, after {{ (r.end - r.start) | dur }}{% endif %}{% if r.times > 1 %}<div class="muted">{{ r.times }} times in a row</div>{% endif %}</small></td>
-  <td><small class="error still-why" title="{{ r.why }}">{{ r.why }}</small></td>
+  <td class="still-when"><small><span>{{ r.start | ts }}</span>{% if r.end and r.start or r.times > 1 %}<div class="muted">{% if r.end and r.start %}after {{ (r.end - r.start) | dur }}{% endif %}{% if r.times > 1 %}{{ ' · ' if r.end and r.start }}{{ r.times }} times in a row{% endif %}</div>{% endif %}</small></td>
+  <td><small class="error still-why">{{ r.why }}</small>{% if r.full %}<button type="button" class="as-link still-full" data-why="still-{{ loop.index }}" aria-expanded="false" aria-controls="still-{{ loop.index }}" aria-label="Full message of {{ r.name }}">Full message</button>{% endif %}</td>
   <td class="item-actions">{% if r.kind == 'pipeline' and r.pid in writable %}{% if r.run_id in resumable %}<form method="post" action="/w/{{ r.pid }}/pipelines/{{ r.pipeline_id }}/runs/{{ r.run_id }}/resume"><button type="submit" class="small secondary" title="From the failed step: keeps the steps that finished, with their outputs" aria-label="Rerun {{ r.name }} from the failed step">Rerun</button></form>
     {% else %}<form method="post" action="/monitor/rerun"><input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}"><input type="hidden" name="back" value="{{ back }}"><button type="submit" class="small secondary" aria-label="Rerun {{ r.name }}">Rerun</button></form>{% endif %}
     {% elif r.maintain and r.pid in writable %}<form method="post" action="/monitor/maintain"><input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="catalog" value="{{ r.maintain }}"><input type="hidden" name="back" value="{{ back }}"><button type="submit" class="small secondary" aria-label="Run the maintenance of {{ r.maintain }} again">Run maintenance again</button></form>
     {% elif r.url %}<a role="button" class="small secondary" href="{{ r.url }}" aria-label="Open {{ r.name }}">Open</a>{% endif %}</td></tr>
+{% if r.full %}<tr class="why-row" id="still-{{ loop.index }}" hidden><td colspan="5"><div class="why-panel"><div class="why-head"><b>What {{ r.name }} said</b>
+  <button type="button" class="small secondary why-close" data-why="still-{{ loop.index }}" aria-label="Close the full message of {{ r.name }}">Close</button></div>
+  <pre class="run-error" tabindex="0">{{ r.full }}</pre></div></td></tr>{% endif %}
 {% endfor %}</tbody></table>
 {% if failing | length > 10 %}<p><a href="/monitor?{{ qs(f, view='runs', status='still') }}">Show all {{ failing | length }}</a></p>{% endif %}</section>{% endif %}
 <div class="runs-head"><h2>{{ 'Still failing' if still else 'All runs' }} <small class="muted">{{ 'the last run of these failed' if still else 'one line per pipeline and day' }}</small></h2>
@@ -149,9 +152,10 @@
 </div>
 <script>
 // "Why it failed": the message and the AI explanation open full width, in a row just under the run they're about
-// (the runs table's name cell is too narrow for them). Delegated: the table is swapped on each refresh.
+// (the runs table's name cell is too narrow for them); "Full message" of what still fails, the same way. Delegated: both tables are
+// swapped on each refresh.
 document.addEventListener("click", (e) => {
-  const b = e.target.closest && e.target.closest("#monitor-body [data-why]");
+  const b = e.target.closest && e.target.closest("#monitor-body [data-why], #monitor-top [data-why]");
   if (!b) return;
   const row = document.getElementById(b.dataset.why);
   if (!row) return;
@@ -161,6 +165,8 @@ document.addEventListener("click", (e) => {
     t.setAttribute("aria-expanded", String(open));
     t.textContent = open ? "Hide why it failed" : "Why it failed";
   });
+  const full = document.querySelector(`#monitor-top .still-full[data-why="${b.dataset.why}"]`);
+  if (full) { full.setAttribute("aria-expanded", String(open)); if (!open && b !== full) full.focus(); }
   if (open) {
     const panel = row.querySelector(".why-panel");
     if (panel) panel.dispatchEvent(new Event("why-open"));    // (loads the error the first time, for runs that need it)
@@ -201,7 +207,7 @@ document.addEventListener("click", (e) => {
   }
   setInterval(tick, 1000);
   function paused() {
-    if (document.querySelector("#monitor-body details[open], #monitor-body tr.why-row:not([hidden]), #monitor-body .fold-toggle[aria-expanded='true'], details.item-menu[open], dialog[open]")) return "paused while a panel is open";
+    if (document.querySelector("#monitor-body details[open], #monitor-body tr.why-row:not([hidden]), #monitor-top tr.why-row:not([hidden]), #monitor-body .fold-toggle[aria-expanded='true'], details.item-menu[open], dialog[open]")) return "paused while a panel is open";
     const a = document.activeElement;
     if (a && a.closest && a.closest("form.filters") && a.matches("input, select")) return "paused while you edit the filters";
     return "";

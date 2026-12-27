@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from .. import dataroles, readiness
 from .. import (
     audit, governance, groups as grp, history, jobs, anomalies, privatedata, lakeviews, mailer, maintenance, marks, dropped, db, sharing,
-    quality, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, schedules, services as svc, tablesecurity, tablestate)
+    quality, items as itm, lakefiles, nbstore, pipelines as pl, plainwhy, realtime as rt, schedules, services as svc, tablesecurity, tablestate)
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _alert_ctx, _file_new, _part, _workspace, _writer, flash_redirect, page, tpl
@@ -676,9 +676,16 @@ async def lh_table_history_copy(request: Request, pid: str, catalog: str, schema
 
 
 # ── table maintenance (maintenance.py) ──
+def _said(t: dict) -> dict:
+    """A table's last maintenance in words (`said`), and the engine's own text when that's something else (`full`)."""
+    full = plainwhy.whole(t["message"]) if t["status"] != "success" else t["message"] or ""
+    said = plainwhy.cut(plainwhy.plain(full), 200) if t["status"] != "success" else full
+    return {"said": said, "full": full if full != said else ""}
+
+
 def _maintenance_pane(request, user, pid, catalog, can_write, **ctx):
     # what failed first, then the most small files; a night is what was maintained within half a day of the newest
-    rows = [{**t, "cleaned": any(w in (t["message"] or "") for w in ("compacted", "expired", "rewritten", "cleaned"))} for t in maintenance.tables_for(catalog)]
+    rows = [{**t, **_said(t), "cleaned": any(w in (t["message"] or "") for w in ("compacted", "expired", "rewritten", "cleaned"))} for t in maintenance.tables_for(catalog)]
     rows.sort(key=lambda t: (t["status"] == "success", -(t["small"] or 0), -(t["files"] or 0)))
     last = max((t["at"] or 0 for t in rows), default=0)
     fresh = [t for t in rows if last and (t["at"] or 0) > last - 43200]
@@ -720,7 +727,7 @@ async def _table_maintenance(request, user, pid, catalog, schema, table, can_wri
         error = str(getattr(e, "message", "") or e)[:300]
     last = [t for t in maintenance.tables_for(catalog) if (t["schema_name"], t["table_name"]) == (schema, table)]
     return _part(request, "_table_maintenance.html", user, pid=pid, catalog=catalog, schema=schema, table=table, st=st, error=error,
-                 last=last[0] if last else None, keep=maintenance.settings(catalog)["keep_days"], can_write=can_write and not error, job=job)
+                 last={**last[0], **_said(last[0])} if last else None, keep=maintenance.settings(catalog)["keep_days"], can_write=can_write and not error, job=job)
 
 
 @router.get("/w/{pid}/lh/{catalog}/table/maintenance", response_class=HTMLResponse)

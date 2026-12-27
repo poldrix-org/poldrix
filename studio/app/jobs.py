@@ -7,7 +7,7 @@ import asyncio
 import time
 import traceback
 
-from . import db
+from . import db, plainwhy
 
 SCHEMA = """
 create table if not exists jobs (
@@ -15,6 +15,7 @@ create table if not exists jobs (
   status text, message text, who text, started real, finished real);
 create index if not exists ix_jobs_project on jobs(project_id);
 """
+KEEP = 6000                     # characters of a message that are kept (a maintenance of five failing tables fits)
 _tasks: set = set()
 
 
@@ -33,11 +34,11 @@ def start(pid: str, kind: str, title: str, url: str, who: str, work) -> int:
     async def run():
         try:
             msg = await work()
-            db.x("update jobs set status='success', message=?, finished=? where id=?", str(msg or "")[:2000],
+            db.x("update jobs set status='success', message=?, finished=? where id=?", plainwhy.cut(msg, KEEP),
                  time.time(), jid)
         except Exception as e:                       # the page shows what went wrong
             print(f"studio: job {jid} ({kind}) failed: {e!r}\n{traceback.format_exc()[-1500:]}", flush=True)
-            db.x("update jobs set status='failed', message=?, finished=? where id=?", str(e)[:2000], time.time(), jid)
+            db.x("update jobs set status='failed', message=?, finished=? where id=?", plainwhy.cut(e, KEEP), time.time(), jid)
     t = asyncio.create_task(run())
     _tasks.add(t)                                    # keep a reference until it's done
     t.add_done_callback(_tasks.discard)
@@ -57,9 +58,9 @@ def follow(pid: str, kind: str, title: str, url: str, who: str, task: asyncio.Ta
             why = "canceled" if t.cancelled() else str(e) or type(e).__name__
             if e is not None:
                 print(f"studio: job {jid} ({kind}) failed: {e!r}\n{''.join(traceback.format_exception(e))[-1500:]}", flush=True)
-            db.x("update jobs set status='failed', message=?, finished=? where id=?", why[:2000], time.time(), jid)
+            db.x("update jobs set status='failed', message=?, finished=? where id=?", plainwhy.cut(why, KEEP), time.time(), jid)
         else:
-            db.x("update jobs set status='success', message=?, finished=? where id=?", str(t.result() or "")[:2000],
+            db.x("update jobs set status='success', message=?, finished=? where id=?", plainwhy.cut(t.result(), KEEP),
                  time.time(), jid)
     _tasks.add(task)
     task.add_done_callback(ended)

@@ -255,7 +255,7 @@ def test_what_still_fails_stands_on_top_with_why(web):
     page = web.get("/monitor").text
     top = page[page.index('id="monitor-top"'):page.index('id="monitor-body"')]
     t = text(top)
-    assert "Still failing" in t and ", after 1 min 2 s" in t and "failed: bench" in t and "no room" in t and "<b>away" not in top
+    assert "Still failing" in t and "after 1 min 2 s" in t and "failed: bench" in t and "no room" in t and "<b>away" not in top
     assert "/monitor/rerun" in top and "Rerun pl_load" in top and "Failed 2" in t
     web.who["write"] = False
     top = web.get("/monitor").text.split('id="monitor-top"')[1].split('id="monitor-body"')[0]
@@ -419,3 +419,17 @@ def test_the_peek_shows_them_escaped(web, monkeypatch):
     monkeypatch.setattr(rt, "info", lambda pid: {"prefix": "ws.x."})
     page = web.get("/w/w1/realtime/peek?topic=ws.x.cold").text
     assert "<script>x" not in page and "<i>f" not in page and "<script>x</script>" in h.unescape(page)
+
+
+def test_a_reason_is_in_plain_words_with_the_whole_message_at_hand(web):
+    raw = "events.readings: compact: Failed to commit: CatalogCommitConflicts, context: { expected: 7 } <b>x</b>"
+    job("Nightly maintenance (sales)", "failed", 3600)
+    db.x("update jobs set message=?", raw)
+    [r] = mon.failing_now(W)
+    assert r["why"] == "events.readings: two jobs wrote to this table at the same time" and r["full"] == raw
+    page = web.get("/monitor").text
+    top = page[page.index('id="monitor-top"'):page.index('id="monitor-body"')]
+    assert "two jobs wrote to this table at the same time" in top and re.search(r'<button[^>]*aria-expanded="false"[^>]*>Full message', top)
+    assert "expected: 7" in top and "<b>x" not in top
+    db.x("update jobs set message='no room'")
+    assert mon.failing_now(W)[0]["full"] == "" and 'class="as-link still-full"' not in web.get("/monitor").text

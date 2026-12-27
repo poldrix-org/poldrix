@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from .. import (
     aiconfig, dataroles, datagov, alerts, audit, auth, folders, finder, monitor as mon, mailer, marks, subs, tours, triggers,
-    config, db, pipelinegrants, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, results, schedules,
+    config, db, pipelinegrants, items as itm, lakefiles, nbstore, pipelines as pl, plainwhy, realtime as rt, results, schedules,
     services as svc, status as platform_status)
 from ..auth import User
 from ..services import ApiError, Forbidden
@@ -30,6 +30,7 @@ def _breakable(name) -> Markup:
 
 
 tpl.env.filters["leading_int"] = lambda s: int(m[0]) if (m := re.match(r"\d+", str(s))) else 0          # ("3 lakehouses": 3)
+tpl.env.filters["plain_why"] = plainwhy.plain                                                                 # (a failure Studio knows, in plain words)
 tpl.env.filters["breakable"] = _breakable
 
 

@@ -282,7 +282,7 @@ async def admin_workspaces(request: Request, user: User = Depends(current_user))
     # every one, as the platform: a platform admin who isn't a member sees it too (that's what Join as admin is for)
     gone = recycle.workspaces()
     wss = [w for w in (await svc.lk(await svc._ops(), "GET", "/project-list"))["projects"] if w["project-id"] not in gone]
-    info = await _workspace_info(user, wss)
+    info = await _workspace_info(user, wss, every=True)
     await _name_admins(info)
     await _whom_to_call(info, user)
     sizes = {r["project_id"]: (r["b"], r["n"]) for r in db.q(

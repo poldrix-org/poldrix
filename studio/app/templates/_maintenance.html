@@ -21,7 +21,7 @@
 {% for t in tables %}<tr><td><a href="{{ base }}?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}" hx-get="{{ base }}/table?schema={{ t.schema_name | urlencode }}&table={{ t.table_name | urlencode }}" hx-target="#pane">{{ t.schema_name }}.{{ t.table_name }}</a></td>
   <td class="num"><small>{{ t.bytes | filesizeformat }}</small></td><td class="num"><small>{{ t.files }}{% if t.small %} <span class="muted">({{ t.small }} small)</span>{% endif %}{% if t.deletes %} <span class="muted">+ {{ t.deletes }} delete file{{ 's' if t.deletes != 1 }}</span>{% endif %}</small></td>
   <td class="num"><small{% if t.oldest %} title="since {{ t.oldest | ts }}"{% endif %}>{{ t.snapshots }}</small></td>
-  <td>{% if t.status != 'success' %}<span class="status failure">failed</span> <small>{{ t.message }}</small>
+  <td>{% if t.status != 'success' %}<span class="status failure">failed</span> <small>{{ t.said }}</small>{% if t.full %}<details class="mt-did"><summary><small>Full message</small></summary><small class="muted">{{ t.full }}</small></details>{% endif %}
     {% elif t.message %}<details class="mt-did"><summary><small>{{ 'cleaned up' if t.cleaned else t.message }}</small></summary><small class="muted">{{ t.message }}, {{ t.at | ts }}</small></details>
     {% else %}<small class="muted" title="{{ t.at | ts }}">nothing needed</small>{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="muted">Nothing maintained yet: the first night or "Maintain all now" fills this in.</td></tr>{% endfor %}</tbody></table></div>

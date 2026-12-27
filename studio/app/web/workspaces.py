@@ -61,7 +61,7 @@ async def home(request: Request, user: User = Depends(current_user)):
 
 
 async def _contents(user, pid: str, name: str) -> list[str]:
-    """What's in a workspace, counted as its own page lists it."""
+    """What's in a workspace, counted as its own page lists it. `user` may be the platform (All workspaces: numbers only, no names)."""
     try:
         return itm.contents(itm.listed(await asyncio.wait_for(itm.workspace_items(user, pid, name), 8)))
     except Exception:                              # noqa: BLE001 — (not theirs to list, as for a platform admin, or a store that's away)
@@ -69,8 +69,9 @@ async def _contents(user, pid: str, name: str) -> list[str]:
         return itm.counts(pid, sum(n.endswith(".ipynb") for n in books))
 
 
-async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
-    """The Workspaces page's columns: the person's role, members, items, last run and failures."""
+async def _workspace_info(user, wss: list[dict], every: bool = False) -> dict[str, dict]:
+    """The Workspaces page's columns: the person's role, members, items, last run and failures. every: for a platform admin's list of
+    all of them, whose items are counted as the platform (their own page's number, also of a workspace they aren't in)."""
     names = {w["project-id"]: w["project-name"] for w in wss}
     out = {pid: {} for pid in names}
     try:
@@ -94,7 +95,7 @@ async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
             except Exception:                      # noqa: BLE001
                 d["members"], d["role"] = None, ""
             try:
-                d["contents"] = await _contents(user, pid, names[pid])
+                d["contents"] = await _contents(ops if every and ops else user, pid, names[pid])
             except Exception:                      # noqa: BLE001 — (the page opens without it)
                 d["contents"] = None
         d.update(runs.get(pid) or {"last": None, "failed": 0})

@@ -23,7 +23,7 @@ import os
 import re
 import time
 
-from . import config, db, jobs, lakefiles, schedules
+from . import config, db, jobs, lakefiles, plainwhy, schedules
 from .services import ApiError, _q
 
 log = logging.getLogger("studio.maintenance")
@@ -233,7 +233,7 @@ async def maintain(tok: Token, catalog: str, schema: str, table: str, keep_days:
             if out:
                 done.append(out)
         except Exception as e:                        # noqa: BLE001 — the other steps still run
-            problems.append(f"{label}: {(getattr(e, 'message', '') or str(e) or type(e).__name__)[:200]}")
+            problems.append(f"{label}: {plainwhy.cut(getattr(e, 'message', '') or str(e) or type(e).__name__)}")
     st = await stats(tok, catalog, schema, table)
     before, orphans_at, analyzed = dict(st), prev.get("orphans_at"), prev.get("analyzed") or ""
 
@@ -349,7 +349,7 @@ async def run(pid: str, catalog: str, only: tuple[str, str] | None = None, force
                     out["changed"].append(f"{s}.{t}: {msg}")
             except Exception as e:                    # noqa: BLE001 — the other tables still get theirs
                 log.warning("maintenance of %s.%s.%s: %s", catalog, s, t, e)
-                out["failed"].append(f"{s}.{t}: {str(e)[:250] or type(e).__name__}")
+                out["failed"].append(f"{s}.{t}: {plainwhy.cut(str(e), 2 * plainwhy.KEEP) or type(e).__name__}")
         return out
 
 
@@ -400,11 +400,11 @@ async def night(now: dt.datetime | None = None):
             status, msg = ("failed", "; ".join(r["failed"][:5])) if r["failed"] else ("success", summary(r))
             worth = bool(r["failed"] or r["changed"] or r["left"])
         except Exception as e:                        # noqa: BLE001
-            status, msg, worth = "failed", str(e)[:500] or type(e).__name__, True
+            status, msg, worth = "failed", plainwhy.cut(str(e)) or type(e).__name__, True
         if worth:                                     # (Monitor: nights with nothing to do aren't listed)
             db.x("insert into jobs (project_id, kind, title, url, status, message, who, started, finished) values (?,?,?,?,?,?,?,?,?)",
                  pid, "maintenance", f"Nightly maintenance ({catalog})", f"/w/{pid}/lh/{catalog}?pane=maintenance", status,
-                 msg[:2000], "schedule", started, time.time())
+                 plainwhy.cut(msg, jobs.KEEP), "schedule", started, time.time())
 
 
 async def loop():

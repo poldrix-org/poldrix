@@ -6,6 +6,6 @@
   <b>{{ j.title }}</b>
   <small class="muted">{{ elapsed }} s</small>
   {% if j.status == 'success' and j.url %}<a href="{{ j.url }}">Open</a>{% endif %}
-  {% if j.message %}<div class="job-msg"><small>{{ j.message }}</small></div>{% endif %}
+  {% if j.message %}<div class="job-msg"><small>{{ j.message | plain_why if j.status == 'failed' else j.message }}</small></div>{% endif %}
   {% if j.status == 'running' %}<div class="job-msg"><small class="muted">You can leave this page: it keeps going, and Monitor shows it.</small></div>{% endif %}
 </div>

@@ -317,6 +317,22 @@ def test_workspaces_say_whom_to_call(web, monkeypatch):
     assert html.index("Logistics</a>") < html.index("Finance</a>") < html.index("Sales</a>")          # (the most failures first, then by name)
 
 
+def test_items_are_counted_also_in_a_workspace_the_admin_is_not_in(web, monkeypatch):
+    from app import items as itm
+    asked = []
+
+    async def workspace_items(user, pid, name=""):
+        asked.append((user.sub, pid))
+        return [{"type": "report", "name": "Secret plan", "url": "/x", "ref": "report:1", "detail": "", "modified": None}] * 2 if user.sub == "ops" else []
+
+    async def ops():
+        return User(sid="", sub="ops", username="ops", name="", token="o")
+    monkeypatch.setattr(itm, "workspace_items", workspace_items)
+    monkeypatch.setattr("app.services._ops", ops)
+    html = web.get("/admin/workspaces").text
+    assert {("ops", p) for p in ("w-sales", "w-log", "w-fin")} <= set(asked) and html.count("2 reports") >= 3 and "Secret plan" not in html
+
+
 # ── Gateway ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_the_gateway_says_which_connections_use_a_server(web, monkeypatch):
     from app import gateway as g
@@ -870,9 +886,20 @@ def test_services_that_are_all_fine_are_one_line_and_what_ran_once_says_so(web, 
 
 
 def test_a_clash_of_two_writers_is_said_in_words():
-    from app import needs
-    assert needs._plain("events.readings: compact: Failed to commit: CatalogCommitConflicts, context: { expected: 7 }") == "events.readings: compact, a clash of two writers"
-    assert needs._plain("events.readings: compact: out of memory") == "events.readings: compact: out of memory"
+    from app import plainwhy
+    clash = "Failed to commit: CatalogCommitConflicts, context: { expected: 7 }"
+    assert plainwhy.plain(f"events.readings: compact: {clash}") == "events.readings: two jobs wrote to this table at the same time"
+    assert plainwhy.plain(f"events.readings: compact: {clash}; expire: no room; dbo.t: rewrite: {clash}") == \
+        "events.readings: two jobs wrote to this table at the same time; expire: no room; dbo.t: two jobs wrote to this table at the same time"
+    assert plainwhy.plain(clash) == "Two jobs wrote to the same table at the same time"
+    assert plainwhy.plain("events.readings: compact: out of memory") == "events.readings: compact: out of memory"
+
+
+def test_a_message_is_cut_between_words_and_says_so():
+    from app import plainwhy
+    assert plainwhy.cut("one two three", 9) == "one two…" and plainwhy.cut("one two", 7) == "one two" and plainwhy.cut("x" * 20, 5) == "xxxxx…"
+    old = "events.readings: compact: " + ("ab " * 100)[:200]                 # (as it was kept before: cut inside a word, without a word of it)
+    assert plainwhy.whole(old) == old + "…" and plainwhy.whole("events.readings: compact: no room") == "events.readings: compact: no room"
 
 
 def test_can_it_be_restored_is_yes_only_after_a_recent_test(web):

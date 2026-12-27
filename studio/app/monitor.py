@@ -16,13 +16,14 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import config, db, jobs, nbstore, pipelines as pl, schedules, services as svc
+from . import config, db, jobs, nbstore, pipelines as pl, plainwhy, schedules, services as svc
 from .auth import User
 
 RANGES = {"24h": ("Last 24 hours", 86400), "7d": ("Last 7 days", 7 * 86400), "30d": ("Last 30 days", 30 * 86400)}
 TYPES = {"pipeline": "Pipeline", "notebook": "Scheduled notebook", "mirror": "Mirror", "alert": "Alert",
          "lakeview": "Lake view refresh", "job": "Background job"}
 STATUSES = {"failed": "Failed", "running": "Running", "success": "Succeeded", "canceled": "Canceled"}
+LINE = 90                            # characters of a reason that surely show whole in its two lines
 STILL = "still"                      # (of the Runs filter: only what still fails, still_failing)
 _RUN_STATUS = {"SUCCESS": "success", "FAILURE": "failed", "CANCELED": "canceled", "CANCELING": "running",
             "QUEUED": "running", "NOT_STARTED": "running", "STARTING": "running", "STARTED": "running",
@@ -260,7 +261,7 @@ def _rows(got: list[dict], pipes: dict[int, dict], wss: dict[str, str]) -> list[
             row |= {"url": f"/w/{r['pid']}/lh/{v['catalog']}?pane=lakeviews", "explain": f"lakeview/{r['id']}",
                     "message": _refresh_errors(v) if r["status"] == "failed" else ""}
         elif j := work.get(r["id"]):
-            row |= {"url": j["url"], "message": (j["message"] or "") if r["status"] == "failed" else "", "explain": f"job/{r['id']}"}
+            row |= {"url": j["url"], "message": plainwhy.whole(j["message"]) if r["status"] == "failed" else "", "explain": f"job/{r['id']}"}
         out.append(row)
     return out
 
@@ -279,7 +280,8 @@ def maintained(r: dict) -> str:
 
 
 def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
-    """What still fails (still_failing), each with why in a line: what a viewer may read of it too."""
+    """What still fails (still_failing), each with why in a line, in plain words where Studio knows it (plainwhy), and `full`: the whole
+    message, when the line isn't all of it. What a viewer may read of it too."""
     out = still_failing(wss, days)["failing"]
     ids = [r["run_id"] for r in out if r["kind"] == "pipeline"]
     errors = {r["id"]: r["error"] for r in _named("select id, error from runs where id in (select value from json_each(:ids))", ids=json.dumps(ids))} if ids else {}
@@ -287,7 +289,8 @@ def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
         text = pl.readable(errors.get(r["run_id"]) or "") if r["kind"] == "pipeline" else r["message"]
         line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
         r["maintain"] = maintained(r)
-        r["why"] = line if len(line) <= 300 else line[:299] + "…"
+        r["why"] = plainwhy.cut(plainwhy.plain(line), 299)
+        r["full"] = text.strip() if r["why"] != text.strip() or len(r["why"]) > LINE else ""
     return out
 
 

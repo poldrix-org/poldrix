@@ -14,7 +14,7 @@
 {% include "_templates.html" %}
 {% endif %}
 {% if workspaces | length > 6 %}<div class="list-head" style="margin-top:14px"><input type="search" class="list-filter" data-filter="#ws-rows" data-filter-items="tr[data-name]" placeholder="Filter {{ workspaces | length }} workspaces…" aria-label="Filter workspaces by name"></div>{% endif %}
-<div class="scroll-list table-scroll" style="margin-top:{{ '8px' if workspaces | length > 6 else '14px' }}">
+<div class="scroll-list{{ '' if deleted else ' whole' }} table-scroll" style="margin-top:{{ '8px' if workspaces | length > 6 else '14px' }}">
 <table class="items panel ws-list">
   <thead><tr><th>Name</th><th>Your role</th><th class="num">Members</th><th>Contents</th><th>Last run</th><th class="num">Failed (7 days)</th></tr></thead>
   <tbody id="ws-rows">{% for w in workspaces | sort(attribute='project-name', case_sensitive=false) %}

@@ -37,7 +37,7 @@
 <span id="attention" data-tour="attention"></span>
 {{ gov_chips(counts, issue, '/governance/domains/' ~ d.id, 'attention') }}
 {% if problems %}
-<div class="scroll-list table-scroll"><table class="items panel">
+<div class="scroll-list whole table-scroll"><table class="items panel">
   <caption class="sr-only">Tables in {{ d.name }} that need attention</caption>
   <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th></tr></thead>
   <tbody>{% for x in problems %}

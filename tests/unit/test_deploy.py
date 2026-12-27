@@ -44,13 +44,24 @@ def test_build_stack_inputs_filters_env_and_enables_sim_profile(monkeypatch, tmp
     (tmp_path / ".env").write_text(
         "# comment\nDOMAIN=demo.example\nSECRET_UNUSED=nope\nDIRECTORY_SOURCE=sim\n"
     )
-    monkeypatch.setattr(d, "render", lambda txt, cpus=None: txt)
+    monkeypatch.setattr(d, "render", lambda txt, cpus=None, memory=None: txt)
     monkeypatch.setattr(d, "host_cpus", lambda S: {0, 1})
 
     compose, env, raw = d.build_stack_inputs(tmp_path, {})
     assert "profiles: [test-directory]" not in compose
     assert env == [{"name": "DOMAIN", "value": "demo.example"}]
     assert "SECRET_UNUSED=nope" in raw
+
+
+def test_the_sizes_follow_the_stacks_host_not_this_machine(monkeypatch):
+    d = _load_deploy()
+    said = {"r": SimpleNamespace(returncode=0, stdout="MemTotal:       65873712 kB\nMemFree: 1 kB\n")}
+    monkeypatch.setattr(d, "on_host", lambda S, cmd, **kw: said["r"])
+    assert round(d.host_memory({"POLDRIX_HOST": "box.lan"})) == 63
+    said["r"] = SimpleNamespace(returncode=255, stdout="")
+    assert d.host_memory({"POLDRIX_HOST": "box.lan"}) is None              # (unknown: compose.yaml's own values)
+    assert d.host_memory({"POLDRIX_DEPLOY": "portainer"}) is None
+    assert d.host_memory({}) == d.sizes.host()[0] > 0
 
 
 def test_deploy_compose_sets_docker_host_pull_and_errors(monkeypatch, tmp_path):

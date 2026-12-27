@@ -104,7 +104,7 @@
   <div class="list-head"><h2 id="h-subs">Your workspaces' subscriptions <small class="muted" id="subs-count">{{ subs | length }}</small></h2>
     {% if sub_workspaces | length > 1 %}<select id="subs-ws" aria-label="Show the subscriptions of a workspace"><option value="">All workspaces</option>
       {% for pid, label in sub_workspaces %}<option value="{{ pid }}">{{ label }}</option>{% endfor %}</select>{% endif %}</div>
-  <div class="table-scroll scroll-list" data-fill><table class="items panel" id="subs">
+  <div class="table-scroll scroll-list whole"><table class="items panel" id="subs">
     <thead><tr><th>Product</th><th>Workspace</th><th>Version</th><th>Status</th></tr></thead>
     <tbody>{% for x in subs %}
       <tr data-ws="{{ x.to_pid }}"><td class="name"><a href="/products/{{ x.product.id }}#subscribe">{{ icon('product', 'sm') }} {{ x.product.name }}</a></td>
@@ -131,7 +131,7 @@
 {% if mine %}
 <section role="tabpanel" id="tab-drafts" aria-labelledby="h-mine" hidden>
   <h2 id="h-mine">Yours and your workspaces' drafts <small class="muted">{{ mine | length }}</small></h2>
-  <div class="table-scroll scroll-list" data-fill><table class="items panel">
+  <div class="table-scroll scroll-list whole"><table class="items panel">
     <thead><tr><th>Product</th><th>Status</th><th>Version</th><th>Domain</th><th>Workspace</th></tr></thead>
     <tbody>{% for p in mine %}
       <tr><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a></td>

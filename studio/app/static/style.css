@@ -1065,12 +1065,14 @@ a.chip.active[role=button] { background: var(--accent-soft); color: var(--accent
 .nav a.nav-item.nav-pin .pin-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.name .pin-form { display: inline; margin-right: 2px; }
 
-/* long lists: a box of their own height that scrolls, filtered as you type (list-filter.js) */
+/* long lists: a box of their own height that scrolls, so what follows stays in reach; .whole: nothing follows, the list
+   runs down the page. Filtered as you type (list-filter.js) */
 .list-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .list-head h2 { margin-right: auto; }
 .list-filter { max-width: 280px; }
 .scroll-list [hidden] { display: none !important; }
 .scroll-list { max-height: min(60vh, 640px); overflow-y: auto; }
+.scroll-list.whole { max-height: none; }
 .cards.scroll-list { max-height: min(46vh, 420px); padding: 2px; }
 .scroll-list > table thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
 .scroll-list > table { overflow: clip; }          /* (hidden would make the table its own scroller: the header wouldn't stick) */
@@ -1636,7 +1638,7 @@ table.sec-cols td:first-child code { display: inline-block; max-width: 100%; ove
 /* Long text in pre blocks inside cards scrolls instead of being cut off. */
 .card pre { overflow-x: auto; max-width: 100%; }
 /* An item's name in a list: long names wrap inside it, next to its star, instead of dropping under it. */
-table.items td.name > a { max-width: calc(100% - 28px); vertical-align: middle; }
+table.items td.name > a { max-width: calc(100% - 40px); vertical-align: middle; }
 /* Variable library: the type fits ("boolean", not "boole"), and the row's controls share one middle line. */
 #vl-table select { width: auto; min-width: 104px; }
 #vl-table td { vertical-align: middle; }

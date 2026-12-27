@@ -163,3 +163,18 @@ def _url(name: str) -> str:
     from urllib.parse import quote
     cat, sch, tab = name.split(".", 2)
     return f"/w/{lakefiles.project_of(cat)}/lh/{cat}?schema={quote(sch)}&table={quote(tab)}"
+
+
+# ── who can read it ───────────────────────────────────────────────────────
+def readers(roles: dict[str, str], catalog: str, schema: str, table: str, limited: bool, names: dict[str, str] | None = None) -> dict:
+    """The people of its workspace who can read a table, by role: {"all": how many read all of it, "part": how many within its rules,
+    "read": names, "change": names}. Names only when given (who may see the workspace's members); readers count where a data
+    access role gives them the table."""
+    from . import dataroles, tablesecurity
+    given = {m for r in dataroles.of_lakehouse(catalog) if schema in r["tables"] or f"{schema}.{table}" in r["tables"] for m in r["members"]}
+    change = [u for u, role in roles.items() if role in tablesecurity.WRITERS]
+    read = [u for u, role in roles.items() if role == "viewer" or (role == "reader" and u in given)]
+
+    def called(ids):
+        return sorted((names[u] for u in ids if u in names), key=str.lower) if names else []
+    return {"all": len(change) + (0 if limited else len(read)), "part": len(read) if limited else 0, "read": called(read), "change": called(change)}

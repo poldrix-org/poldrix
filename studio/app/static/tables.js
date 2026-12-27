@@ -2,6 +2,7 @@
 // Small things of the table, report and incident pages.
 // - "Used by" under a column (_gov_table.html): opens a row under it with where it comes from and what uses it, and closes it again.
 // - data-copy-from="#id": copies that field's text (a message to paste in a chat); without a clipboard the text is selected.
+// - data-opens="#id": opens that form, and closes it and the others of its row again.
 (() => {
   const flip = (a, open) => { a.setAttribute("aria-expanded", open); a.textContent = open ? "Hide uses" : "Used by"; };
   document.addEventListener("click", (e) => {
@@ -14,6 +15,15 @@
       tr.className = "cu-row"; td.colSpan = row.cells.length; td.setAttribute("aria-live", "polite"); td.innerHTML = '<span class="muted">Looking it up…</span>';
       tr.append(td); row.after(tr); flip(a, true);
       htmx.ajax("GET", a.dataset.colUses, {target: td, swap: "innerHTML"});
+      return;
+    }
+    const o = e.target.closest("[data-opens]");
+    if (o) {
+      for (const x of o.parentElement.querySelectorAll("[data-opens]")) {
+        const form = document.querySelector(x.dataset.opens), open = x === o && form.hidden;
+        form.hidden = !open; x.setAttribute("aria-expanded", open);
+        if (open) form.querySelector("input:not([type=hidden]), select, textarea")?.focus();
+      }
       return;
     }
     const b = e.target.closest("[data-copy-from]"), from = b && document.querySelector(b.dataset.copyFrom);

@@ -304,10 +304,10 @@ TOUR = Tour(
              "open the app's page and get the app itself. Each published version is kept under <b>Versions</b>.",
              where=app_page, highlight="#ide-publish, #ide-versions", check=publish_check, do=publish_do, fabric="Publish and share the app"),
         Step("rule", "Same app, each person's data",
-             "Open <code>{lh}.sales.orders</code>, its <b>Security</b> tab, and add a row rule for <b>everyone</b>: <code>sales_rep = {{{{ username }}}}</code>. Save.<br>"
+             "Open <code>{lh}.sales.orders</code>, its <b>Security</b> tab, <b>Add a row rule…</b> for <b>every viewer</b>: <code>sales_rep = {{{{ username }}}}</code>. Save.<br>"
              "Now a <b>viewer</b> of this workspace who opens the app sees only their own sales: the app changes nothing, because it reads as them. "
              "You're the workspace's admin, so you still see everything. (To try it, add a colleague under <b>Manage access</b> as a viewer.)",
-             where="/w/{pid}/lh/{lh}?schema=sales&table=orders", highlight='[data-tab="security"], #security-row',
+             where="/w/{pid}/lh/{lh}?schema=sales&table=orders", highlight='[data-tab="security"], [data-opens="#security-row"]',
              snippet=lambda ctx: "sales_rep = {{ username }}", snippet_label="Row filter", check=rule_check, do=rule_do, fabric="Row-level security (OneLake security roles)"),
     ],
 )

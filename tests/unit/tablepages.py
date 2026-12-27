@@ -75,7 +75,7 @@ def web(fresh_db, monkeypatch):
         return [{"sub": s, "username": s, "name": n, "email": f"{s}@example.org", "enabled": True} for s, n in PEOPLE]
 
     async def members(ops, pid):
-        return [{"id": f"oidc~{s}", "sub": s, "name": n, "email": f"{s}@example.org", "type": "human"} for s, n in PEOPLE]
+        return [{"id": f"oidc~{s}", "sub": s, "name": n, "email": f"{s}@example.org", "type": "human", "role": w.roles[s]} for s, n in PEOPLE if s in w.roles]
 
     async def describe(user, catalog, schema, table):
         return [{"name": n, "type": t} for n, t in COLUMNS.get(table, COLUMNS["fact_sales"])]

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from html import escape
 from urllib.parse import quote
-from .. import readiness
+from .. import dataroles, readiness
 from .. import (
     audit, governance, groups as grp, history, jobs, anomalies, privatedata, lakeviews, mailer, maintenance, marks, dropped, db, sharing,
     quality, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, schedules, services as svc, tablesecurity, tablestate)
@@ -95,11 +95,16 @@ async def _security_tab(request, user, pid, catalog, schema, table, message="", 
                     "people": sorted(({"name": m.get("name") or m.get("email"), "here": f"oidc~{m['sub']}" in viewers} for m in g["members"]),
                                      key=lambda m: (not m["here"], (m["name"] or "").lower()))} for g in grp.listing()]
     names = {**{g["ref"]: g["name"] for g in groups_}, **{m["id"]: m["name"] for m in people_}}
+    ruled = bool(x and (x["definition"].get("rows") or x["definition"].get("columns") or x["definition"].get("model")))
+    try:                                                # (names for who sees the workspace's members on Data access too; others a count)
+        who = tablestate.readers(roles if admin else await dataroles.workspace_roles(pid), catalog, schema, table, ruled, {m["id"]: m["name"] for m in people_})
+    except ApiError:
+        who = None
     shares = sharing.of_table(catalog, schema, table)
     today = dt.date.today()
     terms = {"today": today.isoformat(), "default": (today + dt.timedelta(days=sharing.POLICY_DAYS)).isoformat(), "first": (today + dt.timedelta(days=1)).isoformat(),
              "last": (today + dt.timedelta(days=sharing.MOST_DAYS)).isoformat(), "soon": sharing.SOON_DAYS, "days": sharing.POLICY_DAYS}
-    return _part(request, "_table_security.html", user, pid=pid, catalog=catalog, schema=schema, table=table, x=x, admin=admin, limited=limited, people=people_, columns=columns, groups=groups_,
+    return _part(request, "_table_security.html", user, pid=pid, catalog=catalog, schema=schema, table=table, x=x, admin=admin, limited=limited, who=who, ruled=ruled, people=people_, columns=columns, groups=groups_,
                  private=private, can_write=(await nbstore.access(user, pid))[1], shares=[sharing.listed(s, wss, today) for s in shares],
                  ended=[sharing.listed(s, wss, today) for s in sharing.ended_of_table(catalog, schema, table)], flags=sharing.flags(catalog, schema, table, shares), terms=terms,
                  share_to=sorted(((p, n, sharing.crosses(pid, catalog, schema, table, p)) for p, n in wss.items() if p != pid), key=lambda x: x[1].lower()),

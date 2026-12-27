@@ -6842,7 +6842,7 @@ def share_policy(c: Ctx):
             "asyncio.run(sharing.reconcile()); print(len(sharing.ended_of_table('" + c.lh + "', 'bronze', 'sp_ledger')))")).stdout.strip()
         check("past its end date, reconcile ends it", out.splitlines()[-1:] == ["1"], out[-300:])
         t = strip(c.s.get(f"{T}/security", params={"schema": "bronze", "table": "sp_ledger"}).text)
-        check("...listed as ended lately, not shared any more", "Ended lately (1)" in t and "Only this workspace can read it" in t, t[:600])
+        check("...listed as ended lately, not shared any more", "Ended lately (1)" in t and "No other workspace reads it directly" in t, t[:600])
         out = rest("list_shared_tables", workspace=pid2).json()
         check("...the other side sees it ended too", not out.get("shared_with_this_workspace") and any(x["table"] == f"{c.lh}.bronze.sp_ledger" for x in out.get("ended", [])), str(out)[:400])
     finally:

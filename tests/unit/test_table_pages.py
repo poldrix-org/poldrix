@@ -122,3 +122,56 @@ def test_nothing_known_is_said_and_only_members_ask(lake):
     db.x("delete from lake_views")
     assert uses(lake) == "Made from No column that Poldrix knows of. Used by Nothing that Poldrix knows of."
     assert lake.as_("dan").get(f"{LH}/table/column-uses?{FACT}&column=amount").status_code in (403, 404)
+
+
+# ── who can read it (the Security tab) ──
+SECURITY = f"{LH}/table/security?{FACT}"
+
+
+def who(web):  # noqa: F811
+    page = web.get(SECURITY)
+    assert page.status_code == 200, page.text[:400]
+    return said(page.text.split('id="sec-who"')[1].split("</div>")[0].split(">", 1)[1])
+
+
+def test_an_admin_reads_the_names_and_opens_the_forms_on_request(web):  # noqa: F811
+    web.roles["dan"] = "reader"
+    assert who(web.as_("ann")) == ("3 people in this workspace can read all of it Cleo Diaz as a viewer. Ann Bell and Bob Lind can also change it. "
+                                   "No rows are limited and no columns are masked. No other workspace reads it directly. Who can read the lakehouse")
+    page = web.get(SECURITY).text
+    assert all(re.search(rf'<form[^>]*id="{i}" hidden>', page) and f'data-opens="#{i}"' in page for i in ("security-row", "security-column"))
+
+
+def test_others_get_a_count_without_names(web):  # noqa: F811
+    for sub in ("bob", "cleo"):
+        got = who(web.as_(sub))
+        assert got.startswith("3 people in this workspace can read all of it No rows are limited") and not any(n in got for n in ("Ann", "Cleo", "Bob"))
+    assert "data-opens" not in web.get(SECURITY).text and "Look for private data now" not in web.get(SECURITY).text
+
+
+def test_a_reader_counts_where_a_role_gives_them_the_table():
+    from app import tablestate as ts
+    roles, names = {"a": "admin", "r": "reader", "s": "reader"}, {"a": "Ann", "r": "Ria", "s": "Sam"}
+    for tables, got in ((["gold"], ["Ria"]), (["gold.fact_sales"], ["Ria"]), (["silver"], [])):
+        db.x("delete from data_roles")
+        db.x("insert into data_roles (project_id, catalog, name, tables, folders, members) values (?,?,?,?,?,?)", SALES, "sales", "R", json.dumps(tables), "[]", json.dumps(["r"]))
+        assert ts.readers(roles, "sales", "gold", "fact_sales", False, names) == {"all": 1 + len(got), "part": 0, "read": got, "change": ["Ann"]}
+    assert ts.readers({"a": "admin", "v": "viewer"}, "sales", "gold", "fact_sales", True) == {"all": 1, "part": 1, "read": [], "change": []}
+
+
+def test_rules_and_shares_are_in_the_answer(web, monkeypatch):  # noqa: F811
+    from app import sharing, tablesecurity
+    monkeypatch.setattr(tablesecurity, "get", lambda *a: {"definition": {"rows": [{"people": ["*"], "filter": "amount > 0"}], "columns": [{"column": "margin_pct", "mask": "null", "except": []}]}})
+    monkeypatch.setattr(sharing, "of_table", lambda *a: [{"id": 1, "project_id": SALES, "to_pid": FINANCE, "table_id": "t", "by": "Ann", "at": 1, "until": "", "reason": "", "policy": "within"}])
+    got = who(web.as_("ann"))
+    assert got.startswith("2 people in this workspace can read all of it, 1 within its rules Cleo Diaz as a viewer, within its rules. Ann Bell and Bob Lind can also change it.")
+    assert "limited by 1 rule. 1 column is masked for viewers. 1 other workspace reads it directly." in got
+    assert "Finance" not in web.get(SECURITY).text                                # (a workspace they aren't in: not named)
+
+
+def test_the_quality_tabs_forms_open_on_request_once_there_are_checks(web):  # noqa: F811
+    url = f"{LH}/table/quality?{FACT}"
+    assert 'id="quality-add">' in web.get(url).text                               # (nothing yet: the form is what the tab is for)
+    table_checks("sales.gold.fact_sales", ("not_null", ["sale_id"], {}, 1, "fail", {}))
+    page = web.get(url).text
+    assert 'id="quality-add" hidden>' in page and 'id="quality-settings" hidden>' in page and "No schedule: checked when somebody or a pipeline does it" in said(page)

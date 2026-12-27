@@ -53,7 +53,7 @@ ON_HOST = host_argv()
 SECTIONS = ["notebooks", "tokens", "isolation", "reports", "pipelines", "realtime", "sharing"]
 EXTRA = ["schedule",            # slow (waits for a cron tick): only when named in --only
          "long_run",            # slow (about 105 minutes): a run outlives its first sign-in
-         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1", "governed_writeback", "source_limits", "ml_record"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
+         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1", "workspace_requests", "governed_writeback", "source_limits", "ml_record"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
 
 
 def results_only(page: str, *, strip_to_report: bool = True) -> str:
@@ -4262,7 +4262,7 @@ def copy_job(c: Ctx):
     check("...with a suggestion per table", re.search(r'name="t\.public\.orders\.mode".*?<option value="append" selected', t, re.S) is not None, strip(t)[:400])
     form = {"name": f"CJ {c.run}", "connection": "cjpg", "lakehouse": c.lh, "schema": "cj", "schedule": "", "parallel": "2",
             "table": ["public.orders", "public.customers"],
-            "t.public.orders.target": "orders", "t.public.orders.mode": "append", "t.public.orders.watermark": "",
+            "checks": "1", "t.public.orders.pk": "id", "t.public.orders.target": "orders", "t.public.orders.mode": "append", "t.public.orders.watermark": "",
             "t.public.customers.target": "customers", "t.public.customers.mode": "upsert", "t.public.customers.keys": "id", "t.public.customers.watermark": "created_at"}
     r = c.s.post(f"{W}/copyjobs", headers=O, data=form)
     check("only new rows without a column is refused", "needs a column that grows" in strip(r.text) and 'value="public.customers"' in r.text, strip(r.text)[:300])
@@ -4292,6 +4292,8 @@ def copy_job(c: Ctx):
         st = run_it()
         t = strip(c.s.get(f"{W}/pipelines/{cid}").text)
         check(f"a second run copies nothing new: {st}", st == "success" and count("orders") == "20000" and count("customers") == "500" and " 0 " in t[t.find("public.orders"):][:300], t[t.find("Tables"):][:500])
+        q = strip(c.s.get(f"{W}/lh/{c.lh}/table/quality", params={"schema": "cj", "table": "orders"}).text)
+        check("...and the table it made has its checks", "as usual" in q and "unique" in q.lower(), q[:500])
         r = c.s.get(f"{W}/copyjobs/{cid}/edit")
         check("its editor keeps the tables", 'value="public.orders"' in r.text and f"CJ {c.run}" in r.text, strip(r.text)[:300])
         items = c.s.get(f"{W}").text
@@ -8103,6 +8105,49 @@ def teardown(c: Ctx, ok: bool):
             time.sleep(2)
         requests.delete(f"{hub}/users/{name}", headers=hh)
     remote(f"docker volume rm open_{c.nb} >/dev/null 2>&1")
+
+
+def workspace_requests(c: Ctx):
+    """A new workspace with a domain someone else owns and a second admin; its owner confirms the domain. Someone who isn't in a
+    workspace asks to join it, and its admin lets them in."""
+    O, strip = {"Origin": STUDIO}, lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())
+    c.ensure_user(c.user2, False)
+    s2 = requests.Session()
+    c.login(s2, f"{STUDIO}/login", c.user2)
+    studio = lambda code: remote("docker exec -i -e PYTHONPATH=/srv/studio poldrix-studio-1 python -W ignore -", stdin=code).stdout.strip().splitlines()   # noqa: E731
+    did = (studio("import asyncio; from app import datagov as g; g._dir['at'] = 0\n"
+                  f"p = asyncio.run(g.person('{c.user2}')); d = g.save_domain(None, 'E2E asked {c.run}', '', 'e2e')\n"
+                  "g.set_person(d, p, 'owner', True, 'e2e'); print(d)") or [""])[-1]
+    check("a domain someone else owns", did.isdigit(), did)
+    made = ""
+    try:
+        r = c.s.post(f"{STUDIO}/workspaces", headers=O, data={"name": f"E2E asked {c.run}", "domain_id": did, "second_admin": f"{c.user2}@example.invalid"})
+        made = (re.search(r"/w/([0-9a-f-]{36})", r.url) or [None, ""])[1]
+        check("a workspace with a domain and a second admin", made and "asked to confirm" in r.text and "is an admin too" in r.text, f"{r.url} {strip(r.text)[:300]}")
+        check("...who is in it", s2.get(f"{STUDIO}/w/{made}").status_code == 200, "")
+        r = s2.get(f"{STUDIO}/governance/domains/{did}")
+        check("the domain's owner is asked", f"E2E asked {c.run}" in r.text and "onfirm" in r.text, strip(r.text)[:400])
+        got = studio(f"from app import db; print(len(db.q('select 1 from workspace_domains where project_id=?', '{made}')))")
+        check("...and it isn't theirs before they said yes", got[-1:] == ["0"], str(got))
+        s2.post(f"{STUDIO}/governance/domains/{did}/workspaces/{made}", headers=O, data={"on": "1"})
+        got = studio(f"from app import db; print([r['domain_id'] for r in db.q('select domain_id from workspace_domains where project_id=?', '{made}')], len(db.q('select 1 from domain_proposals where project_id=?', '{made}')))")
+        check("confirmed: in the domain, nothing left to answer", got[-1:] == [f"[{did}] 0"], str(got))
+        check("someone outside can't open the first workspace", s2.get(f"{STUDIO}/w/{c.pid}").status_code in (403, 404), "")
+        got = studio("import asyncio; from app import datagov as g, wsrequests as w; from app.auth import User; g._dir['at'] = 0\n"
+                     f"async def go():\n    p = await g.person('{c.user2}')\n    u = User(sid='', sub=p['sub'], username='{c.user2}', name='Second', token='')\n"
+                     f"    print(await w.ask_to_join(u, '{c.pid}', 'e2e'), await w.ask_to_join(u, '{c.pid}', 'again'), w.open_joins('{c.pid}')[0]['id'])\nasyncio.run(go())")
+        check("they ask to join, once", bool(got) and got[-1].startswith("True False "), str(got)[-400:])
+        rid = got[-1].split()[-1]
+        t = strip(c.s.get(f"{STUDIO}/w/{c.pid}/settings").text)
+        check("its admin sees who asks", "Asking to join" in t and "Second" in t, t[:400])
+        r = s2.post(f"{STUDIO}/w/{c.pid}/joins/{rid}", headers=O, data={"role": "admin"})
+        check("who asks can't answer it", s2.get(f"{STUDIO}/w/{c.pid}").status_code in (403, 404), f"{r.status_code}")
+        r = c.s.post(f"{STUDIO}/w/{c.pid}/joins/{rid}", headers=O, data={"role": "viewer"})
+        check("let in as a viewer", "is a viewer here now" in html.unescape(r.text) and s2.get(f"{STUDIO}/w/{c.pid}").status_code == 200, strip(r.text)[:300])
+    finally:
+        if made:
+            c.s.post(f"{STUDIO}/w/{made}/delete", headers=O, data={"confirm": f"E2E asked {c.run}", "name": f"E2E asked {c.run}"})
+        studio(f"from app import db; db.x('delete from domain_people where domain_id=?', {did or 0}); db.x('delete from workspace_domains where domain_id=?', {did or 0}); db.x('delete from domains where id=?', {did or 0})")
 
 
 def handover(c: Ctx):

@@ -472,15 +472,15 @@ TOUR = Tour(
              fabric="Run all; refresh the lakehouse: views under silver and gold"),
         Step("lineage", "Lineage and the data quality report",
              "Open the lakehouse's <b>Lake views</b> pane (⋯ beside Notebook). <b>Lineage</b> draws what each view reads: bronze tables on "
-             "the left, then silver, then gold. That order is how a refresh runs. The <b>data quality report</b> shows "
+             "the left, then silver, then gold. That order is how a refresh runs. The <b>Checks</b> tab shows "
              "each constraint and how many rows it caught on the last refresh: <code>sales_quantity_chk</code> drops "
              "most orders, because in this synthetic sample few orders have a sales row.",
-             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="[data-lineage], #lv-quality",
+             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="[data-lineage], [data-part=\"lv-quality\"]",
              check=lineage_check, tools=("Materialized lake views",),
              fabric="Materialized lake views → Manage (lineage), Data quality report"),
         Step("schedule", "Schedule the refresh",
              "New raw files should flow up through silver and gold without anyone re-running the notebook. In "
-             "<b>Lake views → Schedule</b>, open <b>Schedule refresh…</b>, pick a time and save it: that creates a <b>pipeline</b> with "
+             "<b>Lake views</b>, open <b>Schedule refresh…</b> under the title, pick a time and save it: that creates a <b>pipeline</b> with "
              "one SQL step, <code>REFRESH MATERIALIZED LAKE VIEWS</code>, run as the workspace identity (not as you), "
              "which refreshes every view in lineage order.",
              where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="#lv-schedule-new",

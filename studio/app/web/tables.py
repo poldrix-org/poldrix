@@ -664,8 +664,15 @@ async def lh_table_history_copy(request: Request, pid: str, catalog: str, schema
 
 # ── table maintenance (maintenance.py) ──
 def _maintenance_pane(request, user, pid, catalog, can_write, **ctx):
+    # what failed first, then the most small files; a night is what was maintained within half a day of the newest
+    rows = [{**t, "cleaned": any(w in (t["message"] or "") for w in ("compacted", "expired", "rewritten", "cleaned"))} for t in maintenance.tables_for(catalog)]
+    rows.sort(key=lambda t: (t["status"] == "success", -(t["small"] or 0), -(t["files"] or 0)))
+    last = max((t["at"] or 0 for t in rows), default=0)
+    fresh = [t for t in rows if last and (t["at"] or 0) > last - 43200]
+    night = {"n": len(fresh), "day": tpl.env.filters["ts"](last)[:10] if last else "", "cleaned": sum(t["cleaned"] for t in fresh),
+             "failed": sum(t["status"] != "success" for t in rows), "older": len(rows) - len(fresh)}
     return _part(request, "_maintenance.html", user, pid=pid, catalog=catalog, can_write=can_write, s=maintenance.settings(catalog),
-                 tables=maintenance.tables_for(catalog), identity=pl.identity(pid) is not None, start=maintenance.START,
+                 tables=rows, night=night, identity=pl.identity(pid) is not None, start=maintenance.START,
                  end=maintenance.END, orphan_days=maintenance.ORPHAN_DAYS, max_days=maintenance.MAX_KEEP_DAYS, **ctx)
 
 
@@ -722,8 +729,11 @@ async def _lakeviews_pane(request, user, pid, catalog, message="", error=False, 
     schedules = [p for p in pl.list_for(pid) if any(
         s.get("kind") == "sql" and s.get("lakehouse") == catalog and lakeviews.is_statement(s.get("sql", ""))
         for s in p["steps"])]
+    from .. import shownames
+    runs = lakeviews.runs_for(catalog, 10)
+    names = await shownames.of({r["who"] for r in runs}, {w["project-id"]: w["project-name"] for w in await svc.workspaces(user)})
     return _part(request, "_lakeviews.html", pid=pid, catalog=catalog, views=views, can_write=can_write, watch=lakeviews.watching(catalog),
-                 lineage=lakeviews.lineage(catalog) if views else [], runs=lakeviews.runs_for(catalog, 10),
+                 lineage=lakeviews.lineage(catalog) if views else [], runs=runs, names=names,
                  schedules=schedules, message=message, error=error,
                  job=job, job_elapsed=int(time.time() - job["started"]) if job else 0)
 

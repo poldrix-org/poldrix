@@ -98,6 +98,21 @@ def test_lineage_names_a_product_views_product_and_leaves_out_its_own_lakehouse(
     assert "finance.core.ledger" in text and "Used by (1) gold.monthly lake view" in text
 
 
+def test_maintenance_says_how_the_night_went_with_what_failed_and_small_files_first(lake):
+    from app import maintenance
+    maintenance.init()
+    day = 1798000000
+    db.x("delete from table_maintenance")
+    for name, at, status, message, small in (("a", day, "success", "", 1), ("b", day, "success", "1 snapshot expired; statistics refreshed", 7), ("c", day, "failed", "compact: no", 0),
+                                             ("d", day, "success", "statistics refreshed", 3), ("old", day - 200000, "success", "", 0)):
+        db.x("insert into table_maintenance (catalog, schema_name, table_name, at, status, message, files, bytes, small, deletes, snapshots) values ('sales','gold',?,?,?,?,9,10,?,0,1)",
+             name, at, status, message, small)
+    text = said(lake.get(f"{LH}/maintenance").text)
+    assert re.search(r"1 failed 4 tables maintained on 20\d\d-\d\d-\d\d , 1 cleaned up\. 1 last maintained before that\. Earlier states are kept", text)
+    at = [text.index(f"gold.{n} ") for n in ("c", "b", "d", "a", "old")]
+    assert at == sorted(at)
+
+
 def test_the_way_back_follows_the_freshness_column_else_the_newest_input(lake):
     lake.changed["sales.silver.customers"] = time.time()                          # (changed last, but the dates don't come from it)
     table_checks("sales.gold.fact_sales", FRESH)
@@ -166,7 +181,7 @@ def test_others_get_a_count_without_names(web):  # noqa: F811
     for sub in ("bob", "cleo"):
         got = who(web.as_(sub))
         assert got.startswith("3 people in this workspace can read all of it No rows are limited") and not any(n in got for n in ("Ann", "Cleo", "Bob"))
-    assert "data-opens" not in web.get(SECURITY).text and "Look for private data now" not in web.get(SECURITY).text
+    assert "data-opens" not in web.get(SECURITY).text and "Look for private data" not in web.get(SECURITY).text
 
 
 def test_a_reader_counts_where_a_role_gives_them_the_table():

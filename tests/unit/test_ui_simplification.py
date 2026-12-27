@@ -206,6 +206,23 @@ def test_connections_used_by_renders_wrapping_chips():
     assert '<span class="conn-share-name">WWI Sales [dev]</span>' in html
     assert 'class="conn-share-stop"' in html
     assert 'class="conn-share-form"' in html
+    assert "Shared with 2 workspaces" in " ".join(re.sub(r"<[^>]+>", " ", html).split()) and "conn-share-form" not in html.split('class="conn-used-col"', 1)[1].split("</td>", 1)[0]
     # Must not use right-aligned .row-actions inside Used by
     used_td = html.split('class="conn-used-col"', 1)[1].split("</td>", 1)[0]
     assert 'class="row-actions"' not in used_td
+
+
+def test_secrets_fold_under_the_databases_and_open_when_one_fails():
+    row = lambda name, kind: {"name": name, "kind": kind, "host": "h", "port": 1, "database": "", "username": "", "created_at": 1, "created_by": "admin", "options": None}     # noqa: E731
+    use = lambda status: {"here": [{"id": i, "name": f"pl_{i}", "kind": "pipeline", "url": "/", "last": {"status": status, "start": 1, "seconds": 1, "id": "r"}} for i in (1, 2)], "there": {}}   # noqa: E731
+
+    def page(status):
+        return tpl.get_template("connections.html").render(
+            request=_req("/w/p1/connections"), user=None, nav_workspaces=[], ws={"project-id": "p1", "project-name": "W"}, connections=[row("tok", "secret"), row("erp", "postgres")],
+            kinds={"secret": ("Secret", 443), "postgres": ("PostgreSQL", 5432)}, uses={"tok": use(status)}, used_words=lambda r: f"{len(r)} pipelines", for_functions=set(), query_kinds=[])
+    said = lambda h: " ".join(re.sub(r"<[^>]+>", " ", h).split())      # noqa: E731
+    fine, bad = page("success"), page("failed")
+    assert fine.index(">erp<") < fine.index(">tok<") and "Secrets for Web steps 1, 2 uses, none failing" in said(fine) and '<tr data-g="secrets" hidden>' in fine
+    assert "1, 2 uses, 2 failing" in said(bad) and '<tr data-g="secrets">' in bad
+    cell = said(bad.split('class="conn-used-col"')[2])
+    assert cell.index("pl_1") < cell.index("Show all") < cell.index("pl_2")          # (one that failed is named; the rest opens)

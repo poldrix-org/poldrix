@@ -2243,6 +2243,7 @@ fieldset.agent-tables-box { min-width: 0; }
   .explorer.folded > aside > :not(.side-actions), .explorer.folded .side-actions > :not(.side-fold) { display: none; }
   .explorer.folded .side-actions { border: 0; margin: 0; padding: 0; } .explorer.folded .side-fold { display: inline-flex; }
   .explorer.folded > section > .page-head:first-child :is(h1, .table-title) { padding-left: 88px; } .explorer.folded > section > .page-head:first-child .table-title h1 { padding-left: 0; }
+  .explorer.folded > section > .page-head:first-child > .h-title { padding-left: 88px; } .explorer.folded > section > .page-head:first-child > .h-title h1 { padding-left: 0; }
   .explorer.folded > section:not(:has(> .page-head:first-child)) { padding-top: 62px; }
 }
 /* a table's Quality tab: how its checks stand on one line; why one fails directly under it */
@@ -2263,3 +2264,27 @@ fieldset.agent-tables-box { min-width: 0; }
 #quality-detail { scroll-margin-top: 72px; } #quality-detail:not(:empty) { margin-bottom: 14px; } #dq-affected > small.muted { display: inline-block; margin: 0 0 10px; }
 /* the tables with rules, under who reads the lakehouse */
 .access-limited { margin: 10px 0; border: 0; padding: 0; background: none; box-shadow: none; } .access-limited > summary { cursor: pointer; font-weight: 400; } .access-limited .as-link { color: var(--accent-2); text-decoration: underline; } .access-limited ul { columns: 260px; margin: 8px 0; padding-left: 18px; }
+#an-result { margin-top: 14px; }
+/* an alert: what it watches beside when it checks and what it does; the texts show in full */
+.al-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 22px 28px; align-items: start; margin-bottom: 16px; } .al-cols > div { min-width: 0; }
+.al-form h2 { font-size: 14px; margin: 22px 0 10px; } .al-cols > div > h2:first-child { margin-top: 0; } .al-form textarea { field-sizing: content; min-height: 4.5em; max-height: 60vh; }
+.al-more { display: flex; gap: 8px; flex-wrap: wrap; } .al-form #alert-test { margin-top: 10px; overflow-x: auto; }
+/* connections: what uses each is a count, the names open; the secrets are one line */
+.conn-table .conn-all { margin-top: 2px; font-size: 13px; } .conn-table .conn-all > summary { cursor: pointer; color: var(--accent-2); font-size: 12.5px; font-weight: 400; } .conn-table .conn-all > div { margin-top: 6px; } .conn-table .conn-all .conn-pipe { white-space: normal; }
+.conn-table tr:has(.conn-all[open]) > td { vertical-align: top; } .conn-table .row-group .conn-fold { display: flex; justify-content: space-between; gap: 12px; width: 100%; } .conn-table .row-group .conn-fold[data-folds][aria-expanded]::before { content: none; }
+.conn-table .row-group .conn-fold::after { content: "Show"; color: var(--accent-2); font-weight: 400; } .conn-table .row-group .conn-fold[aria-expanded="true"]::after { content: "Hide"; }
+/* maintenance: last night in one line, one line per table */
+.mt-line { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin: 0 0 14px; font-size: 14px; } .mt-line .as-link { color: var(--accent-2); text-decoration: underline; }
+.mt-keep { max-width: 640px; margin-bottom: 14px; } .mt-keep input[type=number] { width: 6em; } .mt-table .mt-did { border: 0; padding: 0; margin: 0; background: none; } .mt-table .mt-did > summary { cursor: pointer; font-weight: 400; }
+.mt-table .num small { white-space: nowrap; }
+/* lake views: state and schedule under the title, then tabs that switch */
+#lake-views .sub .status { margin-right: 4px; } #lv-schedule { margin: 0 0 14px; } details.lv-new { display: block; border: 0; padding: 0; margin: 6px 0 0; background: none; box-shadow: none; } .lv-new > summary { display: inline-flex; } .lv-new > .card { margin-top: 10px; }
+section[role=tabpanel] > .lineage { padding-top: 6px; }
+@media (max-width: 700px) { .lineage { flex-direction: column; gap: 14px; overflow: visible; } .lineage-col { width: 100%; min-width: 0; } .lineage-edges { display: none; } }
+/* Use in Excel: the button, and beside it what to do */
+.xl-pane > h1 { margin: 0 0 10px; font-size: 18px; } .xl-schema { display: flex; align-items: center; gap: 10px; max-width: 420px; } .xl-schema select { margin: 0; }
+.xl-open { display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: center; margin: 14px 0; } .xl-open-btns { display: flex; flex-wrap: wrap; gap: 8px; } .xl-open ol { flex: 1 1 320px; margin: 0; padding-left: 20px; } .xl-open li { margin: 3px 0; } .xl-other { margin-top: 14px; }
+/* a page's icon stands beside its title, not halfway down the text under it */
+.page-head .h-title { display: flex; gap: 12px; align-items: flex-start; } .page-head .h-title > .ico { flex: 0 0 auto; } .conn-table .row-group .conn-fold::after { flex: 0 0 auto; }
+/* a hint under a field: as much room after it as between fields */
+.am-form label > select:has(+ small:not(:empty)) { margin-bottom: 4px; } .am-form label > select + small { display: block; margin-bottom: 14px; } .am-form label > select + small:empty { display: none; }

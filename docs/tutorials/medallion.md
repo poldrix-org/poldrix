@@ -31,8 +31,8 @@ report on gold.
 | 3 | Tables → New schema shortcut → Files/tutorial, rename to `bronze` | Files → `tutorial` → on each folder **Load to table (all files)**, schema `bronze`, table = folder name, values with leading zeros **read as numbers** |
 | 4 | Upload the tutorial's Notebook, attach the lakehouse | **+ New item → Notebook**, paste the cells (each a `%%sql` cell) |
 | 5 | Run all | the notebook page's **Run all** |
-| 6 | Materialized lake views → Manage: lineage; Data quality report | Lakehouse → **Lake views**: Lineage, Data quality report, Recent runs |
-| 7 | Manage schedules → New schedule | Lake views → **Schedule**: Repeat (minutes, hourly, daily, weekly with days, monthly, or custom cron) and a time, e.g. daily at 07:15; **Change** edits it later. It is a pipeline with one SQL step, `REFRESH MATERIALIZED LAKE VIEWS`. |
+| 6 | Materialized lake views → Manage: lineage; Data quality report | Lakehouse → **Lake views**: Lineage, Checks (the data quality report), Recent runs |
+| 7 | Manage schedules → New schedule | Lake views → **Schedule refresh…**: Repeat (minutes, hourly, daily, weekly with days, monthly, or custom cron) and a time, e.g. daily at 07:15; **Change** edits it later. It is a pipeline with one SQL step, `REFRESH MATERIALIZED LAKE VIEWS`. |
 | 8 | Run the schedule, Monitor hub | Pipeline → **Run now**; Monitor; Lake views → Recent runs |
 | 9 | (SQL analytics endpoint) | Lakehouse → **SQL**, Save as query… |
 | 10 | (Power BI on gold) | **+ New item → Report**, **+ Add chart** ×4 |

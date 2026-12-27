@@ -4,10 +4,26 @@
 // - data-copy-from="#id": copies that field's text (a message to paste in a chat); without a clipboard the text is selected.
 // - data-table-tab="quality": a link to a tab of the table; on the table's own page it opens the tab.
 // - data-opens="#id": opens that form, and closes it and the others of its row again; data-closes="#id" (Cancel) closes it.
+// - data-adds="#id" (+ Call a webhook): shows that part of a form, for good.
 // - a link to a part of a table's governance information (#gov-people, the contract, the AI drafts) opens the tab it's in, and
 //   the form for what's missing there (data-missing).
 // - rows under a heading (tr.row-group with a data-folds="key" button; its rows data-g="key") fold and open; chips (data-only="word"
 //   in data-only-in="#table") leave the rows whose data-is has that word, folded or not.
+// - role="tab" data-part="id" buttons: show that part, hide the other tabs' (arrow keys too).
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[role=tab][data-part]");
+  if (!b) return;
+  for (const t of b.closest("[role=tablist]").querySelectorAll("[data-part]")) {
+    t.classList.toggle("active", t === b); t.setAttribute("aria-selected", t === b); t.tabIndex = t === b ? 0 : -1;
+    document.getElementById(t.dataset.part).hidden = t !== b;
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const b = e.target.closest?.("[role=tab][data-part]"), way = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+  if (!b || !way) return;
+  const all = [...b.closest("[role=tablist]").querySelectorAll("[data-part]")], to = all[(all.indexOf(b) + way + all.length) % all.length];
+  to.click(); to.focus();
+});
 (() => {
   const only = (table, word) => {
     for (const r of table.querySelectorAll("tr[data-g]")) {
@@ -55,6 +71,12 @@
         form.hidden = !open; x.setAttribute("aria-expanded", open);
         if (open) form.querySelector("input:not([type=hidden]), select, textarea")?.focus();
       }
+      return;
+    }
+    const n = e.target.closest("[data-adds]");
+    if (n) {
+      const what = document.querySelector(n.dataset.adds);
+      what.hidden = false; n.hidden = true; what.querySelector("input:not([type=hidden]), select, textarea")?.focus();
       return;
     }
     const c = e.target.closest("[data-closes]");

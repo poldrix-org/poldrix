@@ -60,9 +60,19 @@ def views(web):  # noqa: F811
 
 def test_lake_views_say_there_is_no_schedule_and_open_the_form_on_request(views):
     page = views.get(VIEWS).text
-    assert "No schedule. These views are refreshed only when somebody or a pipeline does it. Last refresh: 20" in said(page)
-    assert "<details><summary role=\"button\" class=\"btn small secondary\">Schedule refresh…" in page
+    assert re.search(r"1 of 1 fine Last refreshed 20\S+ \S+\. No schedule : only when somebody or a pipeline does it\.", said(page))
+    assert '<details class="lv-new" id="lv-schedule-new"><summary role="button" class="btn small secondary">Schedule refresh…' in page
     assert "Schedule refresh" not in views.as_("cleo").get(VIEWS).text
+
+
+def test_lake_view_runs_name_people_and_a_failed_view_shows_in_the_head_and_on_the_tab(views):
+    db.x("insert into sessions (id, sub, username, name, created_at) values ('s9', 'bob-sub', 'bob', 'Bob Lind', 1)")
+    from app import shownames
+    shownames.forget()
+    db.x("update lake_views set status='failed'")
+    db.x("insert into lake_view_runs (catalog, trigger, who, status, started, finished, detail) values ('sales','sql','bob','failed',1798000100,1798000101,'[]')")
+    page = views.get(VIEWS).text
+    assert '<span class="status failure">0 of 1 fine</span>' in page and "Recent runs last failed" in said(page) and "<small>Bob Lind</small>" in page
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -73,7 +83,7 @@ def test_a_schedule_that_is_off_promises_nothing(views, on):
     assert pl.list_for(SALES)
     page = views.get(VIEWS).text
     assert ("Next: 20" in said(page)) is on and ("It won't run until somebody switches it on." in said(page)) is not on
-    assert ("No schedule is on." in said(page)) is not on and (page.count("data-off") == 1) is not on
+    assert ("No schedule is on : only" in said(page)) is not on and (page.count("data-off") == 1) is not on
 
 
 # ── a product's versions ──

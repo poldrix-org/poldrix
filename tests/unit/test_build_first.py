@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from app import agents, db, items, marks, pipelines as pl
+from app import agents, db, items, marks, pipelines as pl, productviews
 
 from tablepages import SALES, lake_view, web  # noqa: F401
 from test_table_pages import said
@@ -74,3 +74,29 @@ def test_a_schedule_that_is_off_promises_nothing(views, on):
     page = views.get(VIEWS).text
     assert ("Next: 20" in said(page)) is on and ("It won't run until somebody switches it on." in said(page)) is not on
     assert ("No schedule is on." in said(page)) is not on and (page.count("data-off") == 1) is not on
+
+
+# ── a product's versions ──
+def test_the_newest_version_of_each_view_by_number_not_by_name():
+    names = ["orders__v1_9", "orders__v1_10", "orders__v2_0", "left__v1_0", "plain", "x__v1"]
+    assert productviews.newest("product_sales", names) == ({"orders__v2_0": ("orders", "v2.0"), "left__v1_0": ("left", "v1.0")}, ["orders__v1_10", "orders__v1_9"])
+    assert productviews.newest("gold", names) == ({}, []) and productviews.newest("product_x", ["plain"]) == ({}, [])
+
+
+def test_the_lists_fold_older_versions_and_keep_them_reachable(web, monkeypatch):  # noqa: F811
+    names = ["orders__v1_0", "orders__v1_1", "orders__v2_0", "customers__v2_0"]
+
+    async def explore(user, catalog):
+        return [{"schema": "gold", "tables": [{"name": "orders__v1_0", "kind": "table"}]}, {"schema": "product_sales", "tables": [{"name": n, "kind": "view"} for n in sorted(names)]}]
+
+    async def tables_of(user, pid, target):
+        return {f"product_sales.{n}": ["id bigint"] for n in names} | {"gold.fact": ["id bigint"]}
+    monkeypatch.setattr("app.services.explore", explore)
+    monkeypatch.setattr("app.sqlai.tables_of", tables_of)
+    for url in (f"/w/{SALES}/lh/sales/tree", f"/w/{SALES}/sql-explorer?target=lakehouse:sales"):
+        page = web.get(url).text
+        now, _, older = page.partition("2 older versions")
+        assert older and "orders__v2_0" in now and "orders__v1_1" in older and "orders__v1_0" in older and "orders v2.0" in said(now)
+        assert all(n in page for n in names)
+    now = web.get(f"/w/{SALES}/lh/sales?schema=product_sales&table=orders__v1_0").text
+    assert 'data-k="old:product_sales" open' in now

@@ -52,6 +52,22 @@ def init():
         c.executescript(SCHEMA)
 
 
+def newest(schema: str, names) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """A product's schema as a list of tables shows it: ({name: (without its version, "v2.0")} of each view's newest version,
+    the older ones, newest first). Anywhere but in a product's schema, and for names without a version: nothing to say."""
+    seen: dict[str, list] = {}
+    for n in names if schema.startswith("product_") else ():
+        if m := VERSIONED.match(n):
+            seen.setdefault(m["table"], []).append(((int(m["major"]), int(m["minor"])), n))
+    top, old = {}, []
+    for table, versions in sorted(seen.items()):
+        versions.sort(reverse=True)
+        (major, minor), n = versions[0]
+        top[n] = (table, f"v{major}.{minor}")
+        old += [n for _, n in versions[1:]]
+    return top, old
+
+
 # ── what Studio knows of a lakehouse's views ────────────────────────────────────────────────────────────────────────
 def remember(catalog: str, schema: str, view: str, meta: dict):
     """A view's definition from its catalog metadata (Iceberg view metadata)."""

@@ -316,7 +316,7 @@ TOUR = Tour(
              "sales in the middle, and dates, products and customers around it.",
              where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]', snippet=lambda ctx: [("Notebook Create sales data: cell 1", setup(ctx.vars["lh"])), ("Cell 2: the dimension tables", CODE_DIMS), ("Cell 3: the sales", CODE_FACT)],
              check=notebook_check, do=notebook_do, fabric="Import Create-Sales-Data.ipynb"),
-        Step("run", "Run it", "<b>Run now</b> (or <b>Run all</b>). Four tables appear: 5,000 sales, 1,096 days, 10 products and 8 customers.",
+        Step("run", "Run it", "<b>Run as a job</b> (or <b>Run all</b>). Four tables appear: 5,000 sales, 1,096 days, 10 products and 8 customers.",
              where=lambda ctx: "/w/{pid}/nb/Create%20sales%20data.ipynb", highlight='form[action$="/run"] button', check=run_check, do=run_do, fabric="Run all"),
         Step("tables", "The model: tables and suggestions",
              "<b>+ New item → Semantic model</b>. Call it <code>sales_model</code>, tick the four tables under <code>{lh}.dbo</code> and press <b>Make a draft</b>.<br>Look at the suggestions: "

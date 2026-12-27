@@ -4,19 +4,21 @@
  * 1. History: JupyterLab's router must not add browser history entries, or Back steps the iframe
  *    (a folder listing, a reload without the outputs just run) while Studio's page stays put.
  * 2. Chrome: Studio's shell has the title, the actions and the lakehouse explorer, so JupyterLab's
- *    own header, menu bar, side bars and status bar are hidden (the notebook's toolbar stays).
+ *    own header, menu bar, side bars, status bar and the notebook's toolbar are hidden. What only that toolbar had
+ *    (one cell's actions and kind, restart and run all, the debugger) is under Studio's More menu.
  * 3. Bridge (postMessage) with Studio, the only page allowed to frame JupyterLab (the server's CSP:
  *    frame-ancestors 'self' <Studio>), so a message from window.parent is Studio's (or our own).
  *    In:  {poldrix: "hello"} · run-all · interrupt · restart · save · insert-cell {code} ·
  *         set-lakehouse {lakehouse, workspace} · add-lakehouse {lakehouse, workspace} ·
  *         remove-lakehouse {lakehouse} · set-kernel {name} · set-shared {on} · toggle-params · style {vars, dark} ·
  *         inline-ai {on} · inline-result {id, text} · exec {id, code} (silent, for the Data Wrangler) · get-notebook {id} · set-cell {index, code} ·
+ *         run-cell · add-cell · cut-cell · copy-cell · paste-cell · cell-kind {kind} · restart-run-all · debugger ·
  *         comment-marks {marks: {cell id: n}} (a badge on each cell with comments) · go-cell {id}
  *    Out: {poldrix: "ready", path, kernel, status, dirty, lakehouse, lakehouses, params, shared} · status {status} · shared {on} ·
  *         dirty {dirty} · saved · lakehouse {lakehouse, lakehouses} · params {has} · error {message} ·
  *         session {mem_used, mem_limit, kernels, rss, spark, idle_timeout, spark_ui, shared, shared_rss, shared_kernels} ·
  *         complete {id, before, after, cells, kernel} · exec-result {id, ok, text, error} · notebook {id, cells, active, kernel_name} ·
- *         cell {id, excerpt} (the selected cell) · comment-open {id, excerpt} (its badge clicked)
+ *         cell {id, excerpt, kind} (the selected cell) · comment-open {id, excerpt} (its badge clicked)
  * Needs window.jupyterapp (the server runs with --LabApp.expose_app_in_browser=True).
  */
 (function () {
@@ -181,7 +183,7 @@
     var m = c && c.model;
     if (!m) return {id: "", excerpt: ""};
     var src = m.sharedModel.getSource().split("\n").filter(function (l) { return l.trim(); })[0] || "";
-    return {id: String(m.id || (m.sharedModel.getId && m.sharedModel.getId()) || ""), excerpt: src.trim().slice(0, 80)};
+    return {id: String(m.id || (m.sharedModel.getId && m.sharedModel.getId()) || ""), kind: m.type, excerpt: src.trim().slice(0, 80)};
   }
   function drawMarks() {
     if (!panel) return;
@@ -203,6 +205,7 @@
   }
   function watch(p) {
     panel = p;
+    try { p.toolbar.hide(); } catch (e) { /* a JupyterLab upgrade moved it: it stays */ }
     markParams();
     p.content.model.cells.changed.connect(function () { setTimeout(markParams, 0); setTimeout(drawMarks, 0); });
     p.content.activeCellChanged.connect(function (_, c) { post(Object.assign({type: "cell"}, cellInfo(c))); });
@@ -217,6 +220,14 @@
     post(Object.assign({type: "cell"}, cellInfo(p.content.activeCell)));
   }
 
+  // the debugger has no command of its own to switch it on: its (hidden) toolbar button does
+  function toggleDebugger() {
+    var b = panel.toolbar.node.querySelector(".jp-DebuggerBugButton") || document.querySelector(".jp-DebuggerBugButton");
+    b = b && (b.matches("button, jp-button") ? b : b.querySelector("button, jp-button") || b);
+    if (!b || b.disabled || b.getAttribute("aria-disabled") === "true") { post({type: "error", message: "This kernel has no debugger, or it is still starting."}); return; }
+    b.click();
+  }
+
   function run(app, cmd, args) {
     return app.commands.execute(cmd, args).catch(function (e) { post({type: "error", message: String(e && e.message || e)}); });
   }
@@ -228,6 +239,16 @@
       case "interrupt": return run(app, "notebook:interrupt-kernel");
       case "restart": return run(app, "notebook:restart-kernel");
       case "save": return run(app, "docmanager:save");
+      case "run-cell": return run(app, "notebook:run-cell-and-select-next");
+      case "add-cell": return run(app, "notebook:insert-cell-below");
+      case "cut-cell": return run(app, "notebook:cut-cell");
+      case "copy-cell": return run(app, "notebook:copy-cell");
+      case "paste-cell": return run(app, "notebook:paste-cell-below");
+      case "cell-kind":
+        if (["code", "markdown", "raw"].indexOf(d.kind) < 0) return;
+        return run(app, "notebook:change-cell-to-" + d.kind).then(function () { post(Object.assign({type: "cell"}, cellInfo(panel.content.activeCell))); });
+      case "restart-run-all": return run(app, "notebook:restart-run-all");
+      case "debugger": return toggleDebugger();
       case "toggle-params": return toggleParams();
       case "comment-marks": marks = (d.marks && typeof d.marks === "object") ? d.marks : {}; drawMarks(); return;
       case "go-cell": {

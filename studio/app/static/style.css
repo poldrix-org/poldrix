@@ -467,7 +467,7 @@ details.item-menu .menu-list { white-space: normal; }
 
 /* item pages that embed another tool: a title bar like the other item pages, the tool fills the rest */
 .embed-bar .ib-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.embed-bar .ib-title b { font-size: 15px; }
+.embed-bar .ib-title :is(b, h1) { font-size: 15px; font-weight: 700; margin: 0; line-height: inherit; }
 .embed-bar { padding: 8px 18px; min-height: 48px; flex-wrap: wrap; }
 .main { min-height: 100vh; }
 .content.full { flex: 1 1 auto; display: flex; flex-direction: column; }
@@ -620,7 +620,7 @@ table.st-vols td { padding: 2px 0; border: 0; } table.st-vols td:last-child { te
 .nb-chip[data-state="dead"] .dot, .nb-chip[data-state="disconnected"] .dot { background: var(--danger); }
 .nb-dirty { font-size: 12px; color: var(--warn); margin-left: 6px; }
 .content.full > .nb-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr); }
-.nb-body.side-hidden { grid-template-columns: 0 minmax(0, 1fr); }
+.content.full > .nb-body.side-hidden { grid-template-columns: minmax(0, 1fr); }
 .nb-body.side-hidden .nb-side { display: none; }
 .nb-side { border-right: 1px solid var(--border); overflow: auto; background: var(--panel); min-width: 0; }
 .nb-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -2218,3 +2218,6 @@ fieldset.agent-tables-box { min-width: 0; }
 @media (max-width: 860px) { .pl.pl-listed { grid-template-columns: minmax(0, 1fr); } .pl.pl-listed .pl-pane { position: static; } }
 .pe-side code { white-space: normal; overflow-wrap: anywhere; }
 .pe-start > .pe-wide { grid-column: 1 / -1; } .pe-named .pe-f > input { max-width: 520px; }
+/* a notebook: what Jupyter's own toolbar had, under More */
+.nb-cell-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); } .nb-cell-acts > small { flex: 1 1 100%; }
+.nb-cell-acts label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 400; } .nb-cell-acts select { width: auto; margin: 0; padding: 4px 8px; font-size: 13px; }

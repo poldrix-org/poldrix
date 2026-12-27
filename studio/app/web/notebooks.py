@@ -76,11 +76,12 @@ async def notebook(request: Request, pid: str, name: str, user: User = Depends(c
     folder = nbstore.folder_names(await svc.workspaces(user)).get(pid, "")
     _, can_write = await nbstore.access(user, pid)
     svc.notebook_used(user.username)
-    from .. import aiconfig, nbsnippets, wrangler
-    return await page(request, "notebook.html", user, ws=ws, name=name, can_write=can_write,
+    from .. import aiconfig, nbcomments, nbsnippets, wrangler
+    lakehouse = await _nb_default_lakehouse(pid, name)
+    return await page(request, "notebook.html", user, ws=ws, name=name, can_write=can_write, side_empty=not lakehouse and not nbcomments.marks(pid, name),
                       wrangler_ops={k: {"label": v[0], "fields": v[1]} for k, v in wrangler.OPS.items()},
                       ai_enabled=aiconfig.allowed(user), ai_inline=aiconfig.allowed(user) and nbcomplete.on(user.sub), ai_model=aiconfig.describe(aiconfig.model_for("notebook")),
-                      snippets=nbsnippets.for_lakehouse(await _nb_default_lakehouse(pid, name)),
+                      snippets=nbsnippets.for_lakehouse(lakehouse),
                       lab_url=f"{config.NOTEBOOKS_URL}/hub/user-redirect/lab/tree/{quote('shared/' + folder + '/' + name)}",
                       vscode_url=f"{config.NOTEBOOKS_URL}/hub/user-redirect/vscode/?workspace=/home/jovyan/work/.code-server/poldrix.code-workspace")
 
@@ -291,7 +292,7 @@ async def notebook_parameters_json(pid: str, name: str, user: User = Depends(cur
 
 @router.post("/w/{pid}/nb/{name}/run")
 async def notebook_run(request: Request, pid: str, name: str, user: User = Depends(current_user)):
-    """Run now: the saved notebook, headless, as the workspace identity (like a schedule); with
+    """Run as a job: the saved notebook, headless, as the workspace identity (like a schedule); with
     parameters from the form (fields p.<name>, kind k.<name>) for this run only."""
     ws = await _writer(user, pid)
     if not any(f["name"] == name for f in await nbstore.list_files(pid)):
@@ -305,7 +306,7 @@ async def notebook_run(request: Request, pid: str, name: str, user: User = Depen
 
 @router.get("/w/{pid}/nb/{name}/runs", response_class=HTMLResponse)
 async def notebook_runs(request: Request, pid: str, name: str, user: User = Depends(current_user)):
-    """Recent runs of this notebook (Run now, schedules, pipelines that run it): a menu fragment."""
+    """Recent runs of this notebook (run as a job, schedules, pipelines that run it): a menu fragment."""
     await _workspace(user, pid)
     return tpl.TemplateResponse(request, "_nb_runs.html", {
         "pid": pid, "name": name, "runs": await pl.notebook_runs(pid, name),

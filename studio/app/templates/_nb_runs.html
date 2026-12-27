@@ -1,4 +1,4 @@
-{# Recent runs of a notebook (Run now, schedules, pipelines with this notebook as a step). #}
+{# Recent runs of a notebook (run as a job, schedules, pipelines with this notebook as a step). #}
 <div class="nb-runs">
   {% if runs %}
   <table class="items">
@@ -6,11 +6,11 @@
     <tbody>{% for r in runs %}
       <tr><td class="name"><a href="/w/{{ pid }}/pipelines/{{ r.pipeline_id }}/runs/{{ r.id }}">{{ r.start | ts if r.start else 'queued' }}</a></td>
           <td><span class="status {{ r.status | lower }}">{{ r.status | lower }}</span></td>
-          <td><small>{% if r.pipeline.startswith('Run: ') %}Run now{% elif r.trigger == 'schedule' %}schedule{% else %}{{ r.pipeline }}{% endif %}{% if r.by and r.by != 'schedule' %} · {{ r.by }}{% endif %}</small></td></tr>
+          <td><small>{% if r.pipeline.startswith('Run: ') %}Run as a job{% elif r.trigger == 'schedule' %}schedule{% else %}{{ r.pipeline }}{% endif %}{% if r.by and r.by != 'schedule' %} · {{ r.by }}{% endif %}</small></td></tr>
     {% endfor %}</tbody>
   </table>
   {% else %}
-  <p class="muted" style="margin:0">No runs yet. <b>Run now</b> runs the saved notebook as the workspace identity; its output appears here.</p>
+  <p class="muted" style="margin:0">No runs yet. <b>Run as a job</b> runs the saved notebook as the workspace identity; its output appears here.</p>
   {% endif %}
   {% set scheduled = pipelines | selectattr('schedule') | list %}
   {% if scheduled %}

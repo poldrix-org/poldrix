@@ -151,4 +151,4 @@ def test_the_tours_page_credits_microsoft_as_the_guides_do():
         assert tpl.env.filters["tourcredit"](t) == text
     from pathlib import Path
     page = (Path(tours.__file__).parent.parent / "templates" / "tours.html").read_text()
-    assert "{{ t | tourcredit }}" in page and "not affiliated with Microsoft" in page
+    assert "map('tourcredit')" in page and "not affiliated with Microsoft" in page

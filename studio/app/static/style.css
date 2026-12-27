@@ -297,7 +297,7 @@ code.wrap { word-break: break-all; white-space: normal; }
 .tpl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
 .tpl { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
 .tpl:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
-.tpl input { margin: 0 0 4px; }
+.tpl input { margin: 0 4px 0 0; }
 
 /* materialized lake views: lineage columns with drawn edges */
 .lineage { position: relative; display: flex; gap: 56px; overflow-x: auto; padding: 12px 4px 16px; align-items: flex-start; }
@@ -2234,3 +2234,10 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 @media (max-width: 700px) { .ho-ends { grid-template-columns: minmax(0, 1fr); gap: 0; } .ho-ends > span { display: none; } .ho-past td:not(:nth-child(2)) { white-space: normal; } }
 /* storage: the lists beside each other */
 .st-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 14px; align-items: start; } .st-two > div { min-width: 0; } .st-two td.name { overflow-wrap: anywhere; }
+/* small pages: history, templates, tours, the API's page, the account */
+#changed, #since { margin-bottom: 14px; } #diff:not(:empty) { margin: 14px 0; } #diff + h2, .hist-acts { margin-top: 14px; }
+.dq-dim { white-space: nowrap; } #new-template { padding: 14px 16px; }
+.tpl-samples { margin: 10px 0 0; } form > .tpl { margin-top: 12px; max-width: 390px; } .tour-tile-foot > small { flex: 1 1 0; min-width: 0; } .tour-credit { margin: 6px 0; } .tour-credit:first-of-type { margin-top: 20px; }
+.api-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 14px; } .api-top input.list-filter { flex: 1 1 320px; max-width: 560px; margin: 0; } .api-group { margin: 6px 0; } .api-group > summary h3 { display: inline; margin: 0; } .api-steps code, .content p code { overflow-wrap: anywhere; }
+@media (max-width: 700px) { .api-steps pre.code, #rest ~ pre.code { white-space: pre-wrap; overflow-wrap: anywhere; } }
+.acct { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 14px; align-items: stretch; } .acct > div { display: flex; flex-direction: column; gap: 14px; } .acct .card { margin: 0; } .acct .card:last-child { flex: 1; }

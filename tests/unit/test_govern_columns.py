@@ -80,3 +80,25 @@ def test_earlier_hand_overs_show_a_count_and_three_names(web, monkeypatch):  # n
 def test_the_guide_says_its_first_sentence_once():
     body, toc = bestpractice.guide_html()
     assert not body.startswith("<p>How to build on Poldrix") and "says why" in body[:400] and len(toc) > 5
+
+
+def test_a_rule_template_is_made_from_one_button(web):  # noqa: F811
+    from app import datagov, db
+    db.x("delete from domains")
+    did = datagov.save_domain(None, "Sales", "", "admin")
+    datagov.set_person(did, {"sub": "bob", "name": "Bob Lind"}, "steward", True, "admin")
+    page = web.get("/governance/quality").text
+    assert page.count("New template</button>") == 1 and page.count('id="new-template"') == 1 and page.index('id="new-template"') < page.index("No templates yet")
+    assert "New template" not in web.as_("cleo").get("/governance/quality").text
+
+
+def test_a_workspaces_practices_say_where_they_are(web):  # noqa: F811
+    page = web.get(f"/w/{SALES}/best-practices").text
+    assert 'aria-current="page">Settings</a>' in page and words(page.split('<span class="here">Best practices')[0]).endswith("Workspaces / Sales / Settings / ")
+
+
+def test_the_api_page_links_its_sections_and_folds_the_groups(web):  # noqa: F811
+    page = web.get("/api").text
+    ids = re.findall(r'<a class="chip" href="#(\w+)"', page)
+    assert ids == ["cli", "rest", "livy", "endpoints"] and all(f'id="{i}"' in page for i in ids)
+    assert page.count('<details class="api-group">') > 3 and 'class="api-group" open' not in page

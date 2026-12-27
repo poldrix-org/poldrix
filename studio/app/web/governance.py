@@ -578,7 +578,7 @@ async def ws_best_practices(request: Request, pid: str, user: User = Depends(cur
     got = await bestpractice.score(pid)
     if request.query_params.get("part"):                # (the summary on the workspace's Settings › Governance tab)
         return _part(request, "_bp_card.html", pid=pid, **got)
-    return await page(request, "best_practices.html", user, title=names[pid], back=f"/w/{pid}/settings#tab-governance", score=got["score"],
+    return await page(request, "best_practices.html", user, ws={"project-id": pid, "project-name": names[pid]}, title=names[pid], back=f"/w/{pid}/settings#tab-governance", score=got["score"],
                       workspaces=[{"pid": pid, "workspace": names[pid], **got}], visible={pid})
 
 

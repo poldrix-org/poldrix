@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Single-user notebook server spawned by JupyterHub (DockerSpawner).
 # Spark 4.1 is the newest line Iceberg ships a runtime for.
-FROM quay.io/jupyter/pyspark-notebook:spark-4.1.2@sha256:edec05f88e1ef33b2b13fb7a28b31a9aa6c0029ac07097f62fd95a726fd04c59
+FROM quay.io/jupyter/pyspark-notebook:spark-4.3.0@sha256:b91fa064e5935c3db365d2540cc768df53b5e7b06defe331c843c3ab103da55b
 
 ARG ICEBERG_VERSION=1.12.0
 ARG JUPYTERHUB_VERSION=6.3.0

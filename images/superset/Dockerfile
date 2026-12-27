@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-FROM apache/superset:6.1.0-py311@sha256:95b060f3450f3314019700642c20d2149dc0e0b41d65c0ef8a1bd8018fbf385c
+FROM apache/superset:7.0.0rc3-py311@sha256:2295de51042b1a301ae53b03ead61bd1b55b155a1576c3b8f93d94500ed33288
 
 USER root
 # every package pinned, dependencies too (constraints.txt: scripts/freeze-constraints.sh); a build-time ARG, so the

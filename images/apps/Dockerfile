@@ -2,7 +2,7 @@
 # apps: workspace Streamlit apps (studio/app/apps.py). No network (compose: network_mode none): Studio reaches each app
 # through a Unix socket on a volume (the runner relays it to the app's port on loopback), and an app reaches Studio only
 # through Studio's apps socket there, with its viewer's session capability (read-only SQL as that viewer).
-FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 # every package pinned, dependencies too (constraints.txt: scripts/freeze-constraints.sh); a build-time ARG, so the
 # running image's own pip is free
 COPY constraints.txt /tmp/constraints.txt

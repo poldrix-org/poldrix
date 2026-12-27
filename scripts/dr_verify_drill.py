@@ -247,6 +247,7 @@ def check_iceberg_storage(snap: Path) -> dict[str, Any]:
     data_files = 0
     total_bytes = 0
     table_uuids: set[str] = set()
+    view_uuids: set[str] = set()
     for p in sw.rglob("*"):
         if not p.is_file():
             continue
@@ -257,11 +258,12 @@ def check_iceberg_storage(snap: Path) -> dict[str, Any]:
             try:
                 raw = p.read_bytes()
                 doc = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
-                uid = doc.get("table-uuid")
-                if not uid:
-                    bad_meta.append(f"{p.name}: missing table-uuid")
+                if doc.get("table-uuid"):
+                    table_uuids.add(str(doc["table-uuid"]))
+                elif doc.get("view-uuid"):                    # (a saved view has a metadata file of its own)
+                    view_uuids.add(str(doc["view-uuid"]))
                 else:
-                    table_uuids.add(str(uid))
+                    bad_meta.append(f"{p.name}: neither a table's nor a view's metadata (no uuid)")
             except Exception as e:                        # noqa: BLE001
                 bad_meta.append(f"{p.name}: {e}")
         elif p.suffix in (".parquet", ".avro", ".orc"):
@@ -278,8 +280,8 @@ def check_iceberg_storage(snap: Path) -> dict[str, Any]:
         return {"name": "iceberg_storage", "ok": False, "detail": "; ".join(bad_meta[:5]),
                 "metadata_files": meta_files, "data_files": data_files, "total_bytes": total_bytes}
     return {"name": "iceberg_storage", "ok": True,
-            "detail": f"{len(table_uuids)} Iceberg table(s), {meta_files} metadata JSON(s), {data_files} data file(s), {total_bytes:,} B",
-            "tables": len(table_uuids), "metadata_files": meta_files, "data_files": data_files, "total_bytes": total_bytes}
+            "detail": f"{len(table_uuids)} Iceberg table(s), {len(view_uuids)} view(s), {meta_files} metadata JSON(s), {data_files} data file(s), {total_bytes:,} B",
+            "tables": len(table_uuids), "views": len(view_uuids), "metadata_files": meta_files, "data_files": data_files, "total_bytes": total_bytes}
 
 
 def verify_snapshot_dir(snap_dir: Path | str, *, snapshot_id: str = "local", age_key: str | None = None, restore: bool = True,

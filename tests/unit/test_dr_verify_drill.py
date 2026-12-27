@@ -1,5 +1,6 @@
 """The restore drill (scripts/dr_verify_drill.py). The restore into Postgres itself needs Docker: here it's faked."""
 import importlib.util
+import gzip
 import json
 import sqlite3
 from pathlib import Path
@@ -144,12 +145,23 @@ def test_damage_and_missing_parts_fail(mod, tmp_path):
 
 
 def test_compressed_table_metadata_is_read(mod, tmp_path):
-    import gzip
     snap = _make_healthy_snapshot(tmp_path / "gz")
     f = snap / "seaweed/ws/p1/wh/gold/orders/metadata/00001-abc.metadata.json"
     f.with_name("00002-abc.gz.metadata.json").write_bytes(gzip.compress(f.read_bytes()))
     f.unlink()
     assert mod.check_iceberg_storage(snap)["ok"] is True
+
+
+def test_a_saved_views_metadata_is_no_damage(mod, tmp_path):
+    """A view has a metadata file of its own, with a view's uuid; one with neither is damaged."""
+    snap = _make_healthy_snapshot(tmp_path)
+    near = next(snap.rglob("*.metadata.json")).parent
+    (near / "00000-v.gz.metadata.json").write_bytes(gzip.compress(json.dumps({"format-version": 1, "view-uuid": "v-1", "versions": []}).encode()))
+    rec = _by_name(mod.verify_snapshot_dir(snap))["iceberg_storage"]
+    assert rec["ok"] and rec["views"] == 1 and "1 view(s)" in rec["detail"]
+    (near / "00001-x.metadata.json").write_text(json.dumps({"format-version": 2}))
+    rec = _by_name(mod.verify_snapshot_dir(snap))["iceberg_storage"]
+    assert not rec["ok"] and "00001-x.metadata.json" in rec["detail"] and "00000-v" not in rec["detail"]
 
 
 def test_the_result_is_left_for_the_status_page_on_the_platforms_own_server(mod, tmp_path, monkeypatch, capsys):

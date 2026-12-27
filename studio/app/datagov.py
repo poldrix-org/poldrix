@@ -1014,6 +1014,7 @@ NEEDS = {"private": "private data not masked", "quality": "quality checks fail",
          "undescribed": "no description", "owner": "no owner", "columns": "columns not described"}
 STEPS = {"private": "Mask it", "quality": "See the checks", "asked": "Decide", "expired": "Certify again", "left": "Name an owner", "undescribed": "Describe it",
          "copied": "Look at the copy", "soon": "Certify again", "uncertified": "Certify it", "owner": "Name an owner", "columns": "Describe them"}
+ASK = {"private": "Who can mask it", "quality": "Who can fix it"}        # (who isn't in the workspace: its admins are on the table's governance page)
 
 
 def shown(x: dict, member: bool = True) -> dict:
@@ -1033,9 +1034,11 @@ def shown(x: dict, member: bool = True) -> dict:
     what += [said[k] for k in kinds if k in ("asked", "expired", "soon", "left", "columns", "uncertified")]
     if said.get("quality") == "quality checks can't run":
         what.append(said["quality"])
-    step = next((k for k in STEPS if k in kinds and (member or ISSUES[k][2] not in ("quality", "security"))), None)
+    kinds.sort(key=list(ISSUES).index)                    # (the most serious first; the button is that one's)
+    step = kinds[0] if kinds else None
+    says = STEPS if member else {**STEPS, **ASK}
     return {"needs": [(NEEDS[k], ISSUES[k][1], href(k)) for k in kinds],
-            "what": " · ".join(w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(what)), "act": (STEPS[step], href(step)) if step else ("Open", page)}
+            "what": " · ".join(w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(what)), "act": (says[step], href(step)) if step else ("Open", page)}
 
 
 ADMIN_KINDS = ("asked", "copied")                       # (a workspace's admins see these of its tables too, in any domain)
@@ -1261,12 +1264,32 @@ def todo_parts(rows: list[dict], sub: str, ds: list[dict], fold: bool = True) ->
                                 ("admin", "in workspaces you administer", adm, "")) if rs]
 
 
+def theirs(rows: list[dict], sub: str, ds: list[dict]) -> int:
+    """How many tables of a to-do are this person's to do: not those a steward looks after for a domain's owner (todo_parts' folded part)."""
+    return sum(p["n"] for p in todo_parts(rows, sub, ds) if not p["fold"])
+
+
+def listed(rows: list[dict], answers: list[dict]) -> list[dict]:
+    """A to-do without what stands under "Waiting for your answer" already: a table this person is asked to certify is there, and in
+    the list only when something serious is wrong with it too. answers: waiting.for_person's."""
+    asked = {a["url"].partition("#")[0] for a in answers if a["kind"] == "certification"}
+    out = []
+    for r in rows:
+        if "asked" in r["kinds"] and f"/governance/t/{r['pid']}/{r['catalog']}/{r['schema']}/{r['table']}" in asked:
+            keep = [i for i, k in enumerate(r["kinds"]) if k != "asked"]
+            if not any(ISSUES[r["kinds"][i]][1] for i in keep):
+                continue
+            r = {**r, "kinds": [r["kinds"][i] for i in keep], "issues": [r["issues"][i] for i in keep]}
+        out.append(r)
+    return out
+
+
 _counts: dict[str, tuple[float, int]] = {}
 _counting: set[str] = set()
 
 
 def todo_count(user) -> int:
-    """How many tables need this person (the menu's badge): never waits; what was counted last, counted again in the background
+    """How many tables need this person (the menu's badge, Home, the tab; theirs()): never waits; what was counted last, counted again in the background
     every five minutes at most. Production only: not dev and test workspaces. 0 for people who look after nothing. Table shares ending soon or ended lately count too, for
     the admins of both workspaces (sharing.todo); tables to make a data product of are only a hint (not counted)."""
     import sqlite3
@@ -1286,7 +1309,7 @@ def todo_count(user) -> int:
             try:
                 names = await workspace_names()
                 due = len((await sharing.todo(user, names))["shares"]) if shares_due else 0
-                _counts[sub] = (time.time(), len(in_production(await todo(user, names))) + due)
+                _counts[sub] = (time.time(), theirs(in_production(await todo(user, names)), sub, domains()) + due)
             except Exception:                             # noqa: BLE001 — the badge keeps its number
                 _counts[sub] = (time.time(), n)
             finally:

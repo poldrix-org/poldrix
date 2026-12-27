@@ -2,11 +2,13 @@
 {% block title %}Best practices · {{ title }}{% endblock %}
 {% block crumbs %}{% if ws %}<a href="/workspaces">Workspaces</a>{% else %}<a href="/governance">Data Governance</a>{% endif %}<span class="sep">/</span><a href="{{ '/w/' ~ ws['project-id'] if ws else back }}">{{ title }}</a><span class="sep">/</span>{% if ws %}<a href="{{ back }}">Settings</a><span class="sep">/</span>{% endif %}<span class="here">Best practices</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Best-practice score {% if score is not none %}<span class="badge">{{ score }}%</span>{% endif %}</h1>
-  <div class="sub">How {{ title }} follows <a href="/best-practices">the platform's best practices</a>: each check is the share of what passes, the score their mean. Nothing here blocks anything; it says what to fix. (MCP: <code>best_practice_score</code>.)</div></div></div>
-{# A check's findings: each name a link to where it's fixed (a workspace's own pages: for its members), what they all say once #}
+{% if d is defined %}{% include "_domain_head.html" %}
+<p class="bp-line"><b>Best-practice score{% if score is not none %} {{ score }}%{% endif %}</b>: {% for w in workspaces %}<a href="#bp-{{ loop.index }}">{{ w.workspace }}</a> {% if w.score is not none %}{{ w.score }}%{% else %}<span class="muted">nothing to count yet</span>{% endif %} · {% endfor %}<a href="/best-practices">What these checks are</a></p>
+{% else %}<div class="page-head"><div><h1>Best-practice score {% if score is not none %}<span class="badge">{{ score }}%</span>{% endif %}</h1>
+  <div class="sub">How {{ title }} follows <a href="/best-practices">the platform's best practices</a>: each check is the share of what passes, the score their mean. Nothing here blocks anything; it says what to fix. (MCP: <code>best_practice_score</code>.)</div></div></div>{% endif %}
+{# A check's findings: each name a link to where it's fixed (a workspace's own pages open for its members: others see so on the link), what they all say once #}
 {% macro found(items, says, pid) %}{% set many = items | length > 1 %}{% if says and many %}{{ says }}: {% endif %}
-{%- for x in items %}{% if x.url and (not x.members or pid in visible) %}<a href="{{ x.url }}">{{ x.name }}</a>{% else %}{{ x.name }}{% endif %}
+{%- for x in items %}{% if x.url %}<a href="{{ x.url }}"{% if x.members and pid not in visible %} title="Only members of its workspace can open it"{% endif %}>{{ x.name }}</a>{% else %}{{ x.name }}{% endif %}
 {%- if x.rest %}: {{ x.rest }}{% elif says and not many %}: {{ says[:1] | lower ~ says[1:] }}{% endif %}{{ (', ' if says else ' · ') if not loop.last }}{% endfor %}{% endmacro %}
 {# The checks with something to fix first, the worst on top and their findings by name (all of the first two's, up to 5; one of the others'); what passes folds into a line. #}
 {% for w in workspaces %}{% set counted = w.checks | selectattr('total') | list %}
@@ -24,4 +26,5 @@
   </table></div>{% endif %}
 </section>
 {% else %}<p class="muted">No workspaces in it yet.</p>{% endfor %}
+{% if d is defined %}<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>{% endif %}
 {% endblock %}

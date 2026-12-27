@@ -1,0 +1,28 @@
+{# A domain's name, numbers and tabs: on its own page, and on those of its tabs that are pages (Best practices, Demand map: tab = theirs).
+   From web/governance.py: _domain_head. #}
+{% set owner_or_admin = 'owner' in powers or 'admin' in powers %}
+{% set here_ = '' if tab is not defined else '/governance/domains/' ~ d.id %}
+{% macro to(part, label) %}<a role="tab" {% if here_ %}aria-selected="false" href="{{ here_ }}#{{ part }}"{% else %}href="#{{ part }}" aria-controls="tab-{{ part }}"{% endif %}>{{ label }}{{ caller() if caller }}</a>{% endmacro %}
+{% macro own(part, label, title) %}{% set on = here_ and tab == part %}<a role="tab" aria-selected="{{ 'true' if on else 'false' }}"{% if on %} class="active" aria-current="page"{% endif %} href="/governance/domains/{{ d.id }}/{{ part }}" title="{{ title }}">{{ label }}</a>{% endmacro %}
+<div class="page-head">
+  <div><h1>{{ d.name }}</h1>
+    <div class="sub">{% if d.description %}{% set said = d.description.split('. ', 1) %}{{ said[0] }}{% if said | length > 1 %}. <details class="sub-more"><summary>More</summary><span>{{ said[1] }}</span></details>{% endif %}{% elif owner_or_admin %}<a href="{{ here_ }}#edit-domain">Add a description</a>{% else %}No description.{% endif %}</div></div>
+  {% if owner_or_admin %}<div class="actions">
+    <a role="button" class="secondary small" href="{{ here_ }}#edit-domain" id="edit-domain-button"{% if not here_ %} onclick="location.hash = 'edit-domain'; setTimeout(() => document.querySelector('#edit-domain input[name=name]').focus(), 30); return false"{% endif %}>Edit</a>
+    {% if 'admin' in powers %}<form method="post" action="/governance/domains/{{ d.id }}/delete" data-confirm="Delete the domain {{ d.name }}?">
+      <button class="secondary small danger" type="submit" {{ 'disabled' if d.workspaces or terms }} title="{{ 'Remove its workspaces and terms first' if d.workspaces or terms else 'Delete this domain' }}">Delete domain</button></form>
+    {% if d.workspaces or terms %}<small class="muted">Remove its workspaces and terms first.</small>{% endif %}{% endif %}</div>{% endif %}
+</div>
+
+<p class="gov-numbers" id="summary" data-tour="summary"><b>{{ total.tables }}</b> table{{ 's' if total.tables != 1 }}{% if total.tables %} · <b>{{ (100 * total.described / total.tables) | round | int }}%</b> described · <b>{{ (100 * total.owned / total.tables) | round | int }}%</b> with an owner{% endif %} · <b>{{ total.certified }}</b> certified{% if total.expired %} · <b>{{ total.expired }}</b> ran out{% endif %}</p>
+<nav class="tabs page-tabs" role="tablist" aria-label="{{ d.name }}">
+  {% call to('attention', 'Needs attention') %} <small class="muted">({{ n_problems }})</small>{% endcall %}
+  {% call to('workspaces', 'Workspaces') %} <small class="muted">({{ hs | length }})</small>{% endcall %}
+{% if dproducts %}  {% call to('products', 'Data products') %} <small class="muted">({{ dproducts | length }})</small>{% endcall %}
+{% endif %}{% if dq and dq.tables %}{% set unclean = dq.tables - dq.tables_passing %}  {% call to('quality', 'Quality') %}{% if unclean %} <small class="error" title="Tables that aren't clean, of {{ dq.tables }} with checks">({{ unclean }} not clean)</small>{% endif %}{% endcall %}
+{% endif %}  {% call to('terms', 'Terms') %} <small class="muted">({{ terms | length }})</small>{% endcall %}
+  {{ to('members', 'Members') }}
+{% if full %}  {{ own('best-practices', 'Best practices', 'How its workspaces follow the best practices') }}
+  {{ own('demand', 'Demand map', 'What other workspaces read of its tables') }}
+{% endif %}  {{ to('settings', 'Settings') }}
+</nav>

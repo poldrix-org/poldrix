@@ -3311,6 +3311,13 @@
 [
 "GET"
 ],
+"/governance/domains/{did}/demand",
+"gov_domain_demand"
+],
+[
+[
+"GET"
+],
 "/w/{pid}/best-practices",
 "ws_best_practices"
 ],

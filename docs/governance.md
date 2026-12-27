@@ -128,7 +128,8 @@ an outside address or a channel (#sales-data). Over MCP they're still named by e
   (unmasked private data by what it holds, the most sensitive kinds first), with
   chips per domain and per issue. One line per table: what it needs, what exactly, and one button for the most pressing thing;
   the tables you own or steward come first, then those of the domains you look after. For an owner whose domains all have a
-  steward, the domains' part starts folded. The menu item shows a count. Above the tables,
+  steward, the domains' part starts folded, and isn't in the count (the menu, Home and the tab show the same one). A table
+  you're asked to certify is under *Waiting for your answer*, and in the list only when something serious is wrong too. Above the tables,
   **Waiting for your answer** lists what other people asked and you can decide, the longest waiting first: certifications,
   access to your products, products to review, changes to groups. The rest of a product's chores stays in Data Products. Failing quality is a table whose checks fail, unless its quality
   incident was accepted until a date. Copies of another team's data (below) are on it too.
@@ -183,7 +184,7 @@ workspaces, domains and data products average their tables (`qualityscores.py`).
 
 - A lakehouse opens on its tables' state (failing checks first, then certified tables; rows and last change as nightly
   maintenance measured them), and a table's heading says how many of its checks fail, next to its endorsement.
-- **Data Governance > Data quality**: every domain's score and trend, and **rule templates** (`qualitytemplates.py`): a check
+- **Data Governance > Data quality**: every domain's score and trend, the lowest first, and **rule templates** (`qualitytemplates.py`): a check
   written once with `{column}`, applied to every column of a glossary term, every table of a domain (or those with a named
   column) or columns by hand. Platform admins make templates; a domain's owners and stewards make their domain's.
 - **Incidents** (`qualityincidents.py`): a failing `fail` check opens one, at most one per table; a table written from one
@@ -280,7 +281,7 @@ Studio's descriptions through the table comments. It is reached through the admi
 - Glossary: `search_glossary`, `save_glossary_term`, `delete_glossary_term`.
 - Health and to-do: `governance_todo` (also table shares ending and tables to make a data product of: `renew_share`; `copied_from` for copies), `dismiss_copy_flag(table, source, reason)`.
 - What other workspaces read, join and compute of a lakehouse's tables, and candidate products: `demand_map`
-  (Governance › Demand map; [demand-map.md](demand-map.md)).
+  (Governance › Demand map, or a domain's tab for its own tables; [demand-map.md](demand-map.md)).
 - Private data: `private_data`, `mark_private_column`, `private_data_policy`, `set_private_data_policy`.
 - Contracts: `get_table_contract`, `save_table_contract`, `remove_table_contract`.
 - Data quality: `quality_scores`, `list_quality_templates`, `save_quality_template`, `apply_quality_template`,

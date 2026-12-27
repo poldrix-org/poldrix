@@ -1,12 +1,15 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon %}
-{% block title %}Demand map · Data Governance{% endblock %}
-{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span><span class="here">Demand map</span>{% endblock %}
+{% block title %}Demand map{% if d is defined %} · {{ d.name }}{% endif %} · Data Governance{% endblock %}
+{% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span>{% if d is defined %}<a href="/governance/domains/{{ d.id }}">{{ d.name }}</a><span class="sep">/</span>{% endif %}<span class="here">Demand map</span>{% endblock %}
 {% block content %}
-<div class="page-head">
+{% set how %}<details class="sub-more"><summary>How it works</summary><span>Who reads them, which columns, how they join them and the measures they compute again: from their items' SQL and 90 days of query history.</span></details>{% endset %}
+{% if d is defined %}{% include "_domain_head.html" %}
+<div class="muted sub dm-in">What other workspaces read of its tables, and the products that suggests. {{ how }}</div>
+{% else %}<div class="page-head">
   <div><h1>Demand map</h1>
     <div class="sub">What other workspaces read of a lakehouse's tables, and the products that suggests.
-      <details class="sub-more"><summary>How it works</summary><span>Who reads them, which columns, how they join them and the measures they compute again: from their items' SQL and 90 days of query history.</span></details></div></div>
+      {{ how }}</div></div>
   <div class="actions"><form method="get" action="/governance/demand" class="dm-of">
   <label>Of <select name="scope" onchange="this.form.submit()"><option value="">Pick one</option>
     {% if scopes.lakehouses %}<optgroup label="Lakehouses">{% for c, w in scopes.lakehouses %}<option value="lakehouse:{{ c }}" {{ 'selected' if scope == 'lakehouse:' ~ c }}>{{ c }} ({{ w }})</option>{% endfor %}</optgroup>{% endif %}
@@ -15,8 +18,8 @@
   </select></label>
   <noscript><button type="submit" class="secondary">Show</button></noscript>
 </form></div>
-</div>
-{% if not (scopes.lakehouses or scopes.domains) %}<p class="muted">Nothing to show you: a demand map is for a workspace's admins, its domain's owners and stewards, and platform admins.</p>{% endif %}
+</div>{% endif %}
+{% if d is not defined and not (scopes.lakehouses or scopes.domains) %}<p class="muted">Nothing to show you: a demand map is for a workspace's admins, its domain's owners and stewards, and platform admins.</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if m %}
@@ -47,9 +50,8 @@
     <tr data-find="{{ (t.table ~ ' ' ~ t.consumers | map(attribute='workspace') | join(' ')) | lower }}"><td class="name">{{ icon('table', 'sm') }} {{ t.table.split('.', 1)[1] | breakable }} <small class="muted">{{ t.lakehouse }}</small>
         {% for how, wss in t.reach.items() %}<div><small class="muted" title="{{ wss | join(', ') }}">{{ {'share': 'shared with', 'shortcut': 'shortcut in', 'product': 'product in'}.get(how, how) }} {{ wss | length }} workspace{{ 's' if wss | length != 1 }}</small></div>{% endfor %}</td>
       {% set by = t.consumers | map(attribute='workspace') | list %}
-      <td>{% if by %}<b>{{ by | length }} workspace{{ 's' if by | length != 1 }}</b>
+      <td>{% if by %}<div class="dm-by"><b>{{ by | length }} workspace{{ 's' if by | length != 1 }}</b> <details class="dm-more"><summary><small>What they have</small></summary>{% for c in t.consumers %}<div><small>{{ c.workspace }}{% for k, v in c['items'].items() %}{{ ': ' if loop.first else ', ' }}{{ v | length }} {{ k }}{{ 's' if v | length != 1 }}{% endfor %}{% if c.last %} <span class="muted">· last {{ c.last | rel }}</span>{% endif %}</small></div>{% endfor %}</details></div>
         <div><small class="muted">{{ by[:4] | join(', ') }}{% if by | length > 4 %} and {{ by | length - 4 }} more{% endif %}</small></div>
-        <details class="dm-more"><summary><small>What they have</small></summary>{% for c in t.consumers %}<div><small>{{ c.workspace }}{% for k, v in c['items'].items() %}{{ ': ' if loop.first else ', ' }}{{ v | length }} {{ k }}{{ 's' if v | length != 1 }}{% endfor %}{% if c.last %} <span class="muted">· last {{ c.last | rel }}</span>{% endif %}</small></div>{% endfor %}</details>
         {% else %}<span class="muted">nobody yet</span>{% endif %}</td>
       <td class="num">{{ t.people }}</td>
       <td class="num" title="{{ t.runs }} runs">{{ t.queries }}</td>
@@ -80,4 +82,5 @@ document.getElementById("dm-find")?.addEventListener("input", (e) => {
 
 <details><summary><small>What it can't see</small></summary><ul>{% for l in m.limits %}<li><small class="muted">{{ l }}</small></li>{% endfor %}</ul></details>
 {% endif %}
+{% if d is defined %}<script src="/static/page-tabs.js?v={{ static_v }}" defer></script>{% endif %}
 {% endblock %}

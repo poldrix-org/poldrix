@@ -9,7 +9,7 @@
 </div>
 
 <nav class="tabs page-tabs" role="tablist" aria-label="Data governance"{% if glossary.q or glossary.dom_filter %} data-default="glossary"{% endif %}>
-  <a role="tab" href="#todo" aria-controls="tab-todo">Your to-do{% if todo_all %} <small class="muted">{{ todo_all | length }}</small>{% endif %}</a>
+  <a role="tab" href="#todo" aria-controls="tab-todo">Your to-do{% if todo_n %} <small class="muted">{{ todo_n }}</small>{% endif %}</a>
   <a role="tab" href="#domains" aria-controls="tab-domains">Domains <small class="muted">{{ domains | length }}</small></a>
   <a role="tab" href="#glossary" aria-controls="tab-glossary">Glossary <small class="muted">{{ glossary.count }}</small></a>
 </nav>

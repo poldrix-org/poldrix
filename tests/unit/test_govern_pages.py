@@ -88,7 +88,7 @@ def test_only_what_somebody_can_answer_waits_for_them_oldest_first(app, members)
     assert run(waiting.for_person(EVE, names)) == [] and run(waiting.for_person(MARCO, names)) == []
     app.who["u"] = PRIYA
     page = app.get("/governance").text
-    assert "Waiting for your answer" in page and "Certify dbo.orders" in page and page.index("Waiting for your answer") < page.index('id="look-after"')
+    assert "Waiting for your answer" in page and "Certify dbo.orders" in page and 'id="look-after"' not in page      # (not in the list below too)
 
 
 def test_an_owner_who_left_the_workspace_isnt_asked(app, members):

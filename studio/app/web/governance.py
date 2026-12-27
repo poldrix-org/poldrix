@@ -451,15 +451,17 @@ async def governance_page(request: Request, issue: str = "", gq: str = "", gdoma
     from .. import sharing
     shares = await sharing.todo(user, names)                 # (shares ending or ended, for both sides' admins; tables to make a product of)
     production = datagov.in_production(todo)
-    datagov.counted(user.sub, len(production) + len(shares["shares"]))
+    datagov.counted(user.sub, datagov.theirs(production, user.sub, ds) + len(shares["shares"]))
     early = len(todo) - len(production)
     todo = todo if all else production
+    answers = await waits.for_person(user, names)
+    todo_n, todo = datagov.theirs(todo, user.sub, ds) + len(shares["shares"]), datagov.listed(todo, answers)      # (the tab's number: the menu's)
     issue, in_domain = issue if issue in datagov.ISSUES else "", int(domain) if domain.isdigit() else None
     here = [t for t in todo if in_domain is None or (t["domain_id"] or 0) == in_domain]
     waiting = {(r["project_id"], r["ref"]) for r in db.q("select distinct project_id, ref from doc_drafts where status='open'")} if todo else set()
-    return await page(request, "governance.html", user, domains=ds, health=health, mine=mine, todo_all=todo, issue=issue, in_domain=in_domain,
+    return await page(request, "governance.html", user, domains=ds, health=health, mine=mine, todo_all=todo, todo_n=todo_n, issue=issue, in_domain=in_domain,
                       by_domain=datagov.todo_domains(todo, ds, mine),
-                      answers=await waits.for_person(user, names), share_todo=shares["shares"], product_hints=shares["products"],
+                      answers=answers, share_todo=shares["shares"], product_hints=shares["products"],
                       parts=datagov.todo_parts([t for t in here if not issue or issue in t["kinds"]], user.sub, ds, fold=not issue and in_domain is None), early=early, with_all=bool(all),
                       waiting=waiting, may_ai=aiconfig.model_for("docs") is not None and aiconfig.allowed(user), counts=datagov.issue_counts(here),
                       glossary=_glossary(user, gq, gdomain, ds), om=f"https://governance.{config.DOMAIN}", visible=await _member_of(user),
@@ -529,21 +531,14 @@ def _domain_powers(user, d) -> set[str]:
     return out
 
 
-@router.get("/governance/domains/{did}", response_class=HTMLResponse)
-async def gov_domain(request: Request, did: int, issue: str = "", dirq: str = "", user: User = Depends(current_user)):
-    from .. import brands, dlp, wsrequests
+async def _domain_head(user, did: int, names: dict[str, str], mine) -> dict:
+    """What a domain's name, numbers and tabs show (_domain_head.html), on its page and on those of its tabs that are pages.
+    names: every workspace's; mine: those this person is in."""
+    from .. import qualityscores
     d = datagov.domain(did)
-    names = await _all_workspaces()
-    mine = await _member_of(user)
     full = datagov.may_view_domain(user, d)
     hs = await datagov.domain_health(did, names, only=None if full else set(mine))     # (others: only their own workspaces)
-    total = datagov.total(hs.values())
-    powers = _domain_powers(user, d)
-    admin_of = set(mine) if user.kind == "admin" else (                 # (workspaces this person may add: those they administer)
-        {x for x, acts in zip(mine, await asyncio.gather(*(svc.allowed(user, x) for x in mine))) if "read_grants" in acts}
-        if powers & {"owner"} else set())
     problems = datagov.by_severity([{**x, "pid": pid, "workspace": names.get(pid, "")} for pid, h in hs.items() for x in h["problems"]])
-    issue = issue if issue in datagov.ISSUES else ""
     from .. import products as _pr, productsubs as _ps, productwarranty as _pw
     dproducts = []
     for x in _pr.all_products():
@@ -552,21 +547,35 @@ async def gov_domain(request: Request, did: int, issue: str = "", dirq: str = ""
             dproducts.append({"id": x["id"], "name": x["name"], "version": v["version"], "public": bool(x.get("public")),
                               "tables": [f"{x['catalog']}.{t['schema']}.{t['table']}" for t in v["tables"]],
                               "subscribers": len(_ps.of_product(x["id"], ("active",))), "warranty": _pw.shown(x)["label"]})
-    from .. import groups, people, qualityscores, tenant
+    return {"d": d, "full": full, "hs": hs, "total": datagov.total(hs.values()), "powers": _domain_powers(user, d), "problems": problems,
+            "n_problems": len(problems), "dproducts": dproducts, "dq": qualityscores.domain(did) if full else None,
+            "terms": [t for t in datagov.terms(did) if t["domain_id"] == d["id"]]}
+
+
+@router.get("/governance/domains/{did}", response_class=HTMLResponse)
+async def gov_domain(request: Request, did: int, issue: str = "", dirq: str = "", user: User = Depends(current_user)):
+    from .. import brands, dlp, wsrequests
+    names = await _all_workspaces()
+    mine = await _member_of(user)
+    head = await _domain_head(user, did, names, mine)
+    d, full, hs, powers, problems = (head[k] for k in ("d", "full", "hs", "powers", "problems"))
+    admin_of = set(mine) if user.kind == "admin" else (                 # (workspaces this person may add: those they administer)
+        {x for x, acts in zip(mine, await asyncio.gather(*(svc.allowed(user, x) for x in mine))) if "read_grants" in acts}
+        if powers & {"owner"} else set())
+    issue = issue if issue in datagov.ISSUES else ""
+    from .. import groups, people, tenant
     dgroups = [g for g in groups.listing() if g.get("domain_id") == d["id"]]
     gview = full or bool(set(mine) & set(datagov.workspaces_of(did)))
     gpropose = gview and tenant.on("studio_groups") and await groups.may_propose(user, {"domain_id": d["id"]})
-    return await page(request, "governance_domain.html", user, d=d, dgroups=dgroups if gview else [], gview=gview,
+    return await page(request, "governance_domain.html", user, **{**head, "problems": [x for x in problems if not issue or issue in x["kinds"]]}, dgroups=dgroups if gview else [], gview=gview,
                       greqs=groups.requests({g["id"] for g in dgroups}) if gview else [], gused=groups.used_in() if gview else {},
                       gpropose=gpropose, ganswer=groups.may_answer(user, {"domain_id": d["id"]}), gshape=bool(powers & {"owner", "admin"}),
                       gidp=not tenant.on("studio_groups"),
                       glinked=_linked(dgroups) if gview else {},
                       **(await _dir_search(dirq, bool(powers & {"owner", "admin"}))),
-                      gpeople=[p for p in await people.people() if p["enabled"]] if gpropose else [], names=names, proposed=wsrequests.proposals(d["id"]) if powers & {"owner", "admin"} else [], dq=qualityscores.domain(did) if full else None, hs=hs, total=total, full=full, counts=datagov.issue_counts(problems), dproducts=dproducts,
-                      problems=[x for x in problems if not issue or issue in x["kinds"]], issue=issue,
-                      powers=powers, visible=mine, others=sorted(((pid, n) for pid, n in names.items() if (pid in admin_of or user.kind == "admin")
+                      gpeople=[p for p in await people.people() if p["enabled"]] if gpropose else [], names=names, proposed=wsrequests.proposals(d["id"]) if powers & {"owner", "admin"} else [], counts=datagov.issue_counts(problems), issue=issue, visible=mine, others=sorted(((pid, n) for pid, n in names.items() if (pid in admin_of or user.kind == "admin")
                                                                   and pid not in datagov.workspaces_of(did) and not datagov.domain_of(pid)), key=lambda x: x[1].lower())
-                      if powers & {"owner", "admin"} else [], terms=[t for t in datagov.terms(did) if t["domain_id"] == d["id"]],
+                      if powers & {"owner", "admin"} else [],
                       ws_in=set(datagov.workspaces_of(did)), ws_domain_of={x: datagov.domain_of(x) for x in hs},
                       brand=brands.of_domain(did), all_brands=brands.brands() if powers & {"owner", "admin"} else [], data_uri=brands.data_uri,
                       dlp_p=dlp.policy(f"domain:{did}"), dlp_platform=dlp.level_of("platform"), dlp_can=bool(powers & {"owner", "admin"}),
@@ -588,9 +597,21 @@ async def gov_domain_best_practices(request: Request, did: int, user: User = Dep
     d = datagov.domain(did)
     if not datagov.may_view_domain(user, d):
         raise ApiError("A domain's people and platform admins see its best-practice score.")
-    got = await bestpractice.domain_score(did, await _all_workspaces())
-    return await page(request, "best_practices.html", user, title=d["name"], back=f"/governance/domains/{did}", score=got["score"], workspaces=got["workspaces"],
-                      visible=await _member_of(user))
+    names, mine = await _all_workspaces(), await _member_of(user)
+    head, got = await asyncio.gather(_domain_head(user, did, names, mine), bestpractice.domain_score(did, names))
+    return await page(request, "best_practices.html", user, **head, tab="best-practices", title=d["name"], back=f"/governance/domains/{did}", score=got["score"], workspaces=got["workspaces"],
+                      visible=mine)
+
+
+@router.get("/governance/domains/{did}/demand", response_class=HTMLResponse)
+async def gov_domain_demand(request: Request, did: int, user: User = Depends(current_user)):
+    """The demand map of a domain's tables, under the domain's own name and tabs (the one of Data Governance picks its scope)."""
+    d = datagov.domain(did)
+    if not datagov.may_view_domain(user, d):
+        raise ApiError("A domain's people and platform admins see its demand map.")
+    head = await _domain_head(user, did, await _all_workspaces(), await _member_of(user))
+    m, error = await _demand_of(user, f"domain:{did}")
+    return await page(request, "governance_demand.html", user, **head, tab="demand", scopes={}, scope=f"domain:{did}", m=m, error=error)
 
 
 @router.get("/w/{pid}/best-practices", response_class=HTMLResponse)
@@ -887,22 +908,25 @@ def _draft_link(c: dict) -> str:
     return "/products/new?" + urllib.parse.urlencode(args)
 
 
+async def _demand_of(user, scope: str) -> tuple[dict | None, str]:
+    """(the demand map of a scope, its candidates with a link that drafts the product; or why it can't be shown)"""
+    from .. import demand
+    try:
+        m = await demand.demand_map(user, scope)
+    except ApiError as e:
+        return None, str(e)
+    for c in m["candidates"]:
+        c["draft"] = _draft_link(c)
+    return m, ""
+
+
 @router.get("/governance/demand", response_class=HTMLResponse)
 async def gov_demand(request: Request, scope: str = "", user: User = Depends(current_user)):
-    from .. import demand
     scopes = await _demand_scopes(user)
     if not scope:
         if len(scopes["lakehouses"]) == 1:
             scope = f"lakehouse:{scopes['lakehouses'][0][0]}"
-    m, error = None, ""
-    if scope:
-        try:
-            m = await demand.demand_map(user, scope)
-        except ApiError as e:
-            error = str(e)
-    if m:
-        for c in m["candidates"]:
-            c["draft"] = _draft_link(c)
+    m, error = await _demand_of(user, scope) if scope else (None, "")
     return await page(request, "governance_demand.html", user, scopes=scopes, scope=scope, m=m, error=error)
 
 
@@ -929,6 +953,7 @@ async def gov_quality(request: Request, user: User = Depends(current_user)):
     from .. import qualityrules as qr, qualityscores, qualitytemplates
     ds = [d for d in datagov.domains() if datagov.may_view_domain(user, d)]
     scores = [{"id": d["id"], "name": d["name"], **qualityscores.domain(d["id"])} for d in ds]
+    scores.sort(key=lambda d: (d["score"] is None, d["score"] or 0, d["name"].lower()))          # (the lowest first)
     mine = datagov.roles_of(user.sub)
     makes = [d for d in datagov.domains() if user.kind == "admin" or {"owner", "steward"} & mine.get(d["id"], set())]
     return await page(request, "governance_quality.html", user, scores=scores, templates=qualitytemplates.all_templates(), makes=makes, visible=await _member_of(user),

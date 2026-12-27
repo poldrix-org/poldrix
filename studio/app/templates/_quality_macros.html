@@ -27,9 +27,9 @@
 </div>
 {%- endmacro %}
 
-{# A score's trend over days ([{day, score}]), with a 99% line. #}
-{% macro score_trend(points, w=160, h=30) -%}
-{%- if points | length > 1 %}{{ sparkline(points | map(attribute='score') | list, 99, w, h) }}<small class="muted"> {{ points | length }} days</small>{% endif -%}
+{# A score's trend over days ([{day, score}]), with a 99% line. days: say how many (false: a heading does). #}
+{% macro score_trend(points, w=160, h=30, days=true) -%}
+{%- if points | length > 1 %}{{ sparkline(points | map(attribute='score') | list, 99, w, h) }}{% if days %}<small class="muted"> {{ points | length }} days</small>{% endif %}{% endif -%}
 {%- endmacro %}
 
 {# A rollup's headline (workspace, domain, product): score, tables clean, checks passing, dimensions, trend. #}

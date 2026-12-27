@@ -15,7 +15,7 @@
     <tr><td class="name"><a href="/governance/domains/{{ d.id }}#quality">{{ d.name }}</a>
         {%- set low = d.worst | first if d.worst and d.tables_passing < d.tables %}{% if low and low.score < 100 %}<small class="muted dq-lowest">Lowest: <a href="{% if low.project_id in visible %}/w/{{ low.project_id }}/lh/{{ low.catalog }}?schema={{ low.schema | urlencode }}&table={{ low.table | urlencode }}#quality{% else %}/governance/t/{{ low.project_id }}/{{ low.catalog }}/{{ low.schema }}/{{ low.table }}#gov-facts{% endif %}">{{ low.name | breakable }}</a> <b class="dq-pct {{ score_class(low.score) }}">{{ pct_text(low.score) }}</b></small>{% endif %}</td>
       <td class="n"><b class="dq-pct {{ score_class(d.score) }}">{{ pct_text(d.score) if d.tables else '—' }}</b></td>
-      <td class="nowrap">{{ score_trend(d.trend, 140, 26) }}</td>
+      <td class="nowrap">{{ score_trend(d.trend, 140, 26, days=false) }}</td>
       <td class="n">{{ d.tables_passing }} of {{ d.tables }}</td><td class="n">{{ d.passing }} of {{ d.checks - d.broken }}{% if d.broken %} <small class="muted">{{ d.broken }} can't run</small>{% endif %}</td>
       <td>{% for k, v in d.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}">{{ dims[k] }} <b>{{ pct_text(v) }}</b></span> {% endfor %}</td></tr>
   {% else %}<tr><td colspan="6" class="muted">No domains you can see.</td></tr>{% endfor %}</tbody>
@@ -52,11 +52,10 @@
 <section class="panel pad dq-template" id="template-{{ t.id }}">
   <div class="list-head"><h3>{{ t.name }} <small class="muted">· {{ t.text }}{% if t.definition.params.target is defined and t.definition.params.target < 100 %} (target {{ t.definition.params.target }}%){% endif %} · {{ dims[t.definition.dimension] }}{% if t.domain_id %} · {{ (domains | selectattr('id', 'equalto', t.domain_id) | first or {}).name }} only{% endif %}</small></h3>
     {% if admin or t.domain_id in (makes | map(attribute='id') | list) %}<form method="post" action="/governance/quality/templates/{{ t.id }}/delete" data-confirm="Remove {{ t.name }} and the {{ t.checks }} checks it made?"><button class="small secondary danger">Remove</button></form>{% endif %}</div>
-  {% if t.description %}<p><small>{{ t.description }}</small></p>{% endif %}
-  <p><b>{{ t.checks }}</b> check{{ 's' if t.checks != 1 }} made from it{% if t.uses %}, applied to:{% else %}; not applied anywhere yet.{% endif %}</p>
-  {% if t.uses %}<ul class="dq-uses">{% for u in t.uses %}<li>{{ u.label }} <small class="muted">by {{ u.by }}</small>
-    <form method="post" action="/governance/quality/uses/{{ u.id }}/delete" class="inline"><button class="small secondary">Take off</button></form></li>{% endfor %}</ul>{% endif %}
-  {% if t.skipped %}<details><summary><small>{{ t.skipped | length }} place{{ 's' if t.skipped | length != 1 }} it doesn't fit</small></summary>{% for s in t.skipped %}<div><small class="muted">{{ s }}</small></div>{% endfor %}</details>{% endif %}
+  <div class="dq-made"><span><b>{{ t.checks }}</b> check{{ 's' if t.checks != 1 }} made from it{% if not t.uses %}; not applied anywhere yet{% else %}, applied to:{% endif %}</span>
+  {% for u in t.uses %}<span title="by {{ u.by }}">{{ u.label }} <form method="post" action="/governance/quality/uses/{{ u.id }}/delete" class="inline"><button class="as-link" aria-label="Take {{ t.name }} off {{ u.label }}">Take off</button></form></span>{% endfor %}
+  {% if t.description %}<span class="muted">{{ t.description }}</span>{% endif %}
+  {% if t.skipped %}<details><summary>{{ t.skipped | length }} place{{ 's' if t.skipped | length != 1 }} it doesn't fit</summary>{% for s in t.skipped %}<div><small class="muted">{{ s }}</small></div>{% endfor %}</details>{% endif %}
   <details class="dq-apply"><summary>Apply it</summary>
     <form method="post" action="/governance/quality/templates/{{ t.id }}/use" class="gov-row">
       <label>To <select name="how" onchange="this.form.querySelectorAll('[data-how]').forEach(e => e.hidden = e.dataset.how !== this.value)">
@@ -67,7 +66,7 @@
       <label data-how="columns" hidden>Table <input name="table" placeholder="lakehouse.schema.table"></label>
       <label data-how="columns" hidden>Columns <input name="columns" placeholder="vat_number, ship_vat"></label>
       <button type="submit" class="small">Apply</button>
-    </form></details>
+    </form></details></div>
 </section>
 {% else %}<p class="muted">No templates yet.{% if makes %} Make one with + New template: say {column} where the column goes.{% else %} Platform admins and domain owners and stewards make them.{% endif %}</p>{% endfor %}
 

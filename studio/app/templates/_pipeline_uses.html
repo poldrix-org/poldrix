@@ -9,3 +9,6 @@
 <div><h3>Read by</h3>{% call(x) some(u.reads, u.reads_hidden, 'Nothing that Poldrix knows of') %}<div><a href="{{ x.url }}">{{ x.name | breakable }}</a><small class="muted">{{ kinds[x.kind] }}{% if x.how %}, {{ x.how }}{% endif %}</small></div>{% endcall %}
 {% if not u.reports %}<div><small class="muted">Reports couldn't be looked up just now.</small></div>{% endif %}</div>
 </div>
+{% if late %}{% set n, m = u.writes | length, u.reads | length + u.reads_hidden %}<div class="last-late" id="last-late" hx-swap-oob="true"{{ ' hidden' if not (n or u.whole) }}>
+  {% if n or u.whole %}<b>{% if n %}{{ n }} table{{ 's' if n != 1 }}{% endif %}{% if u.whole %}{{ ' and every table of ' if n else 'Every table of ' }}{{ u.whole | join(', ') }}{% endif %} may be out of date</b>{% if m %} and {{ m }} item{{ 's' if m != 1 }} read{{ 's' if m == 1 }} {{ 'it' if n == 1 and not u.whole else 'them' }}{% endif %}.
+  <a href="#pipe-uses" onclick="document.querySelectorAll('#pipe-uses details').forEach((d) => { d.open = true; })">Show {{ 'it' if n == 1 and not u.whole else 'them' }}</a>{% endif %}</div>{% endif %}

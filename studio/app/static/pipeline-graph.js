@@ -2,35 +2,46 @@
  * the editor). Each box has data-name and data-after (JSON [{step, on}]); a box with no
  * dependencies gets an arrow from the trigger box. Arrow styles by condition: success (plain),
  * failure (red, dashed), completion (dashed), true / false (labelled). Redrawn on resize.
- * A diagram wider than its box is shrunk to fit it, with buttons to zoom (what the person chose stays on this page). */
+ * A diagram wider than its box is shrunk as far as its text can still be read, then it scrolls, to the step that failed or runs;
+ * buttons zoom further (what the person chose, and where they scrolled to, stays on this page). */
 (function () {
   const NS = "http://www.w3.org/2000/svg";
   const STYLE = {success: ["var(--border-strong)", ""], failure: ["var(--danger)", "6 4"], completion: ["var(--muted)", "6 4"],
                  true: ["var(--accent)", ""], false: ["var(--warn)", ""]};
-  const SMALLEST = 0.35, LARGEST = 1.5;
-  let chosen = 0;                                                       // the zoom the person picked (0: fit)
+  const SMALLEST = 0.35, READABLE = 0.77, LARGEST = 1.5;
+  let chosen = 0, left = null;                                          // the zoom the person picked (0: none yet, "fit": all of it), where they scrolled to
   function zoom(root) {
     const narrow = getComputedStyle(root).flexDirection === "column", svg = root.querySelector(":scope > svg.pl-edges");
     root.style.zoom = "";
     if (svg) { svg.setAttribute("width", 0); svg.setAttribute("height", 0); }
     const fit = narrow ? 1 : Math.max(SMALLEST, Math.min(1, root.clientWidth / root.scrollWidth));
-    const z = narrow ? 1 : chosen || fit;
+    const z = narrow ? 1 : chosen === "fit" ? fit : chosen || Math.max(READABLE, fit);
     if (z !== 1) root.style.zoom = z;
+    root.style.setProperty("--z", z);
     let view = root.closest(".pl-view");
     if (!view) {
       view = document.createElement("div"); view.className = "pl-view"; root.replaceWith(view); view.append(root);
       const bar = document.createElement("div"); bar.className = "pl-zoom";
-      [["−", "Smaller", (now) => now / 1.25], ["Fit", "Fit the whole diagram", () => 0], ["+", "Larger", (now) => now * 1.25]].forEach(([t, title, to]) => {
+      [["−", "Smaller", (now) => now / 1.25], ["Fit", "Fit the whole diagram", () => "fit"], ["+", "Larger", (now) => now * 1.25]].forEach(([t, title, to]) => {
         const b = document.createElement("button"); b.type = "button"; b.className = "small secondary"; b.textContent = t; b.title = title; b.setAttribute("aria-label", title);
-        b.addEventListener("click", () => { const v = to(parseFloat(root.style.zoom) || 1); chosen = v && Math.max(SMALLEST, Math.min(LARGEST, v)); draw(root); });
+        b.addEventListener("click", () => { const v = to(parseFloat(root.style.zoom) || 1); chosen = v === "fit" ? v : Math.max(SMALLEST, Math.min(LARGEST, v)); draw(root); });
         bar.append(b);
       });
       view.append(bar);
+      root.addEventListener("scroll", () => { if (root.scrollLeft !== seen) left = root.scrollLeft; }, {passive: true});
     }
     view.classList.toggle("zooms", !narrow && (fit < 1 || !!chosen));
   }
+  let seen = 0;                                                         // (where this script scrolled to: not the person's doing)
+  function inView(root) {
+    if (left === null) {
+      const at = root.querySelector(".pl-node.failed, .pl-node.running"), z = parseFloat(root.style.zoom) || 1;
+      if (at) { const a = at.getBoundingClientRect(), b = root.getBoundingClientRect(); if (a.right > b.right - 20 || a.left < b.left) root.scrollLeft += (a.left + a.width / 2 - b.left - b.width / 2) / z; }
+    } else root.scrollLeft = left;
+    seen = root.scrollLeft;
+  }
   function draw(root) {
-    if (!root) return;
+    if (!root || !root.clientWidth) return;                             // (not shown: the run page's list is)
     zoom(root);
     let svg = root.querySelector(":scope > svg.pl-edges");
     if (!svg) { svg = document.createElementNS(NS, "svg"); svg.setAttribute("class", "pl-edges"); svg.setAttribute("aria-hidden", "true"); root.prepend(svg); }
@@ -52,11 +63,13 @@
       m.appendChild(p); defs.appendChild(m);
     });
     svg.appendChild(defs);
+    const labels = document.createElementNS(NS, "g");                    // (over all the lines, each condition once per step it leads to)
     nodes.forEach((node) => {
       let after = [];
       try { after = JSON.parse(node.dataset.after || "[]"); } catch (e) {}
       const to = pos(node);
       const sources = after.length ? after.map(d => [nodes.get(d.step), d.on || "success"]) : [[trigger, "success"]];
+      const said = new Set();
       sources.forEach(([src, on]) => {
         if (!src) return;
         const from = pos(src), [color, dash] = STYLE[on] || STYLE.success;
@@ -67,15 +80,17 @@
         if (dash) path.setAttribute("stroke-dasharray", dash);
         path.setAttribute("marker-end", `url(#pl-arrow-${on in STYLE ? on : "success"})`);
         svg.appendChild(path);
-        if (on !== "success") {
+        if (on !== "success" && !said.has(on)) {
           const t = document.createElementNS(NS, "text");
-          t.setAttribute("x", mx); t.setAttribute("y", (from.y + to.y) / 2 - 5); t.setAttribute("text-anchor", "middle");
+          t.setAttribute("x", x2 - 14); t.setAttribute("y", to.y - 8 - 15 * said.size); t.setAttribute("text-anchor", "end");
           t.setAttribute("class", "pl-edge-label"); t.setAttribute("fill", color);
           t.textContent = {failure: "on failure", completion: "on completion", true: "true", false: "false"}[on] || on.replace(/^case:/, "").replace(/^default$/, "else");
-          svg.appendChild(t);
+          labels.appendChild(t); said.add(on);
         }
       });
     });
+    svg.appendChild(labels);
+    if (root.id !== "pe-canvas") inView(root);
   }
   const all = () => document.querySelectorAll(".pl-graph").forEach(draw);
   window.poldrixPipelineGraph = draw;

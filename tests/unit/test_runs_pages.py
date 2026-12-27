@@ -132,6 +132,40 @@ def test_a_pipeline_that_goes_well_says_nothing_of_failures(web):
     assert "last-why" not in page and "Stopped at" not in page and "pl-node failed" not in page and "Took" in page
 
 
+def test_five_runs_first_and_a_steps_settings_wait_for_a_click(web):
+    p = pipeline("pl_ok", STEPS, schedules=[{"cron": "0 6 * * *"}, {"cron": "0 12 * * *", "on": False}])
+    for i in range(7):
+        add(f"r{i}", p, "SUCCESS", 60 + i * 60)
+    page = web.get(f"/w/w1/pipelines/{p}").text
+    assert page.count("<tr hidden>") == 2 and "Show all 7 runs" in page and 'aria-label="Selected step" hidden' in page
+    assert page.index('class="page-head"') < page.index('id="schedules"') < page.index("pl-graph") < page.index('id="pipeline-runs"') < page.index('id="pipe-uses"')
+    assert "2 schedules" in text(page) and "no next run: switched off" in page and page.count('/switch"') == 2
+
+
+def test_a_failure_says_how_many_tables_may_be_late(web, monkeypatch):
+    p = pipeline("pl_load", [{"kind": "copy", "name": f"c{i}", "connection": "erp", "lakehouse": "sales", "target": f"bronze.t{i}", "sql": "select 1", "mode": "append"} for i in range(4)])
+    add("bad1", p, "FAILURE", DAY, error="x")
+    page = web.get(f"/w/w1/pipelines/{p}").text
+    assert f'/pipelines/{p}/uses?late=1"' in page and 'id="last-late" hidden' in page
+    got = web.get(f"/w/w1/pipelines/{p}/uses?late=1").text
+    assert "4 tables may be out of date" in text(got) and 'hx-swap-oob="true"' in got and "last-late" not in web.get(f"/w/w1/pipelines/{p}/uses").text
+
+
+def test_a_runs_steps_are_a_list_by_table_with_what_each_brought(web):
+    steps = [{"kind": "copy", "name": "a", "connection": "erp", "lakehouse": "sales", "target": "bronze.orders", "sql": "select 1", "mode": "upsert", "keys": "id"},
+             {"kind": "foreach", "name": "each", "items": "[1, 2]", "steps": json.dumps([{"kind": "copy", "name": "c", "connection": "erp", "lakehouse": "sales", "target": "bronze.x", "sql": "select 1"}])},
+             {"kind": "pipeline", "name": "child", "target": "99"}]
+    p = pipeline("pl_erp", steps)
+    add("run1", p, "STARTED", 60, steps=steps, log=[("INFO", "step 1/3 (copy): 1200 rows -> sales.bronze.orders (upsert on id: 3 changed or new, 1197 already up to date)"), ("INFO", "step 1/3 (copy): state success"),
+                                                    ("INFO", "step 2/3 (foreach) item 1/2: 5 rows -> sales.bronze.x (append)"), ("INFO", "step 2/3 (foreach) item 2/2: 7 rows -> sales.bronze.y (overwrite)")])
+    page = web.get(f"/w/w1/pipelines/{p}/runs/run1").text
+    rows = text(page[page.index('class="pl-rows"'):page.index("</ol>")])
+    assert "1 bronze.orders 1,200 read, 3 new or changed succeeded" in rows and "2 tables: 12 read, 5 new or changed, 1 copied whole running" in rows and "3 Run a deleted pipeline Run pipeline waiting" in rows
+    assert 'hx-trigger="every 4s"' in page and "/runs/run1/cancel" in page and 'data-view="diagram"' in page and "bronze.y" in page
+    web.who["write"] = False
+    assert "1,200" not in web.get(f"/w/w1/pipelines/{p}/runs/run1").text
+
+
 # ── what still fails ────────────────────────────────────────────────────────────────────────────────────────────────
 def job(title, status, ago, pid="w1"):
     at = time.time() - ago

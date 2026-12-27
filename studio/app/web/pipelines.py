@@ -5,9 +5,10 @@ import re
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from html import escape
+from urllib.parse import quote
 from .. import (
     aiconfig, copyjobs, datagov, audit, mailer, pipelineuses, subs, triggers, connections as cn, approvals, pipelinegrants,
-    launcher, nbstore, pipelines as pl, recycle, schedules, runs as rq, semantic, services as svc, shownames, sparkadvice, streamjobs, udf)
+    launcher, nbstore, pipelines as pl, recycle, runoutput, schedules, runs as rq, semantic, services as svc, shownames, sparkadvice, streamjobs, udf)
 from ..auth import User, current_user
 from ..services import ApiError
 from .governance import _member_of
@@ -119,11 +120,12 @@ async def save_pipeline(request: Request, pid: str, id: int = 0, user: User = De
 
 
 @router.get("/w/{pid}/pipelines/{pipeline_id:int}/uses", response_class=HTMLResponse)
-async def pipeline_uses(request: Request, pid: str, pipeline_id: int, user: User = Depends(current_user)):
-    """What starts a pipeline, what it writes and who reads that (htmx, on its page and its editor)."""
+async def pipeline_uses(request: Request, pid: str, pipeline_id: int, late: bool = False, user: User = Depends(current_user)):
+    """What starts a pipeline, what it writes and who reads that (htmx, on its page and its editor). late: its last run failed,
+    so the page's failure box gets a line with how many tables that is."""
     await _workspace(user, pid)
     u = await pipelineuses.of(user, pid, pl.get(pid, pipeline_id), await _member_of(user))
-    return tpl.TemplateResponse(request, "_pipeline_uses.html", {"u": u, "kinds": pipelineuses.KINDS})
+    return tpl.TemplateResponse(request, "_pipeline_uses.html", {"u": u, "kinds": pipelineuses.KINDS, "late": late})
 
 
 @router.post("/w/{pid}/pipelines")
@@ -426,17 +428,22 @@ async def _run_state(pid, pipeline_id, run_id, steps=None, full: bool = True):
 
 
 @router.get("/w/{pid}/pipelines/{pipeline_id}/runs/{run_id}/outputs/{name}", response_class=HTMLResponse)
-async def run_output(pid: str, pipeline_id: int, run_id: str, name: str,
+async def run_output(pid: str, pipeline_id: int, run_id: str, name: str, code: bool = False,
                      user: User = Depends(current_user)):
+    """A run's executed notebook: its results, with its code on request (runoutput.py)."""
     await _workspace(user, pid)
     pl.get(pid, pipeline_id)
     await _run_of(pid, pipeline_id, run_id)
     if not await pl.sees_outputs(user, pid):
         return HTMLResponse(f"<p>{escape(pl.OUTPUTS_HIDDEN)}</p>", status_code=403)
-    import nbformat
-    from nbconvert import HTMLExporter
-    nb = nbformat.reads((await pl.read_output(pid, pipeline_id, run_id, name)).decode(), as_version=4)
-    body, _ = HTMLExporter(template_name="lab").from_notebook_node(nb)
+    raw = await pl.read_output(pid, pipeline_id, run_id, name)
+    start = (await pl.run_info(run_id)).get("start")
+    title = re.sub(r"^\d+-", "", name).removesuffix(".ipynb")                  # (<step>-<notebook>.ipynb, in a For each "<notebook> (item 2)")
+    files = {x["name"] for x in await nbstore.list_files(pid)}
+    file = next((f for f in (title + ".ipynb", re.sub(r" \([^()]*\)$", "", title) + ".ipynb") if f in files), "")
+    run = f"/w/{pid}/pipelines/{pipeline_id}/runs/{run_id}"
+    body = await asyncio.to_thread(runoutput.render, raw, name=title, run_id=run_id, started=tpl.env.filters["ts"](start) if start else "", back=run,
+                                   here=f"{run}/outputs/{quote(name)}", notebook=f"/w/{pid}/nb/{quote(file)}" if file else "", with_code=code)
     # rendered user content: no scripts, no same-origin access
     return HTMLResponse(body, headers={"Content-Security-Policy": "sandbox; default-src 'none'; "
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})

@@ -200,7 +200,7 @@ def test_the_switch_route(client):
     assert r.status_code == 303 and "on" not in pl.schedules_of(pl.get("w1", p))[0]
     pl.switch_schedule("w1", p, 1, False)
     html = c.get(f"/w/w1/pipelines/{p}").text
-    assert "Schedule off: its schedule is switched off" in html and "none: switched off" in html and ">Switch on</button>" in html
+    assert "Schedule off: its schedule is switched off" in html and "no next run: switched off" in html and ">Switch on</button>" in html
     assert "Every day at 06:00 Europe/Amsterdam (schedule off)" in html                       # (the head's line of what starts it)
     pl.switch_schedule("w1", p, 1, True)
     who["write"] = False

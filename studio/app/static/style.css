@@ -1893,11 +1893,6 @@ form fieldset + div.grid { margin-top: 14px; }
 .iq > summary code { grid-column: 2; background: none; border: 0; padding: 0; font-size: 12px; color: var(--muted); }
 .iq-table td { padding-top: 7px; padding-bottom: 7px; }
 .iq-table pre { margin: 6px 0 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* audit log: why something was refused stands under the action */
-.audit { table-layout: fixed; min-width: 860px; }
-.audit th:nth-child(1) { width: 9%; } .audit th:nth-child(2) { width: 21%; }
-.audit td { vertical-align: top; overflow-wrap: anywhere; }
-.audit-why { margin-top: 4px; }
 /* capacity */
 .cap-grew { display: block; font-size: 13px; color: var(--muted); } .cap-grew.short { color: var(--warn); font-weight: 600; }
 .cap-failed, a.cap-failed { color: var(--danger); font-weight: 600; }
@@ -2067,12 +2062,6 @@ dialog.confirm p { white-space: pre-line; }
 .pe-more { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); display: block; } .pe-more > summary { cursor: pointer; } .pe-more > summary small { color: var(--muted); font-weight: 400; } .pe-more > * + * { margin-top: 10px; }
 
 /* ── admin ── */
-/* (the audit log: the queries of one visit to an app, under its line) */
-details.audit-sql { border: 0; padding: 0; margin: 2px 0 0; background: none; font-size: 13px; }
-details.audit-sql > summary { font-weight: 400; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; list-style: none; display: inline-block; }
-details.audit-sql > summary::-webkit-details-marker { display: none; }
-details.audit-sql[open] > summary { margin-bottom: 4px; }
-details.audit-sql pre { margin: 2px 0 8px; padding: 6px 8px; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* (People: what someone looks after, and handing it over) */
 a.after { color: inherit; text-decoration: none; } a.after:hover, a.after:focus-visible { color: var(--accent); text-decoration: underline; }
 .hand-over { max-width: 760px; } .hand-over h2 { margin-top: 0; }
@@ -2206,3 +2195,14 @@ table.items tr.group-row > th { background: var(--panel-2); color: var(--muted);
 .home-needs .cards { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); align-items: stretch; } .home-needs .card { margin: 0; }
 .home-item .ws-card-link { padding: 11px 12px; } .home-item strong { display: block; min-width: 0; } .home-item strong small { display: block; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 .home-more { margin-top: 10px; } .home-more > summary { cursor: pointer; color: var(--accent-2); margin-bottom: 10px; } .home-runs { margin-top: 18px; } .home-tour { margin-top: 14px; }
+/* a button that opens fields of the filters' form */
+details.item-menu.drop { align-self: end; } details.item-menu.drop > summary { font-size: 13px; font-weight: 600; letter-spacing: 0; line-height: 1.4; padding: 8px 12px; min-height: 36px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--panel); color: var(--text); white-space: nowrap; }
+.filters details.item-menu.drop .menu-list { padding: 12px 14px; } .filters details.item-menu.drop .menu-list label { display: flex; margin: 0 0 10px; } .filters details.item-menu.drop .menu-list input:not([type=checkbox]), .filters details.item-menu.drop .menu-list select { width: 100%; }
+.filters details.item-menu.drop .menu-list input[type=checkbox] { width: auto; margin: 0; } .filters details.item-menu.drop .menu-list label:last-child { margin-bottom: 0; }
+/* audit log: a line per event */
+.audit-kinds { margin: 14px 0 0; } .audit { table-layout: fixed; min-width: 860px; } .audit th:nth-child(1) { width: 100px; } .audit th:nth-child(2) { width: 18%; } .audit th:nth-child(3) { width: 26%; } .audit-all th:nth-child(4) { width: 14%; }
+.audit td { padding-top: 8px; padding-bottom: 8px; vertical-align: top; overflow-wrap: anywhere; } .audit td:nth-child(1) { white-space: nowrap; }
+.audit details.audit-on > summary { list-style: none; cursor: pointer; color: var(--text); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .audit details.audit-on > summary::-webkit-details-marker { display: none; }
+.audit details.audit-on > summary small { color: var(--muted); } .audit details.audit-on > summary:hover b { text-decoration: underline; } .audit details.audit-on[open] > summary { margin-bottom: 4px; }
+.audit-on dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0; font-size: 12.5px; } .audit-on dt { color: var(--muted); } .audit-on dd { margin: 0; }
+.audit-sql { font-size: 12.5px; } .audit-sql pre { margin: 2px 0 8px; padding: 6px 8px; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

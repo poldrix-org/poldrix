@@ -692,6 +692,52 @@ def test_handing_over_shows_first_changes_what_it_may_and_says_what_not(leaver):
     assert sorted(log) == sorted([("Named a table's owner and steward", 1)] * 2 + [("Named a table's owner and steward", 0), ("Handed a data product to someone", 0)])
 
 
+def _account(monkeypatch, enabled):
+    from app import people
+
+    async def kc(method, path, **k):
+        if enabled is None:
+            raise OSError("no answer")
+        return type("R", (), {"status_code": 404 if path.endswith(GONE) else 200, "json": lambda self: {"enabled": enabled}})()
+    monkeypatch.setattr(people, "_kc", kc)
+
+
+@pytest.mark.parametrize("enabled", [True, None])
+def test_who_can_still_sign_in_isnt_handed_over_by_being_platform_admin(leaver, monkeypatch, enabled):
+    _account(monkeypatch, enabled)                                           # (nor when Keycloak doesn't answer)
+    html = leaver.get(f"/admin/people/{LEFT}/hand-over").text
+    assert html.count("not by you") == 2 and "as platform admin" not in html
+
+
+def test_a_platform_admin_hands_over_everything_of_someone_who_left(leaver, monkeypatch):
+    from app import audit, datagov, productsubs, products
+    _account(monkeypatch, False)
+    url = f"/admin/people/{LEFT}/hand-over"
+    ask = leaver.get(url, params={"to": "noor@example.org"}).text
+    assert "not by you" not in ask and "You can't hand over" not in ask and "Hand everything to Noor Haddad?" in ask and "2 of this is outside" in ask
+    mark = re.search(r'name="mark" value="(\w+)"', ask)[1]
+    _account(monkeypatch, True)                                              # (enabled again since the page was opened: their own again)
+    assert "Not log.gold.trips:" in leaver.post(url, data={"to": "noor@example.org", "mark": mark}).text
+    assert db.q("select owner_sub from products where id=71")[0]["owner_sub"] == LEFT
+    _account(monkeypatch, False)
+    mark = re.search(r'name="mark" value="(\w+)"', leaver.get(url, params={"to": "noor@example.org"}).text)[1]
+    assert "Noor Haddad has 1 table and 1 product now." in leaver.post(url, data={"to": "noor@example.org", "mark": mark}).text
+    assert {r["owner_sub"] for r in db.q("select owner_sub from asset_info where ref in ('table:log.gold.trips', 'table:sales.gold.orders')")} == {NEW}
+    assert db.q("select owner_sub from products where id=71")[0]["owner_sub"] == NEW
+    as_admin = [e for e in audit.entries() if e["ok"] and "platform admin" in str(e["detail"])]
+    assert len(as_admin) == 2                                                # (the ones in Sales were Ada's to give anyway)
+    # it gives no other right: the table's own page, certifying and the product's subscribers are as they were
+    import asyncio
+    ada = type("U", (), {"sub": "adm", "username": "ada", "kind": "admin"})()
+    assert not datagov.may_assign(asyncio.run(datagov.powers(ada, "w-log"))) and not asyncio.run(productsubs.decides(ada, products.get(71)))
+
+
+def test_a_platform_admin_hands_over_what_an_account_that_is_gone_left(leaver, monkeypatch):
+    _account(monkeypatch, True)
+    db.x("update asset_info set project_id='w-log' where owner_sub=?", GONE)
+    assert "not by you" not in leaver.get(f"/admin/people/{GONE}/hand-over").text
+
+
 def test_only_platform_admins_hand_over(leaver, monkeypatch):
     leaver.as_("u1")
     assert leaver.get(f"/admin/people/{LEFT}/hand-over").status_code == 403 and leaver.post(f"/admin/people/{LEFT}/hand-over", data={"to": "x", "mark": "x"}).status_code == 403

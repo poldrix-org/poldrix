@@ -139,10 +139,13 @@ Shut the server down in order (`qm shutdown`, `systemctl poweroff`), never by cu
   It takes effect at their next sign-in.
 - **Someone leaves**: Configuration › People says what each person looks after (tables they own or are steward of, data
   products, roles in domains). Someone disabled, or whose account is gone, who still looks after something comes first,
-  with **Hand over…**: pick who gets it, look at the list, then hand it over. Each table and product goes through its own
-  page's check, with its own audit entry: tables need an admin of the workspace or an owner or steward of its domain, products
-  an owner of the domain; being a platform admin isn't enough, and the page says beforehand what you can't hand over and
-  who can. Roles in domains change on the domain's page, or in the group they come from. Nothing changes hands by itself.
+  with **Hand over…**: pick who gets it, look at the list, then hand it over. Of someone who left (disabled, or account
+  gone) a platform admin can hand over everything, also in workspaces and domains they have no role in; the audit log
+  says it was done as platform admin. It gives no other right: certifying and answering subscribers stay with the domain
+  and the owner. Of someone who can still sign in, tables need an admin of the workspace or an owner or steward of its
+  domain, products an owner of the domain, and the page says beforehand what you can't hand over and who can. Each table
+  and product has its own audit entry. Roles in domains change on the domain's page, or in the group they come from.
+  Nothing changes hands by itself.
 - **Someone lost their second factor** (a new laptop, a lost phone, no recovery codes): check it's really them asking (a
   call, in person), then reset it. A guest or creator: Configuration › People → **Reset 2FA** (or MCP
   `reset_second_factor`). A platform admin, also the only one, on the server: `./poldrix reset-2fa <username or email>`

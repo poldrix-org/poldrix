@@ -2,9 +2,12 @@
 their data products, and their roles in domains.
 
 Handing over goes table by table and product by product through what their own pages use (datagov.name_people,
-productsubs.decides and productwarranty.set_owner), with those pages' checks and an audit entry for each, refused ones too: a
-platform admin who may not name a table's owner there may not here either, and the page says so before anything changes. Roles
-in domains stay where they're given: the domain's page, or the group they come from."""
+productsubs.decides and productwarranty.set_owner), with those pages' checks and an audit entry for each, refused ones too. Of
+someone who left (their account is disabled or gone, asked of Keycloak each time) a platform admin hands over everything: nobody
+else may be there to do it, and the audit entry says it was done as platform admin. That's for this page only: it gives no right to
+certify, to answer subscribers or to name owners elsewhere. Of someone who can still sign in, a platform admin who may not name a
+table's owner on its page may not here either, and the page says so before anything changes. Roles in domains stay where they're
+given: the domain's page, or the group they come from."""
 import asyncio
 import hashlib
 import json
@@ -86,13 +89,26 @@ async def name_of(sub: str) -> dict:
     return {"sub": sub, "name": known[0] if known else _kept_names().get(sub) or sub[:8], "email": known[1] if known else "", "enabled": bool(known), "listed": False}
 
 
+async def left(sub: str) -> bool:
+    """Their account is disabled or gone. Only when Keycloak says so: no answer is no."""
+    if not people._is_sub(sub):
+        return False
+    try:
+        r = await people._kc("GET", f"/users/{sub}")
+        return r.status_code == 404 or (r.status_code == 200 and r.json().get("enabled") is False)
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
 async def plan(user, sub: str) -> dict:
-    """What is in this person's name now, each with whether `user` may hand it over (else why not), and a fingerprint of the list."""
+    """What is in this person's name now, each with whether `user` may hand it over (else why not; "as_admin": only because they
+    left and `user` is a platform admin), and a fingerprint of the list."""
     from . import products as pr, productsubs, recycle
     from .directory import engine
     binned = recycle.workspaces()
     names = await datagov.workspace_names()
     may: dict[tuple, bool] = {}
+    gone = getattr(user, "kind", "") == "admin" and await left(sub)
     tables = []
     for r in db.q(f"select project_id, ref, owner_sub, steward_sub from asset_info where (owner_sub=? or steward_sub=?) and ref like 'table:%' and {_LIVE} order by project_id, ref", sub, sub):
         dom = datagov.table_domain(r["project_id"], r["ref"])
@@ -100,13 +116,15 @@ async def plan(user, sub: str) -> dict:
         if key not in may:                               # (the same answer for every table of a workspace in one domain)
             may[key] = datagov.may_assign(await datagov.powers(user, r["project_id"], r["ref"]))
         tables.append({"pid": r["project_id"], "workspace": names.get(r["project_id"], ""), "ref": r["ref"], "name": r["ref"].removeprefix("table:"), "domain": dom["name"] if dom else "",
-                       "roles": [k for k in ("owner", "steward") if r[f"{k}_sub"] == sub], "may": may[key]})
+                       "roles": [k for k in ("owner", "steward") if r[f"{k}_sub"] == sub], "may": may[key] or gone, "as_admin": gone and not may[key]})
     tables.sort(key=lambda t: (t["workspace"].lower(), t["name"]))
     prods = []
     for p in pr.all_products():
         if p["owner_sub"] == sub and p["project_id"] not in binned:
             d = pr.domain(p)
-            prods.append({"id": p["id"], "name": p["name"], "pid": p["project_id"], "workspace": names.get(p["project_id"], ""), "domain": d["name"] if d else "", "may": await productsubs.decides(user, p)})
+            own = await productsubs.decides(user, p)
+            prods.append({"id": p["id"], "name": p["name"], "pid": p["project_id"], "workspace": names.get(p["project_id"], ""), "domain": d["name"] if d else "",
+                          "may": own or gone, "as_admin": gone and not own})
     roles = [{"id": d["id"], "domain": d["name"], "role": role, "group": engine.giving_group(d["id"], sub, role)}
              for d in datagov.domains() for role in ("owner", "steward") if any(p["sub"] == sub for p in d[f"{role}s"])]
     mark = hashlib.sha256(json.dumps([sub, [(t["pid"], t["ref"], t["roles"]) for t in tables], [p["id"] for p in prods]]).encode()).hexdigest()[:24]
@@ -116,7 +134,7 @@ async def plan(user, sub: str) -> dict:
             if not x["may"]:
                 refused.setdefault((x["workspace"] or "a workspace", x["domain"], x["pid"]), {"tables": 0, "products": 0})[kind] += 1
     return {"tables": tables, "products": prods, "roles": roles, "mark": mark,
-            "can": sum(t["may"] for t in tables) + sum(p["may"] for p in prods),
+            "can": sum(t["may"] for t in tables) + sum(p["may"] for p in prods), "as_admin": sum(x["as_admin"] for x in tables + prods),
             "refused": [{"workspace": w, "domain": d, "pid": pid, "what": " and ".join(_n(v[k], k[:-1]) for k in ("tables", "products") if v[k]), "products": v["products"]}
                         for (w, d, pid), v in sorted(refused.items())]}
 
@@ -144,12 +162,14 @@ async def hand_over(user, sub: str, to: str, mark: str) -> dict:
     done, failed = {"tables": 0, "products": 0}, {}
     name = datagov.label(who)
     for t in now["tables"]:
-        target, said = " / ".join(t["name"].split(".", 2)), {"person": to.strip(), "role": ", ".join(t["roles"])}
+        target, said = " / ".join(t["name"].split(".", 2)), {"person": to.strip(), "role": ", ".join(t["roles"]), **({"as": "platform admin"} if t["as_admin"] else {})}
         try:
             p, info = await datagov.powers(user, t["pid"], t["ref"]), datagov.info(t["pid"], t["ref"])
             mine = [k for k in t["roles"] if info[f"{k}_sub"] == sub]          # (someone else named meanwhile stays)
             if not mine:
                 raise ApiError("It's in someone else's name by now.")
+            if t["as_admin"]:                            # (they left: plan() asked just now)
+                p = {**p, "admin": True}
             await datagov.name_people(user, t["pid"], t["ref"], p, info, keep_empty=True, **{k: to for k in mine})
             audit.record(user.username, user.sub, "studio", NAMED, t["pid"], target, detail=said)
             done["tables"] += 1
@@ -157,12 +177,12 @@ async def hand_over(user, sub: str, to: str, mark: str) -> dict:
             audit.record(user.username, user.sub, "studio", NAMED, t["pid"], target, ok=False, detail={**said, "error": str(e)})
             failed.setdefault(str(e), []).append(t["name"])
     for x in now["products"]:
-        said = {"product": x["name"], "to": name}
+        said = {"product": x["name"], "to": name, **({"as": "platform admin"} if x["as_admin"] else {})}
         try:
             p = pr.get(x["id"])
             if p["owner_sub"] != sub:
                 raise ApiError("It's in someone else's name by now.")
-            if not await productsubs.decides(user, p):
+            if not x["as_admin"] and not await productsubs.decides(user, p):
                 raise ApiError("Its owner, or the domain's owners, hand it to someone else.")
             productwarranty.set_owner(p, who)
             audit.record(user.username, user.sub, "studio", HANDED, pid=x["pid"], detail=said)

@@ -25,6 +25,7 @@
     <button type="submit" class="secondary">Show what goes to them</button></form>
   <small class="muted">Nothing changes yet: you see it first.</small>
   {% endif %}
+  {% if plan.as_admin %}<p><small class="muted">{{ 'All' if plan.as_admin == own else plan.as_admin }} of this is outside your own workspaces and domains. You can hand it over because {{ p.name }} can't sign in any more; the audit log says you did it as platform admin.</small></p>{% endif %}
   {% if plan.refused %}<div class="hand-over-no"><b>You can't hand over</b>
     <ul>{% for r in plan.refused %}<li>{{ r.what }} of {{ r.workspace }}: {% if r.domain %}an owner{{ ' or steward' if not r.products }} of the domain {{ r.domain }} can{% if not r.products %}, or an admin of the workspace{% endif %}{% elif r.products %}it's in no domain, so only its owner can: put the workspace in a domain first{% else %}an admin of the workspace can{% endif %}.</li>{% endfor %}</ul>
     <small class="muted">To do it yourself, <a href="/admin/workspaces">join the workspace as admin</a> (its admins are told){% if plan.refused | selectattr('products') | list %}; for products, become an owner of the domain{% endif %}.</small></div>{% endif %}

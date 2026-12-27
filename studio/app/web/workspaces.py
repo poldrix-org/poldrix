@@ -3,7 +3,7 @@ import asyncio
 import re
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
-from .. import bundle, datagov, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
+from .. import bundle, datagov, dataroles, folders, finder, monitor as mon, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import FOLDER_COOKIE, _asked, _workspace, _writer, flash_redirect, page, tpl

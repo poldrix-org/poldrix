@@ -199,7 +199,7 @@ async def search(pid: str, q: str, workspaces: dict[str, str]) -> list[dict]:
             top, name = df.split(f)
             touched.append(f"{df.KINDS[top][1]} {name}" if top else f)
         return "\n".join([r["subject"], r["version"], w.get("title") or "", w.get("about") or "", *r["names"], *touched]).lower()
-    return [r for r in rows if all(x in (t := text(r)) for x in asked)]
+    return [r for r in rows if (t := text(r)) and all(x in t for x in asked)]
 
 
 async def people(pid: str, rows: list[dict], workspaces: dict[str, str]) -> None:

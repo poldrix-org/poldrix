@@ -1864,9 +1864,68 @@ def _environment(context, config, token):
                         "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir",
                         "--target", target, "-r", req], capture_output=True, text=True, timeout=1800)
     if p.returncode != 0:
-        raise Failure("requirements.txt failed to install:\n" + (p.stderr or p.stdout)[-3000:])
+        why = (p.stderr or p.stdout)[-3000:]
+        if not (offline := _NO_INDEX.search(why)) or not _kept_environment(context, token, r.content, work, envfile, target + "-kept"):
+            raise Failure(("the package index can't be reached, so requirements.txt can't be installed (no copy of it is kept yet):\n" if offline
+                           else "requirements.txt failed to install:\n") + why)
+        target += "-kept"
+        context.log.warning("the package index can't be reached: using the packages an earlier run installed for this requirements.txt")
+    else:
+        _keep_environment(context, token, r.content, work, envfile, target)
     _WS_ENV = target
     context.log.info("workspace environment ready")
+
+
+# pip's words when it can't reach its index (it then also says "No matching distribution found", which misleads)
+_NO_INDEX = re.compile(r"after connection broken|NewConnectionError|NameResolutionError|Temporary failure in name resolution|ConnectTimeout|"
+                       r"Read timed out|Network is unreachable|Max retries exceeded")
+
+
+def _kept(context, token, requirements: bytes) -> tuple[str, dict]:
+    """Where the copy for this requirements.txt is kept (Studio: environments.py), and the headers to ask with."""
+    import poldrix_envs as envs
+    key = envs.key(envs.lock_text(requirements.decode(errors="replace"), ""))
+    return (f"{STUDIO}/pipelines/runs/{context.run_id}/environments/requirements-txt/{key}",
+            {**_bearer(token), "X-Poldrix-Connection-Key": _CONNECTION_KEY})
+
+
+def _sandboxed(envfile, *cmd, timeout=1800):
+    import subprocess
+    return subprocess.run(["sudo", "-n", "-u", "runner", "/opt/poldrix/sandbox-run", envfile, *cmd], capture_output=True, text=True, timeout=timeout)
+
+
+def _kept_environment(context, token, requirements, work, envfile, target) -> bool:
+    """Unpack the copy an earlier run kept; False: there's none that can be used."""
+    url, headers = _kept(context, token, requirements)
+    copy = os.path.join(work, "copy.tar.gz")
+    with _to_studio("GET", url, headers=headers, timeout=600, stream=True) as r:
+        if r.status_code != 200:
+            return False
+        with open(copy, "wb") as f:
+            for part in r.iter_content(1 << 20):
+                f.write(part)
+    os.chmod(copy, 0o640)
+    p = _sandboxed(envfile, "sh", "-c", 'mkdir -p "$2" && tar -xzf "$1" -C "$2"', "sh", copy, target)
+    os.unlink(copy)
+    return p.returncode == 0
+
+
+def _keep_environment(context, token, requirements, work, envfile, target):
+    """Keep what this run installed for a day the index can't be reached; once per requirements.txt. Never stops the run."""
+    import subprocess
+    try:
+        url, headers = _kept(context, token, requirements)
+        with requests.get(url, headers=headers, timeout=60, stream=True) as r:
+            if r.status_code != 404:
+                return
+        out = os.path.join(work, "new.tar.gz")
+        p = _sandboxed(envfile, "tar", "-C", target, "--exclude=__pycache__", "-I", "gzip -1", "-cf", out, ".")
+        with os.fdopen(os.open(out, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            if p.returncode == 0 and os.fstat(f.fileno()).st_size <= ENV_COPY_MAX:
+                requests.put(url, headers=headers, data=f, timeout=900).raise_for_status()
+                context.log.info("kept a copy of these packages, for when the package index can't be reached")
+    except (OSError, requests.RequestException, subprocess.TimeoutExpired) as e:
+        context.log.warning(f"these packages aren't kept for when the index can't be reached: {e}")
 
 
 def _environments(context, config, token, steps):

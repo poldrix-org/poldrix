@@ -1288,6 +1288,8 @@ configs:
   seaweed_backup:
     file: deploy/seaweedfs-backup.toml
 
+  # task.min-drivers: files read at once whatever the memory. Its default is 4 per CPU core: on 12 cores, a query over all of a
+  # wide table's columns went past its memory in seconds (and so did the nightly ANALYZE). 8 read as fast, in a fifth of it
   trino_config:
     file: deploy/trino-config.properties
 

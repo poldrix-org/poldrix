@@ -20,7 +20,9 @@ if [ "$got" != "$want" ]; then
   echo "opa-policies: checksum mismatch for lakekeeper $c: got $got, want $want" >&2
   exit 1
 fi
-rm -rf /policies/*
+# (the files only: OPA watches the folders, and a folder that's deleted and made again isn't watched any more, so it would miss
+# the next change of the policies until it restarts)
+find /policies -type f -delete
 cp -r "$src"/. /policies/
 awk '/^trino_catalog := \[/{skip=1} !skip{print} skip && /^\]/{skip=0}' \
   /policies/configuration.rego > /tmp/c.rego

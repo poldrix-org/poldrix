@@ -18,10 +18,14 @@ def test_opa_answers_only_what_trino_and_studio_ask():
         'input.method == "POST" input.path[0] == "v1" input.path[1] == "data" input.path[2] == "trino"',
         'input.method == "GET" input.path[0] == "v1" input.path[1] == "data" input.path[2] == "poldrix"',
         'input.method == "GET" input.path == ["health"]'])
-    assert SCRIPT.read_text().index("system_authz.rego") > SCRIPT.read_text().index("rm -rf /policies/*")
+    assert SCRIPT.read_text().index("system_authz.rego") > SCRIPT.read_text().index("find /policies -type f -delete")
 
 
 def test_opa_runs_with_it():
     compose = repo_path("compose.yaml")
     opa = compose.read_text().split("\n  opa:\n", 1)[1].split("\n  trino:\n", 1)[0]
     assert '"--authorization=basic"' in opa
+
+
+def test_the_folders_opa_watches_stay():
+    assert "rm -rf /policies" not in SCRIPT.read_text()           # (it stops watching a folder that's deleted)

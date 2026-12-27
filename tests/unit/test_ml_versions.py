@@ -73,3 +73,25 @@ def test_the_tool_needs_a_writer(mlf, monkeypatch):
             run(m.ml_model_version("Sales", "demand", "delete", 9))
         with pytest.raises(ToolError, match="action"):
             run(m.ml_model_version("Sales", "demand", "rename", 1))
+
+
+def test_a_models_versions_with_their_main_metric_and_run(monkeypatch):
+    """One question to MLflow for all runs; a version whose run is gone says so instead of failing."""
+    run_a, asked = "a" * 32, []
+
+    async def api(pid, method, path, **kw):
+        asked.append(path)
+        return {"model-versions/search": {"model_versions": [{"version": "9", "creation_timestamp": 1000, "run_id": run_a}, {"version": "10", "creation_timestamp": 2000, "run_id": "b" * 32}, {"version": "2"}]},
+                "registered-models/search": {"registered_models": [{"name": "churn", "aliases": [{"alias": "champion", "version": "9"}]}]},
+                "experiments/search": {"experiments": [{"experiment_id": "4", "name": "e"}]},
+                "runs/search": {"runs": [{"info": {"run_id": run_a, "run_name": "calm-owl", "experiment_id": "4"}, "data": {"metrics": [{"key": "training_accuracy", "value": 1.0}, {"key": "val_rmse", "value": 0.4}]}}]}}[path]
+    monkeypatch.setattr(ml, "_api", api)
+    got = asyncio.run(ml.versions("p", "churn"))
+    assert [v["version"] for v in got] == ["10", "9", "2"] and asked.count("runs/search") == 1
+    assert got[1]["metric"] == ("val_rmse", 0.4) and got[1]["run_name"] == "calm-owl" and got[1]["aliases"] == ["champion"]
+    assert got[0]["run"] is None and got[0]["metric"] is None and got[2]["at"] is None
+
+
+def test_the_main_metric_is_one_of_a_test_before_one_of_the_training():
+    assert ml.main_metric({"training_roc_auc": 1.0, "test_f1": 0.7, "test_accuracy": 0.8})[0] == "test_accuracy"
+    assert ml.main_metric({"best_loss": 0.2, "system/cpu": 3})[0] == "best_loss" and ml.main_metric({"system/cpu": 3}) is None

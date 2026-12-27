@@ -192,6 +192,15 @@ def certification_status(pid: str, tables: list[str], model: dict | None = None)
 LAYERS = (("gold", 0), ("silver", 2), ("bronze", 3))      # (any other schema, a data product's too, comes after gold)
 
 
+def newest_versions(tables: list[str], keep=()) -> list[str]:
+    """Without the older versions of a data product's views (product_<slug>.<table>__v<major>_<minor>), except those in `keep` (picked already)."""
+    parts = {t: (m[1], (int(m[2]), int(m[3]))) for t in tables if (m := re.fullmatch(r"(.+\.product_[^.]+\..+)__v(\d+)_(\d+)", t))}
+    top: dict[str, tuple] = {}
+    for base, v in parts.values():
+        top[base] = max(top.get(base, v), v)
+    return [t for t in tables if t in keep or t not in parts or parts[t][1] == top[parts[t][0]]]
+
+
 def by_trust(tables: list[str], certs: dict[str, dict]) -> list[str]:
     """Tables in the order to offer them: schemas with a certified one first, then gold, the rest, silver and bronze; in a schema its
     certified ones first."""

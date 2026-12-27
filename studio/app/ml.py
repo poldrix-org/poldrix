@@ -183,6 +183,46 @@ async def models(pid: str) -> list[dict]:
     return d.get("registered_models", [])
 
 
+FIT = ("test", "val", "holdout", "cv")                      # (measured on data the model didn't learn from: said before one from training)
+MAIN = ("roc_auc", "auc", "accuracy", "f1", "precision", "recall", "r2", "mape", "rmse", "mae", "mse", "log_loss", "best_loss", "loss")
+
+
+def main_metric(metrics: dict[str, float]) -> tuple[str, float] | None:
+    """The metric that says most about a model, of the ones its run logged: one of a test before one of the training, then the
+    usual ones in the order above, then by name."""
+    def rank(k: str):
+        n = k.lower()
+        words = re.split(r"[^a-z0-9]+", n)
+        return ("training" in words or "train" in words, not any(w in words for w in FIT),
+                next((i for i, m in enumerate(MAIN) if re.search(rf"(^|[^a-z0-9]){m}($|[^a-z])", n)), len(MAIN)), n)
+    names = [k for k in metrics if not k.startswith("system/")]
+    return (k := min(names, key=rank), metrics[k]) if names else None
+
+
+async def versions(pid: str, name: str) -> list[dict]:
+    """A model's versions, newest first: {version, at, by, run, run_name, experiment, metric, metrics, aliases}. The run and its metrics
+    are None and {} when MLflow has them no more (a deleted run) or the version came without one."""
+    quoted = '"' + name + '"' if "'" in name else f"'{name}'"
+    found = (await _api(pid, "GET", "model-versions/search", params={"filter": f"name={quoted}", "max_results": 200})).get("model_versions", [])
+    alias: dict[str, list[str]] = {}
+    for a in (next((m for m in await models(pid) if m["name"] == name), {}).get("aliases") or []):
+        alias.setdefault(str(a.get("version")), []).append(a["alias"])
+    ids = sorted({v["run_id"] for v in found if re.fullmatch(r"[0-9a-f]{32}", v.get("run_id") or "")})
+    runs, exps = {}, [e["experiment_id"] for e in await experiments(pid)] if ids else []
+    for i in range(0, len(ids) if exps else 0, 100):                       # (all of them in one question, not one each)
+        listed = ", ".join(f"'{r}'" for r in ids[i:i + 100])
+        for r in (await _api(pid, "POST", "runs/search", json={"experiment_ids": exps, "max_results": 100, "filter": f"attributes.run_id IN ({listed})"})).get("runs", []):
+            runs[r["info"]["run_id"]] = r
+    out = []
+    for v in sorted(found, key=lambda v: -int(v["version"])):
+        r = runs.get(v.get("run_id") or "")
+        metrics = {m["key"]: m["value"] for m in (r.get("data") or {}).get("metrics", []) if isinstance(m.get("value"), (int, float))} if r else {}
+        out.append({"version": str(v["version"]), "at": int(v.get("creation_timestamp") or 0) / 1000 or None, "aliases": alias.get(str(v["version"]), []),
+                    "run": r["info"]["run_id"] if r else None, "run_name": r["info"].get("run_name") or "" if r else "", "experiment": r["info"]["experiment_id"] if r else None,
+                    "metric": main_metric(metrics), "metrics": metrics})
+    return out
+
+
 async def delete_experiment(pid: str, experiment_id: str) -> str:
     """An experiment of the workspace, deleted (MLflow keeps it a day: mlflow-gc purges it after that). Its name."""
     from .services import ApiError

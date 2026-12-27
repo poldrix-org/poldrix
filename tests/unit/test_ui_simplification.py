@@ -135,10 +135,11 @@ def test_data_agent_settings_button_and_grouped_tables_picker():
         request=_req("/w/p1/agents/7"), user=None, nav_workspaces=[],
         ws={"project-id": "p1", "project-name": "Chain Analysis"},
         a=agent, can_write=True, model="gemma4", models=[], tables=tables)
-    # Settings button sits in top-right header actions and opens a modal dialog
+    # Settings button sits in top-right header actions and opens a panel beside the conversation
     head = html.split('class="page-head"')[1].split('id="agent"')[0]
     assert 'id="agent-settings-btn"' in head
-    assert 'id="agent-settings-dialog"' in html
+    assert 'id="agent-settings-panel"' in html and "<dialog" not in html.split('id="agent"')[1].split("</aside>")[0]
+    assert html.count("gemma4") == 1 and "gemma4" in html.split('id="agent-settings-panel"')[1]                 # (which model gets the question: under Settings only)
     # Tables grouped by catalog · schema with full value preserved and clean short display name
     assert "chain_analysis · gold_bitcoin" in html and "chain_analysis · gold_market" in html
     assert 'value="chain_analysis.gold_bitcoin.utxo_adj_sales_daily" checked' in html

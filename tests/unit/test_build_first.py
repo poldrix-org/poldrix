@@ -16,6 +16,12 @@ def test_certified_schemas_then_gold_then_the_rest_and_bronze_last():
     assert agents.by_trust(names, sure) == ["s.gold_core.z", "s.gold_core.a", "s.silver_ok.x", "s.silver_ok.a", "s.gold.g", "s.other.o", "s.silver.b", "s.bronze_erp.a"]
 
 
+def test_of_a_products_views_only_the_newest_version_is_offered():
+    old, new, other = "s.product_ref.codes__v1_9", "s.product_ref.codes__v1_10", "s.product_ref.geo__v1_2"
+    assert agents.newest_versions([old, new, other, "s.gold.t__v1_0"]) == [new, other, "s.gold.t__v1_0"]
+    assert agents.newest_versions([old, new], keep=[old]) == [old, new]
+
+
 @pytest.fixture
 def lake(web, monkeypatch):  # noqa: F811
     async def catalog(user):

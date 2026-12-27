@@ -10,6 +10,7 @@ from ..services import ApiError
 from .common import _endpoints, _file_new, _workspace, _writer, flash_redirect, page
 
 router = APIRouter()
+TRAINING = "?workflowType=machine_learning"            # (MLflow opens under "Model training", not its menu for chat models)
 
 
 @router.post("/w/{pid}/ml/experiments")
@@ -28,7 +29,7 @@ async def experiment_page(request: Request, pid: str, eid: str, user: User = Dep
         raise ApiError("Experiment not found in this workspace.")
     return await page(request, "ml.html", user, ws=ws, kind="experiment", item_ref=f"experiment:{eid}",
                       title=exp["name"], full_name=exp["name"], mlflow_ws=ml.workspace_name(pid),
-                      src=f"/mlflow/#/experiments/{eid}/runs")
+                      src=f"/mlflow/#/experiments/{eid}/runs{TRAINING}")
 
 
 @router.get("/w/{pid}/ml/models/{name}", response_class=HTMLResponse)
@@ -41,9 +42,13 @@ async def _ml_model_page(request, user, pid, name, endpoint_error=""):
     from urllib.parse import quote
     if not any(m["name"] == name for m in await ml.models(pid)):
         raise ApiError("Model not found in this workspace.")
+    try:
+        made, away = await ml.versions(pid, name), False
+    except Exception:                                      # noqa: BLE001 — (MLflow away or slow: what's known of the versions, without their runs)
+        made, away = [], True
     return await page(request, "ml.html", user, ws=ws, kind="model", item_ref=f"model:{name}", title=name, full_name=name,
-                      mlflow_ws=ml.workspace_name(pid), src=f"/mlflow/#/models/{quote(name, safe='')}", can_write=(await nbstore.access(user, pid))[1],
-                      versions=(await scoring.model(pid, name))["versions"], endpoints=await _endpoints(user, pid),
+                      mlflow_ws=ml.workspace_name(pid), src=f"/mlflow/#/models/{quote(name, safe='')}{TRAINING}", made=made, away=away, training=TRAINING, can_write=(await nbstore.access(user, pid))[1],
+                      versions=[v["version"] for v in made] or (await scoring.model(pid, name))["versions"], endpoints=await _endpoints(user, pid),
                       endpoint=endpoints.get(pid, name),
                       endpoint_loaded=bool(endpoints.get(pid, name)) and f"{pid}:{name}:{endpoints.get(pid, name)['version']}" in await endpoints.status(),
                       endpoint_error=endpoint_error)

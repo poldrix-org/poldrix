@@ -6,7 +6,8 @@
   const box = document.getElementById("agent");
   if (!box) return;
   const log = box.querySelector(".agent-log"), form = box.querySelector("form"), input = form.querySelector("input"), state = box.querySelector(".sql-ai-state"),
-    stop = box.querySelector("[data-stop]");
+    stop = box.querySelector("[data-stop]"), talk = box.querySelector(".agent-talk"), start = box.querySelector(".agent-start");
+  const toEnd = () => { talk.scrollTop = talk.scrollHeight; };
   const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
   let history = [], abort = null;
   const past = []; let at = 0, draft = "";     // questions asked on this page; `at` = the one shown (past.length = the draft being typed)
@@ -138,13 +139,16 @@
     state.classList.remove("error");
     const q = el("p", question, "sql-ai-q"), a = el("div", null, "sql-ai-a"), queries = el("div"), words = el("div");
     a.append(queries, words);
+    start.hidden = true;
     log.append(q, a);
+    toEnd();
     const asked = [];
     let text = "", error = "", doing = "Working", buf = "";
     const began = Date.now(), tick = setInterval(() => { state.textContent = `${doing}… ${Math.round((Date.now() - began) / 1000)} s`; }, 1000);
     state.textContent = "Working…";
     const handle = (line) => {
       if (!line.trim()) return;
+      const low = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 80;      // (follows the answer, unless someone scrolled up to read)
       const d = JSON.parse(line);
       if (d.t === "text") { text += d.v; doing = "Answering"; draw(words, text); }
       else if (d.t === "tool") { doing = "Querying"; text = ""; words.replaceChildren(); }
@@ -152,6 +156,7 @@
       else if (d.t === "query") { queries.append(ran(d)); if (d.rows) asked.push({sql: d.sql, columns: d.columns, rows: d.rows.slice(0, 15)}); doing = "Reading the result"; }
       else if (d.t === "done" && d.provenance) { const bar = provenanceBar(d.provenance); if (bar) a.append(bar); }
       else if (d.t === "error") error = d.v;
+      if (low) toEnd();
     };
     try {
       const r = await fetch(box.dataset.url, {method: "POST", credentials: "same-origin", signal: abort.signal, headers: {"Content-Type": "application/json"},
@@ -175,7 +180,7 @@
     state.classList.toggle("error", !!error && error !== "Stopped.");
     stop.hidden = true;
     abort = null;
-    a.scrollIntoView({block: "nearest"});
+    if (a.offsetHeight < talk.clientHeight) toEnd(); else q.scrollIntoView({block: "start"});       // (a long answer: from its question)
   }
   form.addEventListener("submit", (e) => { e.preventDefault(); ask(input.value); });
   input.addEventListener("keydown", (e) => {
@@ -190,5 +195,5 @@
   });
   stop.addEventListener("click", () => abort && abort.abort());
   box.querySelectorAll("[data-example]").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
-  box.querySelector("[data-clear]").addEventListener("click", () => { if (!abort) { history = []; log.replaceChildren(); state.textContent = ""; } });
+  box.querySelector("[data-clear]").addEventListener("click", () => { if (!abort) { history = []; log.replaceChildren(); start.hidden = false; state.textContent = ""; } });
 })();

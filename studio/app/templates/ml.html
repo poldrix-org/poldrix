@@ -5,22 +5,24 @@
 {% block contentclass %}full{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], item_ref | default('')) }}{{ icon(kind, 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
 {% block content %}
-<div class="embed-bar"><span class="ib-title">{{ icon(kind, 'sm') }}<b>{{ title }}</b>
+<div class="embed-bar"><span class="ib-title">{{ icon(kind, 'sm') }}<h1>{{ title }}</h1>
   <span class="muted">{{ 'ML experiment' if kind == 'experiment' else 'ML model' }} · in a notebook: <code>mlflow = poldrix.mlflow({% if kind == 'experiment' %}"{{ title }}", workspace="{{ ws['project-name'] }}"{% endif %})</code></span></span>
   <a href="{{ src }}" target="_blank">Open in MLflow ↗</a></div>
-{% if kind == 'model' and can_write and endpoints %}
-<details class="card" id="score" style="margin:0 0 10px;padding:10px 14px"><summary><b>Score a table</b> <small class="muted">with this model</small></summary>
+{% if kind == 'model' %}
+{% set can_score = can_write and endpoints %}
+<section class="card ml-versions"><div class="ml-head"><h2>Versions</h2>
+  {% if can_score %}<button type="button" class="small secondary" data-opens="#score" aria-controls="score" aria-expanded="false">Score a table</button>{% endif %}
+  <button type="button" class="small secondary" data-opens="#endpoint" aria-controls="endpoint" aria-expanded="{{ 'true' if endpoint_error else 'false' }}">Endpoint: {{ 'on, version ' ~ endpoint.version if endpoint else 'off' }}</button></div>
+{% if can_score %}<div id="score" class="ml-part" hidden><h3>Score a table with this model</h3>
   <form method="post" action="/w/{{ ws['project-id'] }}/ml/models/{{ full_name | urlencode }}/score" style="margin-top:10px">
     <div class="grid"><label>Lakehouse <select name="lakehouse">{% for e in endpoints %}<option>{{ e }}</option>{% endfor %}</select></label>
       <label>Table to score <input name="source" required placeholder="silver.customers"></label><label>Write to <input name="target" required placeholder="gold.customers_scored"></label>
       <label>If it exists <select name="mode"><option>overwrite</option><option>append</option></select></label></div>
     <div class="grid"><label>Version <select name="version"><option value="latest">latest</option>{% for v in versions %}<option>{{ v }}</option>{% endfor %}</select></label>
       <label>Columns <small class="muted">(empty: the ones the model says it takes)</small><input name="columns" placeholder="age, income"></label><label>Prediction's column <input name="output" value="prediction"></label></div>
-    <small class="muted">Makes a notebook you can run, change and schedule.</small><div style="margin-top:8px"><button type="submit" class="small">Make the notebook</button></div></form></details>
-{% endif %}
-{% if kind == 'model' %}
-<details class="card" id="endpoint" style="margin:0 0 10px;padding:10px 14px"{% if endpoint %} open{% endif %}><summary><b>Endpoint</b>
-  <small class="muted">{% if endpoint %}on: version {{ endpoint.version }} · {{ endpoint.calls }} call{{ '' if endpoint.calls == 1 else 's' }}{% if endpoint.used %}, last {{ endpoint.used | rel }}{% endif %}{% if endpoint_loaded %} · loaded{% else %} · loads on the next call{% endif %}{% else %}real-time predictions over REST{% endif %}</small></summary>
+    <small class="muted">Makes a notebook you can run, change and schedule.</small><div style="margin-top:8px"><button type="submit" class="small">Make the notebook</button></div></form></div>{% endif %}
+<div id="endpoint" class="ml-part"{% if not endpoint_error %} hidden{% endif %}><h3>Endpoint</h3>
+  <p class="muted">{% if endpoint %}On: version {{ endpoint.version }} · {{ endpoint.calls }} call{{ '' if endpoint.calls == 1 else 's' }}{% if endpoint.used %}, last {{ endpoint.used | rel }}{% endif %}{% if endpoint_loaded %} · loaded{% else %} · loads on the next call{% endif %}{% else %}Real-time predictions over REST.{% endif %}</p>
   {% if endpoint_error %}<p class="notice error" role="alert">{{ endpoint_error }}</p>{% endif %}
   {% if can_write %}<form method="post" action="/w/{{ ws['project-id'] }}/ml/models/{{ full_name | urlencode }}/endpoint" class="inline" style="margin-top:10px">
     <label>Version <select name="version">{% for v in versions %}<option {{ 'selected' if endpoint and endpoint.version == v|string }}>{{ v }}</option>{% endfor %}</select></label>
@@ -37,12 +39,37 @@
     <button class="small" type="submit">Predict</button></form>
   <div id="endpoint-out" aria-live="polite"></div>
   {% elif not can_write %}<p class="muted">No endpoint: a contributor turns it on.</p>{% endif %}
-</details>
+</div>
+{% if made %}<div class="table-scroll"><table class="items"><thead><tr><th>Version</th><th>Main metric</th><th>Made</th><th>From run</th><th>In use</th></tr></thead><tbody>
+{% for v in made %}<tr><td class="name">Version {{ v.version }}</td>
+  <td>{% if v.metric %}<span title="{% for k, n in v.metrics | dictsort %}{{ k }}: {{ '%.5g' % n }}{{ '\n' if not loop.last }}{% endfor %}">{{ v.metric[0] }} <b>{{ '%.4g' % v.metric[1] }}</b></span>{% else %}<span class="muted">none logged</span>{% endif %}</td>
+  <td>{% if v.at %}<span title="{{ v.at | ts }}">{{ v.at | rel }}</span>{% endif %}</td>
+  <td>{% if v.run %}<a href="/mlflow/#/experiments/{{ v.experiment }}/runs/{{ v.run }}{{ training }}" target="mlflow">{{ v.run_name or 'Open the run' }}</a>{% else %}<span class="muted">not known</span>{% endif %}</td>
+  <td>{% set served = endpoint and endpoint.version | string == v.version %}{% if served %}<span class="status success">endpoint</span> {% endif %}{% for a in v.aliases %}<span class="badge">{{ a }}</span> {% endfor %}{% if not served and not v.aliases %}<span class="muted">not served</span>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+{% elif away %}<p class="notice warning" role="status">The versions can't be read just now: MLflow doesn't answer. Try again in a minute.</p>
+{% else %}<p class="muted">No versions yet: a notebook registers one with <code>mlflow.register_model</code>.</p>{% endif %}
+</section>
 {% endif %}
-<iframe class="lab" id="mlflow-frame"></iframe>
+<iframe class="lab ml-frame" id="mlflow-frame" name="mlflow" title="{{ title }} in MLflow"></iframe>
 <script>
   // MLflow's UI sends the workspace it has active (localStorage, same origin as Studio)
   try { localStorage.setItem("mlflow.activeWorkspace", {{ mlflow_ws | tojson }}); } catch (e) {}
-  document.getElementById("mlflow-frame").src = {{ src | tojson }};
+  (() => {
+    const f = document.getElementById("mlflow-frame");
+    // its menu opens folded: MLflow keeps no setting for that, so its own button is pressed once, as soon as it's there
+    f.addEventListener("load", () => {
+      const until = Date.now() + 15000;
+      (function fold() {
+        let b = null, side = null;
+        try { b = f.contentDocument.querySelector('aside button[aria-label="Toggle sidebar"]'); side = b && b.closest("aside"); } catch (e) { return; }
+        if (!b) { if (Date.now() < until) setTimeout(fold, 100); return; }
+        if (side.getBoundingClientRect().width > 100) b.click();
+      })();
+    });
+    f.src = {{ src | tojson }};
+    const p = /^#(score|endpoint)$/.test(location.hash) && document.querySelector(location.hash);      // (after turning it on: back at it)
+    if (p) { p.hidden = false; document.querySelector(`[data-opens="${location.hash}"]`)?.setAttribute("aria-expanded", "true"); }
+  })();
 </script>
 {% endblock %}

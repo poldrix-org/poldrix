@@ -49,7 +49,7 @@ def target_name(source_table: str) -> str:
 
 
 def source_name(connection: str) -> str:
-    """A connection's name as a source's in names: "WWI ERP" -> wwi_erp."""
+    """A connection's name as a source's in names: "Shop ERP" -> shop_erp."""
     return re.sub(r"[^a-z0-9]+", "_", connection.lower()).strip("_")[:50] or "source"
 
 

@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from app import alerts, db, monitor as mon, nbstore, overview as ov, pipelines as pl, runs as rq, services as svc, shownames
+from app import db, monitor as mon, nbstore, overview as ov, pipelines as pl, runs as rq, services as svc, shownames
 from app.auth import User
 
 W = {"w1": "Sales", "w2": "Ops"}

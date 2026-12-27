@@ -2083,3 +2083,7 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 /* a table's Security tab: who reads it, then the forms on request */
 #tab-quality .sec-acts { align-items: center; margin-top: 12px; }
 #sec-who { padding: 14px 16px; margin: 0 0 12px; } #sec-who p { margin: 6px 0 0; } .sec-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; } .sec-note { display: block; margin: 0 0 12px; line-height: 1.5; } #tab-security form.card { max-width: 720px; margin-bottom: 12px; }
+/* a workspace's history: changes that undo each other, folded */
+.hist-fold { border: 0; padding: 0; margin: 2px 0 0; background: none; } .hist-fold > summary { font-size: 13px; font-weight: 400; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; list-style: none; } .hist-fold > summary::-webkit-details-marker { display: none; }
+.hist-fold ul { margin: 6px 0 0; font-weight: 400; } .hist-fold li { padding: 3px 0; }
+.hist-fold li a { font-weight: 400; font-size: 13.5px; }

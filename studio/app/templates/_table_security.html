@@ -11,14 +11,20 @@
 {% macro count_(n, one, many=none) %}{{ n }} {{ one if n == 1 else (many or one ~ 's') }}{% endmacro %}
 {% macro all_(l) %}{{ l[:-1] | join(', ') ~ ' and ' ~ l[-1] if l | length > 1 else l | join }}{% endmacro %}
 {% set share_url = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/table/share" %}
-{% set reading = shares | selectattr('table_id') | list %}
+{% set reading = shares | selectattr('table_id') | rejectattr('by', 'equalto', 'data product') | list %}
+{% set n_through = through | map(attribute='workspaces') | sum(start=[]) | unique | list | length %}{% set n_private = private | rejectattr('dismissed_by') | list | length %}
 <div class="card" id="sec-who">
   {% if who %}<b>{% if who.part %}{{ count_(who.all, 'person', 'people') }} in this workspace can read all of it, {{ who.part }} within its rules{% else %}{{ count_(who.all, 'person', 'people') }} in this workspace can read all of it{% endif %}</b>
   {% if who.read or who.change %}<p>{% if who.read %}{{ all_(who.read) }} as {{ 'a viewer' if who.read | length == 1 else 'viewers' }}{{ ', within its rules' if who.part }}. {% endif %}
     {%- if who.change %}{{ all_(who.change) }} can {{ 'also ' if who.read }}{{ 'read and ' if not who.read }}change it.{% endif %}</p>{% endif %}
   {% else %}<b>The people of this workspace can read it{{ ', viewers within its rules' if ruled }}</b>{% endif %}
+  {% if through %}<p><b>{{ count_(n_through, 'other workspace reads', 'other workspaces read') }} it</b> through the data product{{ 's' if through | length > 1 }}
+    {% for t in through %}<a href="/products/{{ t.id }}">{{ t.name }}</a>{% if through | length > 1 %} ({{ t.workspaces | length }}){% endif %}{{ ' and ' if loop.revindex == 2 else ', ' if not loop.last }}{% endfor %}; {{ count_(reading | length, 'reads', 'read') if reading else 'none reads' }} it directly.</p>{% endif %}
+  <p>{% if not looked %}<b>Not looked at for private data yet</b><span class="muted">: that happens at night, for tables that changed.</span>
+    {%- elif looked.error %}<b>The last look for private data failed</b> <span class="muted">({{ looked.at | ts }}).</span>
+    {%- else %}{% if n_private %}<a href="#private-columns"><b>{{ count_(n_private, 'column looks', 'columns look') }} like private data</b></a>{% else %}<b>No private data found</b>{% endif %}<span class="muted">, looked at {{ 'last night' if last_night else looked.at | rel }} ({{ looked.at | ts }}).</span>{% endif %}</p>
   <p class="muted">{% if not ruled %}No rows are limited and no columns are masked.{% elif admin %}{% set d = x.definition %}{% if d.rows %}Which rows viewers see is limited by {{ count_(d.rows | length, 'rule') }}. {% endif %}{% if d.columns %}{{ count_(d.columns | length, 'column is', 'columns are') }} masked for viewers.{% endif %}{% if d.model %} A data product's rules hold here too.{% endif %}{% else %}Some rows or columns are limited for viewers.{% endif %}
-    {% if reading %}{{ count_(reading | length, 'other workspace reads', 'other workspaces read') }} it directly.{% else %}No other workspace reads it directly.{% endif %}
+    {% if not through %}{% if reading %}{{ count_(reading | length, 'other workspace reads', 'other workspaces read') }} it directly.{% else %}No other workspace reads it directly.{% endif %}{% endif %}
     <a href="/w/{{ pid }}/lh/{{ catalog }}?pane=access">Who can read the lakehouse</a></p>
 </div>
 {% if admin or can_write %}<div class="sec-acts">

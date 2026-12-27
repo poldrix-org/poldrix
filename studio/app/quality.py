@@ -956,6 +956,29 @@ async def failing_rows(user, pid: str, cid: int, result_id: int | None = None, l
     return out
 
 
+_LONG = re.compile(r"-?\d+\.\d{5,}")
+
+
+def failing_first(c: dict, found: dict, checks: list[dict]) -> dict:
+    """Failing rows for reading: the table's key first (what a check says is unique, else a first column that is an id), then the
+    check's own columns ("own": where they stand now), then what those are worked out from, then the rest. Other kinds of check
+    show rows of their own making: as they came. Decimals go without the zeros at their end."""
+    cols, kind, p = found.get("columns") or [], c["kind"], c["params"]
+    if not found.get("rows"):
+        return found
+    names, own, key, near = [str(x).lower() for x in cols], [], [], []
+    if kind in qr.ROW_KINDS + ("reference",):
+        from . import columnlineage
+        said = c["columns"] or [x.split(".")[-1] for x in sorted(columnlineage._expr_columns(p.get("expression") or p.get("condition") or ""))]
+        own = [i for i, n in enumerate(names) if n in {x.lower() for x in said}]
+        unique = min((x["columns"] for x in checks if x["kind"] == "unique" and x["columns"] and not x["params"].get("where")), key=len, default=[])
+        key = [names.index(x.lower()) for x in unique if x.lower() in names] or [i for i, n in enumerate(names[:1]) if re.search(r"(^|_)(id|key)$", n)]
+        near = [names.index(n) for i in own for n in columnlineage.beside(c["catalog"], c["schema_name"], c["table_name"], names[i]) if n in names]
+    order = list(dict.fromkeys([*(i for i in key if i not in own), *own, *near, *range(len(cols))]))
+    short = lambda v: v[:v.index(".") + 5] + v[v.index(".") + 5:].rstrip("0") if isinstance(v, str) and _LONG.fullmatch(v) else v
+    return {**found, "columns": [cols[i] for i in order], "rows": [[short(r[i]) for i in order] for r in found["rows"]], "own": [order.index(i) for i in own]}
+
+
 async def _tell(t: dict, failing: bool, bad: list[dict]):
     from . import notify
     name = f"{t['catalog']}.{t['schema_name']}.{t['table_name']}"

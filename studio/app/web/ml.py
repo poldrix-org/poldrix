@@ -96,6 +96,7 @@ async def automl_form(request: Request, pid: str, catalog: str, schema: str, tab
     cols = await svc.describe(user, catalog, schema, table)
     return await page(request, "automl.html", user, ws=ws, catalog=catalog, schema=schema, table=table, columns=cols,
                       tasks=automl.TASKS, budgets=automl.BUDGETS, guess={c["name"]: automl.guess_task(c.get("type", "")) for c in cols},
+                      off=(off := {c["name"]: automl.left_out(c["name"], c.get("type", "")) for c in cols}), ids=[n for n, why in off.items() if why == automl.AN_ID],
                       max_rows=automl.MAX_ROWS, models=sorted(m["name"] for m in await _models_or_none(pid)))
 
 
@@ -108,7 +109,8 @@ async def _models_or_none(pid):
 
 @router.post("/w/{pid}/lh/{catalog}/automl")
 async def automl_create(request: Request, pid: str, catalog: str, schema: str = Form(...), table: str = Form(...), target: str = Form(""),
-                        task: str = Form("auto"), budget: str = Form("300"), features: str = Form(""), model: str = Form(""),
+                        task: str = Form("auto"), budget: str = Form("300"), features: str = Form(""), feature: list[str] = Form([]), picked: str = Form(""),
+                        offered: str = Form(""), model: str = Form(""),
                         run_now: str = Form(""), user: User = Depends(current_user)):
     from .. import automl
     ws = await _writer(user, pid)
@@ -117,7 +119,10 @@ async def automl_create(request: Request, pid: str, catalog: str, schema: str = 
     back = f"/w/{pid}/lh/{catalog}/automl?schema={urllib.parse.quote(schema)}&table={urllib.parse.quote(table)}"
     try:
         cols = [c["name"] for c in await svc.describe(user, catalog, schema, table)]
-        d = automl.clean(catalog, f"{schema}.{table}", target, task, budget, features, model, cols)
+        d = automl.clean(catalog, f"{schema}.{table}", target, task, budget, feature if picked else features, model, cols)
+        if picked and not d["features"]:                     # (none would mean all)
+            raise ApiError("Tick at least one column to learn from.")
+        d["offered"] = bool(picked and offered)
         nb = await automl.free_name(pid, table, d["target"])
         with mcp_server.acting_as(user):
             await mcp_server.write_notebook(pid, nb, automl.cells(ws["project-name"], d), lakehouse=catalog, attach_lakehouse=False)

@@ -12,18 +12,18 @@
   <aside aria-label="Tables">
     <div class="side-actions lh-bar">
       <button type="button" class="small secondary side-fold" aria-expanded="false" aria-controls="lh-treebox">☰ Tables</button>
-      <details class="menu item-menu lh-menu">
+      {% if can_write %}<details class="menu item-menu lh-menu">
         <summary role="button" class="small secondary">+ New ▾</summary>
         <div class="menu-list lh-pop">
           <div class="lh-pop-head">Upload &amp; ingest</div>
           <a href="#" hx-get="{{ base }}/files" hx-target="#pane">{{ icon('file', 'sm flat') }}<span>Get data (Files)<small>Upload files or load to table</small></span></a>
           <div class="lh-pop-sep"></div>
           <div class="lh-pop-head">Objects &amp; code</div>
-          {% if can_write %}<a href="#" hx-get="{{ base }}/new-table" hx-target="#pane">{{ icon('table', 'sm flat') }}<span>New table<small>Create a table in this schema</small></span></a>
-          <a href="/w/{{ P }}/new/shortcut">{{ icon('shortcut', 'sm flat') }}<span>New shortcut<small>Link a table without copying</small></span></a>{% endif %}
+          <a href="#" hx-get="{{ base }}/new-table" hx-target="#pane">{{ icon('table', 'sm flat') }}<span>New table<small>Create a table in this schema</small></span></a>
+          <a href="/w/{{ P }}/new/shortcut">{{ icon('shortcut', 'sm flat') }}<span>New shortcut<small>Link a table without copying</small></span></a>
           <a href="/w/{{ P }}/new/notebook">{{ icon('notebook', 'sm flat') }}<span>New notebook<small>Python / Spark on this data</small></span></a>
         </div>
-      </details>
+      </details>{% endif %}
 
       <div class="split-btn">
         <a role="button" class="small secondary split-main" href="#" hx-get="{{ base }}/sql" hx-target="#pane">SQL</a>
@@ -42,16 +42,16 @@
       </div>
 
       <button type="button" class="small secondary lh-fold" id="lh-fold" aria-label="Hide the list of tables" title="Hide the list of tables">«</button>
-      <details class="menu item-menu lh-menu lh-gear">
+      {% if can_write %}<details class="menu item-menu lh-menu lh-gear">
         <summary role="button" class="small secondary" aria-label="Manage lakehouse" title="Manage lakehouse">{{ icon('settings', 'sm flat') }}</summary>
         <div class="menu-list lh-pop lh-pop-compact">
           <div class="lh-pop-head">Manage</div>
           <a href="#" hx-get="{{ base }}/maintenance" hx-target="#pane">{{ icon('server', 'sm flat') }}<span>Maintenance</span></a>
           <a href="#" hx-get="{{ base }}/access" hx-target="#pane" id="lh-access" title="What the workspace's readers may read here">{{ icon('governance', 'sm flat') }}<span>Data access</span></a>
-          {% if can_write %}<div class="lh-pop-sep"></div>
-          <button type="button" class="lh-del-trigger" id="lh-del-open">{{ icon('trash', 'sm flat') }}<span>Delete lakehouse…</span></button>{% endif %}
+          <div class="lh-pop-sep"></div>
+          <button type="button" class="lh-del-trigger" id="lh-del-open">{{ icon('trash', 'sm flat') }}<span>Delete lakehouse…</span></button>
         </div>
-      </details>
+      </details>{% endif %}
     </div>
     {% if can_write %}
     <dialog id="lh-del-dialog" class="lh-del-dialog" aria-labelledby="lh-del-title">
@@ -160,6 +160,18 @@ window.lhTree = (() => {
     if (what === "sql") { const v = (c.formData && c.formData.get && c.formData.get("query")) || (c.parameters && c.parameters.query) || ""; if (CHANGES.test(v)) refresh(); }
     else if (/^(files-sql\/save|bin|new-table|load|lake-?views|table|files\/load)/.test(what) && !/preview|security|private/.test(what)) refresh();
   });
+})();
+// the newest choice wins: another table picked while one still loads stops that one, and an older answer never replaces a newer one
+(() => {
+  let last = null;
+  const pane = (d) => d.target && d.target.id === "pane";
+  document.body.addEventListener("htmx:beforeRequest", (e) => {
+    if (!pane(e.detail)) return;
+    const old = last; last = e.detail.xhr;
+    if (old && old.reading) old.abort();                                // (something being saved goes on: only its answer is left out)
+    last.reading = e.detail.requestConfig.verb === "get";
+  });
+  document.body.addEventListener("htmx:beforeSwap", (e) => { if (pane(e.detail) && last && e.detail.xhr !== last) e.detail.shouldSwap = false; });
 })();
 // what's open in the pane is in the address: a reload, a link and the recent tab lead back to it
 document.body.addEventListener("htmx:afterSwap", (e) => {

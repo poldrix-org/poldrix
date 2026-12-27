@@ -51,6 +51,7 @@
 {% else %}<p class="muted">No versions yet: a notebook registers one with <code>mlflow.register_model</code>.</p>{% endif %}
 </section>
 {% endif %}
+<p class="muted ml-phone">MLflow's own page needs a wider screen: <a href="{{ src }}" target="_blank" rel="noopener">open it in a tab of its own</a>.</p>
 <iframe class="lab ml-frame" id="mlflow-frame" name="mlflow" title="{{ title }} in MLflow"></iframe>
 <script>
   // MLflow's UI sends the workspace it has active (localStorage, same origin as Studio)
@@ -67,7 +68,9 @@
         if (side.getBoundingClientRect().width > 100) b.click();
       })();
     });
-    f.src = {{ src | tojson }};
+    const phone = matchMedia("(max-width: 700px)");       // (there it's left out, style.css: a link to a run opens a tab)
+    const fit = () => { f.name = phone.matches ? "" : "mlflow"; if (!phone.matches && !f.getAttribute("src")) f.src = {{ src | tojson }}; };
+    phone.addEventListener("change", fit); fit();
     const p = /^#(score|endpoint)$/.test(location.hash) && document.querySelector(location.hash);      // (after turning it on: back at it)
     if (p) { p.hidden = false; document.querySelector(`[data-opens="${location.hash}"]`)?.setAttribute("aria-expanded", "true"); }
   })();

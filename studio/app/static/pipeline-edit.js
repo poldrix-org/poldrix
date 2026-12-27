@@ -316,7 +316,7 @@
     return g;
   }
   const field = (l, input, hint) => el("label", {class: "pe-f"}, el("span", {}, l, hint ? el("small", {}, hint) : null), input);
-  const card = (title, ...kids) => el("section", {class: "pe-card"}, title ? el("h4", {}, title) : null, kids);
+  const card = (title, ...kids) => el("section", {class: "pe-card"}, title ? el("h2", {}, title) : null, kids);
   const note = (t) => el("p", {class: "pe-note"}, t);
   const envField = (s) => (D.environments.length || s.environment) && field("Python environment",
     choose(s.environment || "", [["", s.kind === "notebook" ? "The notebook's own choice" : "The workspace's"], ...D.environments.map(n => [n, n])],
@@ -514,7 +514,7 @@
             btn("Remove", () => { inner.splice(k, 1); go(Math.max(0, k - 1)); }, "danger"))),
           VIEW[x.kind](x, 0), ["set", "wait", "fail"].includes(x.kind) ? null : reliabilityCard(x), x.kind === "script" ? null : valuesCard(x, i, {outer: s, k}));
       }
-      return el("section", {class: "pe-inner"}, el("h4", {}, heading), chips, body);
+      return el("section", {class: "pe-inner"}, el("h2", {}, heading), chips, body);
   }
   const VIEW = {
     sql: (s, i) => {
@@ -631,7 +631,7 @@
           el("label", {class: "pe-f"}, el("span", {}, "Request", calls),
             el("div", {class: "pe-request"}, choose(s.method || "GET", ["GET", "POST"], (v) => { s.method = v; renderPane(); }, {"aria-label": "Method"}), path)),
           post ? el("label", {class: "pe-f"}, el("span", {}, "Body (JSON)"), body, bodyErr) : null,
-          el("h4", {class: "pe-sub"}, "Answer"),
+          el("h3", {class: "pe-sub"}, "Answer"),
           field("Records at", inp("records", "data.items", "Records at"), "dotted path to the list of records; leave empty when the answer is the list"),
           field("Paging", choose(paging, [["none", "One request (no paging)"], ["page", "Page numbers (?page=2)"], ["offset", "Offset and limit (?offset=100)"],
             ["cursor", "Cursor from the answer"], ["link", "Link header (next URL)"]], (v) => { o.paging = v === "none" ? undefined : v; save(); renderPane(); }, {"aria-label": "Paging"})),
@@ -763,7 +763,7 @@
         const extra = Object.entries(cur).filter(([k]) => !names.has(k)).map(([k, v]) => [k, show(v)]);
         if (extra.length || !found.length) {
           const was = {...cur};
-          box.append(el("h4", {}, found.length ? "Other values" : "Values"), pairs(extra, {keyHint: "name", valueHint: "value", tpl: "text", change: (r) => {
+          box.append(el("h3", {}, found.length ? "Other values" : "Values"), pairs(extra, {keyHint: "name", valueHint: "value", tpl: "text", change: (r) => {
             Object.keys(cur).forEach(k => { if (!names.has(k)) delete cur[k]; });
             r.filter(x => x[0]).forEach(([k, v]) => { cur[k] = typed(v, undefined, was[k]); }); save(); }}));
         }
@@ -828,7 +828,7 @@
       const n = stepName(s, i), next = dependents(n), list = casesOf(s);
       const e = el("input", {class: "code", "aria-label": "Cases", placeholder: "EU, US", spellcheck: "false"}); e.value = list.join(", ");
       e.addEventListener("change", () => { s.cases = JSON.stringify(e.value.split(",").map(x => x.trim()).filter(Boolean)); render(); });
-      const branch = (on, title) => el("section", {class: "pe-card pe-branch " + onClass(on)}, el("h4", {}, title),
+      const branch = (on, title) => el("section", {class: "pe-card pe-branch " + onClass(on)}, el("h2", {}, title),
         el("div", {class: "pe-links"}, next.filter(d => d.on === on).map(d => el("button", {type: "button", class: "pe-link", onclick: () => pick(d.i)}, el("b", {}, d.name), el("small", {}, label(steps[d.i - 1]))))),
         next.some(d => d.on === on) ? null : note("Nothing runs on this branch yet."),
         btn("+ Add step here", () => { pin(); s.name = s.name || n; addTo = {step: n, on}; pick("add"); }));
@@ -890,7 +890,7 @@
     },
     if: (s, i) => {
       const n = stepName(s, i), next = dependents(n);
-      const branch = (on, title) => el("section", {class: "pe-card pe-branch on-" + on}, el("h4", {}, title),
+      const branch = (on, title) => el("section", {class: "pe-card pe-branch on-" + on}, el("h2", {}, title),
         el("div", {class: "pe-links"}, next.filter(d => d.on === on).map(d => el("button", {type: "button", class: "pe-link", onclick: () => pick(d.i)}, el("b", {}, d.name), el("small", {}, label(steps[d.i - 1]))))),
         next.some(d => d.on === on) ? null : note("Nothing runs on this branch yet."),
         btn("+ Add step here", () => { pin(); s.name = s.name || n; addTo = {step: n, on}; pick("add"); }));

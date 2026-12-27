@@ -14,10 +14,10 @@ async def _functions_page(request, user, pid, x):
     ws = await _workspace(user, pid)
     can_write = (await nbstore.access(user, pid))[1]
     runs = udf.runs(x["id"], 31) if x else []
-    more, runs = len(runs) > 30, sorted(runs[:30], key=lambda r: bool(r["ok"]))          # (the last 30: failed ones first)
+    more, runs = len(runs) > 30, runs[:30]                           # (the last 30, newest first)
     from .. import apppackages, shownames
     names = await shownames.of({r["who"] for r in runs}, {})
-    return await page(request, "function.html", user, ws=ws, x=x, more_runs=more, can_write=can_write, example=udf.EXAMPLE, endpoints=udf.lakehouses(pid),
+    return await page(request, "function.html", user, ws=ws, x=x, more_runs=more, failed=[r["at"] for r in runs if not r["ok"]], can_write=can_write, example=udf.EXAMPLE, endpoints=udf.lakehouses(pid),
                       problems=udf.problems(x["source"]) if x else [], packages=[p for p in apppackages.approved("functions") if p["status"] == "ok"],
                       runs=[{**r, "by": names.get(r["who"], r["who"]), "error": r["error"] if can_write or r["sub"] == user.sub else ""} for r in runs])
 

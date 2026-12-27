@@ -48,7 +48,7 @@ def _origin():
 @pytest.fixture
 def web(fresh_db, monkeypatch):
     from fastapi.testclient import TestClient
-    from app import aiconfig, datagov, dataroles, governance, groups, mailer, main, nbstore, people, reports, services as svc
+    from app import aiconfig, datagov, dataroles, governance, groups, mailer, main, nbstore, people, reports, services as svc, shownames
     from app.auth import current_user
     w = Web(TestClient(main.app, base_url="https://testserver"))
     names = {SALES: "Sales", FINANCE: "Finance"}
@@ -112,6 +112,7 @@ def web(fresh_db, monkeypatch):
     monkeypatch.setattr(datagov, "_roles", govroles)
     monkeypatch.setattr(datagov, "directory", everyone)
     monkeypatch.setattr(people, "people", everyone)
+    monkeypatch.setattr(shownames, "_people", (0.0, {}))      # (not the names another test's people left)
     monkeypatch.setattr(governance, "_om", none)
     monkeypatch.setattr(groups, "listing", lambda *a, **k: [])
     monkeypatch.setattr(mailer, "enabled", lambda: False)

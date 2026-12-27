@@ -5,7 +5,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'function:' ~ x.id) }}{% endif %}{{ icon('function', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('function', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Python functions to call from pipelines, notebooks and here. A call runs with the rights of whoever makes it.{% if x %} <span class="used-in" hx-get="/w/{{ P }}/used-by/function?ref={{ x.id }}" hx-trigger="load"></span>{% endif %}</div></div></div>
+<div class="page-head menu-top"><div style="display:flex;gap:12px;align-items:center">{{ icon('function', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Python functions to call from pipelines, notebooks and here. A call runs with the rights of whoever makes it.{% if x %} <span class="used-in" hx-get="/w/{{ P }}/used-by/function?ref={{ x.id }}" hx-trigger="load"></span>{% endif %}</div></div></div>
   {% if x and can_write %}<div class="actions">{{ item_menu(P, 'function:' ~ x.id, x.name, 'function', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
 <div class="{{ 'fx-cols' if x }}">
 <form id="fx" data-base="/w/{{ P }}/functions" data-id="{{ x.id if x }}">
@@ -19,9 +19,9 @@
 <button type="submit" class="secondary">Run</button> <small class="muted" id="fx-state" role="status">{% if can_write %}Runs what's in the editor, saved or not.{% endif %}</small></form>
 <p class="muted" id="fx-none"><small>What the function returns shows here, beside the code.</small></p><div id="fx-out" hidden><h3>Result</h3><pre class="code" id="fx-result" style="white-space:pre-wrap;max-height:400px;overflow:auto"></pre><div id="fx-logbox"><h3>Log</h3><pre class="code" id="fx-log" style="white-space:pre-wrap;max-height:300px;overflow:auto"></pre></div></div></section>
 </div>
-<section class="card" id="fx-calls"><h2>Recent calls</h2>{% if runs %}<div class="table-scroll" tabindex="0" role="region" aria-label="Recent calls"><table class="items"><thead><tr><th>When</th><th>Function</th><th>Who</th><th>From</th><th class="num">Took</th><th>Result</th></tr></thead><tbody>
-{% for r in runs %}<tr{{ ' hidden' if loop.index > 5 }}><td>{{ r.at | ts }}</td><td><code>{{ r.function }}</code></td><td>{{ 'workspace identity' if r.who.startswith('service-account-') else r.by }}</td><td>{{ r.via }}</td><td class="num">{{ '%.1f' % (r.ms / 1000) }} s</td><td>{% if r.ok %}ok{% else %}<span class="error">failed{{ ':' if r.error }}</span>{% endif %}{% if r.error %} <small>{{ r.error }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-{% if runs | length > 5 %}<button type="button" class="link-btn" onclick="this.closest('section').querySelectorAll('tr[hidden]').forEach((r) => { r.hidden = false; }); this.remove()">Show {{ 'the last ' ~ runs | length if more_runs else 'all ' ~ runs | length }} calls</button>{% endif %}{% else %}<p class="muted">None yet.</p>{% endif %}</section>
+<section class="card" id="fx-calls"><h2>Recent calls{% if failed %} <small class="muted">{{ failed | length }} of {{ 'the last ' if more_runs }}{{ runs | length }} failed, last {{ (failed[0] | ts)[:10] }} · <button type="button" class="link-btn" id="fx-failed" aria-pressed="false">show failed</button></small>{% endif %}</h2>{% if runs %}<div class="table-scroll" tabindex="0" role="region" aria-label="Recent calls"><table class="items"><thead><tr><th>When</th><th>Function</th><th>Who</th><th>From</th><th class="num">Took</th><th>Result</th></tr></thead><tbody>
+{% for r in runs %}<tr{{ ' hidden' if loop.index > 5 }}{{ ' data-failed' if not r.ok }}><td>{{ r.at | ts }}</td><td><code>{{ r.function }}</code></td><td>{{ 'workspace identity' if r.who.startswith('service-account-') else r.by }}</td><td>{{ r.via }}</td><td class="num">{{ '%.1f' % (r.ms / 1000) }} s</td><td>{% if r.ok %}ok{% else %}<span class="error">failed{{ ':' if r.error }}</span>{% endif %}{% if r.error %} <small>{{ r.error }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% if runs | length > 5 %}<button type="button" class="link-btn" id="fx-all">Show {{ 'the last ' ~ runs | length if more_runs else 'all ' ~ runs | length }} calls</button>{% endif %}{% else %}<p class="muted">None yet.</p>{% endif %}</section>
 <details class="card"><summary>Use it elsewhere</summary>
 <p>In a notebook: <code>notebookutils.udf.getFunctions("{{ x.name }}").{{ x.functions[0].name }}({% for p in x.functions[0].params %}{{ p.name }}{{ ', ' if not loop.last }}{% endfor %})</code></p>
 <p>Its own address (an access token from <a href="/tokens">Access tokens</a>):</p>
@@ -34,6 +34,7 @@ Functions have pandas, numpy and pydantic{% if packages %}, and what platform ad
 {% endif %}
 {% if not x %}</div>{% endif %}
 <script type="application/json" id="fx-data">{{ {"functions": x.functions if x else [], "write": can_write} | tojson }}</script>
+<script src="/static/vendor/ace/ace.js?v={{ static_v }}"></script>
 <script>
 (() => {
   const $ = (i) => document.getElementById(i), form = $("fx"), src = $("fx-source"), err = $("fx-error"), D = JSON.parse($("fx-data").textContent), base = form.dataset.base, id = form.dataset.id;
@@ -41,6 +42,23 @@ Functions have pandas, numpy and pydantic{% if packages %}, and what platform ad
   const post = async (url, body) => { const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}); return [r.ok, await r.json().catch(() => ({error: `Studio answered ${r.status}.`}))]; };
   const fail = (t) => { err.textContent = t; err.hidden = false; };
   let saved = src.value;
+  // the calls: the last five, all of them, or only those that failed
+  const rows = [...document.querySelectorAll("#fx-calls tbody tr")], bad = $("fx-failed"), all = $("fx-all");
+  let every = !all;
+  const list = () => { const only = bad && bad.getAttribute("aria-pressed") === "true"; rows.forEach((r, i) => { r.hidden = only ? !("failed" in r.dataset) : !every && i > 4; }); if (all) all.hidden = only || every; if (bad) bad.textContent = only ? "show the others too" : "show failed"; };
+  if (all) all.addEventListener("click", () => { every = true; list(); });
+  if (bad) bad.addEventListener("click", () => { bad.setAttribute("aria-pressed", String(bad.getAttribute("aria-pressed") !== "true")); list(); });
+  // the code with line numbers and colours (Ace, as in Query Studio); the plain field stays what's read and sent
+  if (window.ace) {
+    const dark = () => document.documentElement.dataset.theme === "dark" || (document.documentElement.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const theme = () => dark() ? "ace/theme/tomorrow_night" : "ace/theme/chrome", box = el("div", {class: "fx-ace"});
+    src.after(box); src.hidden = true; ace.config.set("basePath", "/static/vendor/ace");
+    const ed = ace.edit(box, {mode: "ace/mode/python", theme: theme(), fontSize: 13, showPrintMargin: false, tabSize: 4, useSoftTabs: true, useWorker: false, enableKeyboardAccessibility: true, readOnly: src.readOnly});
+    ed.setValue(src.value, -1); ed.session.getUndoManager().reset(); src._ace = ed;
+    ed.textInput.getElement().setAttribute("aria-label", "Python. Escape, then Tab, leaves the editor");
+    ed.session.on("change", () => { src.value = ed.getValue(); src.dispatchEvent(new Event("input", {bubbles: true})); });
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => ed.setTheme(theme()));
+  }
   src.addEventListener("keydown", (e) => {               // Tab indents; Escape, then Tab leaves the field
     if (e.key === "Escape") { src.dataset.leave = "1"; return; }
     if (e.key === "Tab" && !e.shiftKey && !src.dataset.leave && !src.readOnly) { e.preventDefault(); src.setRangeText("    ", src.selectionStart, src.selectionEnd, "end"); }

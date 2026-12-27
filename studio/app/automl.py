@@ -26,6 +26,20 @@ def guess_task(type_: str, distinct: int | None = None) -> str:
     return "classification"
 
 
+AN_ID = "An id teaches a model nothing"
+
+
+def left_out(name: str, type_: str) -> str:
+    """Why a column isn't ticked to learn from when the form opens ("" when it is): ids, what the models can't read, and names
+    the notebook can't use."""
+    t = (type_ or "").lower()
+    if t.startswith("uuid") or re.search(r"(^|_)(id|uuid|guid)$", name, re.I) or re.search(r"[a-z]I[Dd]$", name):
+        return AN_ID
+    if t.startswith(("array", "row", "map", "varbinary", "json", "time(", "time ")) or t == "time":
+        return "The models can't read this type"
+    return "" if COL.match(name) else "Its name has spaces or other signs: rename it first"
+
+
 def clean(catalog: str, source: str, target: str, task: str, budget, features, model: str, columns: list[str]) -> dict:
     p = source.strip().lower().split(".")
     if len(p) != 2 or not all(lakefiles.IDENT.match(y) for y in p):
@@ -70,6 +84,7 @@ mlflow = poldrix.mlflow({json.dumps(d['model'])}, workspace={json.dumps(workspac
 TABLE = {json.dumps(d['catalog'] + '.' + d['source'])}
 TARGET = {json.dumps(d['target'])}
 FEATURES = {feats}
+SKIP_UNIQUE = {not d["features"] or bool(d.get("offered"))}          # leave out columns with a different value on nearly every row
 TASK = {json.dumps(task)}          # "auto", "classification" or "regression"
 TIME_BUDGET = {d['budget']}         # seconds FLAML may try
 MODEL = {json.dumps(d['model'])}
@@ -96,7 +111,7 @@ pdf = data.toPandas()
 for c in pdf.columns:
     if str(pdf[c].dtype).startswith("datetime"):         # times: seconds since 1970 (empty ones stay empty)
         pdf[c] = (pdf[c] - pd.Timestamp(0)).dt.total_seconds()
-if not FEATURES:                                         # ids and other columns with a different value on every row teach nothing
+if SKIP_UNIQUE:                                          # ids and other columns with a different value on every row teach nothing
     unique = [c for c in features if pdf[c].nunique() > 0.95 * len(pdf) and not str(pdf[c].dtype).startswith("float")]
     features = [c for c in features if c not in unique]
     if unique:

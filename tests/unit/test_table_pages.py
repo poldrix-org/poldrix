@@ -172,6 +172,7 @@ def who(web):  # noqa: F811
 def test_an_admin_reads_the_names_and_opens_the_forms_on_request(web):  # noqa: F811
     web.roles["dan"] = "reader"
     assert who(web.as_("ann")) == ("3 people in this workspace can read all of it Cleo Diaz as a viewer. Ann Bell and Bob Lind can also change it. "
+                                   "Not looked at for private data yet : that happens at night, for tables that changed. "
                                    "No rows are limited and no columns are masked. No other workspace reads it directly. Who can read the lakehouse")
     page = web.get(SECURITY).text
     assert all(re.search(rf'<form[^>]*id="{i}" hidden>', page) and f'data-opens="#{i}"' in page for i in ("security-row", "security-column"))
@@ -180,7 +181,7 @@ def test_an_admin_reads_the_names_and_opens_the_forms_on_request(web):  # noqa: 
 def test_others_get_a_count_without_names(web):  # noqa: F811
     for sub in ("bob", "cleo"):
         got = who(web.as_(sub))
-        assert got.startswith("3 people in this workspace can read all of it No rows are limited") and not any(n in got for n in ("Ann", "Cleo", "Bob"))
+        assert got.startswith("3 people in this workspace can read all of it Not looked at for private data yet") and not any(n in got for n in ("Ann", "Cleo", "Bob"))
     assert "data-opens" not in web.get(SECURITY).text and "Look for private data" not in web.get(SECURITY).text
 
 
@@ -221,7 +222,7 @@ def test_the_quality_tab_opens_what_fails_and_folds_the_rest(web):  # noqa: F811
     assert re.findall(r'data-check="(\d+)" data-g="(\w+)"( hidden)?', page)[:2] == [(str(ids[-1]), "bad", ""), (str(ids[0]), "good", " hidden")]
     assert re.findall(r'id="dq-under-(\d+)" hx-get', page) == [str(ids[-1])]                      # (only the failing one is looked up by itself)
     assert "5 checks pass" in said(page) and "and 2 more" in said(page)
-    assert 'dq-ok" title="Timeliness' in page                    # (it passes: green, as in its row, whatever its %)
+    assert 'dq-bad" title="Timeliness' in page                   # (coloured by its height, as on Data quality)
     assert 'dq-bad" title="Uniqueness' in page
 
 

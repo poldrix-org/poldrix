@@ -1,4 +1,4 @@
-"""A function's recent calls name who called: by name where it's known, a pipeline's as the workspace identity, failed ones first."""
+"""A function's recent calls name who called: by name where it's known, a pipeline's as the workspace identity, newest first."""
 import asyncio
 from types import SimpleNamespace as NS
 
@@ -29,4 +29,5 @@ def test_calls_are_shown_by_name(monkeypatch):
     monkeypatch.setattr(fw.nbstore, "access", lambda *a: later((True, True)))
     monkeypatch.setattr(fw, "page", page)
     asyncio.run(fw._functions_page(None, NS(sub="u1"), "p", {"id": 1, "source": "", "name": "x"}))
-    assert [r["by"] for r in got["runs"]] == ["gone@example.org", "Ada Vos", "service-account-x"]
+    assert [r["by"] for r in got["runs"]] == ["Ada Vos", "service-account-x", "gone@example.org"]
+    assert got["failed"] == [1]

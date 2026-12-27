@@ -3,7 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
 from html import escape
-from .. import audit, dataroles, datagov, lakeviews, maintenance, marks, quality, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, productviews, reports as rpt, results, services as svc
+from .. import audit, dataroles, datagov, lakeviews, maintenance, marks, quality, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, productviews, reports as rpt, results, services as svc, tablesecurity
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _part, _sql_target, _workspace, _writer, page, tpl
@@ -175,8 +175,11 @@ async def lh_excel_pane(request: Request, pid: str, catalog: str, schema: str = 
     if schema not in names:
         schema = next((n for n in names if n.startswith(("gold", "product_"))), names[0] if names else "")
     tables = next((s_["tables"] for s_ in tree if s_["schema"] == schema), [])
-    private = [(t["name"], sorted(um)) for t in tables if (um := dlp.unmasked(catalog, schema, t["name"]))]
+    private = [(t["name"], sorted(um)) for t in tables if (um := dlp.unmasked(catalog, schema, t["name"], sub=user.sub))]     # (what they see unmasked themselves)
     policy = max((dlp.for_table(pid, catalog, schema, t) for t, _ in private), key=dlp.LEVELS.index) if private else "off"
+    if policy != "block":                                  # (a product's masks hold for its readers too; a blocking policy doesn't count them)
+        mine = {t: {c.lower() for c in (tablesecurity.for_person(user.sub, f"{catalog}.{schema}.{t}") or {}).get("masked", {})} for t, _ in private}
+        private = [(t, left) for t, cs in private if (left := [c for c in cs if c not in mine[t]])]
     return _part(request, "_lh_excel.html", user, P=pid, catalog=catalog, schemas=names, schema=schema, tables=tables,
                  url=f"{config.PUBLIC_URL}/odata/lakehouses/{catalog}/{schema}/" if schema else "", private=private, policy=policy,
                  downloads=tenant.on("downloads"), table=table if any(t["name"] == table for t in tables) else "")

@@ -78,7 +78,8 @@ an outside address or a channel (#sales-data). Over MCP they're still named by e
   **shown** (dollars $1,235 or $1,234.56, 1,235, 1,234.56, a percentage of a fraction 12.3% or 12%; Excel shows it so through
   the feed, the add-in and Open in Excel; a shortcut and a data product's view take their source's unless they have their own;
   it travels with the workspace's definitions) and private-data mark, the
-  AI drafts and the contract with its schema changes; its **About** tab the table's description, contact, owner and
+  AI drafts and the contract (one line: what it promises, who set it and when; **Show the promise** and **Change** open the
+  rest) with its schema changes; its **About** tab the table's description, contact, owner and
   steward, domain and endorsement. Both come in one request (`_gov_table.html`, split). The governance page of a table
   (`/governance/t/...`, for people who look after it without opening the data) has the tabs About, Columns,
   Contract and, when something copies data into it, Copied data. Both are read first: About lists the facts, a row each, with

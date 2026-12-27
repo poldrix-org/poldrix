@@ -87,7 +87,7 @@
       const ed = window.ace.edit(box, {
         mode: target() === "eventhouse" ? "ace/mode/pgsql" : "ace/mode/sql", theme: dark() ? "ace/theme/tomorrow_night" : "ace/theme/chrome",
         minLines: +(ta.getAttribute("rows") || 10), maxLines: 40, fontSize: 13, showPrintMargin: false, tabSize: 2, useSoftTabs: true,
-        enableBasicAutocompletion: true, enableLiveAutocompletion: true, enableSnippets: false, wrap: false,
+        enableBasicAutocompletion: true, enableLiveAutocompletion: true, enableSnippets: false, wrap: true,
         enableKeyboardAccessibility: true, readOnly: ta.readOnly,
       });
       ed.textInput.getElement().setAttribute("aria-label", (ta.getAttribute("aria-label") || "SQL") + ". Ctrl+Enter runs the statement at the cursor. Escape, then Tab, leaves the editor");
@@ -147,7 +147,7 @@
       this.info = null; this.counts = null; this.lastGen = null; this.editing = null; this.run_ = null;
       this.lens = this.d.visual === "1" ? (this.d.mode || "sql") : "sql";
       setupEditor(this.ta, {pid: this.pid, target: () => this.target(), run: (s) => this.run(s), format: () => this.format()})
-        .then(() => { if (this.lens === "sql") this.ta._ace.focus(); });
+        .then(() => { this.grip(); if (this.lens === "sql") this.ta._ace.focus(); });
       root.addEventListener("click", (e) => this.click(e));
       this.saved = this.state();
       this.ta.addEventListener("input", () => this.dirtyNow());
@@ -183,6 +183,34 @@
       if (l && this.root.contains(l)) this.setLens(l.dataset.lens);
       const ins = e.target.closest("[data-qs-insert]");
       if (ins && this.root.contains(ins)) { e.preventDefault(); this.explorerPick(ins); }
+    }
+
+    // ── the line between the query and its rows: drag it, or the arrow keys; where it's left holds on every query ──
+    grip() {
+      const g = $(".qs-grip", this.root), ed = this.ta._ace, box = ed.container, key = "poldrix-qs-height", least = 140;
+      const most = () => Math.max(least, Math.round(innerHeight * 0.8)), auto = {minLines: ed.getOption("minLines"), maxLines: ed.getOption("maxLines")};
+      const keep = (h) => { try { h ? localStorage.setItem(key, h) : localStorage.removeItem(key); } catch (e) { /* no storage */ } };
+      const said = () => { g.setAttribute("aria-valuemin", least); g.setAttribute("aria-valuemax", most()); g.setAttribute("aria-valuenow", Math.min(most(), box.offsetHeight)); };
+      let was = 0;                                   // (its own height, as long as nobody moved the line)
+      const set = (h) => {
+        if (!was) was = box.offsetHeight;
+        h = h && Math.round(Math.min(most(), Math.max(least, h)));
+        ed.setOptions(h ? {minLines: null, maxLines: null} : auto); box.style.height = h ? h + "px" : "";
+        this.root.style.setProperty("--qs-more", h ? Math.max(0, h - was) + "px" : "0px");
+        ed.resize(true); said(); return h;
+      };
+      let from = null;
+      g.addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); g.focus(); g.setPointerCapture(e.pointerId); from = {y: e.clientY, h: box.offsetHeight, to: 0}; });
+      g.addEventListener("pointermove", (e) => { if (from) from.to = set(from.h + e.clientY - from.y); });
+      for (const ev of ["pointerup", "pointercancel"]) g.addEventListener(ev, () => { if (from && from.to) keep(from.to); from = null; });
+      g.addEventListener("dblclick", () => { set(0); keep(0); });
+      g.addEventListener("keydown", (e) => {
+        const by = {ArrowUp: -24, ArrowDown: 24, PageUp: -120, PageDown: 120}[e.key];
+        if (by) { e.preventDefault(); keep(set(box.offsetHeight + by)); }
+        else if (e.key === "Home" || e.key === "End") { e.preventDefault(); keep(set(e.key === "Home" ? least : most())); }
+      });
+      let h = 0; try { h = +localStorage.getItem(key) || 0; } catch (e) { /* no storage */ }
+      g.classList.add("ready"); if (h) set(h); else said();
     }
 
     // ── running ──
@@ -256,6 +284,7 @@
       this.results.innerHTML = html;
       if (window.htmx) window.htmx.process(this.results);
       enhance(this.results, this);
+      for (const r of $$(".results", this.results)) if (r.scrollHeight - r.clientHeight <= 120) r.style.maxHeight = "none";     // (little is left: no box that scrolls)
       if (this.lens !== "sql" && this.shownAt !== null && this.shownAt !== undefined) this.results.prepend(this.shownLabel(this.shownAt));
     }
     shownLabel(k) {                                  // (which rows these are: a block shows the rows it gives)
@@ -560,7 +589,7 @@
     // ── the source ──
     sourcePicker() {
       const tree = !!document.getElementById("lh-tree") && !this.d.dataflow;
-      const box = el("div", {class: "qs-start"}, el("h3", {}, "Start from a table", tree ? el("small", {class: "muted", text: " or click one in the list at the left"}) : null));
+      const box = el("div", {class: "qs-start"}, el("h2", {}, "Start from a table", tree ? el("small", {class: "muted", text: " or click one in the list at the left"}) : null));
       const list = el("div", {class: "qs-pick"}), find = el("input", {type: "search", placeholder: "Find a table", "aria-label": "Find a table"});
       box.append(find, list);
       if (this.d.dataflow) box.append(el("p", {}, el("small", {class: "muted", text: "Or start from "}),

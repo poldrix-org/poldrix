@@ -10,19 +10,20 @@
     keeps the best, and registers it as an ML model of this workspace, ready to score other tables. You can read and change the notebook first.</div></div></div></div>
 <form method="post" action="/w/{{ P }}/lh/{{ catalog }}/automl" class="card am-form">
   <input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}">
-  <label>Column to predict <select name="target" required id="am-target">
+  <div class="am-two"><label>Column to predict <select name="target" required id="am-target">
     <option value="">Choose…</option>
     {% for c in columns %}<option value="{{ c.name }}" data-task="{{ guess[c.name] }}">{{ c.name }} ({{ c.type }})</option>{% endfor %}</select></label>
   <label>What kind of prediction <select name="task" id="am-task">{% for k, l in tasks.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select>
     <small class="muted" id="am-hint" aria-live="polite"></small></label>
-  <label>How long it may try <select name="budget">{% for s, l in budgets.items() %}<option value="{{ s }}" {{ 'selected' if s == 300 }}>{{ l }}</option>{% endfor %}</select>
-    <small class="muted">Longer usually finds a better model. It learns from at most {{ '{:,}'.format(max_rows) }} rows.</small></label>
-  <label>Columns to learn from <small class="muted">(empty: all the others, except ones like ids with a different value on every row; or names separated by commas)</small>
-    <input name="features" placeholder="age, region, visits" autocomplete="off" spellcheck="false"></label>
-  <label>Name of the model <small class="muted">(empty: {{ table }}-&lt;column&gt;; a name that's taken gets a new version)</small>
+  <label>Name of the model <small class="muted">(empty: <span id="am-name">{{ table }}-&lt;column&gt;</span>)</small>
     <input name="model" maxlength="100" placeholder="{{ table }}-churn" autocomplete="off" list="am-models"></label>
+  <label>How long it may try <select name="budget">{% for s, l in budgets.items() %}<option value="{{ s }}" {{ 'selected' if s == 300 }}>{{ l }}</option>{% endfor %}</select>
+    <small class="muted">Longer usually finds a better model. It learns from at most {{ '{:,}'.format(max_rows) }} rows.</small></label></div>
+  <fieldset class="am-pick" id="am-pick"><legend>Columns to learn from</legend><input type="hidden" name="picked" value="1"><input type="hidden" name="offered" id="am-offered" value="">
+    <p><small class="muted" id="am-count" aria-live="polite"></small> <button type="button" class="as-link" data-all="1" aria-label="Tick all columns">all</button> <button type="button" class="as-link" data-all="" aria-label="Tick no column">none</button></p>
+    <div class="am-cols">{% for c in columns %}{% set why = off[c.name] %}<label title="{{ why ~ ': off unless you tick it' if why }}"><input type="checkbox" name="feature" value="{{ c.name }}"{{ ' checked' if not why }}> <span>{{ c.name | breakable }}</span> <small class="muted">{{ c.type if c.type | length < 30 else c.type[:28] ~ '…' }}</small></label>{% endfor %}</div></fieldset>
   {% if models %}<datalist id="am-models">{% for m in models %}<option value="{{ m }}">{% endfor %}</datalist>
-  <p><small class="muted">Models of this workspace: {{ models | join(', ') }}.</small></p>{% endif %}
+  <p><small class="muted">Models of this workspace: {{ models | join(', ') }}. One of these names: a new version of that model.</small></p>{% endif %}
   <label class="check"><input type="checkbox" name="run_now" value="1"> Run it right away on the platform, instead of opening the notebook first</label>
   <div class="actions" style="margin-top:12px"><button type="submit">Write the notebook</button>
     <a href="/w/{{ P }}/lh/{{ catalog }}?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Cancel</a></div>
@@ -36,7 +37,23 @@
     const o = t.selectedOptions[0];
     hint.textContent = o && o.dataset.task ? "From its type, this looks like " + words[o.dataset.task] + "." : "";
     if (o && o.dataset.task && task.value !== "auto") task.value = o.dataset.task;
+    document.getElementById("am-name").textContent = {{ table | tojson }} + "-" + (t.value.toLowerCase() || "<column>");
+    count();
   });
+  // the columns to learn from: all but the one to predict; what's off to begin with can be ticked
+  const pick = document.getElementById("am-pick"), boxes = [...pick.querySelectorAll("[name=feature]")], ids = {{ ids | tojson }};
+  const mine = () => boxes.filter((b) => b.value !== t.value);
+  const count = () => {
+    for (const b of boxes) { b.disabled = b.value === t.value; b.closest("label").hidden = b.disabled; }
+    const all = mine(), on = all.filter((b) => b.checked);
+    document.getElementById("am-count").textContent = `${on.length} of ${all.length} ticked` + (ids.length && !all.some((b) => ids.includes(b.value) && b.checked) ? "; ids are off" : "");
+    document.getElementById("am-offered").value = all.every((b) => b.checked === b.defaultChecked) ? "1" : "";
+    boxes.forEach((b) => b.setCustomValidity(""));
+    if (!on.length) all[0]?.setCustomValidity("Tick at least one column to learn from.");
+  };
+  pick.addEventListener("change", count);
+  pick.addEventListener("click", (e) => { const b = e.target.closest("[data-all]"); if (b) { mine().forEach((x) => { x.checked = !!b.dataset.all; }); count(); } });
+  count();
 })();
 </script>
 {% endblock %}

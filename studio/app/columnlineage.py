@@ -207,6 +207,20 @@ def _lake_view_edges() -> tuple[list[dict], list[dict]]:
     return edges, unread
 
 
+def beside(catalog: str, schema: str, table: str, column: str) -> list[str]:
+    """The other columns of a lake view that hold what one of its columns is worked out from (margin = profit / revenue: profit,
+    revenue, cost), as they stand in its expression; [] for a plain column and where the SQL isn't known."""
+    column, by = column.lower(), {}
+    for r in _safe_q("select select_sql, dialect from lake_views where catalog=? and schema_name=? and name=?", catalog, schema, table):
+        for e in _edges_kept(r["select_sql"] or "", f"{catalog}.{schema}.{table}".lower(), catalog, schema, r["dialect"] or "trino") or []:
+            by.setdefault(e["dst_col"], []).append(e)
+    if not any(e["kind"] == "derived" for e in by.get(column, [])):
+        return []
+    at = {(e["src_table"], e["src_col"]): i for i, e in enumerate(by[column])}
+    found = {c: [at.get((e["src_table"], e["src_col"]), -1) for e in es] for c, es in by.items() if c not in (column, "*")}
+    return sorted((c for c, places in found.items() if min(places) >= 0), key=lambda c: (max(found[c]), len(found[c])))
+
+
 def _openlineage_table_edges() -> list[dict]:
     out: list[dict] = []
     for r in _safe_q("select out_catalog, out_schema, out_table, src_kind, src, via_kind, via from lineage_writes where src_kind='table'"):

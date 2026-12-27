@@ -415,10 +415,10 @@ each run the changed keys, because a replication login on this shared server cou
   Each loaded model is a process and user of its own with a memory limit; at most two are loaded, and one unused for
   30 minutes is unloaded.
 - **AutoML** (`studio/app/automl.py`): writes a notebook that reads up to 500,000 rows, lets FLAML try models within a
-  time limit, and registers the best one as a model of the workspace.
+  time limit, and registers the best one as a model of the workspace. The form ticks every column but ids, nested types and names
+  the notebook can't use; a column that's left out can be ticked.
 
 ## MCP, REST API and the command line
-
 - **MCP** (`studio/app/mcp_server.py`, streamable HTTP, stateless) at `https://<domain>/mcp` calls the same code as
   Studio's pages, as the person whose token it gets. Personal access tokens (`/tokens`) hold an offline refresh token,
   kept encrypted in Studio's database next to a hash of the `poldrix_pat_<id>_<secret>` shown once; each request

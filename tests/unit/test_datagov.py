@@ -303,6 +303,44 @@ def test_a_dropped_table_leaves_and_its_information_goes_unless_it_comes_back(w)
     assert g.info("w1", "table:lh.dbo.old")["description"] == "" and g.info("w1", "table:lh.dbo.back")["description"] == "Back"
 
 
+def test_a_documented_view_isnt_taken_for_a_dropped_table(w):
+    from app import productviews
+    productviews.init()
+    late = "update gov_flags set at=at - ? where name like 'dropped:lh.dbo.v%'"
+    view = lambda n: db.x("insert or replace into view_defs (catalog, schema_name, view_name) values ('lh', 'dbo', ?)", n)    # noqa: E731
+    for n in ("v1", "v2", "v3"):
+        g.remember_columns("lh", "dbo", n, [("a", "int")])                        # (someone opened its page)
+        g.save_info("w1", f"table:lh.dbo.{n}", "ann", description=n)
+    view("v1")
+    g.not_listed("lh", "dbo", "v1")                                               # (a listing of tables never has a view)
+    assert ("lh", "dbo", "v1") not in g.inventory("w1")
+    g.not_listed("lh", "dbo", "v2")
+    view("v2")                                                                    # (Studio learned only later that it's a view)
+    view("v3")
+    g.dropped("lh", "dbo", "v3")                                                  # (this one was really dropped)
+    db.x(late, (g.DROPPED_DAYS + 1) * 86400)
+    g.tidy()
+    assert [g.info("w1", f"table:lh.dbo.{n}")["description"] for n in ("v1", "v2", "v3")] == ["v1", "v2", ""]
+    assert not db.q("select 1 from gov_flags where name like 'dropped:lh.dbo.v%'")
+    db.x("delete from view_defs where catalog='lh'")
+
+
+def test_a_view_the_catalog_no_longer_has_is_forgotten_after_the_week(w, monkeypatch):
+    from app import productviews, services as svc
+    productviews.init()
+
+    async def none(*a, **k):
+        return None
+    monkeypatch.setattr(svc, "_rest", none)
+    db.x("insert or replace into view_defs (catalog, schema_name, view_name) values ('lh', 'dbo', 'gone')")
+    g.save_info("w1", "table:lh.dbo.gone", "ann", description="Gone")
+    assert asyncio.run(productviews.load("lh", "dbo", "gone", ops=object())) is False
+    assert not g.is_view("lh", "dbo", "gone") and g.info("w1", "table:lh.dbo.gone")["description"] == "Gone"
+    db.x("update gov_flags set at=at - ? where name='dropped:lh.dbo.gone'", (g.DROPPED_DAYS + 1) * 86400)
+    g.tidy()
+    assert g.info("w1", "table:lh.dbo.gone")["description"] == ""
+
+
 def test_the_inventory_from_the_catalog_pages_through_and_never_drops_on_a_failed_listing(w, monkeypatch):
     from app import services as svc, pipelines as pl
     pages = {"/wh1/namespaces": [{"namespaces": [["dbo"]], "next-page-token": "p2"}, {"namespaces": [["s2"]]}],

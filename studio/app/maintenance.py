@@ -318,7 +318,7 @@ async def _tables(tok: Token, catalog: str) -> list[tuple[str, str]]:
             datagov.remember_columns(catalog, sch, tb, cs)
         for r in db.q("select schema_name, table_name from table_columns where catalog=?", catalog):
             if (r["schema_name"], r["table_name"]) not in have:                 # gone (or a view): out of the inventory
-                datagov.dropped(catalog, r["schema_name"], r["table_name"])
+                datagov.not_listed(catalog, r["schema_name"], r["table_name"])
     except Exception as e:                      # noqa: BLE001 — maintenance doesn't depend on it
         log.warning("columns of %s: %s", catalog, e)
     for r in tables_for(catalog):

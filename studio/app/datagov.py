@@ -654,7 +654,25 @@ def dropped(catalog: str, schema: str, table: str):
              catalog, schema, table, time.time(), "[]", "[]", "[]", json.dumps(["the table was dropped"]), None)
     for t in ("table_columns", "table_maintenance"):
         db.x(f"delete from {t} where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
+    if db.q("select 1 from sqlite_master where type='table' and name='view_defs'"):
+        db.x("delete from view_defs where catalog=? and schema_name=? and view_name=?", catalog, schema, table)
     db.x("insert or ignore into gov_flags values (?, ?)", f"dropped:{catalog}.{schema}.{table}", time.time())
+
+
+def is_view(catalog: str, schema: str, name: str) -> bool:
+    """A view (or a table shortcut, which is one) Studio knows: never in a listing of tables, and not gone because of that."""
+    have = {r["name"] for r in db.q("select name from sqlite_master where type='table' and name in ('view_defs', 'shortcuts')")}
+    return bool("view_defs" in have and db.q("select 1 from view_defs where catalog=? and schema_name=? and view_name=?", catalog, schema, name)
+                or "shortcuts" in have and db.q("select 1 from shortcuts where kind='table' and catalog=? and path=?", catalog, f"{schema}.{name}"))
+
+
+def not_listed(catalog: str, schema: str, table: str):
+    """A listing of the lakehouse's tables no longer has it: dropped, unless it's a view (its page put its columns in the
+    inventory). A view only leaves the inventory; its description, owner, steward and contract stay."""
+    if is_view(catalog, schema, table):
+        db.x("delete from table_columns where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
+    else:
+        dropped(catalog, schema, table)
 
 
 def tidy():
@@ -665,7 +683,7 @@ def tidy():
         c, s, t = (full.split(".") + ["", "", ""])[:3]
         live = db.q("select 1 from table_columns where catalog=? and schema_name=? and table_name=? union all "
                     "select 1 from table_maintenance where catalog=? and schema_name=? and table_name=?", c, s, t, c, s, t)
-        if live:
+        if live or is_view(c, s, t):
             db.x("delete from gov_flags where name=?", r["name"])
         elif time.time() - r["at"] > DROPPED_DAYS * 86400:
             pid = lakefiles.project_of(c)
@@ -918,7 +936,7 @@ async def refresh(pid: str, force: bool = False):
             await asyncio.gather(*todo_, return_exceptions=True)
             if whole:
                 for key in [k for k in known if k[0] == lh["catalog"] and k not in seen]:
-                    dropped(*key)
+                    not_listed(*key)
         except Exception as e:                            # noqa: BLE001 — the other lakehouses still
             print(f"studio: governance inventory of {lh['catalog']}: {e!r}", flush=True)
 

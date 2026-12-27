@@ -119,14 +119,14 @@ def _path(wh: str, schema: str, view: str = "") -> str:
 
 async def load(catalog: str, schema: str, view: str, ops=None) -> bool:
     """One view's definition read again from the catalog, as the platform operator. False: no such view (forgotten)."""
-    from . import services as svc
+    from . import datagov, services as svc
     wh = _wh(catalog)
     if not wh:
         return False
     ops = ops or await svc._ops()
     v = await svc._rest(ops, "GET", _path(wh, schema, view))
     if not (v or {}).get("metadata"):
-        db.x("delete from view_defs where catalog=? and schema_name=? and view_name=?", catalog, schema, view)
+        datagov.dropped(catalog, schema, view)
         return False
     remember(catalog, schema, view, v["metadata"])
     return True
@@ -201,7 +201,7 @@ async def refresh(pid: str, force: bool = False):
                 # (product_* schemas aren't listed above: their views are remembered when a subscription makes or switches
                 #  them, productsubs.remember_views, and forgotten when it ends; never by this sweep)
                 if (r["schema_name"], r["view_name"]) not in seen and not r["schema_name"].lower().startswith("product_"):
-                    db.x("delete from view_defs where catalog=? and schema_name=? and view_name=?", lh["catalog"], r["schema_name"], r["view_name"])
+                    datagov.dropped(lh["catalog"], r["schema_name"], r["view_name"])
 
 
 async def try_refresh(pid: str, force: bool = False):

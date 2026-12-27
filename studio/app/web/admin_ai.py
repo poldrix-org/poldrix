@@ -170,7 +170,7 @@ async def admin_tenant(request: Request, user: User = Depends(current_user)):
     from .. import tenant
     _admin(user)
     from .. import embed
-    return await page(request, "admin_tenant.html", user, settings=tenant.all_(), embed_sites=embed.sites())
+    return await page(request, "admin_tenant.html", user, settings=tenant.all_(), used=await asyncio.to_thread(tenant.used), embed_sites=embed.sites())
 
 
 @router.post("/admin/tenant/embed")

@@ -2,7 +2,7 @@
 import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from .. import datagov, audit, groups, people, db, recycle, services as svc, rest, status as platform_status, tablesecurity
+from .. import config, datagov, audit, groups, people, db, recycle, services as svc, rest, status as platform_status, tablesecurity
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _admin, flash_redirect, page
@@ -225,6 +225,28 @@ async def _name_admins(info: dict[str, dict]):
     await asyncio.gather(*(one(pid, d) for pid, d in info.items()))
 
 
+async def _whom_to_call(info: dict[str, dict], user: User):
+    """A workspace no person of its own administers (nobody, a service account, or only the platform's first account): the owners of
+    its domain (call), and whether that account is its only admin (platform_only). An owner who's disabled can't be called."""
+    first = {user.sub} if user.username == config.ADMIN_USER else {r["sub"] for r in db.q("select distinct sub from sessions where username=?", config.ADMIN_USER)} \
+        or {r["sub"] for r in db.q("select sub from audit where who=? and sub != '' order by at desc limit 1", config.ADMIN_USER)}
+    alone = {pid for pid, d in info.items() if d.get("admin_ids") is not None and not {m.split("~", 1)[-1] for m in d["admin_ids"]} - first
+             or d.get("admin_service")}
+    if not alone:
+        return
+    try:
+        away = {p["sub"] for p in await people.people() if not p["enabled"]}
+    except Exception:                                    # noqa: BLE001 — (Keycloak away: every owner is named)
+        away = set()
+    domains = {d["id"]: d for d in datagov.domains()}
+    of = {r["project_id"]: domains.get(r["domain_id"]) for r in db.q("select project_id, domain_id from workspace_domains")}
+    for pid in alone:
+        d, dom = info[pid], of.get(pid)
+        d["platform_only"] = bool(d.get("admin_names")) and not d.get("admin_service")
+        d["domain"] = dom["name"] if dom else ""
+        d["call"] = [datagov.label(p) for p in (dom["owners"] if dom else []) if p["sub"] not in away | first]
+
+
 @router.get("/admin/workspaces", response_class=HTMLResponse)
 async def admin_workspaces(request: Request, user: User = Depends(current_user)):
     """Every workspace, those whose last run failed first: admins, members, contents, table sizes, last run (view only)."""
@@ -234,6 +256,7 @@ async def admin_workspaces(request: Request, user: User = Depends(current_user))
     wss = [w for w in (await svc.lk(await svc._ops(), "GET", "/project-list"))["projects"] if w["project-id"] not in gone]
     info = await _workspace_info(user, wss)
     await _name_admins(info)
+    await _whom_to_call(info, user)
     sizes = {r["project_id"]: (r["b"], r["n"]) for r in db.q(
         "select l.project_id, sum(t.bytes) b, count(*) n from table_maintenance t join lakehouses l on l.catalog = t.catalog group by l.project_id")}
     from .. import wslimits

@@ -68,3 +68,59 @@ def set_(key: str, value: bool, who: str):
 def flags() -> dict[str, bool]:
     """For templates: which features are on."""
     return {k: on(k) for k in SWITCHES}
+
+
+# ── who would miss a feature ──────────────────────────────────────────────
+USE_DAYS = 30
+_FILES = ("Downloaded query results", "Downloaded a query result")
+_UNMASKED, _FEED = "Downloaded unmasked private data", "Read through the OData feed"      # (the first: next to the download's own entry from
+#                                                                                           a SQL editor (via studio), instead of it elsewhere)
+_GROUPS = ("Made a group", "Proposed a group change", "Approved a group change", "Declined a group change")
+
+
+def _n(n: int, one: str, many: str = "") -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def used() -> dict[str, list[str]]:
+    """{switch: what its last 30 days were, in a few words}: people and times from the audit log (indexed by action), and what is
+    set up now where that says more. [] when nobody used it; without the tests' own people and workspaces. What isn't logged
+    (a report's own CSV export, most AI requests) gets no number."""
+    from . import aiconfig, testtraces
+    since = time.time() - USE_DAYS * 86400
+    ours = "project_id not in (select pid from test_workspaces)"
+
+    def log(actions, more: str = "") -> tuple[int, int]:
+        r = db.q(f"select count(distinct sub) people, coalesce(sum(n), 0) times from audit where action in ({','.join('?' * len(actions))}) and at >= ? "
+                 f"and ok=1 and {testtraces.NOT_PEOPLE} and {ours} {more}", *actions, since)[0]
+        return r["people"], r["times"]
+    out: dict[str, list[str]] = {k: [] for k in SWITCHES}
+    people, times = log((*_FILES, _UNMASKED), f"and not (action='{_UNMASKED}' and via in ('studio', 'odata'))")
+    if people:
+        out["downloads"].append(f"{_n(people, 'person', 'people')}, {_n(times, 'download')}")
+    people, times = log((_FEED, _UNMASKED), f"and (action='{_FEED}' or via='odata')")
+    if people:
+        out["downloads"].append(f"{_n(people, 'person', 'people')} read through the Excel feed, {_n(times, 'time')}")
+    n = db.q(f"select count(*) n from (select project_id from table_shares union select project_id from item_shares union select project_id from pipeline_grants) where {ours}")[0]["n"]
+    if n:
+        out["sharing"].append(f"{_n(n, 'workspace')} share{'s' if n == 1 else ''} something")
+    r = db.q(f"select count(distinct sub) people, count(distinct app_id) apps from app_opens where last >= ? and {testtraces.NOT_PEOPLE} and {ours}", since)[0]
+    if r["people"]:
+        out["apps"].append(f"{_n(r['people'], 'person', 'people')} opened {_n(r['apps'], 'app')}")
+    r = db.q(f"select count(distinct owner_sub) people, count(*) n from report_subs where owner_sub not in (select sub from test_people) and {ours}")[0]
+    if r["n"]:
+        out["subscriptions"].append(f"{_n(r['n'], 'subscription')} of {_n(r['people'], 'person', 'people')}")
+    n = db.q(f"select count(*) n from git_links where {ours}")[0]["n"]
+    if n:
+        out["git"].append(f"{_n(n, 'workspace')} connected")
+    people, times = log(_GROUPS)
+    if people:
+        out["studio_groups"].append(f"{_n(people, 'person', 'people')}, {_n(times, 'change')}")
+    by: dict[str, list[str]] = {}
+    for key, (label, _) in aiconfig.FEATURES.items():
+        m = aiconfig.model_for(key)
+        if m and m["provider"] != "ollama":
+            by.setdefault(m["name"] if m["model"] == (aiconfig.model(m["id"]) or {}).get("model") else m["model"], []).append(label)
+    for name, uses in by.items():
+        out["external_ai"].append(f"{uses[0]} uses {name}" if len(uses) == 1 else f"{uses[0]} and {_n(len(uses) - 1, 'other AI use')} use {name}")
+    return out

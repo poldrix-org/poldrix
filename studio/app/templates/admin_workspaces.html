@@ -14,15 +14,17 @@
 <div class="table-scroll"><table class="items panel"><thead><tr><th>Name</th><th>Admins</th><th class="num">Members</th><th>Contents</th><th>Tables</th><th>Last run</th><th class="num">Failed (7 days)</th><th>Runs at once</th><th></th></tr></thead><tbody>
 {% for w in workspaces %}{% set d = info.get(w['project-id'], {}) %}{% set z = sizes.get(w['project-id']) %}
 <tr><td class="name"><a href="/w/{{ w['project-id'] }}">{{ icon('workspace', 'sm') }} {{ w['project-name'] }}</a>{% if d.role %} <span class="badge">{{ d.role }}</span>{% endif %}</td>
-  <td>{% if d.admin_names %}<small title="{{ d.admin_names | join(', ') }}">{{ d.admin_names[:3] | join(', ') }}{% if d.admin_names | length > 3 %} and {{ d.admin_names | length - 3 }} more{% endif %}</small>
+  <td>{% if d.platform_only %}<span class="badge gov-issue" title="Its only admin is the platform's own account ({{ d.admin_names | join(', ') }}): join it as admin, or give someone the role">no admin of its own</span>
+    {% elif d.admin_names %}<small title="{{ d.admin_names | join(', ') }}">{{ d.admin_names[:3] | join(', ') }}{% if d.admin_names | length > 3 %} and {{ d.admin_names | length - 3 }} more{% endif %}</small>
     {% elif d.admin_service %}<span class="badge gov-issue bad" title="No person can manage its people or settings: join it as admin, or give someone the role">only a service account</span>
     {% elif d.admins == 0 %}<span class="badge gov-issue bad" title="Nobody can manage its people or settings: join it as admin, or give someone the role">no admin</span>
-    {% elif d.admins %}<small>{{ d.admins }} admin{{ 's' if d.admins != 1 }}</small>{% else %}<small class="muted">can't be read now</small>{% endif %}</td>
+    {% elif d.admins %}<small>{{ d.admins }} admin{{ 's' if d.admins != 1 }}</small>{% else %}<small class="muted">can't be read now</small>{% endif %}
+    {% if d.call is defined %}<div><small>{% if d.call %}<span title="Owner{{ 's' if d.call | length > 1 }} of the domain {{ d.domain }}: {{ d.call | join(', ') }}">Call {{ d.call[0] }}{% if d.call | length > 1 %} or {{ d.call[1] }}{% endif %}</span>{% else %}<span class="muted">{% if d.domain %}{{ d.domain }} has no owner to call{% else %}In no domain: nobody to call{% endif %}</span>{% endif %}</small></div>{% endif %}</td>
   <td class="num"><small>{{ d.members if d.members is not none else '' }}</small></td>
   <td class="contents">{% set c = (d.contents or []) | join(' · ') %}<small title="{{ c }}">{{ c or ('empty' if d.contents is not none else '') }}</small></td>
   <td><small>{% if z %}{{ z[1] }} · {{ (z[0] or 0) | filesizeformat }}{% endif %}</small></td>
   <td>{% if d.last %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(d.last.status, d.last.status) }}">{{ {'success': 'succeeded'}.get(d.last.status, d.last.status) }}</span> <small>{{ d.last.start | rel if d.last.start else '' }}</small>{% endif %}</td>
-  <td class="num">{% if d.failed %}<a href="/monitor?view=runs&status=failed&range=7d&ws={{ w['project-id'] }}">{{ d.failed }}</a>{% endif %}</td>
+  <td class="num">{% if d.failed %}<a class="cap-failed" href="/monitor?view=runs&status=failed&range=7d&ws={{ w['project-id'] }}">{{ d.failed }}</a>{% endif %}</td>
   {% set own = limits.get(w['project-id']) %}<td><small>{% if own %}{{ own.runs or slots }}{% if not own.runs %} <span class="muted">(no limit)</span>{% endif %}{% elif every %}{{ every }} <span class="muted">(every workspace)</span>{% else %}<span class="muted">—</span>{% endif %}</small></td>
   <td><details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="Actions for {{ w['project-name'] }}">⋯</summary><div class="menu-list" style="min-width:300px">
     <form method="post" action="/admin/workspaces/{{ w['project-id'] }}/limit">

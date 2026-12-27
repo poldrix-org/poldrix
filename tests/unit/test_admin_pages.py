@@ -546,3 +546,69 @@ def test_pipelines_are_named_by_their_workspace(story):
     assert "Pipelines of Sales" in mine and "Pipelines of another workspace" in mine and not any("Logistics" in x for x in mine)
     assert names(story.get("/admin/queries?view=people&sort=person&dir=desc").text)[0] == "Pipelines of Sales"
     assert "Mia Berg" in story.get("/admin/queries?view=recent&sort=person").text and story.get("/admin/queries?view=failed&sort=person").status_code == 200
+
+
+# ── Whom to call; who uses a feature ────────────────────────────────────────────────────────────────────────────────
+def test_a_workspace_only_the_platforms_account_administers_names_its_domains_owner(web, monkeypatch):
+    from app import config, dataroles, monitor as mon, people
+    monkeypatch.setattr(mon, "per_workspace", lambda names, *a, **k: {pid: {"last": None, "failed": int(pid == "w-log")} for pid in names})
+    monkeypatch.setattr(config, "ADMIN_USER", "ada")                     # (whoever is signed in here is the platform's first account)
+
+    async def roles(pid):
+        return {"w-sales": {"oidc~adm": "admin", "oidc~u1": "member"}, "w-log": {"oidc~adm": "admin", "oidc~u1": "admin"}, "w-fin": {}}[pid]
+    monkeypatch.setattr(dataroles, "workspace_roles", roles)
+
+    async def everyone():
+        return [{"sub": "own-gone", "name": "Old Owner", "enabled": False}]
+    db.x("insert into domains (id, name) values (901, 'Trade')")
+    db.x("insert into workspace_domains (project_id, domain_id) values ('w-sales', 901)")
+    for sub, name in (("own-1", "Elena <Varga>"), ("own-gone", "Old Owner"), ("adm", "Ada Admin")):
+        db.x("insert into domain_people (domain_id, sub, name, role) values (901, ?, ?, 'owner')", sub, name)
+    real = people.people
+    monkeypatch.setattr(people, "people", everyone)
+    try:
+        html = web.get("/admin/workspaces").text
+        row = lambda name: html[html.index(f"{name}</a>"):html.index("</tr>", html.index(f"{name}</a>"))]   # noqa: E731
+        assert "no admin of its own" in row("Sales") and "Call Elena &lt;Varga&gt;" in row("Sales") and "Old Owner" not in row("Sales")
+        assert "no admin of its own" not in row("Logistics") and "Mia Berg" in row("Logistics") and "Call" not in row("Logistics") and 'class="cap-failed"' in row("Logistics")
+        assert "In no domain: nobody to call" in row("Finance")
+        db.x("delete from domain_people where domain_id=901 and sub='own-1'")
+        html = web.get("/admin/workspaces").text
+        assert "Trade has no owner to call" in row("Sales")
+    finally:
+        monkeypatch.setattr(people, "people", real)
+        for t, c in (("domains", "id"), ("workspace_domains", "domain_id"), ("domain_people", "domain_id")):
+            db.x(f"delete from {t} where {c}=901")
+
+
+def test_tenant_settings_say_who_uses_a_feature(web):
+    from app import aiconfig, apps, tenant
+    now = time.time()
+
+    def did(action, sub="u1", via="studio", n=1, ok=1, at=now - 60, pid="w-sales"):
+        db.x("insert into audit (at, who, sub, via, action, project_id, target, ok, detail, n) values (?,?,?,?,?,?,'',?,'{}',?)", at, sub, sub, via, action, pid, ok, n)
+    apps.init()
+    for t in ("app_opens", "item_shares", "report_subs", "git_links", "ai_models", "ai_settings"):
+        db.x(f"delete from {t}")
+    assert not any(tenant.used().values())
+    did("Downloaded query results", n=3); did("Downloaded unmasked private data")                    # (one download, said twice)
+    did("Downloaded unmasked private data", "u2", "mcp"); did("Downloaded query results", "u3", ok=0); did("Downloaded query results", "u4", at=now - 40 * 86400)
+    did("Read through the OData feed", via="odata", n=7)
+    db.x("insert into test_people values ('robot')"); did("Downloaded query results", "robot")
+    db.x("insert into table_shares (project_id, catalog, schema_name, table_name, to_pid) values ('w-sales', 'sales', 'gold', 'a', 'w-log')")
+    db.x("insert into item_shares (project_id, kind, ref, to_pid) values ('w-sales', 'report', '1', 'w-log')")
+    for sub, aid in (("u1", 1), ("u1", 2), ("u2", 1)):
+        db.x("insert into app_opens (app_id, project_id, sub, day, n, last) values (?, 'w-sales', ?, '2026-01-01', 1, ?)", aid, sub, now)
+    mid = db.x("insert into ai_models (name, provider, model, enabled) values ('Outside model', 'anthropic', 'm-1', 1)")
+    aiconfig.set_choice("apps", str(mid))
+    u = tenant.used()
+    assert u["downloads"] == ["2 people, 4 downloads", "1 person read through the Excel feed, 7 times"]
+    assert u["sharing"] == ["1 workspace shares something"] and u["apps"] == ["2 people opened 2 apps"] and u["git"] == [] and u["subscriptions"] == []
+    assert u["external_ai"] == ["App builder uses Outside model"]
+    tenant.set_("git", False, "ada")
+    html = web.get("/admin/tenant").text
+    assert "2 people, 4 downloads" in html and "nobody" in html and '<span class="badge">off</span>' in html and "isn&#39;t logged" in html.replace("isn't", "isn&#39;t")
+    db.x("delete from tenant_settings")
+    assert "ix_audit_action" in str(db.q("explain query plan select count(*) from audit where action in ('a') and at >= 1"))
+    for t in ("app_opens", "item_shares", "ai_models", "ai_settings"):
+        db.x(f"delete from {t}")

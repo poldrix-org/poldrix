@@ -2230,3 +2230,22 @@ fieldset.agent-tables-box { min-width: 0; }
   .content :is(.gov-cols, .gov-drafts).no-cards > tbody > tr > td { display: block; width: auto; padding: 0; border: 0; } .gov-cols.no-cards td.gov-none { display: none; }
   .no-cards td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12.5px; margin-bottom: 2px; }
 }
+/* rows under a grey heading with their number; a heading that folds is a button */
+.content tr.row-group > td { background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 12.5px; padding-top: 8px; padding-bottom: 8px; } .row-group span { font-weight: 600; }
+.row-group button[data-folds] { all: unset; cursor: pointer; } .row-group button[data-folds]::before { content: "▸ "; } .row-group button[data-folds][aria-expanded="true"]::before { content: "▾ "; }
+.row-group button[data-folds]:hover { color: var(--text); } .row-group button[data-folds]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.cards-phone tr.row-group { background: var(--panel-2); padding: 8px 14px !important; }
+.chip.active:is(.bad, .warn) { font-weight: 650; box-shadow: inset 0 0 0 1px currentColor; }
+.content tr[hidden] { display: none !important; }
+/* the lakehouse's panel: a box to find a table, and « that folds it away on a wide screen */
+#lh-find { width: calc(100% - 38px); margin: 0 0 8px 4px; } .lh-treebox > #lh-refresh { top: 5px; }
+.lh-bar .lh-fold { margin-left: auto; min-height: 32px; padding: 4px 9px; } .lh-bar .lh-fold + .lh-gear { margin-left: 0; }
+@media (max-width: 860px) { .lh-bar .lh-fold { display: none; } .lh-bar .lh-gear.lh-gear { margin-left: auto; } }
+@media (min-width: 861px) {
+  .explorer.folded { grid-template-columns: minmax(0, 1fr); position: relative; }
+  .explorer.folded > aside { position: absolute; left: 24px; top: 22px; padding: 0; border: 0; background: none; overflow: visible; }
+  .explorer.folded > aside > :not(.side-actions), .explorer.folded .side-actions > :not(.side-fold) { display: none; }
+  .explorer.folded .side-actions { border: 0; margin: 0; padding: 0; } .explorer.folded .side-fold { display: inline-flex; }
+  .explorer.folded > section > .page-head:first-child :is(h1, .table-title) { padding-left: 88px; } .explorer.folded > section > .page-head:first-child .table-title h1 { padding-left: 0; }
+  .explorer.folded > section:not(:has(> .page-head:first-child)) { padding-top: 62px; }
+}

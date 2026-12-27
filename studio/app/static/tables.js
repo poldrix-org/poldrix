@@ -6,6 +6,29 @@
 // - data-opens="#id": opens that form, and closes it and the others of its row again; data-closes="#id" (Cancel) closes it.
 // - a link to a part of a table's governance information (#gov-people, the contract, the AI drafts) opens the tab it's in, and
 //   the form for what's missing there (data-missing).
+// - rows under a heading (tr.row-group with a data-folds="key" button; its rows data-g="key") fold and open; chips (data-only="word"
+//   in data-only-in="#table") leave the rows whose data-is has that word, folded or not.
+(() => {
+  const only = (table, word) => {
+    for (const r of table.querySelectorAll("tr[data-g]")) {
+      const b = table.querySelector(`[data-folds="${r.dataset.g}"]`);
+      r.hidden = word ? !(r.dataset.is || "").split(" ").includes(word) : !!b && b.getAttribute("aria-expanded") !== "true";
+    }
+    for (const h of table.querySelectorAll("tr[data-head]")) h.hidden = !!word && !table.querySelector(`tr[data-g="${h.dataset.head}"]:not([hidden])`);
+  };
+  document.addEventListener("click", (e) => {
+    const f = e.target.closest("[data-folds]"), c = e.target.closest("[data-only]");
+    if (f) {
+      const open = f.getAttribute("aria-expanded") !== "true";
+      f.setAttribute("aria-expanded", open);
+      f.closest("table").querySelectorAll(`tr[data-g="${f.dataset.folds}"]`).forEach((r) => { r.hidden = !open; });
+    } else if (c) {
+      const bar = c.closest("[data-only-in]");
+      bar.querySelectorAll("[data-only]").forEach((x) => { x.classList.toggle("active", x === c); x.setAttribute("aria-pressed", x === c); });
+      only(document.querySelector(bar.dataset.onlyIn), c.dataset.only);
+    }
+  });
+})();
 (() => {
   const openerOf = (form) => document.querySelector(`[data-opens="#${form.id}"]`);
   const missing = (el) => { const b = el && el.querySelector("[data-missing]"); if (b && b.getAttribute("aria-expanded") !== "true") b.click(); };

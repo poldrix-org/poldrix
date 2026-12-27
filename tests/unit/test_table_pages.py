@@ -235,3 +235,8 @@ def test_the_next_table_of_the_to_do(web, monkeypatch):  # noqa: F811
     assert [ask(t) for t in ("a", "b", "x")] == [[f"/governance/t/{SALES}/sales/gold/{t}"] for t in ("b", "a", "a")]
     rows.pop()
     assert ask("a") == []
+
+
+def test_who_only_reads_starts_with_the_tables_folded(web):  # noqa: F811
+    folded = lambda sub: 'class="explorer folded"' in web.as_(sub).get(LH).text                 # noqa: E731
+    assert [folded(s) for s in ("ann", "bob", "cleo")] == [False, False, True]

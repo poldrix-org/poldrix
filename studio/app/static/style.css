@@ -1985,7 +1985,7 @@ details.item-menu.wide > summary { border: 1px solid var(--border-strong); lette
 /* a workspace's items: filter by name, last run */
 .ws-tools { margin-bottom: 12px; }
 .ws-find { display: flex; align-items: center; gap: 10px; margin-left: auto; } .ws-find input { width: 260px; max-width: 100%; margin: 0; }
-.ws-last-run { white-space: nowrap; } .ws-last-run small { display: block; font-size: 12px; margin-top: 2px; }
+.ws-last-run { white-space: nowrap; } .ws-last-run small { font-size: 12px; margin-left: 8px; }
 @media (max-width: 600px) { .ws-find { flex: 1 1 100%; } .ws-find input { flex: 1; } }
 /* connections: the type and the user under what they belong to, what uses each one */
 .conn-table td.name { white-space: nowrap; } .conn-table .conn-type { display: block; padding-left: 26px; font-weight: 400; }
@@ -2211,3 +2211,10 @@ details.item-menu.drop { align-self: end; } details.item-menu.drop > summary { f
 .monitor-runs td { vertical-align: middle; } .phone-filters { display: none; }
 @media (max-width: 640px) { .phone-filters { display: inline-block; margin: 12px 0 0; } #monitor-filters:not(.open) { display: none; } }
 .page-head .actions.auto-refresh { align-items: flex-end; } .monitor-still td.name { min-width: 250px; } @media (max-width: 640px) { .page-head .actions.auto-refresh { align-items: flex-start; } .phone-filters { margin-bottom: 10px; } }
+/* a workspace's items: a line each, never wider than the window; cut names stand in full in their title */
+@media (min-width: 701px) { .ws-items { table-layout: fixed; width: 100%; } .ws-items td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 6px; padding-bottom: 6px; } .ws-items td.item-actions { overflow: visible; }
+  .ws-items th:nth-child(2) { width: 13%; } .ws-items th:nth-child(3) { width: 17%; } .ws-items th:nth-child(4) { width: 130px; } .ws-items th:nth-child(5) { width: 60px; }
+  .ws-items.has-runs th:nth-child(4) { width: 220px; } .ws-items.has-runs th:nth-child(5) { width: 130px; } .ws-items.has-runs th:nth-child(6) { width: 60px; }
+  .ws-items td.name > a { display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 26px); vertical-align: middle; } .ws-items td.name > a > span:last-child { overflow: hidden; text-overflow: ellipsis; } .ws-items td.name:has(.badge) > a { max-width: calc(100% - 130px); } }
+.ws-items .group-row small { font-weight: 400; }
+@media (max-width: 700px) { table.items tr.group-row > th { display: block; width: 100%; box-sizing: border-box; background: none; padding: 2px 0; border: 0; } }

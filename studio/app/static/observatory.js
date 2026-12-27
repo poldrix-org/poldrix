@@ -1189,6 +1189,15 @@ function agentAt(x, y) {                   // an agent's spark within 18 px of a
 // ── labels (HTML, at most ~40; where two would touch only the more important shows: the lists at the right name the rest) ──────────────────────────
 const labelBox = $("obs-labels"), labelEls = new Map();
 const _v = new THREE.Vector3();
+let covered = [], coveredAt = -1e9;               // the top strip (title, buttons, the line under them): no name goes there
+function topStrip() {
+  const t = performance.now();
+  if (t - coveredAt > 500) {                     // (measured now and then: not a layout a frame)
+    coveredAt = t;
+    covered = [".obs-top", ".obs-mcp"].map((s) => document.querySelector(s).getBoundingClientRect()).filter((b) => b.width && b.height).map((b) => [b.left, b.top, b.right, b.bottom]);
+  }
+  return covered;
+}
 function labels(now) {
   const want = [];
   for (const L of lanes.values()) if (L.depth > 0) want.push({ id: "lane" + L.ws, text: L.label, pos: new THREE.Vector3(-80, 0, L.zs - L.depth / 2), cls: "lane" + (L.ws === demoWs ? " demo" : ""), p: 190, align: "right", force: true });   // (outside the floor, growing left: never over the sources)
@@ -1207,9 +1216,9 @@ function labels(now) {
     want.push({ id: "th" + a.id, text: "“" + a.thought.text + "”", pos: a.pos.clone().add(new THREE.Vector3(0, 4.5, 0)), cls: "call thought", p: 95, align: "center", fade: Math.min(1, (a.thought.until - simTime) / 1.5) });
   if (!SHOW) for (const a of agents.values()) if (a.shown) want.push({ id: "ag" + a.id, text: "◆ " + a.who, pos: a.pos.clone().add(new THREE.Vector3(0, 2.6, 0)), cls: "call name", p: 150, align: "center", force: true });
   want.sort((a, b) => b.p - a.p);
-  const placed = [], used = new Set();
+  const strip = topStrip(), placed = [...strip], used = new Set();
   for (const w of want) {
-    if (placed.length >= 40 && !w.force) continue;
+    if (placed.length - strip.length >= 40 && !w.force) continue;
     _v.copy(w.pos).project(camera);
     if (_v.z > 1 || _v.x < -1.1 || _v.x > 1.1 || _v.y < -1.1 || _v.y > 1.1) continue;
     let el = labelEls.get(w.id);
@@ -1600,9 +1609,9 @@ function mcPath(vals, n, top, close) {
 }
 function mcHead(el, c, m, i) {
   const at = i == null ? m.t.length - 1 : i, va = m[c.a][at], vb = c.b ? m[c.b][at] : null;
-  const when = i == null ? "" : `<i>${hhmmss(m.t[at] * 1000)}</i> `;
-  el.querySelector(".v").innerHTML = c.b ? `${when}<span class="k" style="background:var(--data)"></span>${c.na} ${esc(c.fmt(va))}<span class="k" style="background:var(--ink-2)"></span>${c.nb} ${esc(c.fmt(vb))}`
-    : `${when}${c.na} ${esc(c.fmt(va))}`;                       // (a single series: the card's title names it, no key)
+  const one = (color, name, v) => `<span>${color ? `<span class="k" style="background:var(${color})"></span>` : ""}${name} ${esc(v)}</span>`;
+  el.querySelector(".at").textContent = i == null ? "" : hhmmss(m.t[at] * 1000);
+  el.querySelector(".v").innerHTML = c.b ? one("--data", c.na, c.fmt(va)) + one("--ink-2", c.nb, c.fmt(vb)) : one("", c.na, c.fmt(va));                       // (a single series: the card's title names it, no key)
 }
 function drawMachine() {
   const m = machine;

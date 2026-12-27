@@ -220,6 +220,7 @@ body.showcase.idle, body.showcase.idle * { cursor: none !important; }
 .obs-rank li.row .k.ws { background: transparent; border: 1.5px solid var(--ink-2); border-radius: 2px; }
 .obs-rank li.row.pulse { animation: obs-pulse 1.2s ease-out; }
 @keyframes obs-pulse { from { background: color-mix(in srgb, var(--agent) 28%, transparent); } }
+.obs-side:has(> .obs-rank > ol > li:not(.none)) > .obs-rank:not(:has(> ol > li:not(.none))) { display: none; }   /* (a heading with nothing under it; all of them stay when nothing happened at all) */
 .obs-rank .none { color: var(--ink-3); font-size: 12px; padding: 2px 4px; }
 /* older lines fade; reading them (pointer or focus in the list), they don't */
 .obs-side .obs-ticker li:nth-child(n+6) { opacity: .75; }
@@ -236,12 +237,12 @@ body.me-only .obs-mcp-say::after { content: " · just you"; color: var(--agent);
 
 /* The machine: CPU, network and disk, last 15 minutes (observatory.js: machine) */
 .obs-machine { position: fixed; bottom: 42px; left: 440px; right: calc(var(--obs-side) + 24px); z-index: 2; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
-.obs-machine .mc { background: color-mix(in srgb, var(--bg) 72%, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px 4px; min-width: 0; }
-.obs-machine .hd { display: flex; justify-content: space-between; gap: 6px; font: 10.5px var(--mono); white-space: nowrap; }
+.obs-machine .mc { display: flex; flex-direction: column; justify-content: space-between; background: color-mix(in srgb, var(--bg) 72%, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px 4px; min-width: 0; }
+.obs-machine .hd { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; font: 10.5px var(--mono); white-space: nowrap; }
 .obs-machine .nm { color: var(--ink-2); letter-spacing: .12em; text-transform: uppercase; }
-.obs-machine .v { color: var(--ink); overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.obs-machine .v i { font-style: normal; color: var(--ink-3); }
-.obs-machine .v .k { display: inline-block; width: 8px; height: 2px; vertical-align: 3px; margin: 0 3px 0 5px; }
+.obs-machine .v { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--ink); font-variant-numeric: tabular-nums; }   /* (in full: under the title, on two lines in a narrow card) */
+.obs-machine .at { color: var(--ink-3); }
+.obs-machine .v .k { display: inline-block; width: 8px; height: 2px; vertical-align: 3px; margin: 0 4px 0 0; }
 .obs-machine svg { display: block; width: 100%; height: 56px; overflow: visible; }
 .obs-machine .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .obs-machine .s1 { fill: none; stroke: var(--data); stroke-width: 2; vector-effect: non-scaling-stroke; }

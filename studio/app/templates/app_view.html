@@ -6,7 +6,7 @@
 {% block contentclass %}full{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(P, 'app:' ~ x.id) }}{{ icon('app', 'sm') }}<span class="here">{{ x.name }}</span>{% endblock %}
 {% block content %}
-<div class="embed-bar app-bar"><span class="ib-title">{{ icon('app', 'sm') }}<h1>{{ x.name }}</h1>{% include "_data_day.html" %}
+<div class="embed-bar app-bar slim"><span class="ib-title">{{ icon('app', 'sm') }}<h1>{{ x.name }}</h1>{% include "_data_day.html" %}
   <details class="menu item-menu wide app-about" id="about-app"><summary role="button" class="btn small secondary">About this app</summary><div class="menu-list">
     <p>{% if x.description %}{{ x.description }}{% else %}<span class="muted">No description yet.</span>{% endif %}</p>
     {% if can_edit %}<form method="post" action="/w/{{ P }}/apps/{{ x.id }}/describe">
@@ -20,11 +20,14 @@
   {% if writebacks and to_answer %}<a class="btn secondary small" href="/w/{{ P }}/writebacks?app={{ x.id }}" title="What this app asked to write back, and what waits for an answer">Write-backs ({{ to_answer }})</a>{% endif %}
   {% if can_edit %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/edit" title="The builder: chat, code, preview, publish">Edit</a>{% endif %}
   {% if x.code %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/open" target="_blank" rel="noopener">Open in its own tab ↗</a>{% endif %}
-  {% if x.code or writebacks %}<details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="More actions for {{ x.name }}" title="More actions">⋯</summary><div class="menu-list bar-list" style="width:auto;min-width:190px">
+  <details class="menu item-menu{{ ' phone-only' if not (x.code or writebacks) }}"><summary role="button" class="btn small secondary" aria-label="More actions for {{ x.name }}" title="More actions">⋯</summary><div class="menu-list bar-list" style="width:auto;min-width:190px">
+    <button type="button" class="phone-only" data-bar-panel="about-app">About this app</button>
+    {% if x.code %}<a class="phone-only" href="/w/{{ P }}/apps/{{ x.id }}/open" target="_blank" rel="noopener">Open in its own tab ↗</a>{% endif %}
+    {% if can_edit %}<a class="phone-only" href="/w/{{ P }}/apps/{{ x.id }}/edit">Edit</a>{% endif %}
     {% if x.code %}<button type="button" id="av-reload" title="Start the app again">Reload</button>
     <button type="button" id="av-copy">Copy link</button>
-    {% if tenant_on('subscriptions') %}<a href="/w/{{ P }}/apps/{{ x.id }}/subscriptions" title="A snapshot of the app by email, on a schedule">Subscribe</a>{% endif %}{% endif %}
-    {% if writebacks %}<a href="/w/{{ P }}/writebacks?app={{ x.id }}">Write-backs</a>{% endif %}</div></details>{% endif %}</span></div>
+    {% if tenant_on('subscriptions') and (can_edit or mail_on()) %}<a href="/w/{{ P }}/apps/{{ x.id }}/subscriptions" title="A snapshot of the app by email, on a schedule">Subscribe</a>{% endif %}{% endif %}
+    {% if writebacks %}<a href="/w/{{ P }}/writebacks?app={{ x.id }}">Write-backs{% if to_answer %} ({{ to_answer }}){% endif %}</a>{% endif %}</div></details></span></div>
 {% set reads = 'this app' %}{% include "_data_line.html" %}
 {% if x.code %}
 <div class="ide-pane loading" id="av-pane"><iframe class="app-frame" id="av-frame" title="{{ x.name }}" src="/w/{{ P }}/apps/{{ x.id }}/open"

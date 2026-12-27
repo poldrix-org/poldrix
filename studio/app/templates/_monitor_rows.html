@@ -4,13 +4,6 @@
 {% for r in runs %}
     {% set open = mine is not defined or r.pid in mine %}{% set fold = r.fold %}
     {% set why = r.status == 'failed' and (r.message or (open and r.run_id and r.pipeline_id)) %}
-    {% if why %}<tr class="why-row" id="why-{{ loop.index }}" hidden><td colspan="7">
-      <div class="why-panel"{% if not r.message %} hx-get="/monitor/error?pid={{ r.pid }}&pipeline_id={{ r.pipeline_id }}&run_id={{ r.run_id }}" hx-trigger="why-open once" hx-target="find .why-body"{% endif %}>
-        <div class="why-head"><b>Why {{ r.name }} failed</b>{% if r.start %} <small class="muted">· run started {{ r.start | ts }}</small>{% endif %}
-          <button type="button" class="small secondary why-close" data-why="why-{{ loop.index }}" aria-label="Close why {{ r.name }} failed">Close</button></div>
-        {% if r.message %}<pre class="run-error">{{ r.message }}</pre>{% if ai_model and r.explain %}{{ ai_explain('', '', '', ai_model, '/monitor/explain/' ~ r.explain) }}{% endif %}
-        {% else %}<div class="why-body"><small class="muted">Loading…</small></div>{% endif %}
-      </div></td></tr>{% endif %}
     <tr class="st-{{ r.status }}"{% if fold_key %} data-fold="{{ fold_key }}"{% endif %}>
       <td class="name">{% if r.url and open %}<a href="{{ r.url }}"><span title="{{ types.get(r.type, r.type) }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }}</span><span class="sr-only">{{ types.get(r.type, r.type) }}:</span> {{ r.name | breakable }}</a>{% else %}<span title="{{ types.get(r.type, r.type) }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }}</span><span class="sr-only">{{ types.get(r.type, r.type) }}:</span> {{ r.name | breakable }}{% if r.kind == 'pipeline' and not r.exists %} <small class="muted">(deleted)</small>{% endif %}{% endif %}
         {% if why %}<button type="button" class="why-toggle" data-why="why-{{ loop.index }}" aria-expanded="false" aria-controls="why-{{ loop.index }}">Why it failed</button>{% endif %}
@@ -40,4 +33,11 @@
           <button type="submit" class="small secondary" title="Run {{ r.name }} again now">Rerun</button></form>
         </div></details>{% endif %}
         {% endif %}{% endif %}</td></tr>
+    {% if why %}<tr class="why-row" id="why-{{ loop.index }}" hidden><td colspan="7">
+      <div class="why-panel"{% if not r.message %} hx-get="/monitor/error?pid={{ r.pid }}&pipeline_id={{ r.pipeline_id }}&run_id={{ r.run_id }}" hx-trigger="why-open once" hx-target="find .why-body"{% endif %}>
+        <div class="why-head"><b>Why {{ r.name }} failed</b>{% if r.start %} <small class="muted">· run started {{ r.start | ts }}</small>{% endif %}
+          <button type="button" class="small secondary why-close" data-why="why-{{ loop.index }}" aria-label="Close why {{ r.name }} failed">Close</button></div>
+        {% if r.message %}<pre class="run-error">{{ r.message }}</pre>{% if ai_model and r.explain %}{{ ai_explain('', '', '', ai_model, '/monitor/explain/' ~ r.explain) }}{% endif %}
+        {% else %}<div class="why-body"><small class="muted">Loading…</small></div>{% endif %}
+      </div></td></tr>{% endif %}
 {% endfor %}{% if fold_key and more %}<tr data-fold="{{ fold_key }}"><td colspan="7"><button type="button" class="small secondary" hx-get="{{ more }}" hx-target="closest tr" hx-swap="outerHTML">Show more</button> <small class="muted">{{ '{:,}'.format(left) }} left</small></td></tr>{% endif %}

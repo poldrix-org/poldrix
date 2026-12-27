@@ -8,8 +8,9 @@
   {% set P = ws['project-id'] %}
   {% if type == 'lakehouse' %}
   <form method="post" action="/w/{{ P }}/lakehouses">
-    <label>Name <small>(lowercase, digits, _; also its SQL endpoint name: unique across all workspaces, and it can't be changed later)</small>
-      <input name="name" required autofocus pattern="[a-z][a-z0-9_]{1,40}" placeholder="sales"></label>
+    <label>Name <small>(lowercase, digits, _; also its SQL endpoint name: unique across all workspaces)</small>
+      <input name="name" required autofocus pattern="[a-z][a-z0-9_]{1,40}" placeholder="sales_dev" aria-describedby="lh-forever"></label>
+    <p id="lh-forever" style="margin:0 0 12px"><b>This name can't be changed later.</b></p>
     <button type="submit">Create</button>
   </form>
   {% elif type == 'sqldb' %}

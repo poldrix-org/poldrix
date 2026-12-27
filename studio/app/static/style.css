@@ -515,13 +515,13 @@ tr.drop-over td, body.drag-active tr.drop-over td { background: var(--accent-sof
 .filters a.clear { align-self: center; }
 .status-chips { margin-bottom: 10px; }
 .status-chips .chip { text-decoration: none; }
-/* "Why it failed": a toggle in the name cell opens a full-width row just above the run (monitor.html) */
+/* "Why it failed": a toggle in the name cell opens a full-width row just under the run (monitor.html) */
 .monitor-runs .why-toggle { display: block; margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer;
   font: inherit; font-size: 12.5px; color: var(--danger, #b42318); font-weight: 550; }
 .monitor-runs .why-toggle::before { content: "▸ "; } .monitor-runs .why-toggle[aria-expanded="true"]::before { content: "▾ "; }
 .monitor-runs .why-toggle:hover { text-decoration: underline; }
 .monitor-runs tr.why-row > td { padding: 12px 16px 14px; background: var(--panel-2); box-shadow: inset 3px 0 0 var(--danger, #b42318); white-space: normal; }
-.monitor-runs tr.why-row + tr > td { border-top: 0; }
+.monitor-runs tr.why-row > td { border-top: 0; }
 .why-panel { font-size: 12.5px; }
 .why-head { display: flex; gap: 8px; align-items: baseline; } .why-head .why-close { margin-left: auto; }
 .why-panel pre.run-error { max-width: none; max-height: 320px; overflow: auto; background: var(--panel); }
@@ -2374,7 +2374,7 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 /* storage: the lists beside each other */
 .st-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 14px; align-items: start; } .st-two > div { min-width: 0; } .st-two td.name { overflow-wrap: anywhere; }
 /* small pages: history, templates, tours, the API's page, the account */
-#changed, #since { margin-bottom: 14px; } #diff:not(:empty) { margin: 14px 0; } #diff + h2, .hist-acts { margin-top: 14px; }
+#changed, #since { margin-bottom: 14px; } #changed + h2, .hist-acts { margin-top: 14px; }
 .dq-dim { white-space: nowrap; } #new-template { padding: 14px 16px; }
 .tpl-samples { margin: 10px 0 0; } form > .tpl { margin-top: 12px; max-width: 390px; } .tour-tile-foot > small { flex: 1 1 0; min-width: 0; } .tour-credit { margin: 6px 0; } .tour-credit:first-of-type { margin-top: 20px; }
 .api-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 14px; } .api-top input.list-filter { flex: 1 1 320px; max-width: 560px; margin: 0; } .api-group { margin: 6px 0; } .api-group > summary h3 { display: inline; margin: 0; } .api-steps code, .content p code { overflow-wrap: anywhere; }
@@ -2403,9 +2403,8 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 .pl-row .pl-n { flex: none; width: 18px; text-align: right; font-size: 12px; color: var(--muted); } .pl-row .pl-state { position: static; flex: none; background: var(--panel); } .pl-row .pl-title { font-size: 13px; }
 .pl-listed .pl-canvas { display: none; border: 0; border-radius: 0; } .pl-listed.as-diagram .pl-canvas { display: flex; } .pl-listed.as-diagram .pl-rows { display: none; }
 .pl-listed .pl-view { min-width: 0; } .pl-listed:not(.as-diagram) .pl-zoom { display: none; }
-.pl.pl-listed .pl-pane { position: sticky; top: 14px; scroll-margin-top: 60px; } .pl.pl-listed:not(.as-diagram) .pe-body { grid-template-columns: minmax(0, 1fr) 230px; }
+.pl.pl-listed .pl-pane { position: sticky; top: 14px; scroll-margin-top: 60px; } .pl.pl-listed .pe-body { display: block; }
 .pl.pl-listed .pl-pane pre.runlog { max-height: 62vh; } .run-moved { display: block; font-size: 14px; }
-@media (max-width: 1250px) { .pl.pl-listed:not(.as-diagram) .pe-body { grid-template-columns: minmax(0, 1fr); } .pl.pl-listed:not(.as-diagram) .pe-side { border-left: 0; border-top: 1px solid var(--border); } }
 @media (max-width: 860px) { .pl.pl-listed { grid-template-columns: minmax(0, 1fr); } .pl.pl-listed .pl-pane { position: static; } }
 .pe-side code { white-space: normal; overflow-wrap: anywhere; }
 .pe-start > .pe-wide { grid-column: 1 / -1; } .pe-named .pe-f > input { max-width: 520px; }
@@ -2516,3 +2515,35 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
   .menu-top { position: relative; } .menu-top > :first-child { padding-right: 52px; } .menu-top > .actions > details.item-menu { position: absolute; top: 0; right: 0; } .menu-top > .actions:has(> details.item-menu:only-child) { flex: 0 0 auto; }
   .ml-phone { display: block; margin: 14px 18px; } .content.full > iframe.ml-frame { display: none; }
 }
+/* ── round 4: work ── */
+/* a workspace's list: details get the room, a day is enough of when something changed */
+@media (min-width: 701px) { .ws-items.has-runs th:nth-child(1) { width: 30%; } .ws-items.has-runs th:nth-child(2) { width: 12%; } .ws-items.has-runs th:nth-child(3) { width: auto; } .ws-items.has-runs th:nth-child(4) { width: 220px; }
+  .ws-items.has-runs th:nth-child(5) { width: 108px; } .ws-items.has-runs th:nth-child(6) { width: 50px; } }
+.content button.fold-rows:disabled { opacity: 1; cursor: default; }
+.home-about { font-size: 12.5px; }
+/* a run: a step's log over the full width, what the step does in a line under it */
+.pe-side.under { display: block; border: 0; border-top: 1px solid var(--border); padding: 14px 18px; border-radius: 0 0 var(--radius) var(--radius); }
+.pe-under { margin: 0; } .pe-under > summary { font-weight: 650; font-size: 13.5px; } .pe-under > summary small { font-weight: 400; overflow-wrap: anywhere; }
+.pe-under-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 12px; align-items: start; } .pe-under-in > .pe-compact { grid-column: 1 / -1; }
+/* a workspace's history: the search on the line of Changes; a difference under its row */
+.hist-find { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 18px 0 10px; } .hist-find h2 { margin: 0; } .hist-find h2 small { font-size: 13px; font-weight: 400; }
+.hist-find form { margin: 0; flex: 0 1 300px; } .hist-find input { margin: 0; width: 100%; } @media (max-width: 700px) { .hist-find form { flex: 1 1 100%; } }
+.hist-end { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 14px 0; } .hist-end > a + details::before { content: "·"; color: var(--muted); margin-right: 8px; } .hist-end > details { border: 0; padding: 0; margin: 0; background: none; min-width: 0; }
+.hist-end > details[open] { flex: 1 1 100%; } .hist-end > details[open]::before { content: none; } .hist-end summary { display: inline; font-weight: 400; color: var(--accent-2); text-decoration: underline; text-underline-offset: 2px; list-style: none; } .hist-end summary::-webkit-details-marker { display: none; }
+.diff-row > td { background: var(--panel-2); padding: 10px 14px; } .diff-row[hidden] { display: none !important; } .diff-row pre.diff { margin: 0; max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; } .diff-row pre.diff span[hidden] { display: none; } .diff-all { margin-top: 6px; }
+.hist-apart { margin-top: 16px; } .hist-apart > summary small { font-weight: 400; }
+/* a report's or an app's bar on a phone: the name, the day and the menu on one line; the warning only says what's wrong */
+.dl-more { display: none; } .embed-bar .menu-list:focus { outline: none; }
+@media (min-width: 701px) { .phone-only { display: none !important; } }
+@media (max-width: 700px) {
+  .embed-bar.slim { flex-wrap: nowrap; padding: 6px 14px; min-height: 0; } .embed-bar.slim .ib-title { flex: 1; flex-wrap: nowrap; } .embed-bar.slim h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; } .embed-bar.slim .dl-day { flex: none; } .embed-bar.slim .bar-logo { display: none; }
+  .embed-bar.slim .bar-buttons { flex: none; flex-wrap: nowrap; } .embed-bar.slim .bar-buttons > :not(.item-menu, .menu) { display: none; }
+  .embed-bar.slim :is(.app-about, #report-numbers, #add-chart) { position: static; width: 0; } .embed-bar.slim :is(.app-about, #report-numbers, #add-chart) > summary { visibility: hidden; position: absolute; right: 14px; bottom: 0; width: 1px; height: 1px; padding: 0; min-height: 0; overflow: hidden; }
+  .embed-bar.slim #add-chart > .menu-list { left: 14px; right: 14px; width: auto; }
+  .content.full > .data-line.notice { margin: 8px 14px; padding: 6px 10px; font-size: 13px; } .data-line:not(.all) .dl-rest { display: none; } .data-line:not(.all) .dl-more { display: inline; text-decoration: underline; }
+}
+/* deployments, the pipeline editor, run series, write-backs, app rules */
+.act-link { align-self: center; font-size: 13.5px; } .wb-over { padding: 9px 14px; margin-bottom: 8px; } .wb-over > summary { font-weight: 400; } .wb-over[open] > summary { margin-bottom: 8px; }
+.uses-line { border: 0; background: none; padding: 0; margin: 0 0 10px; font-size: 13.5px; } .uses-line > summary { font-weight: 400; color: var(--muted); } .uses-line > .pipe-uses { margin: 8px 0 0; }
+.series-days { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
+#diff:not(:empty) { margin: 14px 0; }

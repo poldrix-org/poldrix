@@ -13,11 +13,10 @@
   <label>Show <select name="status"><option value="">everything</option>
     {% for s in statuses %}<option value="{{ s }}"{% if s == status %} selected{% endif %}>{{ LABEL[s] }}</option>{% endfor %}</select></label>
   <button class="small secondary">Show</button></form>{% endif %}
-{% for r in requests %}<section class="card" id="request-{{ r.request_id }}" style="padding:12px 14px;margin-bottom:12px">
-  <b>{{ icon('app', 'sm') }} {{ r.action }}</b> in <a href="/w/{{ P }}/apps/{{ r.app_id }}">{{ r.app }}</a>
-  <span class="status {{ LOOK[r.status] }}">{{ LABEL[r.status] }}</span>
-  <small class="muted">{{ r.rows }} row{{ 's' if r.rows != 1 }} · asked by {{ r.asked_by }}{% if r.via != 'app' %} through an assistant{% endif %} {{ r.asked_at | rel }} · key {{ r.idempotency_key }}</small>
-  {% if r.note %}<p style="white-space:pre-wrap;margin:8px 0">{{ r.note }}</p>{% endif %}
+{% macro about(r) %}{{ r.rows }} row{{ 's' if r.rows != 1 }} · asked by {{ r.asked_by }}{% if r.via != 'app' %} through an assistant{% endif %} {{ r.asked_at | rel }} · key {{ r.idempotency_key }}{% endmacro %}
+{% macro head(r) %}<b>{{ icon('app', 'sm') }} {{ r.action }}</b> in {{ caller() }}
+  <span class="status {{ LOOK[r.status] }}">{{ LABEL[r.status] }}</span>{% endmacro %}
+{% macro body(r) %}  {% if r.note %}<p style="white-space:pre-wrap;margin:8px 0">{{ r.note }}</p>{% endif %}
   {% set columns = r['values'] | map('list') | sum(start=[]) | unique | list %}
   <details{% if r.status in ('waiting', 'unclear') %} open{% endif %} style="margin:8px 0"><summary>The rows</summary>
     <div class="table-wrap" style="max-height:360px;overflow:auto"><table><thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
@@ -29,5 +28,16 @@
     <label>Comment <small class="muted">(optional)</small><input name="comment" maxlength="1000"></label>
     <button name="answer" value="approve">{{ 'Run it again' if r.status == 'unclear' else 'Approve' }}</button> <button name="answer" value="reject" class="danger">{{ 'Close it' if r.status == 'unclear' else 'Reject' }}</button>
   </form>{% else %}<p class="muted" style="margin:6px 0 0">{{ r.why_not }}</p>{% endif %}{% endif %}
-</section>{% else %}{% if status %}<div class="empty">No write-backs with this status.</div>{% else %}<div class="empty"><div class="empty-title">No write-backs yet</div>When an app or assistant asks to write rows to a source system, the request shows here for someone to approve or refuse.</div>{% endif %}{% endfor %}
+{% endmacro %}
+{% set over = requests | selectattr('status', 'in', ('done', 'rejected')) | list %}{# (what waits, runs or failed stays in full) #}
+{% for r in requests if r.status not in ('done', 'rejected') %}<section class="card" id="request-{{ r.request_id }}" style="padding:12px 14px;margin-bottom:12px">
+  {% call head(r) %}<a href="/w/{{ P }}/apps/{{ r.app_id }}">{{ r.app }}</a>{% endcall %}
+  <small class="muted">{{ about(r) }}</small>
+{{ body(r) }}</section>{% endfor %}
+{% if over %}{% if over | length < requests | length %}<h2>Finished</h2>{% endif %}
+{% for r in over %}<details class="card wb-over" id="request-{{ r.request_id }}"><summary>{% call head(r) %}{{ r.app }}{% endcall %} <small class="muted">{{ r.rows }} row{{ 's' if r.rows != 1 }} · {{ r.asked_by }} {{ r.asked_at | rel }}</small></summary>
+  <small class="muted">{{ about(r) }} · <a href="/w/{{ P }}/apps/{{ r.app_id }}">Open the app</a></small>
+{{ body(r) }}</details>{% endfor %}
+<script>(() => { const open = () => { const d = document.getElementById(location.hash.slice(1)); if (d && d.matches("details.wb-over")) { d.open = true; d.scrollIntoView({block: "nearest"}); } }; open(); addEventListener("hashchange", open); })();</script>{% endif %}
+{% if not requests %}{% if status %}<div class="empty">No write-backs with this status.</div>{% else %}<div class="empty"><div class="empty-title">No write-backs yet</div>When an app or assistant asks to write rows to a source system, the request shows here for someone to approve or refuse.</div>{% endif %}{% endif %}
 {% endblock %}

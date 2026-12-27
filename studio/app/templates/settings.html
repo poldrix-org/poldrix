@@ -70,8 +70,9 @@
 <section class="panel member-add" id="add-member" aria-labelledby="add-member-h" hidden>
   <h3 id="add-member-h">Add someone to {{ ws['project-name'] }}</h3>
   <form method="post" action="/w/{{ P }}/members">
-    {% if dir_on %}{{ people_pick("member-add", "Who", "email", required=true, placeholder="Type a name", cls="member-add-who") }}
-    {% else %}{{ people_pick("member-add", "Who", "email", required=true, outside="not on the platform yet: they're invited as a guest", placeholder="Type a name, or a new person's e-mail address", cls="member-add-who") }}{% endif %}
+    {% set there = members | map(attribute='id') | map('replace', 'oidc~', '') | list %}
+    {% if dir_on %}{{ people_pick("member-add", "Who", "email", required=true, skip=there, placeholder="Type a name", cls="member-add-who") }}
+    {% else %}{{ people_pick("member-add", "Who", "email", required=true, skip=there, outside="not on the platform yet: they're invited as a guest", placeholder="Type a name, or a new person's e-mail address", cls="member-add-who") }}{% endif %}
     <fieldset class="role-pick"><legend>Role</legend>
       {% for r in roles %}<label class="role-card"><input type="radio" name="role" value="{{ r }}" {{ 'checked' if r == 'contributor' }}>
         <span><b>{{ r }}</b><small>{{ role_text.get(r, '') }}</small></span></label>{% endfor %}</fieldset>

@@ -139,6 +139,13 @@ def get(key: str) -> str:
     return {"guidelines": GUIDELINES, "safety": SAFETY, "theme": json.dumps(THEME_DEFAULT)}[key]
 
 
+def as_html(key: str) -> str:
+    """The text as a part of a page: without its title, its headings a level down, any HTML in it shown as text."""
+    import mistune
+    text = re.sub(r"\A\s*# [^\n]*\n", "", get(key))
+    return re.sub(r"(</?h)([1-5])\b", lambda m: f"{m[1]}{int(m[2]) + 1}", mistune.create_markdown(escape=True)(text))
+
+
 def meta(key: str) -> dict:
     r = db.q("select by, at from app_guides where key=?", key)
     return r[0] if r else {"by": "", "at": 0}

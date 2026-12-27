@@ -1,6 +1,7 @@
 """A run's executed notebook as a page: which run it is and how it ended on one line on top, the results first, each cell's code
 folded to one line (or everything, with_code). No scripts: the page is sandboxed (web/pipelines.py), so folding is plain HTML."""
 import ast
+import functools
 import re
 from html import escape
 
@@ -24,8 +25,34 @@ body.jp-Notebook { padding-top: 0; }
 .highlight :is(.c, .c1, .ch, .cm, .cpf, .cs) { color: #2f6666; }
 @media (max-width: 640px) { .px-head { padding: 9px 12px; } .px-right { margin-left: 0; } .px-code > summary { padding-left: 0; } }
 @media print { .px-head { position: static; } }
-</style>{% endblock html_head_css %}
+</style>{{ resources.poldrix.dark }}{% endblock html_head_css %}
 """
+
+# (after nbconvert's own dark colours, which are the same variables as its light ones)
+_DARK = """
+html, body.jp-Notebook { background: #11161c; color-scheme: dark; }
+.px-head { background: #1a2028; border-color: #323b46; color: #a9b4c0; } .px-head a, .px-code > summary { color: #5cc9bb; } .px-head b, .px-seg a { color: #e6ebf0; }
+.px-seg { border-color: #46515e; } .px-seg a[aria-current] { background: #17695f; color: #fff; }
+.px-head .ok { background: #16321f; color: #8fd6a4; border-color: #2c5a3a; } .px-head .bad { background: #401c1c; color: #f3aaa4; border-color: #6e3030; }
+.jp-InputPrompt.jp-InputArea-prompt, .jp-OutputPrompt.jp-OutputArea-prompt { color: #a9b4c0 !important; } .highlight :is(.c, .c1, .ch, .cm, .cpf, .cs) { color: #8fb8b8; }
+.jp-RenderedImage img, .jp-RenderedSVG svg { background: #fff; }
+"""
+
+
+@functools.cache
+def _lab_dark() -> str:
+    from pathlib import Path
+
+    from nbconvert import HTMLExporter
+    return next((p.read_text() for d in HTMLExporter().template_paths if (p := Path(d) / "static" / "theme-dark.css").is_file()), "")
+
+
+def _dark(theme: str) -> str:
+    """The dark colours: always, never, or when the device is dark (the page has no scripts to find out)."""
+    if theme == "light":
+        return ""
+    css = _lab_dark() + _DARK
+    return f"<style>{css if theme == 'dark' else '@media screen and (prefers-color-scheme: dark) {' + css + '}'}</style>"
 
 
 def ending(nb) -> dict:
@@ -59,8 +86,9 @@ def _exited(cell) -> str | None:
         return m[1]
 
 
-def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here: str, notebook: str = "", with_code: bool = False) -> str:
-    """The page. back: the run's page; here: this page's own address; notebook: where the notebook itself opens ("" when it's gone)."""
+def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here: str, notebook: str = "", with_code: bool = False, theme: str = "") -> str:
+    """The page. back: the run's page; here: this page's own address; notebook: where the notebook itself opens ("" when it's gone);
+    theme: the person's setting: light, dark, or "" as their device has it."""
     import nbformat
     from nbconvert import HTMLExporter
     nb = nbformat.reads(raw.decode(), as_version=4)
@@ -83,5 +111,5 @@ def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here:
             + (f'<a href="{e(notebook)}">Open the notebook</a>' if notebook else "")
             + f'<span class="px-seg">{seg("Results", here, not with_code)}{seg("With code", here + "?code=1", with_code)}</span></span></div>')
     nb.metadata["title"] = f"{name}, run {run_id[:8]}"
-    body, _ = HTMLExporter(raw_template=_TEMPLATE).from_notebook_node(nb, resources={"poldrix": {"head": head, "with_code": with_code}})
+    body, _ = HTMLExporter(raw_template=_TEMPLATE).from_notebook_node(nb, resources={"poldrix": {"head": head, "with_code": with_code, "dark": _dark(theme)}})
     return body

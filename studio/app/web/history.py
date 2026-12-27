@@ -30,10 +30,10 @@ def _between(a: float, b: float) -> str:
     return f"{n} to {m} {unit2} ago" if unit.rstrip("s") == unit2.rstrip("s") else f"{n} {unit} to {m} {unit2} ago"
 
 
-async def _history_page(request, user, pid, path="", skip=0, sha="", **extra):
+async def _history_page(request, user, pid, path="", skip=0, sha="", q="", **extra):
     ws = await _workspace(user, pid)
     can_write = (await nbstore.access(user, pid))[1]
-    ctx = {"path": path, "name": definitions.split(path)[1] if path else "", "skip": skip, "can_write": can_write, "held": localgit.held(pid), "error": "", "c": None, "admin": "delete" in await svc.allowed(user, pid), "clone": gitserve.url(pid), **extra}
+    ctx = {"path": path, "q": q, "name": definitions.split(path)[1] if path else "", "skip": skip, "can_write": can_write, "held": localgit.held(pid), "error": "", "c": None, "admin": "delete" in await svc.allowed(user, pid), "clone": gitserve.url(pid), **extra}
     try:
         if can_write and not ctx["error"]:
             await localgit.settle(pid)                      # (what changed a moment ago is in it)
@@ -44,6 +44,10 @@ async def _history_page(request, user, pid, path="", skip=0, sha="", **extra):
             ctx["rows"] = await localgit.changed(pid, full)
             ctx["since"] = await localgit.since(pid, full) if can_write else []
             ctx["touched"] = {r["path"] for r in ctx["rows"]}
+        elif q:
+            found = await historywords.search(pid, q, {pid: ws["project-name"]})
+            ctx["rows"], ctx["found"], ctx["more"] = found[skip:skip + 50], len(found), len(found) > skip + 50
+            await _in_words(pid, ws, ctx["rows"])
         else:
             rows = await localgit.commits(pid, path, 51, skip, ids=True)
             await _in_words(pid, ws, rows[:50])
@@ -61,12 +65,12 @@ async def _history_page(request, user, pid, path="", skip=0, sha="", **extra):
 
 
 @router.get("/w/{pid}/history", response_class=HTMLResponse)
-async def workspace_history(request: Request, pid: str, path: str = "", kind: str = "", item: str = "", skip: int = 0, user: User = Depends(current_user)):
+async def workspace_history(request: Request, pid: str, path: str = "", kind: str = "", item: str = "", skip: int = 0, q: str = "", user: User = Depends(current_user)):
     if kind and item:
         path = localgit.path_of(kind, item)
     if path and not definitions.split(path)[0]:
         raise ApiError("This kind of item has no history.")
-    return await _history_page(request, user, pid, path, max(0, skip))
+    return await _history_page(request, user, pid, path, max(0, skip), q="" if path else " ".join(q.split())[:100])
 
 
 @router.get("/w/{pid}/history/{sha}", response_class=HTMLResponse)
@@ -80,7 +84,7 @@ async def history_diff(request: Request, pid: str, sha: str, path: str, to: str 
     if to == "now":
         await _writer(user, pid)
     hide = not (await nbstore.access(user, pid))[1]               # (viewers and readers: no step headers or webhooks)
-    return _part(request, "_diff.html", user, path=path, lines=await localgit.diff(pid, sha, path, to, hide=hide))
+    return _part(request, "_diff_row.html", user, path=path, cols=5 if to == "now" else 4, first=16, lines=await localgit.diff(pid, sha, path, to, hide=hide))
 
 
 @router.post("/w/{pid}/history/version")

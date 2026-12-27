@@ -72,7 +72,7 @@ def init():
 
 
 def list_for(pid: str) -> list[dict]:
-    return db.q("select id, project_id, name, updated_by, updated_at from apps where project_id=? order by name collate nocase", pid)
+    return db.q("select id, project_id, name, description, updated_by, updated_at from apps where project_id=? order by name collate nocase", pid)
 
 
 def get(pid: str, aid: int) -> dict:

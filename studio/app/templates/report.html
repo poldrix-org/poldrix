@@ -8,7 +8,7 @@
 {% if member is defined and not member %}<div class="notice error">You can see this workspace as a platform admin, but you're not a member,
   so its data is closed to you (charts and queries will say "Access Denied").
   <a href="/w/{{ ws['project-id'] }}/settings">Add yourself under Settings → Members</a> (viewer to read, contributor to change things).</div>{% endif %}
-<div class="embed-bar"><span class="ib-title">{% if logo %}<img class="bar-logo" src="{{ logo }}" alt="{{ brand }}">{% else %}{{ icon('report', 'sm') }}{% endif %}<h1>{{ title }}</h1>{% include "_data_day.html" %}</span>
+<div class="embed-bar slim"><span class="ib-title">{% if logo %}<img class="bar-logo" src="{{ logo }}" alt="{{ brand }}">{% else %}{{ icon('report', 'sm') }}{% endif %}<h1>{{ title }}</h1>{% include "_data_day.html" %}</span>
   <span class="bar-buttons">
   {% if dash_id is defined %}<details class="menu right" id="report-numbers"><summary role="button" class="btn small secondary">About these numbers</summary>
     <div class="menu-list rn-box" hx-get="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/numbers" hx-trigger="toggle from:#report-numbers once"><small class="muted">Loading…</small></div></details>{% endif %}
@@ -53,6 +53,9 @@
   {% if dash_id is defined and can_write %}{% if edit %}<a role="button" class="btn small" href="{{ request.url.path }}">Done</a>
   {% else %}<a role="button" class="btn small secondary" href="{{ request.url.path }}?edit=1" id="edit-layout">Edit layout</a>{% endif %}{% endif %}
   {% if dash_id is defined %}{% call item_menu(ws['project-id'], 'report:' ~ dash_id, title, 'report', can_rename=can_write, can_delete=can_write, move=can_write, return_to=request.url.path) %}
+    <div class="im-links phone-only"><button type="button" class="as-link" data-bar-panel="report-numbers">About these numbers</button>
+      {% if can_write %}<button type="button" class="as-link" data-bar-panel="add-chart">Add a chart</button>
+      <a href="{{ request.url.path }}{{ '' if edit else '?edit=1' }}">{{ 'Done with the layout' if edit else 'Edit layout' }}</a>{% endif %}</div>
     {% if sharing %}<details class="im-more" id="share"><summary>Share with other workspaces <small class="muted">{{ sharing.shares | length or 'none' }}</small></summary>
       {% include "_share_box.html" %}</details>{% endif %}
     {% if can_write %}<details class="im-more" id="chart-alert"><summary>Set an alert on a chart</summary>
@@ -68,7 +71,7 @@
         {% for s, l in [(0, 'off'), (2, '2 s'), (5, '5 s'), (10, '10 s'), (30, '30 s'), (60, '1 min'), (300, '5 min'), (1800, '30 min')] %}
         <option value="{{ s }}" {{ 'selected' if refresh == s }}>{{ l }}</option>{% endfor %}
       </select></form>{% endif %}
-    <div class="im-links">{% if not shared_from and tenant_on('subscriptions') %}<a href="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/subscriptions">Subscriptions</a>{% endif %}
+    <div class="im-links">{% if not shared_from and tenant_on('subscriptions') and (can_write or mail_on()) %}<a href="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/subscriptions">Subscriptions</a>{% endif %}
       <a href="{{ open_url }}" target="_blank" rel="noopener">Open in Superset ↗</a></div>
   {% endcall %}
   {% else %}<a href="{{ open_url }}" target="_blank">Open in Superset ↗</a>{% endif %}</span></div>

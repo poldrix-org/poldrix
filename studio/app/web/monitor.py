@@ -4,7 +4,7 @@ import json
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, HTMLResponse, Response, StreamingResponse
 from html import escape
-from .. import aiconfig, insights, monitor as mon, openlineage as ol, nbstore, pipelines as pl, services as svc
+from .. import aiconfig, db, insights, monitor as mon, openlineage as ol, nbstore, pipelines as pl, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _workspace, _writer, flash_redirect, page, tpl
@@ -149,6 +149,19 @@ async def monitor_rerun(pid: str = Form(...), pipeline_id: int = Form(...), back
     except ApiError as e:
         return flash_redirect(_monitor_back(back), str(e), "error")
     return flash_redirect(_monitor_back(back), f"Started a new run of {p['name']}.")
+
+
+@router.post("/monitor/maintain")
+async def monitor_maintain(pid: str = Form(...), catalog: str = Form(...), back: str = Form("/monitor"), user: User = Depends(current_user)):
+    """A lakehouse's maintenance that failed, again now (as Maintain all now on its page)."""
+    from .. import maintenance
+    await _writer(user, pid)
+    if not db.q("select 1 from lakehouses where project_id=? and catalog=?", pid, catalog):
+        return flash_redirect(_monitor_back(back), "Not a lakehouse of this workspace.", "error")
+    if db.q("select 1 from jobs where project_id=? and title=? and status='running'", pid, f"Maintain {catalog}"):
+        return flash_redirect(_monitor_back(back), f"The maintenance of {catalog} runs already.")
+    maintenance.start(pid, catalog, user.username)
+    return flash_redirect(_monitor_back(back), f"Started the maintenance of {catalog}.")
 
 
 @router.post("/monitor/cancel")

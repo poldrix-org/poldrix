@@ -1,8 +1,9 @@
 """Finding things, the home page, the workspaces list, a workspace's page, its folders and moving items between them."""
 import asyncio
+import re
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
-from .. import bundle, datagov, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
+from .. import bundle, datagov, dataroles, folders, finder, monitor as mon, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import FOLDER_COOKIE, _asked, _workspace, _writer, flash_redirect, page, tpl
@@ -59,15 +60,25 @@ async def home(request: Request, user: User = Depends(current_user)):
     return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned, needs=overview.needs_known(user), to_open=to_open)
 
 
+async def _contents(user, pid: str, name: str) -> list[str]:
+    """What's in a workspace, counted as its own page lists it."""
+    try:
+        return itm.contents(itm.listed(await asyncio.wait_for(itm.workspace_items(user, pid, name), 8)))
+    except Exception:                              # noqa: BLE001 — (not theirs to list, as for a platform admin, or a store that's away)
+        books = [f["name"] for f in await nbstore.list_files(pid)]
+        return itm.counts(pid, sum(n.endswith(".ipynb") for n in books))
+
+
 async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
     """The Workspaces page's columns: the person's role, members, items, last run and failures."""
-    out = {w["project-id"]: {} for w in wss}
+    names = {w["project-id"]: w["project-name"] for w in wss}
+    out = {pid: {} for pid in names}
     try:
         ops = await svc._ops()
     except Exception:                              # noqa: BLE001 — the page opens without roles
         ops = None
     try:
-        runs = await asyncio.to_thread(mon.per_workspace, {w["project-id"]: w["project-name"] for w in wss})
+        runs = await asyncio.to_thread(mon.per_workspace, names)
     except Exception:                              # noqa: BLE001
         runs = {}
     gate = asyncio.Semaphore(8)
@@ -83,16 +94,10 @@ async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
             except Exception:                      # noqa: BLE001
                 d["members"], d["role"] = None, ""
             try:
-                d["notebooks"] = sum(f["name"].endswith(".ipynb") for f in await nbstore.list_files(pid))
-            except Exception:                      # noqa: BLE001
-                d["notebooks"] = None
+                d["contents"] = await _contents(user, pid, names[pid])
+            except Exception:                      # noqa: BLE001 — (the page opens without it)
+                d["contents"] = None
         d.update(runs.get(pid) or {"last": None, "failed": 0})
-        d["lakehouses"] = db.q("select count(*) n from lakehouses where project_id=?", pid)[0]["n"]
-        d["pipelines"] = db.q("select count(*) n from pipelines where project_id=?", pid)[0]["n"]
-        try:
-            d["contents"] = itm.counts(pid, d.get("notebooks"))
-        except Exception:                          # noqa: BLE001 — (the page opens without it)
-            d["contents"] = None
     await asyncio.gather(*(one(pid) for pid in out))
     return out
 
@@ -188,11 +193,34 @@ def _under(n: dict) -> list[dict]:
     return n["items"] + [it for c in n["children"] for it in _under(c)]
 
 
-def _last_runs(pid: str, items: list[dict]) -> dict[str, dict] | None:
+def _failing(pid: str, name: str, items: list[dict]) -> tuple[dict[str, list[dict]], list[dict]]:
+    """What still fails here, by Monitor's rule (its "Still failing", home's card): of each item by its ref, a lakehouse's with its
+    maintenance, view refreshes and loads; and what is of no item in the list."""
+    refs, of, rest = {it["ref"] for it in items if it.get("ref")}, {}, []
+    pipes = {p["id"]: p for p in pl.list_for(pid)}
+    for r in mon.failing_now({pid: name}):
+        p = pipes.get(r["pipeline_id"])
+        lh = re.match(rf"/w/{re.escape(pid)}/lh/(\w+)", r["url"] or "")
+        ref = f"pipeline:{r['pipeline_id']}" if p else ""
+        if p and ref not in refs and [s["kind"] for s in p["steps"]] == ["notebook"]:
+            ref = f"notebook:{p['steps'][0].get('notebook')}"
+        elif not p and lh:
+            ref = next((it["ref"] for it in items if it["type"] == "lakehouse" and it.get("ref") and (it["url"] or "").endswith(f"/lh/{lh[1]}")), "")
+            often = mon.how_long(r)
+            what = "maintenance" if r["maintain"] else "refreshing its lake views" if r["kind"] == "lakeview" or r["name"].startswith("Refresh lake views") else r["name"]
+            r["said"] = f"{what}, {often}" if often else f"{what} failed"
+        if ref in refs:
+            of.setdefault(ref, []).append(r)
+        else:
+            rest.append(r)
+    return of, rest
+
+
+def _last_runs(pid: str, items: list[dict], failing: bool = False) -> dict[str, dict] | None:
     """The last run of every item that runs, by its ref: pipelines and what is one (copy jobs, mirrors, Spark jobs, dataflows,
     alerts), and notebooks by the runs of just that notebook (Run now, its schedule). None: nothing here runs."""
     if not any((it.get("ref") or "").startswith(("pipeline:", "notebook:")) for it in items):
-        return None
+        return {} if failing else None
     try:
         last = mon.latest([pid])
         pipes = pl.list_for(pid)
@@ -243,12 +271,19 @@ async def workspace(request: Request, pid: str, folder: int = 0, user: User = De
         return {"f": f, "anc": anc, "children": [node(c, anc + [f["id"]]) for c in sorted(kids.get(f["id"], []), key=lambda x: x["name"].lower())],
                 "items": sorted(inside.get(f["id"], []), key=lambda x: x["name"].lower())}
     tree = [node(f, []) for f in sorted(kids.get(folder or None, []), key=lambda x: x["name"].lower())]
-    last_runs = _last_runs(pid, items)
+    try:
+        failing_of, failing_more = await asyncio.to_thread(_failing, pid, ws["project-name"], items)
+    except Exception as e:                             # noqa: BLE001 — the list opens without it
+        print(f"studio: what fails in {pid}: {e!r}", flush=True)
+        failing_of, failing_more = {}, []
+    last_runs = _last_runs(pid, items, bool(failing_of))
     below = [it for n in tree for it in _under(n)]
-    failing = sum((last_runs or {}).get(it.get("ref"), {}).get("status") == "failed" for it in here + below)
-    resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, groups=itm.grouped(here), failing=failing, last_runs=last_runs, all_count=len(items), starred_items=finder.starred_urls(user.sub),
+    failing_more = [] if folder else failing_more
+    failing = sum(len(failing_of.get(it.get("ref"), [])) for it in here + below) + len(failing_more)
+    groups, builders = (itm.grouped(here), []) if can_write else itm.for_readers(here)
+    resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, groups=groups, builders=builders, builder_words=itm.contents(builders), failing=failing, failing_of=failing_of, failing_more=failing_more, last_runs=last_runs, all_count=len(items), starred_items=finder.starred_urls(user.sub),
                       subfolders=subs, folder=folder or None, tree=tree, crumbs_path=folders.path(pid, folder or None),
-                      folder_counts=counts, move_targets=folders.tree(pid), item_types={**itm.TYPES, **itm.LIST_TYPES}, item_groups=itm.GROUPS, list_groups=itm.LIST_GROUPS, group_of=itm.GROUP_OF, binned=len(recycle.list_for(pid)),
+                      folder_counts=counts, move_targets=folders.tree(pid), item_types={**itm.TYPES, **itm.LIST_TYPES}, item_groups=itm.GROUPS, list_groups=itm.LIST_GROUPS if can_write else itm.READER_FILTERS, group_of=itm.GROUP_OF, binned=len(recycle.list_for(pid)),
                       member=await svc.is_member(user, pid))
     resp.set_cookie(FOLDER_COOKIE, f"{pid}:{folder or 0}", max_age=3600, path="/", secure=True, samesite="lax")
     return resp

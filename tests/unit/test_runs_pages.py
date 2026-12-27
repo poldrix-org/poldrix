@@ -264,6 +264,20 @@ def test_what_still_fails_stands_on_top_with_why(web):
     assert 'class="items panel monitor-still"' not in web.get("/monitor?status=still").text
 
 
+def test_a_failed_maintenance_can_be_run_again_from_the_top(web, monkeypatch):
+    from app import config, maintenance
+    db.x("insert into lakehouses (catalog, warehouse_id, project_id, warehouse_name) values ('sales', 'w', 'w1', 'sales')")
+    job("Nightly maintenance (sales)", "failed", 3600)
+    started = []
+    monkeypatch.setattr(maintenance, "start", lambda *a: started.append(a))
+    assert "Run maintenance again" in web.get("/monitor").text
+    web.post("/monitor/maintain", data={"pid": "w1", "catalog": "sales"}, headers={"origin": config.PUBLIC_URL})
+    web.post("/monitor/maintain", data={"pid": "w1", "catalog": "elsewhere"}, headers={"origin": config.PUBLIC_URL})
+    assert [a[:2] for a in started] == [("w1", "sales")]
+    web.who["write"] = False
+    assert "Run maintenance again" not in web.get("/monitor").text
+
+
 def test_the_runs_of_a_fold_only_for_who_may_see_the_workspace(web):
     p = pipeline("Theirs", STEPS, "w3")
     add("t", p, "SUCCESS", 50, pid="w3")

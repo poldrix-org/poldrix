@@ -2303,6 +2303,13 @@
 [
 "POST"
 ],
+"/monitor/maintain",
+"monitor_maintain"
+],
+[
+[
+"POST"
+],
 "/monitor/cancel",
 "monitor_cancel"
 ],
@@ -2907,6 +2914,13 @@
 ],
 "/w/{pid}/writebacks/{rid}",
 "answer_writeback"
+],
+[
+[
+"GET"
+],
+"/w/{pid}/apps/rules",
+"app_rules"
 ],
 [
 [

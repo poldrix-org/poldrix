@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response, Streamin
 from html import escape
 from urllib.parse import quote
 from .. import (
-    aiconfig, copyjobs, datagov, audit, mailer, pipelineuses, subs, triggers, connections as cn, approvals, pipelinegrants,
+    aiconfig, copyjobs, datagov, db, audit, mailer, pipelineuses, subs, triggers, connections as cn, approvals, pipelinegrants,
     launcher, nbstore, pipelines as pl, recycle, runoutput, schedules, runs as rq, semantic, services as svc, shownames, sparkadvice, streamjobs, udf)
 from ..auth import User, current_user
 from ..services import ApiError
@@ -120,12 +120,12 @@ async def save_pipeline(request: Request, pid: str, id: int = 0, user: User = De
 
 
 @router.get("/w/{pid}/pipelines/{pipeline_id:int}/uses", response_class=HTMLResponse)
-async def pipeline_uses(request: Request, pid: str, pipeline_id: int, late: bool = False, user: User = Depends(current_user)):
+async def pipeline_uses(request: Request, pid: str, pipeline_id: int, late: bool = False, line: bool = False, user: User = Depends(current_user)):
     """What starts a pipeline, what it writes and who reads that (htmx, on its page and its editor). late: its last run failed,
-    so the page's failure box gets a line with how many tables that is."""
+    so the page's failure box gets a line with how many tables that is. line: folded to one line (the editor)."""
     await _workspace(user, pid)
     u = await pipelineuses.of(user, pid, pl.get(pid, pipeline_id), await _member_of(user))
-    return tpl.TemplateResponse(request, "_pipeline_uses.html", {"u": u, "kinds": pipelineuses.KINDS, "late": late})
+    return tpl.TemplateResponse(request, "_pipeline_uses.html", {"u": u, "kinds": pipelineuses.KINDS, "late": late, "line": line})
 
 
 @router.post("/w/{pid}/pipelines")
@@ -443,7 +443,8 @@ async def run_output(pid: str, pipeline_id: int, run_id: str, name: str, code: b
     file = next((f for f in (title + ".ipynb", re.sub(r" \([^()]*\)$", "", title) + ".ipynb") if f in files), "")
     run = f"/w/{pid}/pipelines/{pipeline_id}/runs/{run_id}"
     body = await asyncio.to_thread(runoutput.render, raw, name=title, run_id=run_id, started=tpl.env.filters["ts"](start) if start else "", back=run,
-                                   here=f"{run}/outputs/{quote(name)}", notebook=f"/w/{pid}/nb/{quote(file)}" if file else "", with_code=code)
+                                   here=f"{run}/outputs/{quote(name)}", notebook=f"/w/{pid}/nb/{quote(file)}" if file else "", with_code=code,
+                                   theme=(db.q("select theme from prefs where sub=?", user.sub) or [{"theme": ""}])[0]["theme"])
     # rendered user content: no scripts, no same-origin access
     return HTMLResponse(body, headers={"Content-Security-Policy": "sandbox; default-src 'none'; "
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})

@@ -126,8 +126,9 @@
 {% endfor %}</pre>{% if shown | length < st.lines | length %}<p class="pe-note">The engine's own lines are in the full log below.</p>{% endif %}{% else %}<p class="pe-note">{{ 'Skipped: what it runs after didn’t end as required.' if st.state == 'skipped' else 'Canceled while it ran.' if st.state == 'canceled' else 'Waiting for the earlier steps.' if st.state == 'pending' else 'No log lines.' }}</p>{% endif %}
           {% else %}{{ step_view(s, P) }}{% endif %}
           </div>
-          <div class="pe-side">
-            {% if st %}<section class="pe-card pe-compact"><h4>What it does</h4>{{ step_view(s, P) }}</section>{% endif %}
+          <div class="pe-side{{ ' under' if st }}">
+            {% if st %}<details class="pe-under"><summary>What it does <small class="muted">{{ step_line(s) }}</small></summary><div class="pe-under-in">{% endif %}
+            {% if st %}<section class="pe-card pe-compact">{{ step_view(s, P) }}</section>{% endif %}
             {% set dl = pl_deps(s, loop.index, p.steps) %}
             <section class="pe-card"><h4>Runs after</h4>{% if dl %}<div class="pe-links">{% for d in dl %}<span class="pe-link on-{{ d.on.split(':')[0] }}"><b>{{ d.step }}</b><small>{{ on_words.get(d.on, 'else' if d.on == 'default' else 'when ' ~ d.on.replace('case:', '')) }}</small></span>{% endfor %}</div>{% else %}<p class="pe-note">Starts with the run.</p>{% endif %}</section>
             {% set next = namespace(items=[]) %}
@@ -135,6 +136,7 @@
             {% if next.items %}<section class="pe-card"><h4>Then</h4><div class="pe-links">{% for nm, on in next.items %}<span class="pe-link on-{{ on.split(':')[0] }}"><b>{{ nm }}</b><small>{{ on_words.get(on, 'else' if on == 'default' else 'when ' ~ on.replace('case:', '')) }}</small></span>{% endfor %}</div></section>{% endif %}
             {% if s.get('retries') not in (none, '', '0') or s.get('timeout') not in (none, '', '0') or s.get('idempotent') == 'true' %}<section class="pe-card"><h4>If it fails or hangs</h4>
               <p>{% if s.get('retries') not in (none, '', '0') %}Retries {{ s.retries }} time{{ 's' if s.retries | string != '1' }}, {{ s.get('retry_wait') or 30 }} s apart. {% endif %}{% if s.get('timeout') not in (none, '', '0') %}Stops after {{ s.timeout }} min.{% endif %}{% if s.get('idempotent') == 'true' %} Safe to run again: its statements are retried after a passing engine error.{% endif %}</p></section>{% endif %}
+            {% if st %}</div></details>{% endif %}
           </div>
         </div>
       </section>
@@ -161,6 +163,8 @@
   } else {
     const busy = root.querySelector('.pl-row.running') || root.querySelector('.pl-row.failed, .pl-row.canceled');
     pick(window.__plSel ?? (busy ? busy.dataset.step : ({{ 1 if p.steps else 0 }})));
+    const unders = root.querySelectorAll('.pe-under');                     // (open or not, it stays so for the next step and after a live refresh)
+    unders.forEach(d => { d.open = !!window.__plWhat; d.querySelector('summary').addEventListener('click', () => { window.__plWhat = !d.open; unders.forEach(x => { if (x !== d) x.open = !d.open; }); }); });
     const tabs = root.querySelectorAll('[data-view]'), show = (v) => {
       root.classList.toggle('as-diagram', v === 'diagram');
       tabs.forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });

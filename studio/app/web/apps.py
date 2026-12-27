@@ -67,6 +67,18 @@ async def answer_writeback(pid: str, rid: int, answer: str = Form(...), comment:
     return flash_redirect(f"{back}#request-{rid}", said)
 
 
+@router.get("/w/{pid}/apps/rules", response_class=HTMLResponse)
+async def app_rules(request: Request, pid: str, user: User = Depends(current_user)):
+    """For who builds apps: the company's app rules and the packages an app may import, to read (platform admins change them: /admin/ai-apps)."""
+    from .. import appguides, apppackages
+    ws = await _writer(user, pid)
+    have = {k.lower(): v for k, v in (apppackages.base().get("packages") or {}).items()}
+    return await page(request, "app_rules.html", user, ws=ws, docs={k: appguides.as_html(k) for k in ("safety", "guidelines")},
+                      modules=sorted(appguides.BANNED_MODULES), calls=sorted(appguides.BANNED_CALLS),
+                      base_pkgs=[f"{k} {have[k]}" for k in apppackages.SHOWN if k in have] or list(apppackages.SHOWN),
+                      packages=[p for p in apppackages.approved() if p["status"] == "ok"])
+
+
 @router.get("/w/{pid}/apps/new", response_class=HTMLResponse)
 async def new_app(request: Request, pid: str, user: User = Depends(current_user)):
     await _writer(user, pid)

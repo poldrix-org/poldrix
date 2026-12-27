@@ -30,7 +30,7 @@ async def _model_page(request, user, pid, x):
     shared_from = (await datagov.workspace_names(x["shared_from"])).get(x["shared_from"], "another workspace") if x and x.get("shared_from") else ""
     return await page(request, "semantic.html", user, ws=ws, x=x, can_write=can_write, tables=tables, error=error, sharing=sharing_, shared_from=shared_from,
                       excel=_excel(pid, x, cols) if x else None, data={
-        "pid": pid, "mid": x["id"] if x else 0, "name": x["name"] if x else "", "definition": x["definition"] if x else None, "base": x["updated_at"] if x else 0, "tables": tables, "certified": [t for t in tables if certs[t]["certified"]], "columns": {t: list(c.items()) for t, c in cols.items()},          # (pairs: tojson sorts an object's names)
+        "pid": pid, "mid": x["id"] if x else 0, "name": x["name"] if x else "", "definition": x["definition"] if x else None, "base": x["updated_at"] if x else 0, "tables": tables, "certified": [t for t in tables if certs[t]["certified"]], "by_product": [t for t in tables if certs[t].get("source") == "product"], "columns": {t: list(c.items()) for t, c in cols.items()},          # (pairs: tojson sorts an object's names)
 
         "draft": kept, "write": can_write, "yaml": modeling.to_yaml(x["definition"], x["name"]) if x and not can_write else "", "lakehouses": await _endpoints(user, pid), "times": list(semantic.TIMES.items()), "ops": list(semantic.OPS), "ai": can_write and bool(tpl.env.globals["ai_for"](user, "modeling")),
         "published": {"views": x["published"], "lakehouse": x["lakehouse"], "schema": x["schema_name"]} if x else {"views": [], "lakehouse": "", "schema": ""}})

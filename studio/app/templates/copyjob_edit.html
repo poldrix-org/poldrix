@@ -18,10 +18,10 @@
 {% else %}
 <form method="post" action="/w/{{ P }}/copyjobs{{ '/' ~ p.id if p }}" class="copyjob-form" id="copyjob-form">
   <div class="grid">
-    <label>Name <input name="name" required maxlength="120" value="{{ job.name or (p.name if p else '') }}" placeholder="pl_bronze_crm" {{ 'autofocus' if not p }}></label>
-    <label>From connection <select name="connection" hx-post="/w/{{ P }}/copyjobs/tables" hx-target="#copyjob-tables" hx-include="#copyjob-tables" hx-trigger="change"
+    <label>From connection <select name="connection" {{ 'autofocus' if not p }} hx-post="/w/{{ P }}/copyjobs/tables" hx-target="#copyjob-tables" hx-include="#copyjob-tables" hx-trigger="change"
       hx-on::before-request="cjLoading(this.value)">
       {% for c in connections %}<option value="{{ c.name }}"{% if c.name in names %} data-name="{{ names[c.name].name }}" data-schema="{{ names[c.name].schema }}"{% endif %} {{ 'selected' if c.name == job.connection }}>{{ c.name }} ({{ {'postgres': 'Postgres', 'mysql': 'MySQL', 'mssql': 'SQL Server'}[c.kind] }}{% if c.shared_by %} · shared by {{ c.shared_by_name }}{% endif %})</option>{% endfor %}</select></label>
+    <label>Name <input name="name" required maxlength="120" value="{{ job.name or (p.name if p else '') }}" placeholder="pl_bronze_crm"></label>
   </div>
   <div class="grid">
     <label>Into lakehouse <select name="lakehouse">{% for e in endpoints %}<option {{ 'selected' if e == job.lakehouse }}>{{ e }}</option>{% endfor %}</select></label>

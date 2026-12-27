@@ -127,3 +127,29 @@ def test_when_git_cant_say_the_list_still_shows(h, monkeypatch):
         raise gc.GitError("no such object")
     monkeypatch.setattr(hw, "_touched", broken)
     assert listing(h)[0][0] == ["Change lakehouse service", "Ann Bell"]
+
+
+def test_a_change_is_found_by_its_item_its_kind_or_who_made_it(h):
+    h.commit(**{LH: lakehouse(V1)})
+    for i in range(60):
+        h.commit(**{"pipelines/pl_daily.json": {"n": i}})
+    h.commit(BOB, **{"queries/orders.json": {"sql": "select 1"}})
+    url = f"/w/{SALES}/history"
+    rows, page = listing(h, f"{url}?q=PIPELINE+pl_daily")
+    assert len(rows) == 50 and "60 about" in page and f'{url}?q=PIPELINE+pl_daily&amp;skip=50' in page.replace("&skip", "&amp;skip")
+    assert len(listing(h, f"{url}?q=pipeline&skip=50")[0]) == 10
+    assert [r[1] for r in listing(h, f"{url}?q=bob+lind")[0]] == ["Bob Lind"]
+    page = h.get(f"{url}?q=<nothing>").text
+    assert "No change is about “&lt;nothing&gt;”" in page and "<nothing>" not in page
+
+
+def test_a_difference_is_a_row_with_its_first_lines(h):
+    h.commit(**{"queries/orders.json": {"sql": "select 1"}})
+    h.commit(**{"queries/orders.json": b"\n".join(b"line %d" % i for i in range(40)) + b"\n"})
+    sha = re.search(r"/history/([0-9a-f]{40})", h.get(f"/w/{SALES}/history").text)[1]
+    row = h.get(f"/w/{SALES}/history/{sha}/diff?path=queries/orders.json").text
+    n = row.count("<span")
+    assert row.startswith('<tr class="diff-row"><td colspan="4">') and row.count(" hidden>") == n - 16 and f"show all {n} lines" in row
+    assert 'colspan="5"' in h.get(f"/w/{SALES}/history/{sha}/diff?to=now&path=queries/orders.json").text
+    page = h.get(f"/w/{SALES}/history/{sha}").text
+    assert "Try it apart" in page and "Back to this…" not in page                 # (nothing differs from it)

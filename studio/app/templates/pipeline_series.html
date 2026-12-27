@@ -7,11 +7,12 @@
 <div class="page-head"><div><h1>Run series</h1>
   <div class="sub">{{ p.name }}: its last {{ '{:,}'.format(s.runs | length) }} runs, oldest first. Runs far from the usual are marked: twice the median time or reading, or under half the rows it usually writes{% if s.finished < 3 %} (after 3 runs that succeeded){% endif %}.</div></div></div>
 {% set top = (s.runs | map(attribute='seconds') | select | max) if (s.runs | map(attribute='seconds') | select | list) else 0 %}
-{% if top %}<svg class="series-chart" viewBox="0 0 {{ [s.runs | length, 1] | max * 14 }} 60" preserveAspectRatio="none" role="img" aria-label="How long each run took" style="width:100%;height:90px;display:block;margin:8px 0 14px">
+{% if top %}<svg class="series-chart" viewBox="0 0 {{ [s.runs | length, 1] | max * 14 }} 60" preserveAspectRatio="none" role="img" aria-label="How long each run took" style="width:100%;height:90px;display:block;margin:8px 0 2px">
   {% for r in s.runs %}{% if r.seconds %}{% set h = 56 * r.seconds / top %}<rect x="{{ loop.index0 * 14 + 2 }}" y="{{ 58 - h }}" width="10" height="{{ h }}" rx="1.5"
     fill="{{ 'var(--danger, #c0392b)' if r.outliers or r.status == 'FAILURE' else 'var(--accent, #2f6fdf)' }}"><title>{{ r.start | ts }}: {{ '%.0f' | format(r.seconds) }} s</title></rect>{% endif %}{% endfor %}
   {% if s.median.seconds %}<line x1="0" x2="{{ s.runs | length * 14 }}" y1="{{ 58 - 56 * s.median.seconds / top }}" y2="{{ 58 - 56 * s.median.seconds / top }}" stroke="currentColor" stroke-dasharray="2 2" stroke-width="0.6" opacity="0.6"/>{% endif %}
 </svg>
+{% set times = s.runs | map(attribute='start') | select | list %}{% if times %}<div class="series-days"><span>{{ (times | first | ts)[:10] }}</span>{% if times | length > 1 %}<span>{{ (times | last | ts)[:10] }}</span>{% endif %}</div>{% endif %}
 <p class="muted"><small>Bars: how long each run took (the dashed line: the median, {{ '%.0f' | format(s.median.seconds or 0) }} s); red: failed or unusual.</small></p>{% endif %}
 {% macro any(k) %}{{ 'y' if s.runs | rejectattr(k, 'none') | list }}{% endmacro %}{# (a column only when a run has a value for it) #}
 {% set has = {'read_rows': any('read_rows'), 'read_bytes': any('read_bytes'), 'written_rows': any('written_rows'), 'written_bytes': any('written_bytes'), 'hints': s.runs | selectattr('measured') | list + s.runs | selectattr('hints') | list, 'out': s.runs | selectattr('outliers') | list} %}

@@ -86,6 +86,9 @@ on every try-out and every publish, however the app was written (`appguides.prob
 database imports, no `eval`/`exec`, no `os.environ`, no Streamlit components, no `unsafe_allow_html` with data, no
 addresses outside the platform. Publish refuses an app that breaks them. Changes are audited, earlier versions kept.
 
+People who build apps read the same rules, and the packages an app may import, under **App rules** in the app builder
+(contributors and up; only platform admins change them).
+
 ## Brands
 
 Several companies or brands can share one platform, so the theme above isn't everyone's look. **Brands** (Configuration ›

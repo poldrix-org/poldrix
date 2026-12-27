@@ -218,7 +218,7 @@ async def all_alerts(user, ws: str = "", kind: str = "", state: str = "") -> lis
 # ── what somebody who only reads opens (home) ─────────────────────────────
 async def to_open(user, wss: dict[str, str]) -> list[dict] | None:
     """The reports and apps somebody who only reads may open, across their workspaces ({pid: name}), what they opened last first:
-    [{type, name, url, where}]. None: they make things somewhere (home shows what they worked on). A workspace's reports, the ones
+    [{type, name, url, where, about (an app's description)}]. None: they make things somewhere (home shows what they worked on). A workspace's reports, the ones
     shared with it and its published apps are its viewers' (report_page._no_reader, apps.VIEWERS), not its readers'."""
     from . import dataroles, finder, recycle
     if getattr(user, "kind", "") == "admin" or not wss:
@@ -230,12 +230,12 @@ async def to_open(user, wss: dict[str, str]) -> list[dict] | None:
     if not views:
         return []
     here, gone = ",".join("?" * len(views)), recycle.workspaces()
-    rows = db.q(f"select 'report' as type, project_id as pid, dashboard_id as id, title as name, project_id as owner from reports where project_id in ({here}) "
-                "union select 'report', s.to_pid, r.dashboard_id, r.title, s.project_id from item_shares s join reports r on r.dashboard_id=cast(s.ref as integer) "
+    rows = db.q(f"select 'report' as type, project_id as pid, dashboard_id as id, title as name, '' as about, project_id as owner from reports where project_id in ({here}) "
+                "union select 'report', s.to_pid, r.dashboard_id, r.title, '', s.project_id from item_shares s join reports r on r.dashboard_id=cast(s.ref as integer) "
                 f"and r.project_id=s.project_id where s.kind='report' and s.to_pid in ({here}) "
-                f"union select 'app', project_id, id, name, project_id from apps where project_id in ({here}) and coalesce(code, '') != ''", *views, *views, *views)
+                f"union select 'app', project_id, id, name, coalesce(description, ''), project_id from apps where project_id in ({here}) and coalesce(code, '') != ''", *views, *views, *views)
     opened = finder.opened_urls(user.sub)
-    out = [{"type": r["type"], "name": r["name"], "where": wss[r["pid"]], "url": f"/w/{r['pid']}/{'report' if r['type'] == 'report' else 'apps'}/{r['id']}"}
+    out = [{"type": r["type"], "name": r["name"], "where": wss[r["pid"]], "about": r["about"], "url": f"/w/{r['pid']}/{'report' if r['type'] == 'report' else 'apps'}/{r['id']}"}
            for r in rows if r["owner"] not in gone]
     return sorted(out, key=lambda x: (-opened.get(x["url"], 0), x["name"].lower()))
 
@@ -254,6 +254,7 @@ def needs_known(user) -> list[dict] | None:
 
 def _still_failing(runs: dict, status: str) -> dict:
     """Home's card of what still fails (monitor.still_failing): what, for how long; the failures that came right in one line."""
+    from . import monitor
     bad, now = runs["failing"], time.time()
     n, fine = len(bad), sum(runs["recovered"].values())
     one = "pipeline" if all(r["kind"] == "pipeline" for r in bad) else "job"
@@ -261,9 +262,8 @@ def _still_failing(runs: dict, status: str) -> dict:
     def long(r):
         if r["times"] == 1:
             return f"since {_ago(now - r['since'])} ago"
-        if r["name"].startswith("Nightly maintenance"):                # (at most one a night)
-            return f"{r['times']} nights in a row"
-        return f"{r['times']} times in a row, for {_ago(now - r['since'])}"
+        often = monitor.how_long(r)
+        return often if "night" in often else f"{often}, for {_ago(now - r['since'])}"
     lines = [f"{r['name']}, {long(r)}" for r in bad[:3]] + ([f"and {n - 3} more"] if n > 3 else [])
     # one pipeline: its page, which says why; else Monitor's list of exactly these
     url = f"/w/{bad[0]['pid']}/pipelines/{bad[0]['pipeline_id']}" if n == 1 and bad[0]["pipeline_id"] else f"/monitor?view=runs&status={status}"
@@ -312,26 +312,26 @@ async def _asks(user) -> dict | None:
             "level": "warn", "lines": lines, "about": about}
 
 
-def _platform(user) -> dict | None:
-    """The platform's own problems, for its admins."""
-    from . import platformalerts
+async def _platform(user) -> dict | None:
+    """The platform's own problems, for its admins: the lines of "Needs you" on the Status page (needs.box)."""
+    from . import needs as nd, status
     if getattr(user, "kind", "") != "admin":
         return None
     try:
-        rows = platformalerts.recent(0)["open"]
+        rows = (await nd.box(user, await asyncio.wait_for(status.live(), 15)))["shown"]
     except Exception as e:                               # noqa: BLE001
-        log.info("platform alerts: %s", e)
+        log.info("platform problems: %s", e)
         return None
     if not rows:
         return None
     n = len(rows)
     return {"n": n, "what": f"platform problem{'' if n == 1 else 's'}", "url": "/admin/status", "level": "bad" if any(r["level"] == "bad" for r in rows) else "warn",
-            "lines": [{"text": r["text"], "nobody": False} for r in rows[:3]] + ([{"text": f"and {n - 3} more", "nobody": False}] if n > 3 else []), "about": ""}
+            "lines": [{"text": r["title"], "nobody": False} for r in rows[:3]] + ([{"text": f"and {n - 3} more", "nobody": False}] if n > 3 else []), "about": ""}
 
 
 async def _count_needs(user) -> list[dict]:
     from . import datagov, monitor, services as svc
-    out = [x for x in (await _asks(user), _platform(user)) if x]                # (somebody waits: first)
+    out = [x for x in (await _asks(user), await _platform(user)) if x]                # (somebody waits: first)
     firing = grouped(await all_alerts(user, state="firing"))        # (the lines the page shows behind the link)
     if firing:
         kinds = {k: sum(a["kind"] == k for a in firing) for k in KINDS}

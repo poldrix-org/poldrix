@@ -36,6 +36,15 @@
   document.addEventListener("keydown", (e) => {          // (Ctrl+Enter / Ctrl+S anywhere but the chat box)
     if ((e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.key === "s") && e.target.id !== "ide-prompt" && !ed.isFocused()) { e.preventDefault(); run(); }
   });
+  // the chat folds away, so the code or the preview has the width; how it was is remembered on this device
+  const fold = (hide, keep) => {
+    $("ide-body").classList.toggle("no-chat", hide);
+    $("ide-fold").textContent = hide ? "Show the chat" : "Hide the chat"; $("ide-fold").setAttribute("aria-expanded", String(!hide));
+    if (keep) try { localStorage.setItem("poldrix-ide-chat", hide ? "0" : "1"); } catch (e) { /* no storage: this page only */ }
+    ed.resize();
+  };
+  $("ide-fold").onclick = () => fold(!$("ide-body").classList.contains("no-chat"), true);
+  try { if (localStorage.getItem("poldrix-ide-chat") === "0" && D.draft) fold(true); } catch (e) { /* (shown) */ }
   const isExample = () => ed.getValue().trim() === (D.example || "").trim();
   const codeTab = $("tab-code");
   function lines(changed) {
@@ -133,7 +142,7 @@
     problems.className = "ide-problems bad"; problems.title = "";
     const first = (t.exceptions || [])[0], msg = first ? first.message : (t.errors_shown || [])[0] || "It failed.";
     const row = [el("span", "✗ " + String(msg).split("\n")[0].slice(0, 160))];
-    if (D.ai && $("ide-prompt")) row.push(btn("Ask AI to fix it", "small", () => ask(`It fails: ${String(msg).slice(0, 600)}. Fix it.`)));
+    if (D.ai && $("ide-prompt")) row.push(btn("Ask AI to fix it", "small", () => { fold(false); ask(`It fails: ${String(msg).slice(0, 600)}. Fix it.`); }));
     const m = first && /app\.py", line (\d+)/.exec(first.trace || "");
     if (m) row.push(btn(`Go to line ${m[1]}`, "small secondary", () => { show("code"); ed.gotoLine(+m[1], 0, true); ed.focus(); }));
     if (first && first.trace) row.push(details(first.trace));

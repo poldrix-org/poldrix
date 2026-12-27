@@ -175,3 +175,36 @@ def test_the_newest_runs_of_each_pipeline(w):
     assert list(got) == [71] and [r["run_id"] for r in got[71]] == ["r2", "r1"] and got[71][0]["status"] == "failed"
     rows = monitor.recent({"p": "Sales"})
     assert [(r["name"], len(r["results"])) for r in rows if r["kind"] == "pipeline"] == [("pl71", 3)]
+
+
+def test_the_platforms_card_has_the_lines_of_the_status_page(monkeypatch):
+    from app import needs, status
+    from types import SimpleNamespace as N
+
+    async def live():
+        return {}
+
+    async def box(user, live):
+        return {"shown": [needs.item("a", "warn", "Disk nearly full"), needs.item("b", "bad", "Maintenance of sales failed last night"), needs.item("c", "warn", "1 run failed"), needs.item("d", "warn", "More")]}
+    monkeypatch.setattr(status, "live", live)
+    monkeypatch.setattr(needs, "box", box)
+    got = run(ov._platform(N(kind="admin", sub="a")))
+    assert (got["n"], got["level"]) == (4, "bad") and [x["text"] for x in got["lines"]] == ["Disk nearly full", "Maintenance of sales failed last night", "1 run failed", "and 1 more"]
+    assert run(ov._platform(N(kind="creator", sub="b"))) is None
+
+
+def test_a_card_says_what_an_app_is_for(w, monkeypatch):
+    from app import apps, dataroles
+    apps.init()
+
+    async def role_of(user, pid):
+        return "viewer"
+    monkeypatch.setattr(dataroles, "role_of", role_of)
+    db.x("insert into apps (project_id, name, code, description) values ('p', 'Sales Performance', 'x', 'For the sales director')")
+    db.x("insert into reports values ('p', 77, 'Sales Performance', 'u', 1)")
+    try:
+        got = {x["type"]: x["about"] for x in run(ov.to_open(U, {"p": "Sales"}))}
+        assert got == {"app": "For the sales director", "report": ""}
+    finally:
+        db.x("delete from apps where project_id='p'")
+        db.x("delete from reports where dashboard_id=77")

@@ -95,7 +95,7 @@ def test_the_warning_is_closed_for_this_person_only_and_the_badge_stays(report):
                  ("fresh", ["day"], {"hours": 72}, 1, "fail", {"upto": "2025-12-26", "value": now}))
     page = report.get(f"/w/{SALES}/report/7").text
     line = said(page[page.index('id="data-line"'):].split("</p>")[0].split(">", 1)[1])
-    assert line == "Data is in up to 26 Dec 2025. Margin pct looks wrong in 635 of 270,552 rows. See the details"
+    assert line == "Data is in up to 26 Dec 2025. Margin pct looks wrong in 635 of 270,552 rows. See the details Details"             # (Details: on a phone, instead of the rest)
     assert "Data to 26 Dec 2025" in page and 'role="status" hidden' not in page
     from app import dataline
     problems = json.dumps(dataline.of(SALES, [FACT], {SALES})["problems"])
@@ -105,3 +105,13 @@ def test_the_warning_is_closed_for_this_person_only_and_the_badge_stays(report):
     assert 'role="status" hidden' not in report.as_("cleo").get(f"/w/{SALES}/report/7").text
     report.as_("bob").post("/data-line", {"item": f"report:{SALES}:7", "open": "1"})
     assert 'role="status" hidden' not in report.get(f"/w/{SALES}/report/7").text
+
+
+def test_readers_are_offered_subscriptions_once_there_is_email(report, monkeypatch):
+    from app import mailer
+    db.x("insert into apps (id, project_id, name, code) values (4, ?, 'My Day', 'import streamlit')", SALES)
+    pages = [f"/w/{SALES}/report/7", f"/w/{SALES}/apps/4"]
+    offered = lambda sub: ["/subscriptions" in report.as_(sub).get(u).text for u in pages]                        # noqa: E731
+    assert offered("cleo") == [False, False] and offered("bob") == [True, True]
+    monkeypatch.setattr(mailer, "enabled", lambda: True)
+    assert offered("cleo") == [True, True]

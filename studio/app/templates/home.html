@@ -8,7 +8,7 @@
 </div>
 
 {% if needs is none %}<div hx-get="/find/needs" hx-trigger="load" hx-swap="outerHTML"></div>{% else %}{% include "_needs.html" %}{% endif %}
-{% macro item_card(x) %}<div class="card ws-card home-item"><a class="ws-card-link" href="{{ x.url }}">{{ icon(x.type, 'lg') }}<strong title="{{ x.name }}">{{ x.name }}<small class="muted">{{ item_type_labels.get(x.type, x.type) }} · {{ x.where }}</small></strong></a></div>{% endmacro %}
+{% macro item_card(x) %}<div class="card ws-card home-item"><a class="ws-card-link" href="{{ x.url }}">{{ icon(x.type, 'lg') }}<strong title="{{ x.name }}">{{ x.name }}<small class="muted">{{ item_type_labels.get(x.type, x.type) }} · {{ x.where }}</small>{% if x.about %}<small class="home-about" title="{{ x.about }}">{{ x.about }}</small>{% endif %}</strong></a></div>{% endmacro %}
 {% if to_open is none %}<section id="home-recent" hidden aria-labelledby="home-recent-h"><h2 id="home-recent-h">Pick up where you left off</h2><div class="cards"></div></section>
 {% elif to_open %}<section aria-labelledby="home-open-h"><h2 id="home-open-h">Your reports and apps</h2>
 <div class="cards">{% for x in to_open[:8] %}{{ item_card(x) }}{% endfor %}</div>

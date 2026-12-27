@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% set P = ws['project-id'] %}
+{% block title %}App rules{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">App rules</span>{% endblock %}
+{% block content %}
+{# What people who build apps may read of Configuration > Apps & Packages (admin_ai_apps.html): nothing here changes anything. #}
+<div class="page-head"><div><h1>{{ icon('app') }} App rules</h1>
+  <div class="sub">What every app here is held to, written by hand or by AI, and the packages it may import. Platform admins {% if user.kind == 'admin' %}<a href="/admin/ai-apps">change them</a>{% else %}change them; ask one for another package{% endif %}.</div></div></div>
+<section class="card" id="packages"><h2 style="margin-top:0">Packages apps may import</h2>
+  <p>Every app has {{ base_pkgs | join(', ') }}.{% if not packages %} No others are approved yet.{% endif %}</p>
+  {% if packages %}<div class="table-scroll"><table class="items"><thead><tr><th>Also approved</th><th>Version</th><th>Import as</th></tr></thead>
+    <tbody>{% for p in packages %}<tr><td><code>{{ p.name }}</code></td><td>{{ p.version or '' }}</td><td>{% for m in p.modules[:5] %}<code>{{ m }}</code>{{ ', ' if not loop.last }}{% endfor %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}</section>
+<section class="card" id="checked"><h2 style="margin-top:0">What Publish checks</h2>
+  <ul><li>No imports of <code>{{ modules | join('</code>, <code>' | safe) }}</code>: data only through <code>poldrix_app</code>.</li>
+    <li>No <code>{{ calls | join('()</code>, <code>' | safe) }}()</code>, and nothing that reads the server's environment or starts programs.</li>
+    <li>No Streamlit components, and no <code>unsafe_allow_html</code> with text that isn't fixed.</li>
+    <li>No addresses outside the platform in the code.</li></ul></section>
+<section class="card" id="safety"><h2 style="margin-top:0">App safety</h2>{{ docs.safety | safe }}</section>
+<section class="card" id="guidelines"><h2 style="margin-top:0">App guidelines</h2>{{ docs.guidelines | safe }}</section>
+{% endblock %}

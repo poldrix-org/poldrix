@@ -45,6 +45,15 @@ def test_a_new_agent_is_offered_certified_tables(lake):
     assert data["certified"] == ["sales.gold.fact_sales"] and data["tables"][0] == "sales.gold.fact_sales" and data["tables"][-1] == "sales.bronze_erp.sales"
 
 
+def test_a_new_model_knows_which_versions_are_older(lake, monkeypatch):
+    """All are in the page (one can still be picked); the builder folds the older ones."""
+    async def catalog(user):
+        return [{"lakehouse": "sales", "endpoint": "", "schema": "product_ref", "name": n, "pid": SALES, "kind": "table"} for n in ("codes__v1_9", "codes__v1_10", "geo__v1_2")]
+    monkeypatch.setattr(items, "catalog", catalog)
+    data = json.loads(re.search(r'id="mb-data">(.*?)</script>', lake.get(f"/w/{SALES}/models/new").text, re.S)[1])
+    assert data["older"] == ["sales.product_ref.codes__v1_9"] and len(data["tables"]) == 3
+
+
 def test_without_certified_tables_all_are_offered(lake):
     assert not any(hidden for _, hidden in offered(lake.get(f"/w/{SALES}/agents/new").text))
 

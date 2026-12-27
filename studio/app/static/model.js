@@ -254,13 +254,16 @@ const badge = () => {
 function tableList(chosen, upd, skip = []) {
   const sure = new Set(X.certified || []);                     // (certified ones only, until the switch is off)
   if (V.sure === undefined) V.sure = sure.size > 0;
+  const old = new Set(X.older || []), shown = V.older ||= new Set();   // (a data product's older versions, and the schemas that show them)
   let q = "";
   const box = h("div", {class: "mb-list", tabindex: "0", role: "region", "aria-label": "Tables"}),
     fill = () => {
-      const groups = {};
-      for (const t of X.tables) if (!skip.includes(t) && t.toLowerCase().includes(q) && (!V.sure || sure.has(t) || chosen.has(t))) (groups[t.split(".").slice(0, 2).join(".")] ||= []).push(
-        t
-      );
+      const groups = {}, older = {};
+      for (const t of X.tables) if (!skip.includes(t) && t.toLowerCase().includes(q) && (!V.sure || sure.has(t) || chosen.has(t))) {
+        const g = t.split(".").slice(0, 2).join("."), rows = groups[g] ||= [];
+        if (old.has(t) && !chosen.has(t)) { older[g] = (older[g] || 0) + 1; if (!shown.has(g)) continue; }
+        rows.push(t);
+      }
       box.replaceChildren(
         ...Object.entries(groups).flatMap(
           ([g, ts]) => [
@@ -282,8 +285,12 @@ function tableList(chosen, upd, skip = []) {
                 t.split(".")[2],
                 sure.has(t) ? h("span", {class: "badge success"}, (X.by_product || []).includes(t) ? "in a certified product" : "Certified") : null
               )
-            )
-          ]
+            ),
+            older[g] ? h("div", {class: "mb-older"}, h("button", {type: "button", class: "mb-link", "data-older": g, "aria-expanded": String(shown.has(g)), onclick: () => {
+              shown.has(g) ? shown.delete(g) : shown.add(g); fill();
+              [...box.querySelectorAll("[data-older]")].find(b => b.dataset.older === g)?.focus();
+            }}, shown.has(g) ? "Hide older versions" : `Show ${older[g]} older version${older[g] === 1 ? "" : "s"}`)) : null
+          ].filter(Boolean)
         )
       );
       if (!box.children.length) box.append(

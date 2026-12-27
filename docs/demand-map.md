@@ -51,6 +51,10 @@ draft ([data-products.md](data-products.md)). Relationships and measures are a s
 semantic model, not made for you. A candidate over two lakehouses has no button: a product holds one lakehouse's
 tables (shortcuts bring the others in).
 
+Tables that are all in a published product already make no candidate: one line above the candidates names them (MCP:
+`in_products`), and the table list below says who still reads them directly. A product whose versions are all retired
+doesn't count.
+
 ## Who sees it
 
 - **Platform admins**: any lakehouse, workspace or domain.

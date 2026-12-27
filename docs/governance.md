@@ -53,7 +53,9 @@ What each role typically does:
 | Read governance information | Whoever can see the table in the Catalog, plus the domain's owners and stewards |
 
 A domain's people can't pull a workspace into their domain: the workspace's admin chooses it (Settings), or adds it
-from the domain page as its admin. Owners and stewards (of a domain, of a table) are picked by name from the platform's people as you
+from the domain page as its admin. Whoever makes a workspace can name its domain right away: that's a proposal, which the domain's
+owners confirm or decline on the domain's **Workspaces** tab (they're mailed, and their home page shows it); until then the
+workspace is in no domain. Owners and stewards (of a domain, of a table) are picked by name from the platform's people as you
 type; only people on the platform can be picked (invited people who haven't signed in yet count). A table's contact may also be
 an outside address or a channel (#sales-data). Over MCP they're still named by e-mail address.
 
@@ -118,9 +120,11 @@ an outside address or a channel (#sales-data). Over MCP they're still named by e
 
 - A **health summary** per workspace and per domain: tables, % with description, % with owner, certified (and
   expired), unmasked private data, failing quality, owners who left.
-- **Your to-do** on the Data Governance page: what needs you as owner or steward, sorted by how serious each item is, with
-  filter chips per issue. Each issue links to where it's fixed; the menu item shows a count. It holds table work only;
-  products have their own to-do in Data Products. Failing quality is a table whose checks fail, unless its quality
+- **Your to-do** on the Data Governance page: what needs you as owner or steward, sorted by how serious each item is
+  (unmasked private data by what it holds, the most sensitive kinds first), with
+  filter chips per issue. Each issue links to where it's fixed; the menu item shows a count. Above the tables,
+  **Waiting for your answer** lists what other people asked and you can decide, the longest waiting first: certifications,
+  access to your products, products to review, changes to groups. The rest of a product's chores stays in Data Products. Failing quality is a table whose checks fail, unless its quality
   incident was accepted until a date. Copies of another team's data (below) are on it too.
   The page lists production's tables: those of workspaces that are an earlier stage of a deployment pipeline wait under
   *Also dev and test*. Tables of one schema that need the same are one line, where you can name an owner or a steward for
@@ -209,7 +213,8 @@ OpenLineage edges, with impact analysis of what reads a table downstream.
 
 ### Hand-overs: tables to the team that owns them
 
-A table should belong to the team that creates it. **Hand over tables** (/handover, linked from Deployment pipelines;
+A table should belong to the team that creates it. The form lists the chosen lakehouse's tables to tick, with how many other
+workspaces read each (names are typed for a lakehouse whose tables you can't list). **Hand over tables** (/handover, linked from Deployment pipelines;
 MCP `plan_handover`, `hand_over`) moves chosen tables of a lakehouse, with the pipelines and notebooks that write them
 (found from lineage), into another workspace's lakehouse. You administer both workspaces. The plan comes first and
 changes nothing: what moves, the consumers it carries over, and what blocks it (an item that also writes other tables, a

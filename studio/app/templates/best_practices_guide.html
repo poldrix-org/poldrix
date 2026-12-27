@@ -4,6 +4,24 @@
 {% block content %}
 <div class="page-head"><div><h1>Principles and best practices</h1>
   <div class="sub">How to build on Poldrix the way it's designed to be used, per component. AI agents read the same guide over MCP (<code>best_practices</code>).</div></div></div>
+<div class="bp-read">
 <nav class="panel pad bp-toc" aria-label="Sections"><ul class="plain bp-toc-list">{% for slug, h in toc %}<li><a href="#{{ slug }}">{{ h }}</a></li>{% endfor %}</ul></nav>
 <article class="panel bp-guide">{{ body | safe }}</article>
+</div>
+<script>
+(() => {     // the part being read is bold in the contents
+  const links = new Map([...document.querySelectorAll(".bp-toc a")].map((a) => [a.hash.slice(1), a]));
+  const heads = [...document.querySelectorAll(".bp-guide h2[id]")].filter((h) => links.has(h.id));
+  if (!heads.length) return;
+  let asked = false;
+  const mark = () => {
+    asked = false;
+    const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+    const now = end ? heads[heads.length - 1] : heads.filter((h) => h.getBoundingClientRect().top < 160).pop() || heads[0];
+    links.forEach((a, id) => { if (id === now.id) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); });
+  };
+  addEventListener("scroll", () => { if (!asked) { asked = true; requestAnimationFrame(mark); } }, {passive: true});
+  mark();
+})();
+</script>
 {% endblock %}

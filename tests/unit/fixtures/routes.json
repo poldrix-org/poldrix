@@ -1295,6 +1295,13 @@
 [
 "POST"
 ],
+"/w/{pid}/alerts/take",
+"take_alert"
+],
+[
+[
+"POST"
+],
 "/w/{pid}/alerts/test",
 "test_alert"
 ],

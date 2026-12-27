@@ -32,6 +32,7 @@ FNS = ("count", "sum", "avg", "min", "max")
 FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,62}(\.[A-Za-z_][A-Za-z0-9_-]{0,62}){0,5}$")
 MAX_KEYS, MAX_WINDOW, MAX_LAG, KEEP_DAYS, BATCH = 10_000, 2_000, 100_000, 30, 500
 
+FIRING = 3600                        # an alert fires for this long after its last event
 SCHEMA = """
 create table if not exists stream_rules (id integer primary key autoincrement, project_id text, name text, stream text, definition text, enabled integer default 1,
   error text default '', updated_by text, updated_at real);
@@ -56,6 +57,7 @@ def init():
 
 
 def forget(rid: int):
+    alerts.unclaim("stream", rid)
     for t in ("stream_rule_state", "stream_rule_events"):
         db.x(f"delete from {t} where rule_id=?", rid)
     db.x("delete from stream_rules where id=?", rid)
@@ -392,6 +394,8 @@ async def save(user, pid: str, rid: int | None, name: str, stream: str, definiti
         same = ("kind", "conditions", "key", "seconds", "fn", "field", "op", "value")
         if old["stream"] != stream or any(old["definition"].get(k) != d.get(k) for k in same):
             db.x("delete from stream_rule_state where rule_id=?", rid)          # another rule: it starts afresh
+            alerts.unclaim("stream", rid)
+        alerts.unclaim("stream", rid, "error")                                   # (its error is gone, until it comes back)
     else:
         rid = db.x("insert into stream_rules (name, stream, definition, enabled, error, updated_by, updated_at, project_id) values (?,?,?,?,?,?,?,?)", *vals, pid)
     _changed.set()
@@ -401,6 +405,7 @@ async def save(user, pid: str, rid: int | None, name: str, stream: str, definiti
 def switch(pid: str, rid: int, on: bool):
     get(pid, rid)
     db.x("update stream_rules set enabled=?, error='' where project_id=? and id=?", 1 if on else 0, pid, rid)
+    alerts.unclaim("stream", rid)
     if on:
         db.x("delete from stream_rule_state where rule_id=?", rid)
     _changed.set()
@@ -552,6 +557,7 @@ class Follower(threading.Thread):
             self.refilling = {str(t.partition) for t in parts if t.offset < self.live[str(t.partition)]}
             self.high = lambda p: c.get_watermark_offsets(TopicPartition(topic, p), cached=True)[1]
             c.assign(parts)
+            db.x("delete from alert_claims where kind='stream' and state='error' and ref in (select id from stream_rules where project_id=? and stream=? and error<>'')", self.pid, self.stream)
             db.x("update stream_rules set error='' where project_id=? and stream=? and error<>''", self.pid, self.stream)
             while not self.stop.is_set():
                 if self.reload.is_set():
@@ -625,6 +631,10 @@ class Follower(threading.Thread):
         """Written down once each; then Studio acts."""
         new = 0
         with db.conn() as c:
+            for rid in {f["rule"] for f in fired}:          # (it was quiet: who had it before doesn't have what fires now)
+                last = c.execute("select at from stream_rule_events where rule_id=? order by id desc limit 1", (rid,)).fetchone()
+                if not last or min(f["at"] for f in fired if f["rule"] == rid) - last[0] >= FIRING:
+                    c.execute("delete from alert_claims where kind='stream' and ref=? and state='firing'", (rid,))
             for f in fired:
                 new += c.execute("insert or ignore into stream_rule_events (rule_id, key, ident, at, event, what) values (?,?,?,?,?,?)",
                                  (f["rule"], f["key"], f["ident"], f["at"], kept(f["event"]), f["what"])).rowcount

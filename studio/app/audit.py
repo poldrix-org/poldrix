@@ -64,7 +64,7 @@ NAMES = {
     "POST /pipelines/{pipeline_id}/schedules/{n}/switch": "Switched a pipeline's schedule on or off",
     "POST /pipelines/{pipeline_id}/delete": "Deleted a pipeline", "POST /pipelines/{pipeline_id}/runs/{run_id}/cancel": "Canceled a run",
     "POST /pipelines/{pipeline_id}/runs/{run_id}/resume": "Continued a failed run", "POST /connections": "Saved a connection",
-    "POST /connections/{name}/delete": "Deleted a connection", "POST /alerts": "Created an alert", "POST /alerts/{pipeline_id:int}": "Changed an alert",
+    "POST /connections/{name}/delete": "Deleted a connection", "POST /alerts": "Created an alert", "POST /alerts/{pipeline_id:int}": "Changed an alert", "POST /alerts/take": "Took an alert",
     "POST /queries": "Created a query", "POST /queries/{qid}": "Saved a query", "POST /queries/{qid}/delete": "Deleted a query",
     "POST /reports": "Created a report", "POST /report/{dash_id}/subscriptions": "Saved a report subscription",
     "POST /report/{dash_id}/subscriptions/{pipeline_id}/delete": "Deleted a report subscription",
@@ -556,12 +556,44 @@ async def look_signins():
         log.info("sign-in events: %s", r.status_code)     # (an installation whose poldrix-init is older)
 
 
+# ── kinds of entries ──────────────────────────────────────────────────────
+# What an action is, from its words, the first that fits: "" (a step on the way: nothing was read or changed), "access" (who may do or
+# see what, and signing in), "read" (data or its text went to somebody), else "change", also what isn't known yet. MCP calls are
+# called after their tool ("Share table"), so the words cover both.
+KINDS = {"read": "Reads", "change": "Changes", "access": "Access and roles"}
+_KIND_WORDS = tuple((k, re.compile(p, re.I)) for k, p in (
+    ("", r"^(Formatted|Format) a? ?query|^Turned SQL into|^SQL to steps|^Switched between the visual|^Previewed a brand|^Previewed an event|^Transform events|^(Drafted|Draft|Suggest)\b(?!.*data product)|^Worked out|^Infer |^Counted storage"),
+    ("read", r"^(Read|Reads|Downloaded|Download|Exported|Export|Queried|Query|Opened|Looked at|Previewed|Preview|Profiled|Profile|Cloned|Counted|Listed|Scanned|Peek|Explain|Ran a query)\b|^Asked a (model|data agent)|^Ask data agent|^Predict with|^Call(ed)? (a )?connection('s)? api|^Run saved query"),
+    ("access", r"\b(members?|roles?|groups?|persons?|people|share[ds]?|sharing|unshare|tokens?|keys?|invit\w+|second factor|sign(ed)?.?(in|out)|signs?|passwords?|login|locked out|credentials|"
+               r"row and column security|table security|private data policy|quota|gateway|private server|directory|sites|embed sites|join(ed)?|excel add-in|may use|who may)\b|"
+               r"^(Let|Allow|Allowed|Disallow|Grant|Revoke)\b|^Stopped (functions|another workspace|an app|subscriptions)|^(Subscribe\w*|Asked for|Approved|Declined|Answer\w*) .*\bproduct( request)?$|\bproduct subscription$|^(Made a data product|Set product) (public|ask first)"),
+))
+SIGN_INS = r"^(Signed in|Signed out|Sign-in refused|Password reset refused|Locked out)"
+
+
+@functools.lru_cache(maxsize=4096)
+def kind_of(action: str) -> str:
+    """"read", "change", "access" or "" of an entry's action."""
+    return next((k for k, words in _KIND_WORDS if words.search(named(action))), "change")
+
+
+def _kind_where(kind: str, sign_ins: bool) -> tuple[str, list]:
+    """The entries of one kind, in SQL (so pages, counts and the CSV agree): by the actions the log knows, each asked kind_of."""
+    if not kind and sign_ins:
+        return "", []
+    known = [r["action"] for r in db.q("with recursive a(x) as (select min(action) from audit union all select (select min(action) from audit where action > x) from a where x is not null) "
+                                       "select x as action from a where x is not null")]
+    out = [a for a in known if kind and kind_of(a) != kind or not sign_ins and re.match(SIGN_INS, a)]
+    return " and action not in (select value from json_each(?))", [json.dumps(out)]
+
+
 # ── reading ───────────────────────────────────────────────────────────────
 PAGE = 200
 
 
-def _where(pid, who, q, since, until, via, only_failed, people=(), items=()):
-    """people: ids and sign-in names whose shown name holds `who` (shownames.like); items: apps whose name holds `q` (items_like)."""
+def _where(pid, who, q, since, until, via, only_failed, people=(), items=(), kind="", sign_ins=True):
+    """people: ids and sign-in names whose shown name holds `who` (shownames.like); items: apps whose name holds `q` (items_like);
+    kind: one of KINDS; sign_ins: also who signed in and out."""
     w, a = ["1=1"], []
     if pid is not None:
         w.append("project_id=?"); a.append(pid)
@@ -581,7 +613,8 @@ def _where(pid, who, q, since, until, via, only_failed, people=(), items=()):
         w.append("at>=?"); a.append(since)
     if until:
         w.append("at<?"); a.append(until)
-    return " and ".join(w), a
+    more, b = _kind_where(kind if kind in KINDS else "", sign_ins)
+    return " and ".join(w) + more, a + b
 
 
 def _like(s: str) -> str:
@@ -600,12 +633,20 @@ def day(s: str, end: bool = False) -> float | None:
 
 
 def entries(pid: str | None = None, who="", q="", since="", until="", via="", failed=False, page: int = 0, limit: int = PAGE, tests: bool = True,
-            people=(), items=()) -> list[dict]:
-    w, a = _where(pid, who, q, day(since), day(until, True), via, failed, people, items)
+            people=(), items=(), kind: str = "", sign_ins: bool = True) -> list[dict]:
+    w, a = _where(pid, who, q, day(since), day(until, True), via, failed, people, items, kind, sign_ins)
     if not tests:
         w += _no_tests()
     return [{**r, "action": named(r["action"]), "detail": json.loads(r["detail"] or "{}")} for r in
             db.q(f"select * from audit where {w} order by at desc, id desc limit ? offset ?", *a, limit, page * PAGE)]
+
+
+def signed(who="", since="", until="", tests: bool = True, people=()) -> int:
+    """How many entries are only somebody signing in or out: what the platform's log leaves out until it's asked for."""
+    w, a = _where(None, who, "", day(since), day(until, True), "", False, people)
+    known = [r["action"] for r in db.q("select distinct action from audit where action like 'Sign%' or action like 'Password reset%' or action like 'Locked%'")]
+    return db.q(f"select coalesce(sum(n), 0) as n from audit where {w}{'' if tests else _no_tests()} and action in (select value from json_each(?))",
+                *a, json.dumps([x for x in known if re.match(SIGN_INS, x)]))[0]["n"]
 
 
 def _no_tests() -> str:
@@ -670,7 +711,7 @@ def story(rows: list[dict]) -> list[dict]:
 
 def cut_visits(rows: list[dict], pid, f: dict, also: dict, newer: bool, older: bool):
     """The visits that began on the older page or go on on the newer one (within the same filters) say so: their queries are there."""
-    w, a = _where(pid, f["who"], f["q"], day(f["since"]), day(f["until"], True), f["via"], f["failed"], **also)
+    w, a = _where(pid, f["who"], f["q"], day(f["since"]), day(f["until"], True), f["via"], f["failed"], **also, kind=f.get("kind", ""), sign_ins=f.get("sign_ins", True))
     w += "" if f["tests"] else _no_tests()
     seen = set()
     for i, v in enumerate(rows + rows[::-1]):
@@ -685,6 +726,27 @@ def cut_visits(rows: list[dict], pid, f: dict, also: dict, newer: bool, older: b
         cond, lo, hi = ("(at > ? or (at = ? and id > ?))", q["at"], q["at"] + VISIT) if end == "newer" else ("(at < ? or (at = ? and id < ?))", q["at"] - VISIT, q["at"])
         v[end] = bool(db.q(f"select 1 from audit where action=? and at between ? and ? and {cond} and ok=1 and sub=? and who=? and project_id=? and target=? and {w} limit 1",
                            APP_READ, lo, hi, q["at"], q["at"], q["id"], v["sub"], v["who"], v["project_id"], v["target"], *a))
+
+
+def on(r: dict, lakehouses: set[str]) -> tuple[str, list[tuple[str, str]]]:
+    """What an entry is about, in full (a table as lakehouse.schema.table, wherever its parts stand), and the rest of its details."""
+    d = {k: v for k, v in r["detail"].items() if k != "error"}
+    name = r["target"] or ""
+    parts = name.split(" / ")
+    if len(parts) > 1 and parts[0] in lakehouses:
+        name = ".".join(parts)
+    elif name in lakehouses and d.get("table"):
+        name = ".".join([name, *([d.pop("schema")] if d.get("schema") else []), d.pop("table")])
+    elif not name:
+        for k in ("table", "name", "target"):
+            if d.get(k):
+                name = d.pop(k)
+                break
+        if name and d.get("lakehouse") in lakehouses and "." not in name:
+            name = ".".join([d.pop("lakehouse"), *([d.pop("schema")] if d.get("schema") else []), name])
+    if name.isdigit():
+        name = f"#{name}"
+    return name, [(k.replace("_", " "), v) for k, v in d.items()]
 
 
 def _item_names(rows: list[dict]) -> dict[tuple, str]:

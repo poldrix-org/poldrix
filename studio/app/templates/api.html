@@ -7,6 +7,10 @@
   <div class="sub">Scripts and other programs can do what you do in Studio: with the <code>poldrix</code> command line, the REST API,
   or the MCP server for AI agents. All three act as you, with your access, and what they change is in the audit log.</div></div></div>
 
+<div class="api-top"><nav class="chips" aria-label="Sections">{% for h, l in [('cli', 'Command line'), ('rest', 'REST API'), ('livy', 'Spark over Livy'), ('endpoints', 'Endpoints')] %}<a class="chip" href="#{{ h }}">{{ l }}{% if h == 'endpoints' %} {{ n }}{% endif %}</a>{% endfor %}</nav>
+  <input type="search" class="list-filter" data-filter="#api-list" data-filter-items="details[data-name]" placeholder="Find one of the {{ n }} endpoints (tables, run, domain)" aria-label="Filter endpoints by name or what they do" aria-controls="api-list"></div>
+
+<div id="api-how">
 <h2 id="cli">The command line</h2>
 <ol class="api-steps">
   <li><a href="/tokens">Make a personal access token</a> and keep it at hand (it's shown once).</li>
@@ -53,12 +57,11 @@ curl -s -X PUT {{ D }}/api/rest/files/sales/landing/orders.csv \
 curl -s {{ D }}/api/livy/w/Sales/batches/7/log -H "Authorization: Bearer $POLDRIX_TOKEN"</pre>
 <p>Viewers can read the workspace's batches; contributors can submit them and start sessions.</p>
 
+</div>
 <h2 id="endpoints">Endpoints <small class="muted">({{ n }})</small></h2>
-<div class="list-head"><input type="search" class="list-filter" data-filter="#api-list" data-filter-items="details[data-name]"
-  placeholder="Filter by name or what it does (tables, run, domain)…" aria-label="Filter endpoints by name or what they do"></div>
 <div id="api-list">
 {% for g, ts in groups %}
-<section class="api-group" aria-labelledby="api-g{{ loop.index }}"><h3 id="api-g{{ loop.index }}">{{ g }}</h3>
+<details class="api-group"><summary><h3>{{ g }}</h3> <small class="muted">{{ ts | length }}</small></summary>
 {% for t in ts %}
 <details class="panel api-tool" data-name="{{ t.name }} {{ t.summary }}"><summary><code>{{ t.name }}</code>
   <small class="muted">{{ t.summary | truncate(110) }}</small>
@@ -73,17 +76,24 @@ curl -s {{ D }}/api/livy/w/Sales/batches/7/log -H "Authorization: Bearer $POLDRI
   </tbody></table></div>{% else %}<p><small class="muted">No arguments.</small></p>{% endif %}
 </details>
 {% endfor %}
-</section>
+</details>
 {% endfor %}
 <p class="muted list-none" hidden>No endpoint matches.</p>
 </div>
 <p><small class="muted">AI agents: the same tools through MCP at <code>{{ D }}/mcp</code> (see <a href="/tokens">Access tokens</a>).</small></p>
 <script>
-(() => {   // a group whose endpoints the filter hides is hidden too (no empty headings)
-  const box = document.querySelector('input.list-filter[data-filter="#api-list"]');
-  if (!box) return;
-  const groups = [...document.querySelectorAll("#api-list .api-group")];
-  box.addEventListener("input", () => setTimeout(() => groups.forEach((g) => { g.hidden = ![...g.querySelectorAll("details")].some((d) => !d.hidden); }), 0));
+(() => {   // typing opens the groups with a match, hides the others and shows the list; empty: folded again
+  const box = document.querySelector('input.list-filter[data-filter="#api-list"]'), groups = [...document.querySelectorAll("#api-list .api-group")];
+  document.querySelectorAll(".api-top nav a").forEach((a) => a.addEventListener("click", () => {      // (a link to a part the filter hides)
+    if (box.value) { box.value = ""; box.dispatchEvent(new Event("input")); document.getElementById("api-how").hidden = false; }
+  }));
+  const fit = () => {
+    const on = !!box.value.trim();
+    document.getElementById("api-how").hidden = on;                  // (what it finds stands right under the box)
+    groups.forEach((g) => { const any = [...g.querySelectorAll("details[data-name]")].some((d) => !d.hidden); g.hidden = !any; g.open = on && any; });
+  };
+  box.addEventListener("input", () => setTimeout(fit, 0));
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") setTimeout(fit, 0); if (e.key === "Enter") document.getElementById("endpoints").scrollIntoView(); });
 })();
 </script>
 {% endblock %}

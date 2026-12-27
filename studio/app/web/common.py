@@ -58,7 +58,7 @@ tpl.env.globals["marks_for"] = marks.all_for
 from .. import tenant as _tenant
 tpl.env.globals["tenant_on"] = _tenant.on
 tpl.env.globals["mark_of"] = marks.get
-tpl.env.globals["gov_issues"] = datagov.ISSUES
+tpl.env.globals["gov_shown"] = datagov.shown
 from .. import privatedata as _private                                # noqa: E402
 tpl.env.filters["private_words"] = _private.in_words
 tpl.env.globals["alert_actions"] = alerts.step_actions
@@ -155,7 +155,7 @@ def flash_redirect(url: str, text: str, kind: str = "ok") -> RedirectResponse:
     return r
 
 
-WS_TAB = re.compile(r"^/w/([0-9a-f-]{36})(?:/(quality|history|storage|report-usage|settings|git|audit|insights|recycle)(?:/.*)?)?/?$")
+WS_TAB = re.compile(r"^/w/([0-9a-f-]{36})(?:/(quality|history|storage|report-usage|settings|git|audit|insights|recycle|best-practices)(?:/.*)?)?/?$")
 
 
 async def page(request, template, user, **ctx):
@@ -192,7 +192,7 @@ async def page(request, template, user, **ctx):
         ctx["starred"], ctx["star_pin"] = ctx["ws"]["project-id"] in finder.pinned(user.sub), ctx["ws"]["project-id"]   # the workspace's star: pinned in the menu
     tab = WS_TAB.match(request.url.path)
     if user and tab and "ws" in ctx:
-        ctx["ws_tab"] = {None: "items", "storage": "usage", "report-usage": "usage", "git": "history", "audit": "settings", "insights": "usage", "recycle": "items"}.get(tab[2], tab[2])
+        ctx["ws_tab"] = {None: "items", "storage": "usage", "report-usage": "usage", "git": "history", "audit": "settings", "insights": "usage", "recycle": "items", "best-practices": "settings"}.get(tab[2], tab[2])
         ctx["ws_part"] = tab[2] or ""
         try:
             ctx["ws_write"] = (await nbstore.access(user, tab[1]))[1]

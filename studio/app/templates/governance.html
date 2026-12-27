@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, gov_badges, gov_chips, people_pick %}
+{% from "_macros.html" import icon, gov_chips, gov_copy_note, gov_rows, people_pick %}
 {% block title %}Data Governance{% endblock %}
 {% block content %}
 <div class="page-head">
   <div><h1>Data Governance</h1>
-    <div class="sub">Domains, who looks after which data, and what needs attention. Descriptions, owners and terms are kept here; data stays with each workspace's members.</div></div>
+    <div class="sub">Who looks after which data, and what needs attention. Private data policy: {% set lv = {'off': 'off', 'warn': 'warn', 'block': 'block until masked'}[dlp_p.level] %}{% if user.kind == 'admin' %}<a href="/admin/governance#policy">{{ lv }}</a>{% else %}{{ lv }}{% endif %}; a domain may be stricter.</div></div>
   <div class="actions"><a role="button" class="secondary" href="/best-practices" id="principles-link">Principles and best practices</a>{% if account_kind == 'admin' %} <a role="button" href="#new-domain" id="new-domain-button" onclick="document.querySelector('.page-tabs [href=\'#domains\']').click(); const d = document.getElementById('new-domain'); d.open = true; d.querySelector('input[name=name]').focus(); return false">+ New domain</a>{% endif %}</div>
 </div>
 
@@ -16,46 +16,36 @@
 
 <section role="tabpanel" id="tab-todo" aria-labelledby="todo">
 
-<div class="list-head"><h2 id="todo" data-tour="todo">Your to-do {% if todo_all %}<small class="muted">({{ todo_all | length }})</small>{% endif %}</h2>
-  {% if owns_any %}<a href="/catalog?owner=me">All tables you own or steward →</a>{% endif %}</div>
-<p class="muted dlp-note"><small>The platform's private data policy: <b>{{ {'off': 'off', 'warn': 'warn', 'block': 'block until masked'}[dlp_p.level] }}</b>{% if user.kind == 'admin' %} (<a href="/admin/governance#policy">Configuration › Governance</a>){% else %}, set by the platform admins{% endif %}; a domain's owners may set a stricter one on the domain's page.</small></p>
+<h2 id="todo" class="sr-only" data-tour="todo">Your to-do</h2>
 {% if answers %}<section class="st-needs card gov-waiting" aria-labelledby="waiting">
   <div class="st-needs-head"><h2 id="waiting">Waiting for your answer <small class="muted">({{ answers | length }})</small></h2></div>
   <ul>{% for a in answers %}<li><span class="status started">{% if a.at %}{{ (now() - a.at) | lasted }}{% else %}asked{% endif %}</span>
-    <div><b>{{ a.title }}</b>{% if a.where %} <small class="muted gov-where">{{ a.where }}</small>{% endif %}
+    <div><b>{{ a.title | breakable }}</b>{% if a.where %} <small class="muted gov-where">{{ a.where }}</small>{% endif %}
       <small class="muted">{{ a.who or 'Someone' }} {{ 'sent it for review' if a.kind == 'review' else 'asked' }}{% if a.note %}: “{{ a.note }}”{% else %}.{% endif %}</small></div>
     <a role="button" class="small" href="{{ a.url }}" aria-label="Decide: {{ a.title }}">Decide</a></li>{% endfor %}</ul>
 </section>{% endif %}
-{% if answers and (todo_all or early) %}<h3 id="look-after">Tables to look after</h3>{% endif %}
+{% if todo_all or early or owns_any %}<div class="list-head gov-after"><h2 id="look-after">Tables to look after</h2>{% if owns_any %}<a href="/catalog?owner=me">All tables you own or steward →</a>{% endif %}</div>{% endif %}
 {% if todo_all or early %}
-{% set early_box %}<form method="get" action="/governance" class="gov-early">{% if issue %}<input type="hidden" name="issue" value="{{ issue }}">{% endif %}<label class="check"><input type="checkbox" name="all" value="1" {{ 'checked' if with_all }} onchange="this.form.submit()"> Also dev and test ({{ early }})</label></form>{% endset %}
-{% if counts %}{% call gov_chips(counts, issue, '/governance?all=1' if with_all else '/governance', 'todo') %}{% if early %}{{ early_box }}{% endif %}{% endcall %}
-{% else %}<p class="muted">Nothing in production needs you right now.</p>{{ early_box }}{% endif %}
-{% if todo %}<div class="scroll-list whole table-scroll"><table class="items panel" id="gov-todo">
+{% set early_box %}<form method="get" action="/governance" class="gov-early">{% if issue %}<input type="hidden" name="issue" value="{{ issue }}">{% endif %}{% if in_domain is not none %}<input type="hidden" name="domain" value="{{ in_domain }}">{% endif %}<label class="check"><input type="checkbox" name="all" value="1" {{ 'checked' if with_all }} onchange="this.form.submit()"> Also dev and test ({{ early }})</label></form>{% endset %}
+{% if by_domain | length > 1 %}<div class="chips gov-domains" role="group" aria-label="Show the tables of one domain">
+  <a class="chip {{ 'active' if in_domain is none }}" href="/governance?{{ qs({'all': 1 if with_all, 'issue': issue}) }}#todo" {{ 'aria-current=true' if in_domain is none }}>All domains {{ todo_all | length }}</a>
+  {% for did, name, n in by_domain %}<a class="chip {{ 'active' if in_domain == did }}" href="/governance?{{ qs({'all': 1 if with_all, 'issue': issue}) }}&domain={{ did }}#todo" {{ 'aria-current=true' if in_domain == did }}>{{ name }} {% if n %}{{ n }}{% else %}<span aria-hidden="true">✓</span><span class="sr-only">nothing to do</span>{% endif %}</a>
+  {% endfor %}</div>{% endif %}
+{% if counts %}{% call gov_chips(counts, issue, '/governance?' ~ qs({'all': 1 if with_all}) ~ ('&domain=' ~ in_domain if in_domain is not none else ''), 'todo') %}{% if early %}{{ early_box }}{% endif %}{% endcall %}{{ gov_copy_note(counts) }}
+{% else %}<p class="muted">{{ 'Nothing here needs you right now.' if in_domain is not none else 'Nothing in production needs you right now.' }}</p>{% if early %}{{ early_box }}{% endif %}{% endif %}
+{% set open_ = parts | rejectattr('fold') | list %}
+{% macro todo_table(ps, id) %}<div class="scroll-list whole table-scroll"><table class="items panel gov-todo" id="{{ id }}">
   <caption class="sr-only">Tables that need you</caption>
-  <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th><th>Your role</th></tr></thead>
-  <tbody>{% for t in todo %}{% if t.group %}{% set url = '/governance/several/' ~ t.pid ~ '/' ~ t.catalog ~ '/' ~ t.schema %}{% set gid = 'gg-' ~ loop.index %}
-    {% set all_tables %}{% for x in t.group %}<input type="hidden" name="table" value="{{ x.table }}">{% endfor %}{% endset %}
-    <tr class="gov-group"><td class="name"><details><summary><b>{{ t.schema }}</b> <small class="muted">{{ t.catalog }} · {{ t.group | length }} tables</small></summary>
-        <ul class="plain">{% for x in t.group %}<li><a href="/governance/t/{{ x.pid }}/{{ x.catalog }}/{{ x.schema }}/{{ x.table }}">{{ x.table }}</a>{% if (x.pid, 'table:' ~ x.catalog ~ '.' ~ x.schema ~ '.' ~ x.table) in waiting %} <small class="muted">✦ a draft waits</small>{% endif %}</li>{% endfor %}</ul></details></td>
-      <td>{{ t.workspace }}</td>
-      <td>{% if 'owner' in t.kinds %}<span class="badge gov-issue">{{ t.group | length }} without an owner</span> {% endif %}{% if 'undescribed' in t.kinds %}<span class="badge gov-issue">{{ t.group | length }} without a description</span>{% endif %}</td>
-      <td class="gov-act">{% if 'owner' in t.kinds and t.may_assign %}<button type="button" class="small secondary" aria-expanded="false" aria-controls="{{ gid }}" onclick="const r = document.getElementById('{{ gid }}'); r.hidden = !r.hidden; this.setAttribute('aria-expanded', !r.hidden); if (!r.hidden) r.querySelector('input[type=text]').focus()">Name an owner</button>{% endif %}
-        {% if 'undescribed' in t.kinds and may_ai %}<form hx-post="{{ url }}/draft" hx-swap="outerHTML" hx-disabled-elt="find button">{{ all_tables }}<button type="submit" class="small secondary" title="The AI model drafts what isn't described yet. Nothing changes until each table's owner or steward accepts its draft.">✦ Draft descriptions</button></form>{% endif %}
-        {% if not t.may_assign and not may_ai %}<small class="muted">Owner or steward</small>{% endif %}</td></tr>
-    {% if 'owner' in t.kinds and t.may_assign %}<tr id="{{ gid }}" class="gov-name" hidden><td colspan="4"><form method="post" action="{{ url }}/people" class="gov-row">{{ all_tables }}
-        {{ people_pick(gid ~ "-owner", "Owner", "owner", only=true, placeholder="Type a name") }}
-        {{ people_pick(gid ~ "-steward", "Steward", "steward", hint="(optional)", only=true, placeholder="Type a name") }}
-        <button type="submit">Save for {{ t.group | length }} tables</button></form></td></tr>{% endif %}
-    {% else %}<tr><td class="name"><a href="/governance/t/{{ t.pid }}/{{ t.catalog }}/{{ t.schema }}/{{ t.table }}">{{ icon('table', 'sm') }} {{ t.schema }}.{{ t.table }}</a> <small class="muted">{{ t.catalog }}</small></td>
-      <td>{{ t.workspace }}</td>
-      <td>{{ gov_badges(t.pid, t, t.pid in visible) }}</td>
-      <td><small class="muted">{{ 'Owner or steward' if t.why == 'yours' else ('Workspace admin' if t.role == 'admin' else 'Domain ' ~ (t.role or 'steward')) }}</small></td></tr>{% endif %}
-  {% endfor %}</tbody></table></div>{% endif %}
+  <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th><th>What exactly</th><th><span class="sr-only">Do it</span></th></tr></thead>
+  <tbody>{% for p in ps %}{% if not p.fold and (ps | length > 1 or p.key != 'domain') %}<tr class="group-row"><th colspan="5" scope="colgroup">{{ p.n }} {{ 'more ' if not loop.first }}{{ p.title }}</th></tr>{% endif %}
+  {{ gov_rows(p.rows, visible, waiting, may_ai, 'gg-' ~ p.key) }}{% endfor %}</tbody></table></div>{% endmacro %}
+{% if open_ %}{{ todo_table(open_, 'gov-todo') }}{% endif %}
+{% for p in parts if p.fold %}<details class="panel gov-fold" id="gov-steward-does"><summary>{{ p.n }} {{ 'more ' if open_ }}{{ p.title }} <small class="muted">{{ p.fold }} {{ 'looks' if p.one else 'look' }} after {{ 'it' if p.n == 1 else 'them' }}</small></summary>
+{{ todo_table([p], 'gov-todo-domains') }}</details>{% endfor %}
 {% elif mine or owns_any %}<p class="muted">{{ 'No table needs' if answers else 'Nothing needs' }} you right now.</p>
 {% elif not answers %}<p class="muted">Nothing yet: you see a to-do here once you're a domain's owner or steward, or a table's owner or steward.</p>{% endif %}
 
-{% if share_todo %}<h3 id="share-todo">Table shares ending <small class="muted">({{ share_todo | length }})</small></h3>
+{% if share_todo %}<h2 id="share-todo">Table shares ending <small class="muted">({{ share_todo | length }})</small></h2>
 <div class="scroll-list table-scroll"><table class="items panel" id="share-todo-list">
   <caption class="sr-only">Table shares across domains that end soon or ended lately</caption>
   <thead><tr><th>Table</th><th>Shared by</th><th>With</th><th>Ends</th><th></th></tr></thead>
@@ -66,7 +56,7 @@
       <td style="text-align:right">{% if s.side == 'owner' %}<a href="/w/{{ s.project_id }}/lh/{{ s.catalog }}?schema={{ s.schema_name | urlencode }}&table={{ s.table_name | urlencode }}#security">{{ 'Share again' if s.state == 'ended' else 'Renew' }}</a>{% else %}<small class="muted">{{ 'ask its admins to share it again, or subscribe to a data product' if s.state == 'ended' else 'ask its admins to renew it, or subscribe to a data product' }}</small>{% endif %}</td></tr>
   {% endfor %}</tbody></table></div>{% endif %}
 
-{% if product_hints %}<h3 id="product-hints">Make these a data product <small class="muted">({{ product_hints | length }})</small></h3>
+{% if product_hints %}<h2 id="product-hints">Make these a data product <small class="muted">({{ product_hints | length }})</small></h2>
 <p class="muted"><small>Tables your workspaces share with three or more workspaces, or across domains: a data product gives their readers a warranty, versions and subscriptions instead. Only a hint: nothing changes by itself.</small></p>
 <div class="scroll-list table-scroll"><table class="items panel" id="product-hints-list">
   <caption class="sr-only">Shared tables that could be data products</caption>

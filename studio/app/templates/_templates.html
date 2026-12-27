@@ -4,11 +4,11 @@
     {% if ws_domains %}<label>Domain <small class="muted">(whose data it holds)</small><select name="domain_id"><option value="">Pick one</option>{% for d in ws_domains %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></label>{% endif %}
     {{ people_pick("ws-second-admin", "Second admin", "second_admin", only=true, hint="(for when you are away)", placeholder="Type a name") }}
   </div>
-  <div class="tpl-grid">
-    <label class="tpl"><input type="radio" name="template" value="" checked><b>Empty workspace</b><small class="muted">Start from scratch.</small></label>
+  <label class="tpl"><span><input type="radio" name="template" value="" checked> <b>Empty workspace</b></span><small class="muted">Start from scratch.</small></label>
+  {% if workspace_templates %}<details class="tpl-samples"><summary>Or start from a sample ({{ workspace_templates | length }})</summary><div class="tpl-grid">
     {% for t in workspace_templates %}
-    <label class="tpl"><input type="radio" name="template" value="{{ t.slug }}"><b>{{ t.title }}</b><small class="muted">{{ t.description }}</small></label>
+    <label class="tpl"><span><input type="radio" name="template" value="{{ t.slug }}"> <b>{{ t.title }}</b></span><small class="muted">{{ t.description }}</small></label>
     {% endfor %}
-  </div>
+  </div></details>{% endif %}
   <div class="actions" style="margin-top:12px"><button type="submit">Create workspace</button></div>
 </form>

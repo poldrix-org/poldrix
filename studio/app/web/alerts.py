@@ -3,10 +3,10 @@ import json
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from html import escape
-from .. import alerts, db, pipelines as pl, services as svc
+from .. import alerts, db, overview, pipelines as pl, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
-from .common import _action_pipeline, _alert_ctx, _alert_step, _file_new, _workspace, _writer, page, tpl
+from .common import _action_pipeline, _alert_ctx, _alert_step, _file_new, _workspace, _writer, flash_redirect, page, tpl
 
 router = APIRouter()
 
@@ -51,7 +51,22 @@ async def edit_alert(request: Request, pid: str, pipeline_id: int, user: User = 
     await alerts.check(pid, steps, pipeline_id)
     pl.update(pid, pipeline_id, str(form.get("name", "")).strip() or p["name"], steps, str(form.get("schedule", "")).strip(), user=user)
     db.x("delete from alert_state where pipeline_id=?", pipeline_id)         # a changed condition starts afresh
+    alerts.unclaim("alert", pipeline_id)
     return RedirectResponse(f"/w/{pid}/pipelines/{pipeline_id}", status_code=303)
+
+
+@router.post("/w/{pid}/alerts/take")
+async def take_alert(request: Request, pid: str, target: list[str] = Form(...), user: User = Depends(current_user)):
+    """Somebody has it: a firing alert of the Alerts page (target "alert:12", "stream:3", "quality:7"; an incident "incident:5"; several
+    for tables that are late together). The workspace's writers and, for a table's checks, its owner and steward."""
+    await _workspace(user, pid)
+    back = "/alerts"
+    try:
+        for t in target[:200]:
+            await overview.take(user, pid, t)
+    except ApiError as e:
+        return flash_redirect(back, str(e), "error")
+    return flash_redirect(back, "It's yours." if len(target) == 1 else "They're yours.")
 
 
 @router.post("/w/{pid}/alerts/test", response_class=HTMLResponse)

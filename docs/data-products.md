@@ -16,12 +16,13 @@ acceptable use. Code: `products.py` (drafts, review, versions), `productsubs.py`
 `productwarranty.py` (the warranty, measured), `productlife.py` (deprecation, retirement, moves) and
 `productscore.py` (the scorecard) and `productmigrate.py` (moving subscribers' items to another version).
 
-A product's page has its description, what it's built on and who published the version above tabs (the address keeps
-the open tab, as on a table's or a domain's page): **About** (warranty, acceptable use, semantic model, what moved
-since the last major), **Tables** (each table's view to query and its columns), **Use it** (your workspace's
-subscriptions, and subscribing), **Versions** (lifecycle), **Scorecard**, **Subscribers** (for those who decide, with
-the requests waiting), **Next version** (the draft and its review), **Certification**, and **Settings** (handing it to
-another owner; removing it, for platform admins). A product never published shows its draft alone.
+A product's page has who certified it and until when under its name, its description, what it's built on and, when
+someone waits for access, a line with the button, above tabs (the address keeps the open tab, as on a table's or a
+domain's page): **About** (what's in it: each table with its first columns, and the measures; then warranty, acceptable
+use, what moved since the last major, who published the version), **Tables** (each table's view to query and its
+columns), **Use it** (your workspace's subscriptions, and subscribing), **Versions** (lifecycle, the draft and its
+review), **Scorecard**, **Subscribers** (for those who decide, with the requests waiting), and **Settings** (handing it
+to another owner; removing it, for platform admins). A product never published shows its draft alone.
 
 Where to start a product: the **demand map** ([demand-map.md](demand-map.md); Governance › Demand map, MCP
 `demand_map`) shows what other workspaces read of a lakehouse's tables (columns, joins, measures they rebuild) and
@@ -248,7 +249,7 @@ The subscriber is a **workspace**. On a product's page, **Use it in your workspa
 
 ### Certification
 
-A product's domain vouches for it: the domain's owners and stewards **certify** it on its page (**Certification**; MCP
+A product's domain vouches for it: the domain's owners and stewards **certify** it on its page (**Certify…**; MCP
 `certify_product`) with why it can be relied on and until when (a year by default). Its owner may **promote** it (an
 endorsement, not a certification). A product with neither shows an **Uncertified** badge in the catalog and on its page;
 anyone may still subscribe. Only a certified product can be made **public**, and taking certification back makes a

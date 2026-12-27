@@ -2,11 +2,12 @@
 //   <nav class="tabs page-tabs" role="tablist"><a role="tab" href="#catalog" aria-controls="tab-catalog">Catalog</a>…</nav>
 //   <section role="tabpanel" id="tab-catalog">…</section>
 // The address says which tab is open (#catalog: links, reloads, the back button); an address naming something inside a
-// panel (#todo, #share-todo) opens that panel.
+// panel (#todo, #share-todo) opens that panel. A tab without aria-controls leads to a page of its own (a plain link).
 (() => {
   const bar = document.querySelector(".page-tabs");
   if (!bar) return;
-  const tabs = [...bar.querySelectorAll('[role="tab"]')];
+  const all = [...bar.querySelectorAll('[role="tab"]')];               // (as they stand in the bar)
+  const tabs = all.filter((t) => t.hasAttribute("aria-controls"));
   const name = (t) => t.getAttribute("href").slice(1);
   const panel = (t) => document.getElementById(t.getAttribute("aria-controls"));
 
@@ -49,7 +50,7 @@
   fromAddress();
 
   // Responsive overflow ("…") for wide .page-tabs bars (mirrors _table.html)
-  if (tabs.length > 4) {
+  if (all.length > 4) {
     const more = document.createElement("details");
     more.className = "menu tab-more";
     more.hidden = true;
@@ -69,11 +70,11 @@
     };
     const mark = () => sum.classList.toggle("active", !!list.querySelector(".active"));
     const fit = () => {
-      tabs.forEach((t) => bar.insertBefore(t, more));
+      all.forEach((t) => bar.insertBefore(t, more));
       more.hidden = true;
       if (fits()) return mark();
       more.hidden = false;
-      for (let i = tabs.length - 1; i > 0 && !fits(); i--) list.prepend(tabs[i]);
+      for (let i = all.length - 1; i > 0 && !fits(); i--) list.prepend(all[i]);
       mark();
     };
     tabs.forEach((t) => t.addEventListener("click", () => { if (list.contains(t)) more.open = false; setTimeout(mark); }));

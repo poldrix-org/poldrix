@@ -6,22 +6,25 @@
 <div class="page-head"><div><h1>Hand over tables</h1><div class="sub">Move tables, and the pipelines and notebooks that build them, to the team that owns them. Everyone who reads them keeps reading; the old name forwards to the new one.</div></div></div>
 {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
 {% if done %}
-<div class="card"><h3>Handed over to {{ done.to }}</h3><p>{{ done.tables|join(', ') }}</p>
+<div class="card"><h2>Handed over to {{ done.to }}</h2><p>{{ done.tables|join(', ') }}</p>
 <ul>{% for l in done.log %}<li><small>{{ l }}</small></li>{% endfor %}</ul></div>
 {% endif %}
 <form method="post" action="/handover" class="card">
   <datalist id="lhs">{% for l in lakehouses %}<option value="{{ l.catalog }}">{{ l.workspace }}</option>{% endfor %}</datalist>
-  <label>From lakehouse <input name="source" list="lhs" value="{{ form.source or '' }}" required
+  <div class="ho-ends"><label>From lakehouse <input name="source" list="lhs" value="{{ form.source or '' }}" required
     hx-get="/handover/tables" hx-trigger="change" hx-target="#ho-tables" hx-swap="innerHTML" hx-include="#ho-tables [name=tables]"></label>
-  <div id="ho-tables">{% include "_handover_tables.html" %}</div>
+  <span aria-hidden="true">→</span>
   <label>To lakehouse <input name="target" list="lhs" value="{{ form.target or '' }}" required></label>
-  <label>More items to move <small>(optional: pipeline:&lt;name&gt; or notebook:&lt;name&gt;, one per line; the ones that write these tables are found)</small><textarea name="items" rows="2" placeholder="pipeline:pl_gold_sales&#10;notebook:nb_silver_orders">{{ form.get('items') or '' }}</textarea></label>
-  <div class="actions"><button class="btn">Show the plan</button></div>
+  </div>
+  <div id="ho-tables">{% include "_handover_tables.html" %}</div>
+  <details class="ho-items"{% if form.get('items') %} open{% endif %}><summary>More items to move <small class="muted">the pipelines and notebooks that write these tables are found by themselves</small></summary>
+    <label>Items <small>(pipeline:&lt;name&gt; or notebook:&lt;name&gt;, one per line)</small><textarea name="items" rows="2" placeholder="pipeline:pl_gold_sales&#10;notebook:nb_silver_orders">{{ form.get('items') or '' }}</textarea></label></details>
+  <div class="actions"><button{% if plan and not plan.problems %} class="secondary"{% endif %}>Show the plan</button> <small class="muted">Nothing moves until you have seen the plan.</small></div>
 </form>
 <script src="/static/table-readers.js?v={{ static_v }}" defer></script>
 {% if plan %}
 <div class="card">
-  <h3>The plan: {{ plan.source.workspace }} · {{ plan.source.lakehouse }} → {{ plan.target.workspace }} · {{ plan.target.lakehouse }}</h3>
+  <h2>The plan: {{ plan.source.workspace }} · {{ plan.source.lakehouse }} → {{ plan.target.workspace }} · {{ plan.target.lakehouse }}</h2>
   {% if plan.problems %}<div class="flash error"><b>It can't be handed over yet</b><ul>{% for p in plan.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
   <table class="items"><thead><tr><th>Table</th><th>Shared with (kept)</th><th>Shortcuts to it (re-pointed)</th></tr></thead><tbody>
   {% for c in plan.consumers %}<tr><td>{{ icon('table', 'sm') }} {{ c.table }}</td><td><small>{{ c.shared_with|join(', ') or '—' }}</small></td>
@@ -45,10 +48,11 @@
 </div>
 {% endif %}
 {% if past %}
-<h3>Earlier hand-overs</h3>
-<table class="items panel"><thead><tr><th>When</th><th>Tables</th><th>From → to</th><th>By</th></tr></thead><tbody>
-{% for h in past %}<tr><td><small>{{ h.at|ts }}</small></td><td><small>{{ h.tables|join(', ') }}</small></td>
-<td><small>{{ names.get(h.source_pid, '') }} · {{ h.source_lh }} → {{ names.get(h.target_pid, '') }} · {{ h.target_lh }}</small></td><td><small>{{ h.by }}</small></td></tr>{% endfor %}
-</tbody></table>
+<h2>Earlier hand-overs</h2>
+<div class="table-scroll"><table class="items panel ho-past"><thead><tr><th>When</th><th>Tables</th><th>From → to</th><th>By</th></tr></thead><tbody>
+{% for h in past %}{% set n = h.tables | length %}{% set from = [names.get(h.source_pid, ''), h.source_lh] | select | join(' · ') %}<tr><td><small>{{ h.at|ts }}</small></td>
+<td><b>{{ n }} table{{ 's' if n != 1 }}</b> <small class="muted">{{ h.tables[:3]|join(', ') }}{% if n > 3 %} and <details class="prod-more"><summary>{{ n - 3 }} more</summary>{{ h.tables[3:]|join(', ') }}</details>{% endif %}</small></td>
+<td><small>{% if h.source_pid == h.target_pid and h.source_lh == h.target_lh %}<span class="muted">{{ from }} (new names)</span>{% else %}{{ from }} → {{ [names.get(h.target_pid, ''), h.target_lh] | select | join(' · ') }}{% endif %}</small></td><td><small>{{ h.by }}</small></td></tr>{% endfor %}
+</tbody></table></div>
 {% endif %}
 {% endblock %}

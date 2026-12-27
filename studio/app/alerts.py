@@ -29,6 +29,7 @@ SCHEMA = """
 create table if not exists alert_state (pipeline_id integer, step text, firing integer, last_run text, primary key (pipeline_id, step));
 create table if not exists alert_events (id integer primary key autoincrement, pipeline_id integer, run_id text, at real,
   count integer, results text);
+create table if not exists alert_claims (kind text, ref integer, state text, sub text, name text, at real, primary key (kind, ref));
 """
 
 
@@ -38,7 +39,24 @@ def init():
         c.execute("delete from alert_events where at < ?", (time.time() - 90 * 86400,))
 
 
+# ── who has it: somebody took a firing alert ("alert": a pipeline's id, "stream": a rule's, "quality": a checked table's that has no
+#    incident; an incident has an owner of its own). It ends when the alert stops firing: who takes the next one says so again. ──
+def take(kind: str, ref: int, state: str, user):
+    db.x("insert or replace into alert_claims values (?,?,?,?,?,?)", kind, ref, state, user.sub, getattr(user, "name", "") or user.username, time.time())
+
+
+def unclaim(kind: str, ref: int, state: str = ""):
+    """(state: only one taken in that state)"""
+    db.x("delete from alert_claims where kind=? and ref=?" + (" and state=?" if state else ""), kind, ref, *([state] if state else []))
+
+
+def claims() -> dict[tuple, str]:
+    """{(kind, id, the state it was taken in): who has it}"""
+    return {(r["kind"], r["ref"], r["state"]): r["name"] for r in db.q("select kind, ref, state, name from alert_claims")}
+
+
 def forget(pipeline_id: int):
+    unclaim("alert", pipeline_id)
     db.x("delete from alert_state where pipeline_id=?", pipeline_id)
     db.x("delete from alert_events where pipeline_id=?", pipeline_id)
 
@@ -173,6 +191,8 @@ def _fires(pipeline_id: int, step: dict, run_id: str, count: int) -> tuple[bool,
             return False, "this run acted already"
         c.execute("insert or replace into alert_state values (?,?,?,?)",
                   (pipeline_id, step["name"], 1 if count else 0, run_id if count else last))
+        if not count:
+            c.execute("delete from alert_claims where kind='alert' and ref=?", (pipeline_id,))
     if not count:
         return False, "no rows"
     if step.get("mode") == "change" and was:

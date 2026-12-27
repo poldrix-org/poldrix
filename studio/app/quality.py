@@ -830,6 +830,9 @@ async def run(pid: str, tid: int, user=None, via: str = "manual", who: str = "")
         from . import qualityincidents
         try:
             qualityincidents.after_run(pid, t, checks, found, now)
+            if state(with_results(tid)) in ("ok", "new", ""):              # (nothing wrong any more: nobody has it)
+                from . import alerts
+                alerts.unclaim("quality", tid)
         except Exception as e:                           # noqa: BLE001 — a run's results stand whatever the incidents do
             log.warning("quality incidents of table %s: %s", tid, e)
         if was and failing != bool(was[0]):

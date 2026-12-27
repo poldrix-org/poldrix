@@ -3,12 +3,16 @@
 {% block title %}Home{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Welcome{% if user %}, {{ (user.name or user.username).split(' ')[0] }}{% endif %}</h1>
-    <div class="sub">Workspaces hold your lakehouses, notebooks, pipelines, queries, reports and streams.</div></div>
+  <div><h1>Welcome{% if user %}, {{ (user.name or user.username).split(' ')[0] }}{% endif %}</h1></div>
   {% if can_create %}<div class="actions"><a role="button" href="/workspaces/new">+ New workspace</a>{% if quota_left is not none %}<div class="muted" style="font-size:.8rem;text-align:right">{{ quota_left }} left</div>{% endif %}</div>{% endif %}
 </div>
 
 {% if needs is none %}<div hx-get="/find/needs" hx-trigger="load" hx-swap="outerHTML"></div>{% else %}{% include "_needs.html" %}{% endif %}
+{% macro item_card(x) %}<div class="card ws-card home-item"><a class="ws-card-link" href="{{ x.url }}">{{ icon(x.type, 'lg') }}<strong title="{{ x.name }}">{{ x.name }}<small class="muted">{{ item_type_labels.get(x.type, x.type) }} · {{ x.where }}</small></strong></a></div>{% endmacro %}
+{% if to_open is none %}<section id="home-recent" hidden aria-labelledby="home-recent-h"><h2 id="home-recent-h">Pick up where you left off</h2><div class="cards"></div></section>
+{% elif to_open %}<section aria-labelledby="home-open-h"><h2 id="home-open-h">Your reports and apps</h2>
+<div class="cards">{% for x in to_open[:8] %}{{ item_card(x) }}{% endfor %}</div>
+{% if to_open | length > 8 %}<details class="home-more"><summary>Show {{ to_open | length - 8 }} more</summary><div class="cards">{% for x in to_open[8:] %}{{ item_card(x) }}{% endfor %}</div></details>{% endif %}</section>{% endif %}
 <div hx-get="/find/home" hx-trigger="load"></div>
 <div class="list-head"><h2>Your workspaces{% if workspaces | length > 6 %} <small class="muted">({{ workspaces | length }})</small>{% endif %}</h2>
   {% if workspaces | length > 6 %}<input type="search" class="list-filter" data-filter="#home-ws" data-filter-items=".card" placeholder="Filter workspaces…" aria-label="Filter your workspaces by name">{% endif %}</div>
@@ -27,24 +31,18 @@
   {% if can_create %}<a href="/workspaces/new">Create one</a>, or ask to be added to one.{% else %}Ask a workspace admin to add you, or a platform admin to let you create your own.{% endif %}</div>
 {% endif %}
 
-<h2>Recent runs</h2>
-{% if runs %}
-<table class="items panel">
+{% if runs %}{% set bad = runs | rejectattr('last.status', 'in', ['success', 'running']) | list %}{% set now_ = runs | selectattr('last.status', 'equalto', 'running') | list %}
+<details class="panel fold-card home-runs" {{ 'open' if bad and to_open is none }}><summary>Recent runs <small class="muted">{{ runs | length }} pipeline{{ 's' if runs | length != 1 }} and jobs · {% if bad %}<span class="error">the last run of {{ bad | length }} did not succeed</span>{% elif now_ %}{{ now_ | length }} running now, the last run of the others succeeded{% else %}the last run of each succeeded{% endif %}</small></summary>
+<table class="items">
   <thead><tr><th>Pipeline</th><th>Workspace</th><th>Status</th><th>Last runs</th><th>Started</th></tr></thead>
   <tbody>{% for r in runs %}
     <tr><td class="name"><a href="{{ r.url }}">{{ icon({'lakeview': 'view', 'job': 'lakehouse'}.get(r.kind, 'pipeline'), 'sm') }} {{ r.name }}</a></td>
       <td>{{ r.workspace }}</td><td>{{ run_status(r.last.status) }}</td><td>{{ run_marks(r.results) }}</td>
       <td><small>{{ r.last.start | ts if r.last.start else '' }}</small></td></tr>
   {% endfor %}</tbody>
-</table>
-{% else %}<p class="muted">No pipeline runs yet.</p>{% endif %}
+</table></details>{% elif to_open is none %}<p class="muted">No pipeline runs yet.</p>{% endif %}
 
-<div class="tour-banner card">
-  <div><strong>New here? Take a guided tour.</strong>
-    <div class="muted"><small>Microsoft Fabric's tutorials and more, done step by step in a workspace of your own: lakehouse, medallion
-      layers, data warehouse, real-time, data science, fraud detection, a semantic model, data apps. A panel shows what to click and checks each step.</small></div></div>
-  <a role="button" class="small" href="/tours">See the tours</a>
-</div>
+<p class="muted home-tour" id="home-tour" hidden><small>New here? <a href="/tours">Take a guided tour</a> · <button type="button" class="as-link">Don't show this again</button></small></p>
 
 <script>
 document.querySelectorAll('.ws-card-star').forEach(b => b.addEventListener('click', async () => {   // a workspace's star: a favorite (pinned)
@@ -53,5 +51,27 @@ document.querySelectorAll('.ws-card-star').forEach(b => b.addEventListener('clic
     headers: {'Accept': 'application/json'}, body: new URLSearchParams({on: on ? '1' : ''})});
   if (r.ok) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '★' : '☆'; }
 }));
+(() => {                                             // the tours' line, until somebody has seen enough of it (this browser remembers)
+  const KEY = "poldrix.home.notour", line = document.getElementById("home-tour");
+  try { line.hidden = localStorage.getItem(KEY) === "1"; } catch (e) { line.hidden = false; }
+  line.querySelector("button").addEventListener("click", () => { line.hidden = true; try { localStorage.setItem(KEY, "1"); } catch (e) {} });
+})();
+{% if to_open is none %}
+document.addEventListener("poldrix:recent", (e) => {              // what was opened last: the menu's Recent tabs (base.html), the newest four
+  const box = document.getElementById("home-recent"), labels = {{ item_type_labels | tojson }}, icons = document.getElementById("oi-icons").content;
+  const cards = e.detail.slice(0, 4).map((it) => {
+    const q = new URLSearchParams((it.at || "").split("#")[0].split("?")[1] || ""), table = it.type === "lakehouse" && q.get("table");
+    const card = document.createElement("div"), a = document.createElement("a"), name = document.createElement("strong"), where = document.createElement("small");
+    card.className = "card ws-card home-item"; a.className = "ws-card-link"; a.href = it.href; where.className = "muted";
+    const ic = icons.querySelector(`[data-t="${CSS.escape(it.type)}"]`);
+    if (ic) { const i = ic.firstElementChild.cloneNode(true); i.classList.remove("sm", "flat"); i.classList.add("lg"); a.append(i); }
+    name.textContent = name.title = table ? `${q.get("schema")}.${table}` : it.title;
+    where.textContent = `${table ? "Table" : labels[it.type] || it.type} · ${it.ws}`;
+    name.append(where); a.append(name); card.append(a);
+    return card;
+  });
+  box.querySelector(".cards").replaceChildren(...cards); box.hidden = !cards.length;
+});
+{% endif %}
 </script>
 {% endblock %}

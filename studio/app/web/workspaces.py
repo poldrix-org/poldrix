@@ -52,7 +52,11 @@ async def home(request: Request, user: User = Depends(current_user)):
         runs = mon.recent({w["project-id"]: w["project-name"] for w in wss})
     except Exception:                              # noqa: BLE001 — the page opens without them
         runs = []
-    return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned, needs=overview.needs_known(user))
+    try:
+        to_open = await overview.to_open(user, {w["project-id"]: w["project-name"] for w in wss})
+    except Exception:                              # noqa: BLE001 — the page opens without them
+        to_open = []
+    return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned, needs=overview.needs_known(user), to_open=to_open)
 
 
 async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:
@@ -179,6 +183,11 @@ async def new_workspace(name: str = Form(...), template: str = Form(""), domain_
     return flash_redirect(f"/w/{pid}", said) if said else RedirectResponse(f"/w/{pid}", status_code=303)
 
 
+def _under(n: dict) -> list[dict]:
+    """The items in a folder of the tree and in the folders below it."""
+    return n["items"] + [it for c in n["children"] for it in _under(c)]
+
+
 def _last_runs(pid: str, items: list[dict]) -> dict[str, dict] | None:
     """The last run of every item that runs, by its ref: pipelines and what is one (copy jobs, mirrors, Spark jobs, dataflows,
     alerts), and notebooks by the runs of just that notebook (Run now, its schedule). None: nothing here runs."""
@@ -234,7 +243,10 @@ async def workspace(request: Request, pid: str, folder: int = 0, user: User = De
         return {"f": f, "anc": anc, "children": [node(c, anc + [f["id"]]) for c in sorted(kids.get(f["id"], []), key=lambda x: x["name"].lower())],
                 "items": sorted(inside.get(f["id"], []), key=lambda x: x["name"].lower())}
     tree = [node(f, []) for f in sorted(kids.get(folder or None, []), key=lambda x: x["name"].lower())]
-    resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, last_runs=_last_runs(pid, items), all_count=len(items), starred_items=finder.starred_urls(user.sub),
+    last_runs = _last_runs(pid, items)
+    below = [it for n in tree for it in _under(n)]
+    failing = sum((last_runs or {}).get(it.get("ref"), {}).get("status") == "failed" for it in here + below)
+    resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, groups=itm.grouped(here), failing=failing, last_runs=last_runs, all_count=len(items), starred_items=finder.starred_urls(user.sub),
                       subfolders=subs, folder=folder or None, tree=tree, crumbs_path=folders.path(pid, folder or None),
                       folder_counts=counts, move_targets=folders.tree(pid), item_types={**itm.TYPES, **itm.LIST_TYPES}, item_groups=itm.GROUPS, list_groups=itm.LIST_GROUPS, group_of=itm.GROUP_OF, binned=len(recycle.list_for(pid)),
                       member=await svc.is_member(user, pid))

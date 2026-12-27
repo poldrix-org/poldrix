@@ -263,6 +263,7 @@ def test_the_page_and_a_draft_from_a_candidate(monkeypatch):
             assert r.status_code == 200 and 'value="domain:' in r.text and 'value="lakehouse:gold"' in r.text
             r = c.get("/governance/demand?scope=lakehouse:gold")
             assert r.status_code == 200 and "Candidate products" in r.text and "core.fact_sales.customer_id = core.dim_customer.customer_id" in r.text
+            assert "How it works" in r.text and '<th>Joins</th>' in r.text and "2 workspaces</b>" in r.text.split('dm-cands')[1]
             link = re.search(r'href="(/products/new\?[^"]+)"', r.text).group(1).replace("&amp;", "&")
             q = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
             assert q["ws"] == ["p-it"] and q["lakehouse"] == ["gold"]

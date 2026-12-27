@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Best practices · {{ title }}{% endblock %}
-{% block crumbs %}<a href="{{ back }}">{{ title }}</a><span class="sep">/</span><span class="here">Best practices</span>{% endblock %}
+{% block crumbs %}{% if ws %}<a href="/workspaces">Workspaces</a>{% else %}<a href="/governance">Data Governance</a>{% endif %}<span class="sep">/</span><a href="{{ '/w/' ~ ws['project-id'] if ws else back }}">{{ title }}</a><span class="sep">/</span>{% if ws %}<a href="{{ back }}">Settings</a><span class="sep">/</span>{% endif %}<span class="here">Best practices</span>{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Best-practice score {% if score is not none %}<span class="badge">{{ score }}%</span>{% endif %}</h1>
   <div class="sub">How {{ title }} follows <a href="/best-practices">the platform's best practices</a>: each check is the share of what passes, the score their mean. Nothing here blocks anything; it says what to fix. (MCP: <code>best_practice_score</code>.)</div></div></div>

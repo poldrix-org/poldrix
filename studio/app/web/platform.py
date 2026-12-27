@@ -5,7 +5,7 @@ import urllib.parse
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from urllib.parse import quote
-from .. import gateway, audit, capacity, datagov, insights, people, recycle, services as svc, status as platform_status
+from .. import gateway, audit, capacity, datagov, db, insights, people, recycle, services as svc, status as platform_status
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _admin, _workspace, flash_redirect, page
@@ -53,8 +53,8 @@ async def admin_gateway_remove(host: str = Form(""), port: int = Form(0), user: 
     return RedirectResponse(f"/admin/gateway?removed={quote(host + ':' + str(port))}" if gone else "/admin/gateway", status_code=303)
 
 
-def _audit_filters(who: str = "", q: str = "", since: str = "", until: str = "", via: str = "", failed: str = "", page: int = 0, tests: str = ""):
-    return {"tests": bool(tests), "who": who, "q": q, "since": since, "until": until, "via": via, "failed": bool(failed), "page": max(0, page)}
+def _audit_filters(who: str = "", q: str = "", since: str = "", until: str = "", via: str = "", failed: str = "", page: int = 0, tests: str = "", kind: str = "", signins: str = ""):
+    return {"kind": kind if kind in audit.KINDS else "", "sign_ins": bool(signins), "tests": bool(tests), "who": who, "q": q, "since": since, "until": until, "via": via, "failed": bool(failed), "page": max(0, page)}
 
 
 async def _audit_page(request, user, f, pid=None, ws=None):
@@ -68,6 +68,11 @@ async def _audit_page(request, user, f, pid=None, ws=None):
     from .. import shownames
     seen = names if pid else None                # (a workspace's own log names only the workspaces this person sees)
     also = {"people": await shownames.like(f["who"], seen) if f["who"] else [], "items": audit.items_like(f["q"], pid)}
+    left_out = 0
+    if pid or f["sign_ins"] or f["q"] or f["via"] or f["failed"]:      # (signing in: only the platform's log has it, a line at its end until it's asked for)
+        f["sign_ins"] = True
+    elif not request.url.path.endswith(".csv") and f["kind"] in ("", "access"):
+        left_out = audit.signed(f["who"], f["since"], f["until"], f["tests"], also["people"])
     if request.url.path.endswith(".csv"):
         rows = audit.entries(pid, **{**f, "page": 0}, limit=100_000, **also)
         return Response(audit.to_csv(rows, names), media_type="text/csv; charset=utf-8",
@@ -78,12 +83,20 @@ async def _audit_page(request, user, f, pid=None, ws=None):
         audit.cut_visits(rows, pid, f, also, newer=bool(f["page"]), older=more)
     shown = await shownames.of({r["sub"] for r in rows} | {r["who"] for r in rows}, seen)
     logins: dict[str, set] = {}
+    lakehouses = {x["catalog"] for x in db.q("select catalog from lakehouses")}
     for r in rows:
+        if "visit" not in r:
+            r["on"], r["more"] = audit.on(r, lakehouses)
         r["person"] = next((shown[k] for k in (r["sub"], r["who"]) if k and shown[k] != k), r["who"])
         logins.setdefault(r["person"], set()).add(r["sub"] or r["who"])
     twins = {p for p, ids in logins.items() if len(ids) > 1}          # (two people of one name: their sign-in names too)
-    keep = urllib.parse.urlencode({k: ("1" if v is True else v) for k, v in f.items() if v and k != "page" and not (pid and k == "tests")})
-    return await page(request, "audit.html", user, rows=rows, more=more, twins=twins, f=f, names=names, base=base, keep=keep,
+    f["signins"] = request.query_params.get("signins") == "1" and not pid
+    keeps = {k: ("1" if v is True else v) for k, v in f.items() if v and k not in ("page", "sign_ins") and not (pid and k == "tests")}
+    keep = urllib.parse.urlencode(keeps)
+    chips = [("Everything", {}), *((label, {"kind": k}) for k, label in audit.KINDS.items()), ("Refused or failed", {"failed": "1"})]
+    chips = [(label, urllib.parse.urlencode({**{k: v for k, v in keeps.items() if k not in ("kind", "failed")}, **c}), c.get("kind", "") == f["kind"] and bool(c.get("failed")) == f["failed"])
+             for label, c in chips]
+    return await page(request, "audit.html", user, rows=rows, more=more, twins=twins, f=f, names=names, base=base, keep=keep, chips=chips, left_out=left_out,
                       days=audit.KEEP_DAYS, **({"ws": ws} if ws else {}))
 
 

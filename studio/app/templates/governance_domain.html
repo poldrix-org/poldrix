@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, gov_badges, gov_chips, people_pick %}
+{% from "_macros.html" import icon, gov_chips, gov_copy_note, gov_rows, people_pick %}
 {% block title %}{{ d.name }} · Data Governance{% endblock %}
 {% block crumbs %}<a href="/governance">Data Governance</a><span class="sep">/</span><span class="here">{{ d.name }}</span>{% endblock %}
 {% block content %}
@@ -7,7 +7,7 @@
 {% set may_term = 'owner' in powers or 'steward' in powers or 'admin' in powers %}
 <div class="page-head">
   <div><h1>{{ d.name }}</h1>
-    <div class="sub">{% if d.description %}{{ d.description }}{% elif owner_or_admin %}<a href="#edit-domain">Add a description</a>{% else %}No description.{% endif %}</div></div>
+    <div class="sub">{% if d.description %}{% set said = d.description.split('. ', 1) %}{{ said[0] }}{% if said | length > 1 %}. <details class="sub-more"><summary>More</summary><span>{{ said[1] }}</span></details>{% endif %}{% elif owner_or_admin %}<a href="#edit-domain">Add a description</a>{% else %}No description.{% endif %}</div></div>
   {% if owner_or_admin %}<div class="actions">
     <a role="button" class="secondary small" href="#edit-domain" id="edit-domain-button" onclick="location.hash = 'edit-domain'; setTimeout(() => document.querySelector('#edit-domain input[name=name]').focus(), 30); return false">Edit</a>
     {% if 'admin' in powers %}<form method="post" action="/governance/domains/{{ d.id }}/delete" data-confirm="Delete the domain {{ d.name }}?">
@@ -15,35 +15,26 @@
     {% if d.workspaces or terms %}<small class="muted">Remove its workspaces and terms first.</small>{% endif %}{% endif %}</div>{% endif %}
 </div>
 
-<div class="gov-summary" id="summary" data-tour="summary">
-  <div class="stat"><b>{{ total.tables }}</b><span>tables</span></div>
-  <div class="stat"><b>{{ ((100 * total.described / total.tables) | round | int) if total.tables else '—' }}{{ '%' if total.tables }}</b><span>described</span></div>
-  <div class="stat"><b>{{ ((100 * total.owned / total.tables) | round | int) if total.tables else '—' }}{{ '%' if total.tables }}</b><span>with an owner</span></div>
-  <div class="stat"><b>{{ total.certified }}</b><span>certified{% if total.expired %} · {{ total.expired }} ran out{% endif %}</span></div>
-</div>
-
-{% if full %}<p class="domain-links"><a href="/governance/domains/{{ d.id }}/best-practices">Best-practice score</a> <small class="muted">(how its workspaces follow the best practices)</small>
-  · <a href="/governance/demand?scope=domain:{{ d.id }}">Demand map</a> <small class="muted">(what other workspaces read of its tables)</small></p>{% endif %}
+<p class="gov-numbers" id="summary" data-tour="summary"><b>{{ total.tables }}</b> table{{ 's' if total.tables != 1 }}{% if total.tables %} · <b>{{ (100 * total.described / total.tables) | round | int }}%</b> described · <b>{{ (100 * total.owned / total.tables) | round | int }}%</b> with an owner{% endif %} · <b>{{ total.certified }}</b> certified{% if total.expired %} · <b>{{ total.expired }}</b> ran out{% endif %}</p>
 <nav class="tabs page-tabs" role="tablist" aria-label="{{ d.name }}">
   <a role="tab" href="#attention" aria-controls="tab-attention">Needs attention <small class="muted">({{ problems | length }})</small></a>
   <a role="tab" href="#workspaces" aria-controls="tab-workspaces">Workspaces <small class="muted">({{ hs | length }})</small></a>
 {% if dproducts %}  <a role="tab" href="#products" aria-controls="tab-products">Data products <small class="muted">({{ dproducts | length }})</small></a>
-{% endif %}{% if dq and dq.tables %}  <a role="tab" href="#quality" aria-controls="tab-quality">Quality</a>
+{% endif %}{% if dq and dq.tables %}  <a role="tab" href="#quality" aria-controls="tab-quality">Quality{% for k, label, n in counts if k == 'quality' %} <small class="error" title="Tables whose checks fail">({{ n }} failing)</small>{% endfor %}</a>
 {% endif %}  <a role="tab" href="#terms" aria-controls="tab-terms">Terms <small class="muted">({{ terms | length }})</small></a>
   <a role="tab" href="#members" aria-controls="tab-members">Members</a>
-  <a role="tab" href="#settings" aria-controls="tab-settings">Settings</a>
+{% if full %}  <a role="tab" aria-selected="false" href="/governance/domains/{{ d.id }}/best-practices" title="How its workspaces follow the best practices">Best practices</a>
+  <a role="tab" aria-selected="false" href="/governance/demand?scope=domain:{{ d.id }}" title="What other workspaces read of its tables">Demand map</a>
+{% endif %}  <a role="tab" href="#settings" aria-controls="tab-settings">Settings</a>
 </nav>
 <section role="tabpanel" id="tab-attention" aria-label="Needs attention">
 <span id="attention" data-tour="attention"></span>
-{{ gov_chips(counts, issue, '/governance/domains/' ~ d.id, 'attention') }}
+{{ gov_chips(counts, issue, '/governance/domains/' ~ d.id, 'attention') }}{{ gov_copy_note(counts) }}
 {% if problems %}
-<div class="scroll-list whole table-scroll"><table class="items panel">
+<div class="scroll-list whole table-scroll"><table class="items panel gov-todo">
   <caption class="sr-only">Tables in {{ d.name }} that need attention</caption>
-  <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th></tr></thead>
-  <tbody>{% for x in problems %}
-    <tr><td class="name"><a href="/governance/t/{{ x.pid }}/{{ x.catalog }}/{{ x.schema }}/{{ x.table }}">{{ icon('table', 'sm') }} {{ x.schema }}.{{ x.table }}</a> <small class="muted">{{ x.catalog }}</small></td>
-      <td>{{ names[x.pid] }}</td><td>{{ gov_badges(x.pid, x, x.pid in visible) }}</td></tr>
-  {% endfor %}</tbody></table></div>
+  <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th><th>What exactly</th><th><span class="sr-only">Do it</span></th></tr></thead>
+  <tbody>{{ gov_rows(problems, visible) }}</tbody></table></div>
 {% else %}<p class="muted">{{ 'Nothing: every table is described and owned, and nothing has run out.' if total.tables else 'No tables yet.' }}</p>{% endif %}
 </section>
 <section role="tabpanel" id="tab-workspaces" aria-label="Workspaces" hidden>
@@ -108,7 +99,7 @@
   {% for role, list_, help in [('owner', d.owners, 'Answer for the domain. Named by platform admins.'), ('steward', d.stewards, 'Keep its data described and certified, and its terms in order. Named by its owners.')] %}
   {% set may_name = (role == 'owner' and 'admin' in powers) or (role == 'steward' and owner_or_admin) %}
   {% set rgroups = role_groups | default([]) | selectattr('role', 'equalto', role) | list %}
-  <section class="panel" id="{{ role }}s" data-tour="{{ role }}s"><h3>{{ role | capitalize }}s <small class="muted">({{ list_ | length }})</small></h3>
+  <section class="panel" id="{{ role }}s" data-tour="{{ role }}s"><h2>{{ role | capitalize }}s <small class="muted">({{ list_ | length }})</small></h2>
     <p class="muted"><small>{{ help }}</small></p>
     {% set gnames = rgroups | map(attribute='name') | map('string') | list %}
     <table class="items members-table"><thead><tr><th>{{ role | capitalize }}</th>{% if may_name %}<th class="item-actions"><span class="sr-only">Actions</span></th>{% endif %}</tr></thead><tbody>

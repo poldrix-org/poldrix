@@ -75,6 +75,20 @@ LIST_TYPES = {"shortcuts": ("Shortcuts", "This workspace's shortcuts: where each
 LIST_GROUPS = {g: ts + tuple(t for t in LIST_TYPES if t.rstrip("s") in ts) for g, ts in GROUPS.items()}   # (the list's filters)
 
 
+SCREEN = 15                         # as many items as fit a screen: a list of more shows them in their groups
+
+
+def grouped(its: list[dict]) -> list[tuple[str, list[dict]]]:
+    """A list's items under their groups, in the groups' order, each by the order of its types (lakehouses first), then name. One
+    group without a name when they fit a screen."""
+    by_name = sorted(its, key=lambda i: i["name"].lower())
+    if len(its) <= SCREEN:
+        return [("", by_name)] if its else []
+    out = [(g, sorted((i for i in by_name if i["type"] in ts), key=lambda i: ts.index(i["type"]))) for g, ts in LIST_GROUPS.items()]
+    out.append(("Other", [i for i in by_name if not any(i["type"] in ts for ts in LIST_GROUPS.values())]))
+    return [(g, xs) for g, xs in out if xs]
+
+
 def listed(its: list[dict]) -> list[dict]:
     """The items a list shows (not the ones shown together as one, e.g. each shortcut: the Shortcuts item)."""
     return [i for i in its if not i.get("hidden")]
@@ -439,10 +453,10 @@ async def run_query(user, pid, target, sql, can_write, limit: int = 500):
 
 
 # ── catalog (everything you can see, across workspaces) ─────────────────
-async def catalog(user: User) -> list[dict]:
-    """Every table and view the person can see, across workspaces, lakehouses and schemas. Lakekeeper's listings are
+async def catalog(user: User, pid: str = "") -> list[dict]:
+    """Every table and view the person can see, across workspaces (or in one), lakehouses and schemas. Lakekeeper's listings are
     asked side by side (at most 16 at once), not one after the other: the same rows, in the same order."""
-    wss = await svc.workspaces(user)
+    wss = [w for w in await svc.workspaces(user) if not pid or w["project-id"] == pid]
     gate = asyncio.Semaphore(16)
 
     async def rest(path):

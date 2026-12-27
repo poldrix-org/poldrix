@@ -152,3 +152,37 @@ def test_renames_show_both_names():
     a.tool(u, "rename_item", False, {"workspace": "w", "name": "x", "new_name": "y"}, "no")
     d = [(r["ok"], __import__("json").loads(r["detail"])) for r in db.q("select * from audit order by id")]
     assert d[0] == (1, {"workspace": "w", "old_name": "x", "new_name": "y"}) and d[1][0] == 0 and d[1][1]["error"] == "no" and "old_name" not in d[1][1]
+
+
+# ── kinds of entries ──
+def test_what_an_action_is():
+    k = audit.kind_of
+    for action in ("Read through the OData feed", "Downloaded query results", "Read unmasked private data", "Export query result", "Previewed a visual query", "Read data in an app"):
+        assert k(action) == "read", action
+    for action in ("Added a member", "Shared an item", "Share table", "Changed row and column security", "Created an access token", "Signed in", "Signed in: Excel add-in", "Put a person in a group",
+                   "Let an app call a function", "Set the private data policy", "Subscribed to a data product", "Save table security"):
+        assert k(action) == "access", action
+    for action in ("Dropped a table", "Changed a data product", "Ran a pipeline", "Deleted a workspace as platform admin", "Something nobody named yet", "Write notebook", "Took an alert"):
+        assert k(action) == "change", action
+    assert k("Formatted a query") == k("Drafted quality checks with AI") == ""                       # (nothing read, nothing changed)
+    assert k("POST /members") == k(audit.NAMES["POST /members"]) == "access"                         # (older entries: by address)
+
+
+def test_kinds_are_chosen_in_the_query_so_pages_add_up(a, monkeypatch):
+    monkeypatch.setattr(audit, "PAGE", 2)
+    for i, action in enumerate(("Dropped a table", "Read data in an app", "Added a member", "Brand new thing", "Formatted a query") * 3):
+        audit.record("ann", "u1", "studio", action, "p", f"t{i}")
+    audit.record("ann", "u1", "studio", "Signed in")
+    seen = [e["action"] for p in range(3) for e in audit.entries(kind="change", page=p, limit=2)]
+    assert len(seen) == 6 and set(seen) == {"Dropped a table", "Brand new thing"} and [e["action"] for e in audit.entries(kind="change", limit=99)] == seen
+    n = {k: len(audit.entries(kind=k, limit=99)) for k in ("", *audit.KINDS, "nonsense")}
+    assert n == {"": 16, "read": 3, "change": 6, "access": 4, "nonsense": 16}
+    assert len(audit.entries(sign_ins=False, limit=99)) == 15 and audit.signed() == 1
+
+
+def test_an_entry_names_its_table_in_full():
+    e = lambda target, **d: audit.on({"target": target, "detail": d}, {"sales"})                     # noqa: E731
+    assert e("sales", schema="gold", table="orders", kind="rule") == ("sales.gold.orders", [("kind", "rule")])
+    assert e("sales / gold / orders") == ("sales.gold.orders", []) and e("report / 3") == ("report / 3", [])
+    assert e("", table="sales.gold.orders", keep_days="3") == ("sales.gold.orders", [("keep days", "3")])
+    assert e("76", error="no") == ("#76", []) and e("", format="xlsx") == ("", [("format", "xlsx")])

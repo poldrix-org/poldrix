@@ -19,13 +19,16 @@ async def mine(user) -> list[dict]:
     return [{"pid": w["project-id"], "name": w["project-name"], "write": a[1]} for w, a in zip(wss, acc) if a[0]]
 
 
-def alerts_of(w: dict, visible: set[str] = frozenset()) -> list[dict]:
+def alerts_of(w: dict, visible: set[str] = frozenset(), sub: str = "") -> list[dict]:
     """A workspace's alerts: {kind, name, url, what, state, on, last, last_text}; and for the page: lines (what's wrong, in plain
     words), under (what it watches, short), since (when that began), with (who is on it, None when nothing's wrong) and incident
     ({id, url}). One that doesn't look any more is "off", with what it last found. visible: the workspaces the person is in (an
-    incident of another workspace's table isn't named)."""
-    pid, out = w["pid"], []
-    base = {"pid": pid, "workspace": w["name"], "write": w["write"], "since": None, "with": None, "incident": None}
+    incident of another workspace's table isn't named). sub: the person, for what they may take."""
+    from . import datagov
+    pid, out, has = w["pid"], [], alerts.claims()
+    base = {"pid": pid, "workspace": w["name"], "write": w["write"], "since": None, "with": None, "incident": None, "take": ""}      # (take: what "Take it" sends)
+    info = datagov.all_info(pid) if sub and not w["write"] else {}                      # (a table's owner and steward act on its checks too)
+    taken = lambda kind, ref, state: {"with": has.get((kind, ref, state), "nobody yet"), "take": f"{kind}:{ref}"}      # noqa: E731
     firing_now = {r["pipeline_id"] for r in db.q("select distinct s.pipeline_id from alert_state s join pipelines p on p.id=s.pipeline_id where p.project_id=? and s.firing=1", pid)}
     for p in pl.list_for(pid):
         if not pl.is_alert(p):
@@ -40,19 +43,19 @@ def alerts_of(w: dict, visible: set[str] = frozenset()) -> list[dict]:
              "state": "off" if not on else "firing" if firing else "watching", "on": on, "last": ev[0]["at"] if ev else None, "last_text": rows,
              "lines": [], "under": f"SQL on {s.get('lakehouse', '')}", "off": "" if on else "schedule off" if scheduled else "no schedule"}
         if a["state"] == "firing":
-            a.update(lines=[f"{rows} found" if rows else "Its query finds rows"], since=a["last"], **{"with": "nobody yet"})
+            a.update(lines=[f"{rows} found" if rows else "Its query finds rows"], since=a["last"], **taken("alert", p["id"], "firing"))
         elif not on and firing and ev:
             a["found"] = f"{rows} found"
         out.append(a)
     for r in streamrules.list_for(pid):
         ev = streamrules.events(r["id"], 1)
-        recent = bool(ev) and time.time() - ev[0]["at"] < 3600
+        recent = bool(ev) and time.time() - ev[0]["at"] < streamrules.FIRING
         a = {**base, "kind": "stream", "name": r["name"], "url": f"/w/{pid}/rules/{r['id']}", "what": f"on {r['stream']}: {streamrules.describe(r['definition'])}", "id": r["id"],
              "state": "off" if not r["enabled"] else "error" if r["error"] else "firing" if recent else "watching", "on": bool(r["enabled"]), "last": ev[0]["at"] if ev else None,
              "last_text": (f"{ev[0]['key']} {ev[0]['what']}".strip() if ev else "") or r["error"], "lines": [], "off": ""}
         a["under"] = a["what"]
         if a["state"] in ("error", "firing"):
-            a.update(lines=[r["error"] if a["state"] == "error" else a["last_text"] or "It fired"], since=a["last"] if a["state"] == "firing" else None, **{"with": "nobody yet"})
+            a.update(lines=[r["error"] if a["state"] == "error" else a["last_text"] or "It fired"], since=a["last"] if a["state"] == "firing" else None, **taken("stream", r["id"], a["state"]))
         out.append(a)
     incidents = qualityincidents.open_by_table(pid)
     for t in quality.list_for(pid):
@@ -74,7 +77,12 @@ def alerts_of(w: dict, visible: set[str] = frozenset()) -> list[dict]:
             began = [_began(c["history"]) for c in bad]
             a["since"] = i["opened_at"] if i else min(began) if all(began) else None
             seen = i and (i["project_id"] == pid or i["project_id"] in visible)
-            a["with"] = (i["owner_name"] or "nobody yet") if seen else "the team of a table it's written from" if i else "nobody yet"
+            if i:
+                a["with"], a["take"] = ((i["owner_name"] or "nobody yet"), f"incident:{i['id']}") if seen else ("the team of a table it's written from", "")
+            else:
+                a.update(taken("quality", t["id"], "failing"))
+            ti = info.get(datagov.table_ref(t["catalog"], t["schema_name"], t["table_name"])) or {}
+            a["may"] = bool(sub) and sub in (ti.get("owner_sub"), ti.get("steward_sub"), i and i["owner_sub"])
             a["incident"] = {"id": i["id"], "url": f"/w/{i['project_id']}/quality/incidents/{i['id']}", "accepted_until": i["accepted_until"]} if seen else None
         elif not looks:
             a["off"] = "not checked lately" if t["checked"] else "not checked yet"
@@ -165,14 +173,71 @@ def _began(history: list[dict]) -> float | None:
     return None if len(history) >= 30 else at
 
 
+def may_take(user, a: dict) -> bool:
+    """Shown "Take it": nobody has it, and it's theirs to act on (take() asks again)."""
+    return bool(a["take"]) and a["with"] == "nobody yet" and (a["write"] or a.get("may", False) or getattr(user, "kind", "") == "admin")
+
+
+async def take(user, pid: str, target: str):
+    """Somebody takes a firing alert of this workspace: "alert:<pipeline>", "stream:<rule>", "quality:<table>" (its checks, with no
+    incident) or "incident:<id>". The same people as for a quality incident (qualityincidents.may_act)."""
+    from .services import ApiError, Forbidden
+    kind, _, ref = str(target).partition(":")
+    ref = int(ref) if ref.isdigit() else 0
+    if kind == "incident":
+        i = qualityincidents.get(ref)
+        if not i or i["state"] == "closed" or not await qualityincidents.may_act(user, i):
+            raise Forbidden("Its owner, the table's steward and the workspace's writers act on it.")
+        qualityincidents.assign(ref, user.sub, user.name or user.username)
+        return
+    mine = kind in ("alert", "stream", "quality") and next((a for a in alerts_of({"pid": pid, "name": "", "write": False}) if a["take"] == f"{kind}:{ref}"), None)
+    if not mine:
+        raise ApiError("That alert doesn't fire any more.")
+    if kind == "quality":
+        t = db.q("select * from quality_tables where id=?", ref)[0]
+        ok = await qualityincidents.may_act(user, {**{k: t[k] for k in ("project_id", "catalog", "schema_name", "table_name")}, "owner_sub": None})
+    else:
+        ok = getattr(user, "kind", "") == "admin" or (await nbstore.access(user, pid))[1]
+    if not ok:
+        raise Forbidden("The workspace's contributors and admins take its alerts.")
+    if mine["with"] != "nobody yet":                                                      # (somebody was first)
+        raise ApiError(f"{mine['with']} has it already.")
+    alerts.take(kind, ref, "failing" if kind == "quality" else mine["state"], user)
+
+
 async def all_alerts(user, ws: str = "", kind: str = "", state: str = "") -> list[dict]:
     out, wss = [], await mine(user)
     visible = {w["pid"] for w in wss}
     for w in wss:
         if not ws or w["pid"] == ws:
-            out += alerts_of(w, visible)
+            out += alerts_of(w, visible, user.sub)
     out = [a for a in out if (not kind or a["kind"] == kind) and (not state or a["state"] == state)]
     return sorted(out, key=lambda a: (ORDER.index(a["state"]), -(a["last"] or 0), a["name"].lower()))
+
+
+# ── what somebody who only reads opens (home) ─────────────────────────────
+async def to_open(user, wss: dict[str, str]) -> list[dict] | None:
+    """The reports and apps somebody who only reads may open, across their workspaces ({pid: name}), what they opened last first:
+    [{type, name, url, where}]. None: they make things somewhere (home shows what they worked on). A workspace's reports, the ones
+    shared with it and its published apps are its viewers' (report_page._no_reader, apps.VIEWERS), not its readers'."""
+    from . import dataroles, finder, recycle
+    if getattr(user, "kind", "") == "admin" or not wss:
+        return None
+    roles = dict(zip(wss, await asyncio.gather(*(dataroles.role_of(user, p) for p in wss))))
+    if set(roles.values()) - {"viewer", "reader"}:
+        return None
+    views = [p for p, r in roles.items() if r == "viewer"]
+    if not views:
+        return []
+    here, gone = ",".join("?" * len(views)), recycle.workspaces()
+    rows = db.q(f"select 'report' as type, project_id as pid, dashboard_id as id, title as name, project_id as owner from reports where project_id in ({here}) "
+                "union select 'report', s.to_pid, r.dashboard_id, r.title, s.project_id from item_shares s join reports r on r.dashboard_id=cast(s.ref as integer) "
+                f"and r.project_id=s.project_id where s.kind='report' and s.to_pid in ({here}) "
+                f"union select 'app', project_id, id, name, project_id from apps where project_id in ({here}) and coalesce(code, '') != ''", *views, *views, *views)
+    opened = finder.opened_urls(user.sub)
+    out = [{"type": r["type"], "name": r["name"], "where": wss[r["pid"]], "url": f"/w/{r['pid']}/{'report' if r['type'] == 'report' else 'apps'}/{r['id']}"}
+           for r in rows if r["owner"] not in gone]
+    return sorted(out, key=lambda x: (-opened.get(x["url"], 0), x["name"].lower()))
 
 
 # ── what needs somebody (home) ────────────────────────────────────────────
@@ -216,13 +281,61 @@ def _ago(seconds: float) -> str:
     return f"{round(m / 1440)} days"
 
 
+def _firing(rows: list[dict], most: int = 3) -> list:
+    """Home's lines of what fires: its name, what's wrong, who has it; ({"text", "nobody"}: nobody has it yet)."""
+    out: list = []
+    for a in rows[:most]:
+        who, wrong = a.get("with") or "", (a.get("lines") or [""])[0]
+        text = f"{a.get('name', '')}: {wrong}" if wrong and a["kind"] != "alert" else a.get("name", "")      # (an SQL alert's name says it)
+        out.append({"text": text, "nobody": True} if who in ("", "nobody yet") else {"text": f"{text}, with {who}", "nobody": False})
+    return out + ([{"text": f"and {len(rows) - most} more", "nobody": False}] if len(rows) > most else [])
+
+
+async def _asks(user) -> dict | None:
+    """Home's card of who waits for this person's answer: to join, workspaces for a domain (wsrequests), and what the governance
+    to-do lists (waiting.for_person)."""
+    from . import datagov, waiting, wsrequests
+    asks, answers = [], []
+    try:
+        asks = await wsrequests.waiting_for(user)
+        answers = await waiting.for_person(user, await datagov.workspace_names())
+    except Exception as e:                               # noqa: BLE001 — the rest stands
+        log.info("requests: %s", e)
+    n = len(asks) + len(answers)
+    if not n:
+        return None
+    kinds = {x["what"] for x in asks}
+    lines = [{"text": f"{x['title']}{', ' + x['where'] if x['where'] else ''}", "nobody": False} for x in answers[:3]] + \
+        ([{"text": f"and {len(answers) - 3} more", "nobody": False}] if len(answers) > 3 else [])
+    about = "" if not asks else "To join your workspaces" if kinds == {"join"} else "Workspaces proposed for your domain" if kinds == {"domain"} else "About workspaces"
+    return {"n": n, "what": f"request{'' if n == 1 else 's'} to answer", "url": (answers[0]["url"] if n == 1 else "/governance#todo") if answers else asks[0]["url"],
+            "level": "warn", "lines": lines, "about": about}
+
+
+def _platform(user) -> dict | None:
+    """The platform's own problems, for its admins."""
+    from . import platformalerts
+    if getattr(user, "kind", "") != "admin":
+        return None
+    try:
+        rows = platformalerts.recent(0)["open"]
+    except Exception as e:                               # noqa: BLE001
+        log.info("platform alerts: %s", e)
+        return None
+    if not rows:
+        return None
+    n = len(rows)
+    return {"n": n, "what": f"platform problem{'' if n == 1 else 's'}", "url": "/admin/status", "level": "bad" if any(r["level"] == "bad" for r in rows) else "warn",
+            "lines": [{"text": r["text"], "nobody": False} for r in rows[:3]] + ([{"text": f"and {n - 3} more", "nobody": False}] if n > 3 else []), "about": ""}
+
+
 async def _count_needs(user) -> list[dict]:
     from . import datagov, monitor, services as svc
-    out = []
+    out = [x for x in (await _asks(user), _platform(user)) if x]                # (somebody waits: first)
     firing = grouped(await all_alerts(user, state="firing"))        # (the lines the page shows behind the link)
     if firing:
         kinds = {k: sum(a["kind"] == k for a in firing) for k in KINDS}
-        out.append({"n": len(firing), "what": f"alert{'' if len(firing) == 1 else 's'} firing", "url": "/alerts?state=firing", "level": "bad",
+        out.append({"n": len(firing), "what": f"alert{'' if len(firing) == 1 else 's'} firing", "url": "/alerts?state=firing", "level": "bad", "lines": _firing(firing),
                     "about": "Tables behind or failing their checks" if kinds["quality"] == len(firing) else
                     ", ".join(f"{n} {KINDS[k][0].lower() + KINDS[k][1:] if k != 'alert' else KINDS[k]}" for k, n in kinds.items() if n)})
     wss = {w["project-id"]: w["project-name"] for w in await svc.my_workspaces(user)}
@@ -232,16 +345,6 @@ async def _count_needs(user) -> list[dict]:
     todo = datagov.todo_count(user)
     if todo:
         out.append({"n": todo, "what": f"table{'' if todo == 1 else 's'} need{'s' if todo == 1 else ''} you", "url": "/governance", "level": "warn", "about": "Your Data Governance to-do"})
-    from . import wsrequests
-    try:
-        asks = await wsrequests.waiting_for(user)
-    except Exception as e:                               # noqa: BLE001 — the rest stands
-        log.info("requests about workspaces: %s", e)
-        asks = []
-    if asks:
-        kinds = {x["what"] for x in asks}
-        out.append({"n": len(asks), "what": f"request{'' if len(asks) == 1 else 's'} to answer", "url": asks[0]["url"], "level": "warn",
-                    "about": "To join your workspaces" if kinds == {"join"} else "Workspaces proposed for your domain" if kinds == {"domain"} else "About workspaces"})
     return out
 
 

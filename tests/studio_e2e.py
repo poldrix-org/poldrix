@@ -3706,7 +3706,7 @@ def audit_renames(c: Ctx):
     O, W, strip = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}", lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())
     h, x = c.studio_token(c.user), c.run
     log_ = lambda: strip(c.s.get(f"{W}/audit").text)
-    both = lambda a, b: f"old name: {a} new name: {b}" in log_()
+    both = lambda a, b: f"old name: {a} · new name: {b}" in log_()
     r = c.s.post(f"{W}/queries", headers=O, data={"name": f"Qa {x}", "target": f"lakehouse:{c.lh}", "sql": "SELECT 1"})
     q = r.url.rsplit("/", 1)[1]
     c.s.post(f"{W}/items/rename", headers=O, data={"ref": f"query:{q}", "name": f"Qb {x}"})

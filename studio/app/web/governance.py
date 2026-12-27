@@ -433,9 +433,9 @@ async def gov_table_columns(request: Request, pid: str, catalog: str, schema: st
 
 
 @router.get("/governance", response_class=HTMLResponse)
-async def governance_page(request: Request, issue: str = "", gq: str = "", gdomain: str = "", all: int = 0, user: User = Depends(current_user)):
+async def governance_page(request: Request, issue: str = "", gq: str = "", gdomain: str = "", all: int = 0, domain: str = "", user: User = Depends(current_user)):
     """Data Governance: tabs for the person's to-do, the domains and the glossary (gq, gdomain: its search).
-    The to-do is production's; all=1: dev and test workspaces too."""
+    The to-do is production's; all=1: dev and test workspaces too; domain: only that domain's tables (0: those of none)."""
     from .. import aiconfig, dlp, waiting as waits
     names = await _all_workspaces()
     ds = datagov.domains()
@@ -454,11 +454,14 @@ async def governance_page(request: Request, issue: str = "", gq: str = "", gdoma
     datagov.counted(user.sub, len(production) + len(shares["shares"]))
     early = len(todo) - len(production)
     todo = todo if all else production
+    issue, in_domain = issue if issue in datagov.ISSUES else "", int(domain) if domain.isdigit() else None
+    here = [t for t in todo if in_domain is None or (t["domain_id"] or 0) == in_domain]
     waiting = {(r["project_id"], r["ref"]) for r in db.q("select distinct project_id, ref from doc_drafts where status='open'")} if todo else set()
-    return await page(request, "governance.html", user, domains=ds, health=health, mine=mine, todo_all=todo, issue=issue if issue in datagov.ISSUES else "",
+    return await page(request, "governance.html", user, domains=ds, health=health, mine=mine, todo_all=todo, issue=issue, in_domain=in_domain,
+                      by_domain=datagov.todo_domains(todo, ds, mine),
                       answers=await waits.for_person(user, names), share_todo=shares["shares"], product_hints=shares["products"],
-                      todo=datagov.grouped([t for t in todo if issue in t["kinds"]] if issue in datagov.ISSUES else todo), early=early, with_all=bool(all),
-                      waiting=waiting, may_ai=aiconfig.model_for("docs") is not None and aiconfig.allowed(user), counts=datagov.issue_counts(todo),
+                      parts=datagov.todo_parts([t for t in here if not issue or issue in t["kinds"]], user.sub, ds, fold=not issue and in_domain is None), early=early, with_all=bool(all),
+                      waiting=waiting, may_ai=aiconfig.model_for("docs") is not None and aiconfig.allowed(user), counts=datagov.issue_counts(here),
                       glossary=_glossary(user, gq, gdomain, ds), om=f"https://governance.{config.DOMAIN}", visible=await _member_of(user),
                       owns_any=bool(db.q("select 1 from asset_info where owner_sub=? or steward_sub=? limit 1", user.sub, user.sub)),
                       dlp_p=dlp.policy("platform"))
@@ -539,7 +542,7 @@ async def gov_domain(request: Request, did: int, issue: str = "", dirq: str = ""
     admin_of = set(mine) if user.kind == "admin" else (                 # (workspaces this person may add: those they administer)
         {x for x, acts in zip(mine, await asyncio.gather(*(svc.allowed(user, x) for x in mine))) if "read_grants" in acts}
         if powers & {"owner"} else set())
-    problems = datagov.by_severity([{**x, "pid": pid} for pid, h in hs.items() for x in h["problems"]])
+    problems = datagov.by_severity([{**x, "pid": pid, "workspace": names.get(pid, "")} for pid, h in hs.items() for x in h["problems"]])
     issue = issue if issue in datagov.ISSUES else ""
     from .. import products as _pr, productsubs as _ps, productwarranty as _pw
     dproducts = []
@@ -599,7 +602,7 @@ async def ws_best_practices(request: Request, pid: str, user: User = Depends(cur
     got = await bestpractice.score(pid)
     if request.query_params.get("part"):                # (the summary on the workspace's Settings › Governance tab)
         return _part(request, "_bp_card.html", pid=pid, **got)
-    return await page(request, "best_practices.html", user, title=names[pid], back=f"/w/{pid}/settings#tab-governance", score=got["score"],
+    return await page(request, "best_practices.html", user, ws={"project-id": pid, "project-name": names[pid]}, title=names[pid], back=f"/w/{pid}/settings#tab-governance", score=got["score"],
                       workspaces=[{"pid": pid, "workspace": names[pid], **got}], visible={pid})
 
 

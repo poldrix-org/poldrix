@@ -46,10 +46,11 @@
 {% endif %}
 {% set present = items | map(attribute='type') | unique | list %}
 {% set can_find = (all_count or 0) > 6 and (items or tree) %}
-{% if present | length > 1 or tree or can_find %}<div class="list-tools ws-tools">
-{% if present | length > 1 %}<div class="chips" id="filters">
-  <button class="chip active" data-types="">All</button>
-  {% for g, types in (list_groups or item_groups).items() if types | select('in', present) | list %}<button class="chip" data-types="{{ types | join(' ') }}">{{ g }}</button>
+{% if present | length > 1 or tree or can_find or failing %}<div class="list-tools ws-tools">
+{% if present | length > 1 or failing %}<div class="chips" id="filters" role="group" aria-label="Show">
+  <button type="button" class="chip active" aria-pressed="true" data-types="">All</button>
+  {% if failing %}<button type="button" class="chip bad" aria-pressed="false" data-types="failing" title="What failed last time it ran">Failing {{ failing }}</button>{% endif %}
+  {% for g, types in (list_groups or item_groups).items() if types | select('in', present) | list %}<button type="button" class="chip" aria-pressed="false" data-types="{{ types | join(' ') }}">{{ g }}</button>
   {% endfor %}
 </div>{% endif %}
 {% if tree or can_find %}<div class="ws-find">{% if tree %}<button type="button" class="small secondary" id="expand-all" aria-pressed="false">Expand all</button>{% endif %}
@@ -57,7 +58,7 @@
 </div>{% endif %}
 
 {% if items or subfolders %}
-<table class="items panel" id="items">
+<table class="items panel ws-items{{ ' has-runs' if last_runs is not none }}" id="items">
   <thead><tr><th>Name</th><th>Type</th><th>Details</th>{% if last_runs is not none %}<th>Last run</th>{% endif %}<th>Modified</th>{% if can_write %}<th></th>{% endif %}</tr></thead>
   <tbody>
   {% if crumbs_path %}
@@ -69,10 +70,10 @@
   {% set marks = marks_for(ws['project-id']) %}
   {# one item's row; depth > 0: inside a folder shown folded (static/style.css .nested) #}
   {% macro item_row(it, marks, depth=0, parent=none, anc=[]) %}
-    <tr data-type="{{ it.type }}"{% if depth %} class="nested" data-parent="{{ parent }}" data-anc="{{ anc | join(' ') }} {{ parent }}" style="--depth:{{ depth }}" hidden{% endif %}{% if can_write and it.ref %} draggable="true" data-ref="{{ it.ref }}"{% endif %} data-name="{{ it.name }}">
-      <td class="name">{% if it.url and is_item(it.url) %}{% set on = item_key(it.url) in starred_items %}<button type="button" class="row-star" data-url="{{ it.url }}" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Favorite: {{ it.name }}" title="{{ 'A favorite: on your home page' if on else 'Favorite: keep it on your home page' }}">{{ '★' if on else '☆' }}</button>{% else %}<span class="row-star-gap"></span>{% endif %}{% if it.url %}<a href="{{ it.url }}">{{ icon(it.type) }} {{ it.name }}</a>{% else %}{{ icon(it.type) }} {{ it.name }}{% endif %} {{ mark_badges(marks.get(it.ref)) }}</td>
+    <tr data-type="{{ it.type }}"{% if depth %} class="nested" data-parent="{{ parent }}" data-anc="{{ anc | join(' ') }} {{ parent }}" style="--depth:{{ depth }}" hidden{% endif %}{% if can_write and it.ref %} draggable="true" data-ref="{{ it.ref }}"{% endif %} data-name="{{ it.name }}"{% if last_runs is not none and last_runs.get(it.ref, {}).status == 'failed' %} data-failing="1"{% endif %}>
+      <td class="name">{% if it.url and is_item(it.url) %}{% set on = item_key(it.url) in starred_items %}<button type="button" class="row-star" data-url="{{ it.url }}" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Favorite: {{ it.name }}" title="{{ 'A favorite: on your home page' if on else 'Favorite: keep it on your home page' }}">{{ '★' if on else '☆' }}</button>{% else %}<span class="row-star-gap"></span>{% endif %}{% if it.url %}<a href="{{ it.url }}">{{ icon(it.type) }} <span title="{{ it.name }}">{{ it.name }}</span></a>{% else %}{{ icon(it.type) }} {{ it.name }}{% endif %} {{ mark_badges(marks.get(it.ref)) }}</td>
       <td>{{ item_types[it.type][0] }}</td>
-      <td><small>{{ it.detail }}</small></td>
+      <td><small title="{{ it.detail }}">{{ it.detail }}</small></td>
       {% if last_runs is not none %}<td class="ws-last-run">{% set lr = last_runs.get(it.ref) %}{% if lr %}<a href="{{ lr.url }}" title="{{ lr.start | rel }}: open the run">{{ run_status(lr.status) }}</a><small class="muted">{{ lr.start | ts }}</small>{% endif %}</td>{% endif %}
       <td style="white-space:nowrap"><small>{{ when(it.modified) }}</small></td>
       {% if can_write %}<td class="item-actions">{% if it.ref %}{% set tl = item_types[it.type][0] %}{{ item_menu(ws['project-id'], it.ref, it.name, tl if tl[1:2].isupper() else tl | lower,
@@ -107,7 +108,8 @@
     {{ loop(n.children) }}
     {% for it in n['items'] %}{{ item_row(it, marks, n.anc | length + 1, n.f.id, n.anc) }}{% endfor %}
   {% endfor %}
-  {% for it in items | sort(attribute='name') %}{{ item_row(it, marks) }}{% endfor %}
+  {% for g, its in groups %}{% if g %}<tr class="group-row" data-group-row><th colspan="{{ 4 + (1 if can_write else 0) + (1 if last_runs is not none else 0) }}" scope="rowgroup">{{ g }} <small data-n>{{ its | length }}</small></th></tr>{% endif %}
+  {% for it in its %}{{ item_row(it, marks) }}{% endfor %}{% endfor %}
   </tbody>
 </table>
 <p class="muted" id="items-none" hidden>No item of that name{% if folder %} in this folder{% endif %}.</p>
@@ -171,12 +173,20 @@
   const key = 'poldrix.ws.open.' + {{ ws['project-id'] | tojson }};
   let open;
   try { open = new Set(JSON.parse(localStorage.getItem(key) || '[]').map(String)); } catch (e) { open = new Set(); }
-  const rows = () => [...document.querySelectorAll('#items tbody tr')];
+  const rows = () => [...document.querySelectorAll('#items tbody tr:not([data-group-row])')];
   const save = () => { try { localStorage.setItem(key, JSON.stringify([...open])); } catch (e) {} };
   let want = [], words = [];
   const box = document.getElementById('items-q'), norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const fits = (r) => (!want.length || want.includes(r.dataset.type)) && words.every(w => norm(r.dataset.name).includes(w));
+  const fits = (r) => (!want.length || (want[0] === 'failing' ? !!r.dataset.failing : want.includes(r.dataset.type))) && words.every(w => norm(r.dataset.name).includes(w));
   const found = () => rows().filter(r => !r.classList.contains('up-row') && fits(r));
+  function heads() {                   // a group's heading counts what's shown of it, and goes with its last item
+    let head = null, n = 0;
+    const done = () => { if (head) { head.hidden = !n; head.querySelector('[data-n]').textContent = n; } };
+    for (const r of document.querySelectorAll('#items tbody tr')) {
+      if (r.hasAttribute('data-group-row')) { done(); head = r; n = 0; } else if (!r.hidden && r.style.display !== 'none') n++;
+    }
+    done();
+  }
   function show() {
     const some = want.length || words.length;
     document.getElementById('items-none').hidden = !words.length || found().length > 0;
@@ -190,6 +200,7 @@
     const all = document.querySelectorAll('[data-toggle]'), ea = document.getElementById('expand-all');
     if (ea) { const every = all.length && [...all].every(b => open.has(b.dataset.toggle));
       ea.textContent = every ? 'Collapse all' : 'Expand all'; ea.setAttribute('aria-pressed', String(!!every)); ea.hidden = !!some; }
+    heads();
   }
   document.addEventListener('click', (e) => {
     const t = e.target.closest && e.target.closest('[data-toggle]');
@@ -200,11 +211,16 @@
       save(); show();
     }
   });
-  document.querySelectorAll('#filters .chip').forEach(b => b.addEventListener('click', () => {
-    document.querySelectorAll('#filters .chip').forEach(x => x.classList.toggle('active', x === b));
+  const chips = [...document.querySelectorAll('#filters .chip')], kindKey = 'poldrix.ws.kind.' + {{ ws['project-id'] | tojson }};
+  const choose = (b) => {
+    chips.forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', String(x === b)); });
     want = (b.dataset.types || '').split(' ').filter(Boolean);
-    show();
+  };
+  chips.forEach(b => b.addEventListener('click', () => {
+    choose(b); show();
+    try { localStorage.setItem(kindKey, b.dataset.types || ''); } catch (e) {}
   }));
+  try { const was = localStorage.getItem(kindKey), b = was && chips.find(x => x.dataset.types === was); if (b) choose(b); } catch (e) {}      // (what was chosen here last)
   if (box) {                           // by name, wherever it is (folders aside); Enter opens the first, Escape clears
     const typed = () => { words = norm(box.value).split(/\s+/).filter(Boolean); show(); };
     box.addEventListener('input', typed);

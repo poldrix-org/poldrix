@@ -1,16 +1,14 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, contents_count %}
-{% block title %}Workspaces{% endblock %}
+{% block title %}{{ "New workspace" if new else "Workspaces" }}{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Workspaces</h1><div class="sub">Each workspace has its own members, items and identity.</div></div>
-  <div class="actions"><a role="button" class="secondary" href="/deployments">Deployment</a>{% if can_create %}<a role="button" href="/workspaces/new">+ New workspace</a>{% endif %}</div>
+  <div>{% if new %}<h1>New workspace</h1><div class="sub">You become its admin; a workspace identity (pipelines, streams) and its real-time resources are set up with it.{% if can_create and quota_left is not none %} You can create {{ quota_left }} more.{% endif %}</div>{% else %}<h1>Workspaces</h1><div class="sub">Each workspace has its own members, items and identity.</div>{% endif %}</div>
+  {% if not new %}<div class="actions"><a role="button" class="secondary" href="/deployments">Deployment</a>{% if can_create %}<a role="button" href="/workspaces/new">+ New workspace</a>{% endif %}</div>{% endif %}
 </div>
 {% if new and not can_create %}
 <div class="notice">{% if account_kind == 'guest' %}Your account can join workspaces but not create them: ask a platform admin to make you a creator.{% else %}You've reached your workspace limit: delete one, or ask a platform admin for a higher limit.{% endif %}</div>
 {% elif new %}
-<h2 style="margin-top:0">New workspace</h2>
-<p class="muted">You become its admin; a workspace identity (pipelines, streams) and its real-time resources are set up with it.{% if quota_left is not none %} You can create {{ quota_left }} more.{% endif %}</p>
 {% include "_templates.html" %}
 {% endif %}
 {% if new %}<p><a href="/workspaces">All your workspaces</a></p>{% else %}

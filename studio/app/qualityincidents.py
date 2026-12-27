@@ -237,6 +237,8 @@ def _settle(now: float | None = None):
 def forget_table(tid: int):
     """A table's checks are gone: its incidents close, and it leaves others."""
     now = time.time()
+    from . import alerts
+    alerts.unclaim("quality", tid)
     db.x("delete from quality_incident_checks where table_id=? and role='affected'", tid)
     db.x("update quality_incidents set state='closed', closed_at=?, closed_how='its checks were removed', updated_at=? where table_id=? and state != 'closed'", now, now, tid)
 

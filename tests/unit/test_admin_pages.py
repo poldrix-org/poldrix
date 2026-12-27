@@ -487,10 +487,10 @@ def test_a_visit_to_an_app_is_one_line_with_its_queries(story):
         r = story.get(path)
         rows = _rows(r.text)
         assert r.status_code == 200 and len(rows) == 4, (path, len(rows))
-        assert "Show the query" in rows[0] and "Mia Berg" in rows[0] and 'title="mia@example.org"' in rows[0]
+        assert "1 query" in rows[0] and "Mia Berg" in rows[0] and 'title="mia@example.org"' in rows[0]
         assert "refused" in rows[1] and "no access &lt;now&gt;" in rows[1] and "Sales Performance" in rows[1]
         assert "Noor Haddad" in rows[2]
-        assert "Show the 5 queries" in rows[3] and "Sales Performance" in rows[3] and "Read gold_core.fact_sales, gold_sales.rhythm" in rows[3] and "&lt;b&gt;" in rows[3]
+        assert "5 queries" in rows[3] and "Sales Performance" in rows[3] and "Read gold_core.fact_sales, gold_sales.rhythm" in rows[3] and "&lt;b&gt;" in rows[3]
         assert "Opened an app" in rows[3] and " x" not in re.search(r"Read [^<]*", rows[3])[0]
     csv = story.get("/admin/audit.csv").text.strip().splitlines()
     assert len(csv) == 9 and "Opened an app" not in "".join(csv)             # (the log itself: every entry, as it was)
@@ -516,8 +516,8 @@ def test_a_visit_cut_by_the_page_says_so(story, monkeypatch):
     for i in range(5):
         _read(now + i * 10)
     first, second = story.get("/admin/audit").text, story.get("/admin/audit?page=1").text
-    assert "Show the 3 queries" in first and "more on the older page" in first and "Older</a>" in first
-    assert "Show the 2 queries" in second and "more on the newer page" in second
+    assert "3 queries" in first and "more on the older page" in first and "Older</a>" in first
+    assert "2 queries" in second and "more on the newer page" in second
     _read(now + 9000)
     assert "more on" in story.get("/admin/audit").text and "more on the older page" not in _rows(story.get("/admin/audit").text)[0]
 

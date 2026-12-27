@@ -166,39 +166,68 @@ def test_one_broken_pipeline_links_to_its_page_and_none_makes_no_card():
     assert (card["what"], card["url"], card["lines"], card["about"]) == ("pipeline still failing", "/w/w1/pipelines/7", ["pl_x, since 3 days ago"], "")
 
 
-# ── good runs in a row share a line ─────────────────────────────────────────────────────────────────────────────────
-def test_good_runs_in_a_row_fold_and_everything_else_keeps_its_line(web):
+# ── a pipeline's good runs of a day share a line ────────────────────────────────────────────────────────────────────
+def noon(days):
+    """How long ago it was noon `days` days back, in the platform's time zone (so a test's runs stay on one day)."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from app import schedules
+    now = datetime.now(ZoneInfo(schedules.TZ))
+    return (now - (now - timedelta(days=days)).replace(hour=12, minute=0, second=0, microsecond=0)).total_seconds()
+
+
+def test_a_days_good_runs_share_a_line_and_everything_else_keeps_its_own(web):
     p, q = pipeline("pl_often", STEPS), pipeline("pl_night", STEPS)
-    for i, st in enumerate(["STARTED", *["SUCCESS"] * 4, "FAILURE", "FAILURE", "FAILURE", "SUCCESS", "SUCCESS", *["SUCCESS"] * 3]):
-        add(f"o{i:02}", p if i not in (8, 9) else q, st, 100 + i * 300, took=10 + i, by="noor@example.com" if i == 2 else "schedule", trigger="manual" if i == 2 else "schedule")
+    for i, st in enumerate(["STARTED", *["SUCCESS"] * 4, "FAILURE", "FAILURE", "FAILURE", "SUCCESS", *["SUCCESS"] * 3]):
+        add(f"o{i:02}", p if i != 8 else q, st, noon(1) + i * 300, took=10 + i, by="noor@example.com" if i == 2 else "schedule", trigger="manual" if i == 2 else "schedule")
+    add("old1", p, "SUCCESS", noon(2)), add("old2", p, "SUCCESS", noon(2) + 60)                    # (the day before: its own line)
     got = mon.runs(web.me, W, fold=True)
-    assert [(r["run_id"], r["fold"] and r["fold"]["n"]) for r in got["rows"]] == [("o00", None), ("o01", 4), ("o05", None), ("o06", None), ("o07", None), ("o08", None), ("o09", None), ("o10", 3)]
+    assert [(r["run_id"], r["fold"] and r["fold"]["n"]) for r in got["rows"]] == [("o00", None), ("o01", 7), ("o05", None), ("o06", None), ("o07", None), ("o08", None), ("old1", 2)]
     fold = got["rows"][1]["fold"]
-    assert fold["mixed"] and round(fold["took"]) == 12 and round(fold["last"] - fold["first"]) == 900 and not got["rows"][-1]["fold"]["mixed"]
-    assert got["total"] == 13 and got["counts"] == {"failed": 3, "running": 1, "success": 9, "canceled": 0} and (got["from"], got["to"]) == (1, 13)
+    assert {b["by"] for b in fold["bys"]} == {"noor@example.com", "schedule"} and round(fold["took"]) == 14 and round(fold["last"] - fold["first"]) == 3000
+    assert got["total"] == 14 and got["counts"] == {"failed": 3, "running": 1, "success": 10, "canceled": 0} and (got["from"], got["to"]) == (1, 14)
     page = web.get("/monitor").text
-    assert "Show all 4 runs" in page and "4 succeeded" in text(page) and "about 12 s" in text(page)
+    t = text(page)
+    assert "7 succeeded" in t and "about 14 s" in t and "Show all" in t and "Succeeded 10" in t and "Noor Bakker" in t and "noor@example.com" not in page.split('id="monitor-body"')[1]
     opened = web.get(h.unescape(re.search(r'hx-get="(/monitor/fold[^"]+)"', page)[1])).text
-    assert [x for x in re.findall(r"/runs/(o\d+)\"", opened)] == ["o01", "o02", "o03", "o04"] and "fold-toggle" not in opened
+    assert re.findall(r"/runs/(o\d+)\"", opened) == ["o01", "o02", "o03", "o04", "o09", "o10", "o11"] and "fold-toggle" not in opened
+    only = mon.runs(web.me, W, status="success", by="mine", fold=True)
+    assert [(r["run_id"], r["fold"]) for r in only["rows"]] == [("o02", None)] and only["total"] == 1      # (filters first, then lines)
 
 
 def test_folded_pages_count_lines_and_name_runs(web):
-    p, q = pipeline("pl_a", STEPS), pipeline("pl_b", STEPS)
-    for i in range(40):                                                                   # 10 times: three of a, one of b
-        add(f"r{i:02}", q if i % 4 == 3 else p, "SUCCESS", 100 + i * 60)
-    seen, page = [], 0
+    for i in range(60):                                                                   # 20 pipelines, three runs a day each
+        add(f"r{i:02}", (i % 20) + 1000, "SUCCESS", noon(1) + i * 60)
+    for i in range(20):
+        db.x("insert into pipelines (id, project_id, name, steps, settings, created_by, created_at) values (?,'w1',?,?,'{}','x',1)", 1000 + i, f"pl_{i}", json.dumps(STEPS))
+    seen, page, spans = [], 0, []
     while True:
         got = mon.runs(web.me, W, page=page, size=6, fold=True)
         seen += [r["fold"]["n"] if r["fold"] else 1 for r in got["rows"]]
+        spans.append((got["from"], got["to"]))
         page += 1
         if page == got["pages"]:
             break
-    assert seen == [3, 1] * 10 and page == 4 and (got["from"], got["to"]) == (37, 40) and mon.runs(web.me, W, page=99, size=6, fold=True)["page"] == 3
-    only = mon.runs(web.me, W, q="pl_a", fold=True)["rows"]
-    assert len(only) == 1 and only[0]["fold"]["n"] == 30                                  # (of the list as it's filtered)
-    f = only[0]["fold"]
-    inside = mon.runs(web.me, W, q="pl_a", page=1, size=20, one={"kind": "pipeline", "pid": "w1", "item": p, "name": "", "first": f["first"], "last": f["last"]})
-    assert (inside["total"], len(inside["rows"]), inside["pages"]) == (30, 10, 2)
+    assert seen == [3] * 20 and spans == [(1, 18), (19, 36), (37, 54), (55, 60)] and mon.runs(web.me, W, page=99, size=6, fold=True)["page"] == 3
+    f = got["rows"][0]["fold"]
+    inside = mon.runs(web.me, W, q="pl_1", page=1, size=2, one={"kind": "pipeline", "pid": "w1", "item": f["item"], "name": "", "first": f["first"], "last": f["last"]})
+    assert (inside["total"], len(inside["rows"]), inside["pages"]) == (3, 1, 2)
+
+
+def test_what_still_fails_stands_on_top_with_why(web):
+    p = pipeline("pl_load", STEPS)
+    add("ok", p, "SUCCESS", 3 * DAY), add("bad", p, "FAILURE", 7200, took=62, error="failed: bench\nbench: <b>away</b>")
+    job("Nightly maintenance (sales)", "failed", 3600)
+    page = web.get("/monitor").text
+    top = page[page.index('id="monitor-top"'):page.index('id="monitor-body"')]
+    t = text(top)
+    assert "Still failing" in t and ", after 1 min 2 s" in t and "failed: bench" in t and "no room" in t and "<b>away" not in top
+    assert "/monitor/rerun" in top and "Rerun pl_load" in top and "Failed 2" in t
+    web.who["write"] = False
+    top = web.get("/monitor").text.split('id="monitor-top"')[1].split('id="monitor-body"')[0]
+    assert "/monitor/rerun" not in top and "Open pl_load" in top
+    assert "Still failing" not in text(web.get("/monitor?ws=w2").text.split('id="monitor-top"')[1])
+    assert 'class="items panel monitor-still"' not in web.get("/monitor?status=still").text
 
 
 def test_the_runs_of_a_fold_only_for_who_may_see_the_workspace(web):
@@ -245,7 +274,7 @@ def test_tables_late_together_share_a_line_only_when_one_pipeline_fills_them(sho
     assert {t["late"]["table"] for t in g["tables"]} == {"orders", "lines"} and g["with"] == "Kim; nobody yet for 1"
     page = shop.get("/alerts").text
     t = text(page)
-    assert "4 firing" in t and "2 tables late · data quality" in t and "All filled by pl_shop : every 5 minutes" in t and "but brought in nothing new" in t
+    assert "Firing 4" in t and "2 tables late · data quality" in t and "All filled by pl_shop : every 5 minutes" in t and "but brought in nothing new" in t
     assert f'/w/w1/pipelines/{g["pipe"]["id"]}"' in page and all(f"/w/w1/quality/incidents/{x['incident']['id']}" in page for x in g["tables"])
     ov._needs.clear()
     assert asyncio.run(ov.needs(shop.me))[0]["n"] == 4                                    # (as many as the page has lines)

@@ -31,8 +31,7 @@
     <p>{{ t.summary }}</p>
     <div class="chips">{% for x in t.tools %}<span class="chip static">{{ x }}</span>{% endfor %}</div>
     <div class="tour-tile-foot">
-      <small class="muted">{{ t.steps | length }} steps · ~{{ t.minutes }} min · <a href="{{ t.fabric_url }}" target="_blank" rel="noopener">Fabric's tutorial ↗</a><br>
-        <span class="tour-credit">{{ t | tourcredit }}</span></small>
+      <small class="muted">{{ t.steps | length }} steps · ~{{ t.minutes }} min · <a href="{{ t.fabric_url }}" target="_blank" rel="noopener">Fabric's tutorial ↗</a></small>
       {% if can_create %}
       <form method="post" action="/tours/{{ t.slug }}/start" style="margin:0" data-confirm="Start the {{ t.title }} tour? It creates a new workspace for you{{ (' (' ~ quota_left ~ ' left)') if quota_left is not none }}.">
         <button type="submit" class="small" data-tour-start="{{ t.slug }}">Start tour</button></form>
@@ -41,7 +40,8 @@
   </article>
   {% endfor %}
 </div>
-<p class="muted" style="margin-top:20px"><small>The same tutorials as written guides, with the MCP prompts an agent can follow:
+{% for c in tours | map('tourcredit') | unique %}<p class="muted tour-credit"><small><b>{% for t in tours if t | tourcredit == c %}{{ t.title }}{{ ', ' if not loop.last }}{% endfor %}:</b> {{ c }}</small></p>
+{% endfor %}<p class="muted"><small>The same tutorials as written guides, with the MCP prompts an agent can follow:
   <code>docs/tutorials</code> in the repository. Microsoft Fabric and other Microsoft product names are trademarks of the
   Microsoft group of companies; Poldrix is not affiliated with Microsoft.</small></p>
 {% endblock %}

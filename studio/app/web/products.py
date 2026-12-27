@@ -35,7 +35,8 @@ async def products_page(request: Request, q: str = "", domain: str = "", user: U
     """Data Products: the catalog of published products, what waits for this person's review, their own."""
     from .. import products
     names = await _all_workspaces()
-    found = products.search(q, domain or None)
+    found = sorted(products.search(q, domain or None), key=lambda p: p["owner_sub"] != user.sub)         # (their own first)
+    inside = [p for p in found if not p["public"]]
     mine_ws = await _member_of(user)
     roles = datagov.roles_of(user.sub)
     mine = [p for p in products.all_products() if p["owner_sub"] == user.sub or p.get("updated_by") == user.username
@@ -44,7 +45,8 @@ async def products_page(request: Request, q: str = "", domain: str = "", user: U
     subs = [{**x, "product": products.get(x["product_id"])} for x in productsubs.of_workspaces(mine_ws)]
     todo = productwarranty.to_do(user)
     strays = await _strays(user, todo)
-    return await page(request, "products.html", user, strays=strays, found=found, q=q, dom_filter=domain, domains=datagov.domains(), names=names,
+    return await page(request, "products.html", user, strays=strays, found=found, have={x["product_id"] for x in subs if x["status"] == "active"},
+                      all_internal=bool(inside) and all("internal" in p["version"]["tags"] for p in inside), q=q, dom_filter=domain, domains=datagov.domains(), names=names,
                       to_review=products.to_review(user), to_decide=productsubs.to_decide(user), subs=subs, sub_statuses=productsubs.STATUSES,
                       sub_workspaces=sorted({(x["to_pid"], names.get(x["to_pid"], x["to_pid"])) for x in subs}, key=lambda w: w[1].lower()),
                       warranty_todo=[x for x in todo if x["product"]["id"] not in strays["ids"] or x["kind"] != "owner"], wstatus={p["id"]: productwarranty.shown(p) for p in found},

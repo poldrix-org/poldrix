@@ -5,17 +5,16 @@
 {% block title %}{{ title }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if lib %}{{ folder_crumbs(P, 'library:' ~ lib.id) }}{% endif %}{{ icon('library', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('library', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Values that pipelines and notebooks read, with a set per stage.</div></div></div>
-  {% if lib and can_write %}<div class="actions">{{ item_menu(P, 'library:' ~ lib.id, lib.name, 'library', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+<div class="page-head menu-top"><div style="display:flex;gap:12px;align-items:center">{{ icon('library', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Values that pipelines and notebooks read, with a set per stage.</div></div></div>
+  {% if can_write %}<div class="actions"><button type="submit" form="vl">{{ 'Save' if lib else 'Create' }}</button>{% if lib %}{{ item_menu(P, 'library:' ~ lib.id, lib.name, 'library', can_rename=false, move=true, return_to=request.url.path) }}{% endif %}</div>{% endif %}</div>
 <form id="vl" data-url="/w/{{ P }}/libraries{{ '/' ~ lib.id if lib }}" {{ 'inert' if not can_write }}>
   <div class="filters"><label>Name <input id="vl-name" required pattern="[a-z][a-z0-9_]*" maxlength="63" value="{{ lib.name if lib }}" placeholder="settings"></label>
     <label>Active set <select id="vl-active"></select></label>
     <button type="button" class="small secondary" id="vl-set">+ Value set</button></div>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Variables"><table class="items panel" id="vl-table"></table></div>
+  <p class="notice error" id="vl-error" role="alert" hidden></p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Variables"><table class="items panel no-cards cards-phone" id="vl-table"></table></div>
   {% if lib %}<div id="vl-used" hx-get="/w/{{ P }}/used-by/library?ref={{ lib.id }}" hx-trigger="load"></div>{% endif %}
   <p><button type="button" class="small secondary" id="vl-add">+ Variable</button></p>
-  <p class="notice error" id="vl-error" hidden></p>
-  {% if can_write %}<button type="submit">{{ 'Save' if lib else 'Create' }}</button>{% endif %}
 </form>
 <p class="muted"><small>In a pipeline: <code>{% raw %}{{ library.{% endraw %}<span class="vl-n">{{ lib.name if lib else 'settings' }}</span>{% raw %}.name }}{% endraw %}</code>. In a notebook: <code>notebookutils.variableLibrary.getLibrary("<span class="vl-n">{{ lib.name if lib else 'settings' }}</span>").name</code>.
   An empty cell takes the default. Everyone who can see this workspace sees the values: keep keys and passwords in a <a href="/w/{{ P }}/connections">secret connection</a>.</small></p>
@@ -37,9 +36,10 @@
     const head = el("tr", {}, el("th", {}, "Name"), el("th", {class: "vl-type"}, "Type"), el("th", {}, "Default"), ...D.sets.map((s, i) => el("th", {}, s + " ", el("button", {type: "button", class: "pe-x", "aria-label": `Remove value set ${s}`, onclick: () => { D.sets.splice(i, 1); D.variables.forEach(v => delete v.values[s]); if (D.active === s) D.active = ""; draw(); }}, "✕"))), el("th", {class: "vl-notes"}, "Note"), el("th", {}));
     const rows = D.variables.map((v, i) => {
       const t = el("select", {"aria-label": `Type of ${v.name || "the variable"}`}, ...D.types.map(x => el("option", {value: x}, x))); t.value = v.type; t.addEventListener("change", () => { v.type = t.value; });
-      return el("tr", {}, el("td", {}, input(() => v.name, x => { v.name = x.trim(); }, "Name", "api_host"), used[v.was] || null), el("td", {}, t), el("td", {}, input(() => v.value, x => { v.value = x; }, `Default of ${v.name || "the variable"}`)),
-        ...D.sets.map(s => el("td", {}, input(() => v.values[s], x => { v.values[s] = x; }, `${v.name || "the variable"} in ${s}`, "default"))),
-        el("td", {}, note(v)), el("td", {}, el("button", {type: "button", class: "pe-x", "aria-label": `Remove ${v.name || "the variable"}`, onclick: () => { D.variables.splice(i, 1); draw(); }}, "✕")));
+      const td = (label, ...k) => el("td", {class: label === "Name" ? "tc-name tc-field" : "tc-field", "data-label": label}, ...k);      // (on a phone a card: its column's name above each field)
+      return el("tr", {class: "tc-menued"}, td("Name", input(() => v.name, x => { v.name = x.trim(); }, "Name", "api_host"), used[v.was] || null), td("Type", t), td("Default", input(() => v.value, x => { v.value = x; }, `Default of ${v.name || "the variable"}`)),
+        ...D.sets.map(s => td(s, input(() => v.values[s], x => { v.values[s] = x; }, `${v.name || "the variable"} in ${s}`, "default"))),
+        td("Note", note(v)), el("td", {class: "tc-menu"}, el("button", {type: "button", class: "pe-x", "aria-label": `Remove ${v.name || "the variable"}`, onclick: () => { D.variables.splice(i, 1); draw(); }}, "✕")));
     });
     table.replaceChildren(el("thead", {}, head), el("tbody", {}, ...rows));
   }

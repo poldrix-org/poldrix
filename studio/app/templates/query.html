@@ -10,7 +10,7 @@
 {% set P = ws['project-id'] %}
 {# The fields belong to form #qf by id: the item's ⋯ menu has forms of its own, and a form inside a
    form closes the outer one early (the SQL then wasn't sent with Save). #}
-<div class="page-head q-head">
+<div class="page-head q-head menu-top">
   <h1><input form="qf" name="name" aria-label="Query name" value="{{ q.name }}" {{ 'readonly' if not can_write }}></h1>
   <div class="actions">
     <select form="qf" name="target" aria-label="Runs on">
@@ -43,7 +43,7 @@
 {% if sched is not none and can_write %}
 {# The query on a schedule (queryschedule.py): the workspace's pipeline runs it; saved with the query. #}
 <section class="card q-sched" id="q-sched" aria-label="Schedule" hidden>
-  <h3>Schedule</h3>
+  <h2>Schedule</h2>
   {{ schedule_picker(sched.schedule, allow_none=true, label="Run", form="qf", off=sched.entry and not schedule_on(sched.entry)) }}
   {% if sched.entry %}{{ schedule_switch(P, sched.pipeline_id, 1, sched.entry, back='/w/' ~ P ~ '/queries/' ~ q.id) }}{% endif %}
   <div class="q-sched-how" {{ 'hidden' if not sched.schedule }}>
@@ -65,7 +65,7 @@
 </section>
 {% endif %}
 <section class="card" id="q-params" aria-label="Parameters" hidden>
-  <h3>Parameters <small class="muted">{% if params %}with them the query is a stored procedure{% else %}none: write <code>{{ '{{ name }}' }}</code> in the SQL for one{% endif %}</small></h3>
+  <h2>Parameters <small class="muted">{% if params %}with them the query is a stored procedure{% else %}none: write <code>{{ '{{ name }}' }}</code> in the SQL for one{% endif %}</small></h2>
   {% if params %}<table class="items" style="margin-top:6px"><thead><tr><th>Name</th><th>Type</th><th>Default</th></tr></thead><tbody>
   {% for p in params %}<tr><td><code>{{ p.name }}</code></td>
     <td><select form="qf" name="ptype.{{ p.name }}" aria-label="Type of {{ p.name }}" style="margin:0"{{ ' disabled' if not can_write }}>{% for k, v in types.items() %}<option value="{{ k }}"{{ ' selected' if p.type == k }}>{{ v }}</option>{% endfor %}</select></td>

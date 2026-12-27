@@ -4,7 +4,8 @@ Query Studio is the query editor in Studio. A saved query, a lakehouse's **SQL**
 can build the same query in three views:
 
 - **Visual**: steps as blocks, no SQL needed.
-- **SQL**: Trino SQL in a code editor.
+- **SQL**: Trino SQL in a code editor. The line under it gives the query more or less room: drag it, or use the arrow keys
+  on it; double-click puts it back. The browser remembers the height.
 - **✦ Ask**: describe a change in words and check the proposed steps before anything changes.
 
 All three edit one query. Switching views keeps it: Visual → SQL shows the steps' SQL, and SQL → Visual reads the SQL

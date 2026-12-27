@@ -369,15 +369,16 @@ def test_an_environments_line_holds_what_it_adds():
     assert _entries("") == []
 
 
-def test_a_functions_failed_calls_come_first(web):
+def test_a_functions_calls_are_by_time_and_the_failed_ones_counted(web):
     from app import udf
     fid = udf.save("w1", None, "prices", udf.EXAMPLE, User(sid="", sub="s1", username="ann@example.com", name="Ann", token=""))
     for i in range(33):
         db.x("insert into udf_runs (project_id, udf_id, function, who, sub, via, ok, ms, error, at) values ('w1',?,?,'ann','s','app',?,200,?,?)", fid, f"f{i}", int(i not in (0, 10, 20)), "" if i not in (0, 10, 20) else "<b>boom", 1000.0 + i)
     page = web.get(f"/w/w1/functions/{fid}").text
     order = re.findall(r"<code>(f\d+)</code>", page)
-    assert order[:4] == ["f20", "f10", "f32", "f31"] and len(order) == 30 and "f0" not in order      # (the last 30, the failed ones first)
-    assert "Show the last 30 calls" in page and "<b>boom" not in page and page.count("<tr hidden>") == 25
+    assert order[:4] == ["f32", "f31", "f30", "f29"] and len(order) == 30 and "f0" not in order      # (the last 30, newest first)
+    assert "Show the last 30 calls" in page and "<b>boom" not in page and len(re.findall("<tr hidden", page)) == 25
+    assert "2 of the last 30 failed" in page and page.count(" data-failed") == 2
 
 
 def test_a_streams_latest_events_are_a_table_whatever_they_hold():

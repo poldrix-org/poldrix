@@ -56,6 +56,7 @@
       <div class="qs-lens" data-for="sql">
         {% if ask_box %}<div class="qs-sqlask" hidden>{{ ask_box }}</div>{% endif %}
         <textarea name="{{ field }}" {% if form %}form="{{ form }}"{% endif %} aria-label="SQL" rows="{{ rows }}" spellcheck="false" data-sql-editor {{ 'readonly' if readonly }}>{{ sql }}</textarea>
+        <div class="qs-grip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Height of the query" title="Drag to give the query more or less room (or the arrow keys); double-click: as it was"></div>
       </div>
       {% if visual %}<div class="qs-lens qs-visual" data-for="visual" hidden></div>
       <div class="qs-lens qs-ask" data-for="ask" hidden>

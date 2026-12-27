@@ -233,13 +233,13 @@ def test_all_good_when_nothing_waits(web, monkeypatch):
     assert "all good" in box and "Needs you (" not in box
 
 
-def test_the_alerts_card_starts_with_what_is_open_and_folds_the_names(web):
+def test_the_alerts_card_leaves_what_is_open_to_needs_you_and_folds_the_names(web):
     now = time.time()
     alert("backup", "warn", now - 3600)
     for i in range(3):
         db.x("insert into platform_admins (sub, email, name, seen) values (?,?,?,?)", f"a{i}", f"a{i}@corp.example.org", f"Admin {i}", now)
     html = web.get("/admin/status/alerts").text
-    assert html.index("<b>check</b>") < html.index("Email isn't set up") < html.index("Would go to 3 platform admins")
+    assert "<b>check</b>" not in html and "Email isn't set up" not in html and "Would go to 3 platform admins" in html and "st-alert-test" in html
     assert "Admin 1" in html[html.index("<details>"):]
 
 
@@ -440,3 +440,326 @@ def test_older_entries_get_their_name_and_a_refusal_its_reason_under_it(web):
     assert "POST /governance" not in html and row.index("refused") < row.index("a reason &lt;here&gt;") < row.index("</td>")
     assert "<th></th>" not in html
     assert len(audit.entries(q="table's contract")) == 1
+
+
+# ── The audit log as a story; whose pipelines ───────────────────────────────────────────────────────────────────────
+def _read(at, sub="u1", who="mia@example.org", app="81", sql='SELECT 1 FROM "sales"."gold_core"."fact_sales"', ok=1, pid="w-sales", n=1, **detail):
+    return db.x("insert into audit (at, who, sub, via, action, project_id, target, ok, detail, n) values (?,?,?,?,?,?,?,?,?,?)", at, who, sub, "app", "Read data in an app",
+                pid, app, ok, json.dumps({"sql": sql, "rows": "3", **detail}), n)
+
+
+@pytest.fixture
+def story(web, monkeypatch):
+    from app import apps, people, services, shownames
+
+    async def allowed(*a, **k):
+        return None
+    monkeypatch.setattr(services, "require", allowed)
+    if hasattr(apps, "init"):
+        apps.init()
+
+    async def everyone():
+        return [{"sub": "u1", "username": "mia@example.org", "email": "mia@example.org", "name": "Mia Berg"},
+                {"sub": "u2", "username": "noor@example.org", "email": "noor@example.org", "name": "Noor Haddad"}]
+    monkeypatch.setattr(people, "people", everyone)
+    db.x("delete from apps"); db.x("delete from identities")
+    db.x("insert into apps (id, project_id, name) values (81, 'w-sales', 'Sales Performance')")
+    shownames.forget()
+    yield web
+    db.x("delete from apps"); db.x("delete from identities")
+    shownames.forget()
+
+
+def _rows(html):
+    return re.findall(r"<tr><td>.*?</tr>", html, re.S)
+
+
+def test_a_visit_to_an_app_is_one_line_with_its_queries(story):
+    now = time.time() - 9000
+    for i in range(4):
+        _read(now + i * 60)
+    _read(now + 200, sql='WITH x AS (SELECT * FROM "sales"."gold_sales"."rhythm") SELECT * FROM x WHERE a = \'<b>\'')
+    _read(now + 250, sub="u2", who="noor@example.org")                       # (someone else)
+    _read(now + 260, ok=0, error="no access <now>")                          # (refused: never folded away)
+    _read(now + 7200)                                                        # (two hours later: another visit)
+    for path in ("/admin/audit", "/w/w-sales/audit"):
+        r = story.get(path)
+        rows = _rows(r.text)
+        assert r.status_code == 200 and len(rows) == 4, (path, len(rows))
+        assert "Show the query" in rows[0] and "Mia Berg" in rows[0] and 'title="mia@example.org"' in rows[0]
+        assert "refused" in rows[1] and "no access &lt;now&gt;" in rows[1] and "Sales Performance" in rows[1]
+        assert "Noor Haddad" in rows[2]
+        assert "Show the 5 queries" in rows[3] and "Sales Performance" in rows[3] and "Read gold_core.fact_sales, gold_sales.rhythm" in rows[3] and "&lt;b&gt;" in rows[3]
+        assert "Opened an app" in rows[3] and " x" not in re.search(r"Read [^<]*", rows[3])[0]
+    csv = story.get("/admin/audit.csv").text.strip().splitlines()
+    assert len(csv) == 9 and "Opened an app" not in "".join(csv)             # (the log itself: every entry, as it was)
+
+
+def test_the_filters_find_what_the_page_shows(story):
+    now = time.time() - 600
+    _read(now); _read(now, sub="u2", who="noor@example.org", pid="w-log", app="5")
+    for who in ("Mia", "mia@ex", "berg"):
+        rows = _rows(story.get("/admin/audit", params={"who": who}).text)
+        assert len(rows) == 1 and "Mia Berg" in rows[0], who
+    assert len(_rows(story.get("/admin/audit", params={"q": "performance"}).text)) == 1
+    assert len(_rows(story.get("/admin/audit", params={"q": "opened an app"}).text)) == 2
+    rows = _rows(story.get("/admin/audit", params={"who": "noor"}).text)
+    assert "App 5 (deleted)" in rows[0]
+    assert "Nothing matches" in story.get("/admin/audit", params={"who": "nobody here"}).text
+
+
+def test_a_visit_cut_by_the_page_says_so(story, monkeypatch):
+    from app import audit
+    monkeypatch.setattr(audit, "PAGE", 3)
+    now = time.time() - 3000
+    for i in range(5):
+        _read(now + i * 10)
+    first, second = story.get("/admin/audit").text, story.get("/admin/audit?page=1").text
+    assert "Show the 3 queries" in first and "more on the older page" in first and "Older</a>" in first
+    assert "Show the 2 queries" in second and "more on the newer page" in second
+    _read(now + 9000)
+    assert "more on" in story.get("/admin/audit").text and "more on the older page" not in _rows(story.get("/admin/audit").text)[0]
+
+
+def test_tables_of_a_query():
+    from app import audit
+    assert audit.tables_in('select * from a.b.c join "a"."b"."d" on 1=1') == ("a.b.c", "a.b.d")
+    assert audit.tables_in("select 'from x.y.z' from a.b.c") == ("a.b.c",)
+    long = 'select ' + "c, " * 100 + 'd from a.b.c'
+    assert audit.tables_in(long[:300]) == ()                                 # (cut before it: not guessed)
+    assert audit.tables_in(('select 1 from a.b.c join a.b.dimension on ' + "x = 1 and " * 40)[:300]) == ("a.b.c", "a.b.dimension")
+    assert audit.tables_in(("select " + "'x', " * 57 + "1 from a.b.c")[:300]) in ((), ("a.b.c",))
+
+
+def test_pipelines_are_named_by_their_workspace(story):
+    cols = [r["name"] for r in db.q("pragma table_info(identities)")]
+    for pid, sa in (("w-sales", "sa-1"), ("w-log", "sa-2")):
+        row = {"project_id": pid, "client_id": f"poldrix-ws-{pid}", "sa_user_id": sa}
+        db.x(f"insert into identities ({','.join(k for k in row if k in cols)}) values ({','.join('?' for k in row if k in cols)})", *[v for k, v in row.items() if k in cols])
+    for i, (sub, projects) in enumerate((("sa-1", ",w-sales,"), ("sa-2", ",w-sales,"), ("u2", ",w-sales,"), ("u1", ",w-sales,"), ("0123456789abcdef", ",w-sales,"))):
+        db.x("insert into trino_queries (query_id, at, sub, source, type, state, catalog, projects, tables, sql, shape, wall, cpu, queued, bytes, rows, memory, error, own) "
+             "values (?,?,?,'','SELECT','FINISHED','sales',?,'','select 1','s',1,?,0,1,1,1,'',0)", f"q{i}", time.time() - 60, sub, projects, i)
+    names = lambda html: [re.sub(r"<[^>]+>", "", x).strip() for x in re.findall(r"<tbody>(.*)</tbody>", html, re.S)[0].split("</tr>") for x in re.findall(r"<td[^>]*>.*?</td>", x, re.S)[:1]]   # noqa: E731
+    admin = names(story.get("/admin/queries?view=people&sort=person").text)
+    assert admin[1:] == ["Mia Berg", "Noor Haddad", "Pipelines of Logistics", "Pipelines of Sales"] and admin[0] == "0123456789ab"
+    mine = names(story.get("/w/w-sales/insights?view=people&sort=person").text)
+    assert "Pipelines of Sales" in mine and "Pipelines of another workspace" in mine and not any("Logistics" in x for x in mine)
+    assert names(story.get("/admin/queries?view=people&sort=person&dir=desc").text)[0] == "Pipelines of Sales"
+    assert "Mia Berg" in story.get("/admin/queries?view=recent&sort=person").text and story.get("/admin/queries?view=failed&sort=person").status_code == 200
+
+
+# ── Whom to call; who uses a feature ────────────────────────────────────────────────────────────────────────────────
+def test_a_workspace_only_the_platforms_account_administers_names_its_domains_owner(web, monkeypatch):
+    from app import config, dataroles, monitor as mon, people
+    monkeypatch.setattr(mon, "per_workspace", lambda names, *a, **k: {pid: {"last": None, "failed": int(pid == "w-log")} for pid in names})
+    monkeypatch.setattr(config, "ADMIN_USER", "ada")                     # (whoever is signed in here is the platform's first account)
+
+    async def roles(pid):
+        return {"w-sales": {"oidc~adm": "admin", "oidc~u1": "member"}, "w-log": {"oidc~adm": "admin", "oidc~u1": "admin"}, "w-fin": {}}[pid]
+    monkeypatch.setattr(dataroles, "workspace_roles", roles)
+
+    async def everyone():
+        return [{"sub": "own-gone", "name": "Old Owner", "enabled": False}]
+    db.x("insert into domains (id, name) values (901, 'Trade')")
+    db.x("insert into workspace_domains (project_id, domain_id) values ('w-sales', 901)")
+    for sub, name in (("own-1", "Elena <Varga>"), ("own-gone", "Old Owner"), ("adm", "Ada Admin")):
+        db.x("insert into domain_people (domain_id, sub, name, role) values (901, ?, ?, 'owner')", sub, name)
+    real = people.people
+    monkeypatch.setattr(people, "people", everyone)
+    try:
+        html = web.get("/admin/workspaces").text
+        row = lambda name: html[html.index(f"{name}</a>"):html.index("</tr>", html.index(f"{name}</a>"))]   # noqa: E731
+        assert "no admin of its own" in row("Sales") and "Call Elena &lt;Varga&gt;" in row("Sales") and "Old Owner" not in row("Sales")
+        assert "no admin of its own" not in row("Logistics") and "Mia Berg" in row("Logistics") and "Call" not in row("Logistics") and 'class="cap-failed"' in row("Logistics")
+        assert "In no domain: nobody to call" in row("Finance")
+        db.x("delete from domain_people where domain_id=901 and sub='own-1'")
+        html = web.get("/admin/workspaces").text
+        assert "Trade has no owner to call" in row("Sales")
+    finally:
+        monkeypatch.setattr(people, "people", real)
+        for t, c in (("domains", "id"), ("workspace_domains", "domain_id"), ("domain_people", "domain_id")):
+            db.x(f"delete from {t} where {c}=901")
+
+
+def test_tenant_settings_say_who_uses_a_feature(web):
+    from app import aiconfig, apps, tenant
+    now = time.time()
+
+    def did(action, sub="u1", via="studio", n=1, ok=1, at=now - 60, pid="w-sales"):
+        db.x("insert into audit (at, who, sub, via, action, project_id, target, ok, detail, n) values (?,?,?,?,?,?,'',?,'{}',?)", at, sub, sub, via, action, pid, ok, n)
+    apps.init()
+    for t in ("app_opens", "item_shares", "report_subs", "git_links", "ai_models", "ai_settings"):
+        db.x(f"delete from {t}")
+    assert not any(tenant.used().values())
+    did("Downloaded query results", n=3); did("Downloaded unmasked private data")                    # (one download, said twice)
+    did("Downloaded unmasked private data", "u2", "mcp"); did("Downloaded query results", "u3", ok=0); did("Downloaded query results", "u4", at=now - 40 * 86400)
+    did("Read through the OData feed", via="odata", n=7)
+    db.x("insert into test_people values ('robot')"); did("Downloaded query results", "robot")
+    db.x("insert into table_shares (project_id, catalog, schema_name, table_name, to_pid) values ('w-sales', 'sales', 'gold', 'a', 'w-log')")
+    db.x("insert into item_shares (project_id, kind, ref, to_pid) values ('w-sales', 'report', '1', 'w-log')")
+    for sub, aid in (("u1", 1), ("u1", 2), ("u2", 1)):
+        db.x("insert into app_opens (app_id, project_id, sub, day, n, last) values (?, 'w-sales', ?, '2026-01-01', 1, ?)", aid, sub, now)
+    mid = db.x("insert into ai_models (name, provider, model, enabled) values ('Outside model', 'anthropic', 'm-1', 1)")
+    aiconfig.set_choice("apps", str(mid))
+    u = tenant.used()
+    assert u["downloads"] == ["2 people, 4 downloads", "1 person read through the Excel feed, 7 times"]
+    assert u["sharing"] == ["1 workspace shares something"] and u["apps"] == ["2 people opened 2 apps"] and u["git"] == [] and u["subscriptions"] == []
+    assert u["external_ai"] == ["App builder uses Outside model"]
+    tenant.set_("git", False, "ada")
+    html = web.get("/admin/tenant").text
+    assert "2 people, 4 downloads" in html and "nobody" in html and '<span class="badge">off</span>' in html and "isn&#39;t logged" in html.replace("isn't", "isn&#39;t")
+    db.x("delete from tenant_settings")
+    assert "ix_audit_action" in str(db.q("explain query plan select count(*) from audit where action in ('a') and at >= 1"))
+    for t in ("app_opens", "item_shares", "ai_models", "ai_settings"):
+        db.x(f"delete from {t}")
+
+
+# ── What a person looks after, and handing it over ──────────────────────────────────────────────────────────────────
+LEFT, NEW = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+GONE = "33333333-3333-4333-8333-333333333333"
+
+
+@pytest.fixture
+def leaver(web, monkeypatch):
+    """Someone who left: two tables they own (one also as steward) in Sales, one in Logistics, a product; Ada may change Sales only."""
+    from app import datagov, dataroles, people, products, productsubs, services
+    products.init(); productsubs.init()
+
+    async def everyone():
+        return [{"sub": NEW, "username": "noor", "email": "noor@example.org", "name": "Noor Haddad", "kind": "guest", "enabled": True, "pending": False, "directory": True, "created": 0, "quota": None},
+                {"sub": LEFT, "username": "sam", "email": "sam@example.org", "name": "Sam Old", "kind": "creator", "enabled": False, "pending": False, "directory": False, "created": 0, "quota": None}]
+
+    async def found(user, email):
+        return {"id": f"oidc~{NEW}", "name": "Noor Haddad", "email": email} if email == "noor@example.org" else {"id": f"oidc~{LEFT}", "name": "Sam Old", "email": email} if email.startswith("sam") else None
+
+    async def powers(user, pid, ref=None):
+        return {"admin": pid == "w-sales", "domain_roles": set()}
+
+    async def kc(method, path, **k):
+        return type("R", (), {"status_code": 404 if path.endswith(GONE) else 200, "json": lambda self: {}})()
+
+    async def roles(*a):
+        return {}
+    monkeypatch.setattr(people, "people", everyone)
+    monkeypatch.setattr(people, "_kc", kc)
+    monkeypatch.setattr(services, "find_person", found)
+    monkeypatch.setattr(datagov, "powers", powers)
+    monkeypatch.setattr(datagov, "_roles", roles)
+    tables = ("asset_info", "products", "domains", "domain_people", "workspace_domains")
+    for t in tables:
+        db.x(f"delete from {t}")
+    for pid, ref, owner, steward in (("w-sales", "table:sales.gold.orders", LEFT, LEFT), ("w-sales", "table:sales.gold.customers", LEFT, "x-other"), ("w-log", "table:log.gold.trips", LEFT, None),
+                                     ("w-bin", "table:old.gold.gone", LEFT, None), ("w-sales", "table:sales.gold.lost", GONE, None)):
+        db.x("insert into asset_info (project_id, ref, owner_sub, owner_name, steward_sub, steward_name) values (?,?,?,?,?,?)", pid, ref, owner, "Sam Old" if owner == LEFT else "Lee <Gone>", steward, steward or "")
+    db.x("insert into recycle (project_id, kind, ref, name, payload, at) values ('w-bin', 'workspace', 'w-bin', 'Old', '{}', 1)")
+    db.x("insert into products (id, slug, name, project_id, owner_sub, owner_name, tables) values (71, 'orders', 'Orders', 'w-log', ?, 'Sam Old', '[]')", LEFT)
+    db.x("insert into domains (id, name) values (902, 'Trade')")
+    db.x("insert into domain_people (domain_id, sub, name, role) values (902, ?, 'Sam Old', 'steward')", LEFT)
+    yield web
+    for t in tables:
+        db.x(f"delete from {t}")
+
+
+def test_people_say_what_they_look_after_and_who_left_comes_first(leaver):
+    html = leaver.get("/admin/people").text
+    rows = re.findall(r"<tr>.*?</tr>", html[html.index("<tbody>"):], re.S)
+    assert [("Sam Old" in r, "Lee &lt;Gone&gt;" in r, "Noor Haddad" in r) for r in rows] == [(True, False, False), (False, True, False), (False, False, True)]
+    assert "3 tables, 1 product still theirs" in rows[0] and "also steward of 1 table, 1 domain role" in rows[0] and "Hand over…" in rows[0] and "Enable" in rows[0]
+    assert "their account is gone" in rows[1] and "1 table still theirs" in rows[1] and "nothing" in rows[2] and "Hand over" not in rows[2]
+    assert html.count("People from the directory are disabled and enabled there.") == 1 and "Disabled and enabled in the directory" not in html
+
+
+def test_handing_over_shows_first_changes_what_it_may_and_says_what_not(leaver):
+    from app import audit
+    url = f"/admin/people/{LEFT}/hand-over"
+    page_ = leaver.get(url).text
+    assert "sales.gold.orders" in page_ and "owner and steward" in page_ and "old.gold.gone" not in page_ and page_.count("not by you") == 2
+    assert "steward" in page_ and "the domain&#39;s page" in page_.replace("the domain's page", "the domain&#39;s page") and 'method="post" action="/admin/people' not in page_
+    ask = leaver.get(url, params={"to": "noor@example.org"}).text
+    assert "Hand 2 things to Noor Haddad?" in ask and "1 table and 1 product of Logistics" in ask
+    mark = re.search(r'name="mark" value="(\w+)"', ask)[1]
+    owners = lambda: {r["ref"].split(".")[-1]: (r["owner_sub"], r["steward_sub"]) for r in db.q("select * from asset_info")}   # noqa: E731
+    before = owners()
+    assert "same person" in leaver.get(url, params={"to": "sam@example.org"}).text and "Nobody uses" in leaver.get(url, params={"to": "who@example.org"}).text
+    r = leaver.post(url, data={"to": "noor@example.org", "mark": "0" * 24}, follow_redirects=False)
+    assert r.status_code == 303 and owners() == before                       # (another list than the one shown: nothing changes)
+    after = leaver.post(url, data={"to": "noor@example.org", "mark": mark}).text
+    assert "Noor Haddad has 2 tables now." in after and "Not log.gold.trips:" in after and "Not Orders:" in after
+    now = owners()
+    assert now["orders"] == (NEW, NEW) and now["customers"] == (NEW, "x-other") and now["trips"] == (LEFT, None) and now["gone"] == (LEFT, None)
+    assert db.q("select owner_sub from products where id=71")[0]["owner_sub"] == LEFT
+    log = [(e["action"], e["ok"]) for e in audit.entries() if e["action"] != "Handed over what a person looked after"]
+    assert sorted(log) == sorted([("Named a table's owner and steward", 1)] * 2 + [("Named a table's owner and steward", 0), ("Handed a data product to someone", 0)])
+
+
+def test_only_platform_admins_hand_over(leaver, monkeypatch):
+    leaver.as_("u1")
+    assert leaver.get(f"/admin/people/{LEFT}/hand-over").status_code == 403 and leaver.post(f"/admin/people/{LEFT}/hand-over", data={"to": "x", "mark": "x"}).status_code == 403
+
+
+# ── Services that are fine fold; can it be restored ─────────────────────────────────────────────────────────────────
+def test_groups_that_are_fine_are_a_line_and_the_others_come_first(web, monkeypatch):
+    from app import status as st
+    row = {"name": "x", "label": "svc", "state": "running", "level": "ok", "note": "healthy", "image": "", "up_since": time.time() - 60, "finished_at": None, "restarts": 0, "startup": False,
+           "cpu": 1.0, "mem": 1, "mem_pct": 1, "mem_limit": 2, "net_rx_bps": None, "net_tx_bps": None, "blk_read_bps": None, "blk_write_bps": None}
+    g = lambda key, level, n: {"key": key, "title": key.title(), "level": level, "rows": [{**row, "level": level}] * n, "running": n, "count": n, "cpu": 1, "mem": 1}   # noqa: E731
+    monkeypatch.setattr(st, "groups", lambda *a, **k: [g("edge", "ok", 3), g("query", "bad", 1), g("studio", "info", 1)])
+    for path in ("/admin/status", "/admin/status/live"):
+        html = web.get(path).text
+        assert html.index('<section class="st-group lvl-bad" id="st-query">') < html.index('<details class="st-fold" id="st-edge">') < html.index('<details class="st-fold" id="st-studio">')
+        assert "Show 3 services" in html and "Show 1 service<" in html and html.count("<table class=\"items panel st-ctr\"") == 3
+
+
+def test_can_it_be_restored_is_yes_only_after_a_recent_test(web):
+    from app import status as st
+    now = time.time()
+    test = {"at": now - 86400, "of": now - 90000, "status": "PASS", "passed": 5, "total": 5, "open": []}
+    good = {"backup": now - 7200, "backup_kept": {"where": "s3:https://store.example.com/b", "disk": ""}, "restore_test": test}
+    word = lambda **k: st.restorable({**good, **k}, now)["word"]                 # noqa: E731
+    assert word() == "yes"
+    assert word(restore_test=None) == "not tested" and word(restore_test={**test, "at": now - 100 * 86400}) == "not tested lately" == word(restore_test={**test, "of": now - 200 * 86400})
+    assert word(restore_test={**test, "status": "FAIL"}) == "no" == word(backup=None) and word(restore_test={**test, "status": "PARTIAL"}) == "partly tested"
+    assert word(backup_kept={"where": "/x", "disk": "same"}) == "not if the disk dies" and word(restore_test={**test, "status": "", "at": None}) == "not known"
+    assert st.restorable(None)["word"] == "not known" and st.restorable({"backup": now})["word"] == "not known"        # (an older sysmon doesn't say)
+    part = lambda h: h[h.index('id="status-restore"'):h.index("</section>", h.index('id="status-restore"'))]           # noqa: E731
+    html = part(web.get("/admin/status").text)
+    assert ">no<" in html and "none recorded" in html and "everything since the start" in html and "nothing stored yet" in html
+    web.host.update(good)
+    html = part(web.get("/admin/status/live").text)
+    assert 'hx-swap-oob="true"' in html and ">yes<" in html and "s3:https://store.example.com/b" in html and "5 of 5 checks" in html and "what changed in the last 2 h" in html
+    del web.host["backup_kept"]
+    assert "not known" in part(web.get("/admin/status").text)
+
+
+# ── What fills the disk ─────────────────────────────────────────────────────────────────────────────────────────────
+def test_what_fills_the_disk_is_measured_once_and_kept(web, monkeypatch):
+    from app import capacity as cap, status as st
+    G = 1 << 30
+    host = {"fs": [{"paths": ["/", "/var/lib/docker", "/var/backups/poldrix"], "used": 150 * G, "total": 193 * G, "free": 43 * G}], "backup_size": 5 * G}
+    df = {"images": {"count": 9, "size": 90 * G, "unused": 80 * G, "unused_own": 60 * G}, "build_cache": 0, "volumes_other": 1 * G,
+          "volumes": [{"name": "poldrix_poldrix-db", "size": 10 * G}, {"name": "poldrix_kafka-data", "size": 2 * G}, {"name": "poldrix_seaweed-volume", "size": 20 * G}, {"name": "poldrix-nb-ann", "size": 3 * G}]}
+    k = cap.disk_kinds(host, df)
+    assert {x: v // G for x, v in k.items()} == {"images": 90, "cache": 0, "objects": 20, "databases": 12, "volumes": 4, "backups": 5, "other": 19, "images_unused": 60}
+    assert "backups" not in cap.disk_kinds({**host, "fs": [{**host["fs"][0], "paths": ["/var/lib/docker"]}]}, df) and cap.disk_kinds({"fs": []}, df) == {}
+    db.x("delete from cap_disk")
+    assert "Not measured yet" in web.get("/admin/capacity").text
+    asked = []
+
+    async def collector(path, timeout=None):
+        asked.append((path, timeout))
+        return host if path == "/v1/host" else df
+    with monkeypatch.context() as m:
+        m.setattr(st, "collector", collector)
+        day = lambda n: dt.date.fromtimestamp(time.time() - n * 86400).isoformat()        # noqa: E731
+        asyncio.run(cap.disk(day(0)))
+        assert ("/v1/docker-df", cap.DF_WAIT) in asked
+    html = web.get("/admin/capacity?range=7d").text
+    assert "Container images" in html and "90.0 GiB" in html and "At least 60.0 GiB belongs to images no container uses." in html and "shows after the second day" in html and "cap-most" not in html
+    db.x("insert into cap_disk values (?, 'images', ?)", day(5), 50 * G); db.x("insert into cap_disk values (?, 'databases', ?)", day(5), 13 * G)
+    html = web.get("/admin/capacity?range=7d").text
+    assert "In 5 days" in html and re.search(r'class="cap-most"[^>]*>\+40.0 GiB', html) and "−1.0 GiB" in html
+    f = cap.fills(1)
+    assert f["over"] is None and f["rows"][-1]["kind"] == "other" and [r["kind"] for r in f["rows"]][:2] == ["images", "objects"]
+    db.x("insert into cap_disk values ('2020-01-01', 'images', 1)"); cap.prune()
+    assert not db.q("select 1 from cap_disk where day='2020-01-01'")
+    db.x("delete from cap_disk")

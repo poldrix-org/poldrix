@@ -88,3 +88,18 @@ def test_the_catalog_is_dumped_while_streaming_is_paused(tmp_path):
     lk = next(i for i, ln in enumerate(log) if "pg_dump -U postgres -Fc lakekeeper" in ln)
     studio = next(i for i, ln in enumerate(log) if "pg_dump -U postgres -Fc studio" in ln)
     assert studio < pause < lk < unpause
+
+
+def test_where_it_went_and_its_size_are_left_for_studio_without_the_login(tmp_path):
+    p, log, b, etc = _run(tmp_path)
+    assert p.returncode == 0, p.stderr
+    assert (b / "kept-at").read_text().splitlines()[0] == "/new-target" and int((b / "size").read_text()) > 0
+    assert (b / "kept-at").stat().st_mode & 0o777 == 0o644 == (b / "size").stat().st_mode & 0o777
+    fn = SCRIPT.read_text()
+    fn = fn[fn.index("kept_at() {"):fn.index("\n}\n", fn.index("kept_at() {")) + 3]
+    here = tmp_path / "folder"
+    here.mkdir()
+    for target, said in (("rest:https://user:p/w@backup.example.com/poldrix", "rest:https://backup.example.com/poldrix"), ("sftp:someone@backup.example.com:/x", "sftp:backup.example.com:/x"),
+                         ("s3:https://store.example.com/b?key=1", "s3:https://store.example.com/b"), (str(here), f"{here}\nsame"), ("/not/there", "/not/there\nserver")):
+        subprocess.run(["bash", "-euo", "pipefail", "-c", f'B={tmp_path}; VOL={tmp_path}\n{fn}\nkept_at "$1"', "x", target], check=True)
+        assert (tmp_path / "kept-at").read_text().strip() == said

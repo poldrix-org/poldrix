@@ -70,10 +70,10 @@ def require_admin(user: User):
         raise svc.Forbidden("Platform admins only.")
 
 
-async def collector(path: str) -> dict:
+async def collector(path: str, timeout: float | None = None) -> dict:
     """GET one of sysmon's three answers."""
     try:
-        async with httpx.AsyncClient(timeout=COLLECTOR_TIMEOUT) as c:
+        async with httpx.AsyncClient(timeout=timeout or COLLECTOR_TIMEOUT) as c:
             r = await c.get(f"{config.SYSMON_URL}{path}", headers={"Authorization": f"Bearer {config.SYSMON_SECRET}"})
     except httpx.HTTPError as e:
         raise Unavailable(f"the collector (sysmon) didn't answer: {type(e).__name__}")
@@ -228,6 +228,38 @@ def spark(values: list, width: int = 220, height: int = 40, vmax: float | None =
     return " ".join(f"{i * step:.1f},{height - min(v, top) / top * (height - 2) - 1:.1f}" for i, v in enumerate(vals))
 
 
+RESTORE_TESTED = 90 * 86400     # a restore test older than this, or of a backup older than this, says little about tonight's
+
+
+def restorable(h: dict | None, now: float | None = None) -> dict:
+    """Can this platform be restored? {"level", "word", "why"} and what is known of the last backup, where it's kept, the last
+    restore test (scripts/dr_verify_drill.py leaves its result; sysmon reads it) and what would be lost now. "yes" only after a
+    restore test that passed, lately, of a backup that wouldn't go with the data's disk. What isn't known says so."""
+    now, h = now or time.time(), h or {}
+    last, kept, test = h.get("backup"), h.get("backup_kept"), h.get("restore_test")
+    out = {"last": last, "kept": kept, "test": test, "known": "backup" in h, "told": "restore_test" in h}
+    fresh = bool(test and test["at"] and now - test["at"] < RESTORE_TESTED and (not test["of"] or now - test["of"] < RESTORE_TESTED))
+    if not out["known"]:
+        answer = (INFO, "not known", "The host's numbers can't be read now.")
+    elif last is None:
+        answer = (BAD, "no", "There is no backup to restore.")
+    elif test and test["status"] == "FAIL":
+        answer = (BAD, "no", "The last restore test failed" + (f": {', '.join(test['open'])}." if test["open"] else "."))
+    elif kept and kept["disk"] == "same":
+        answer = (WARN, "not if the disk dies", "The backup is on the same disk as the data.")
+    elif not out["told"] or (test and not test["status"]):
+        answer = (INFO, "not known", "The last restore test's result can't be read.")
+    elif test is None:
+        answer = (WARN, "not tested", "Nobody restored a backup to check it, as far as is recorded.")
+    elif not fresh:
+        answer = (WARN, "not tested lately", f"The last restore test, or the backup it used, is more than {RESTORE_TESTED // 86400} days old.")
+    elif test["status"] == "PARTIAL":
+        answer = (WARN, "partly tested", "Not checked in the last restore test" + (f": {', '.join(test['open'])}." if test["open"] else ": part of it."))
+    else:
+        answer = (OK, "yes", "")
+    return {**out, **dict(zip(("level", "word", "why"), answer))}
+
+
 async def live() -> dict:
     """Host + containers (the 5-second part of the page)."""
     host, ctrs = await asyncio.gather(collector("/v1/host"), collector("/v1/containers"), return_exceptions=True)
@@ -250,6 +282,7 @@ async def live() -> dict:
                                      f"{time.strftime('%H:%M', time.localtime(OPA_PUBLISHED['failed_since']))} "
                                      f"({OPA_PUBLISHED['error']}); it keeps trying every minute"))
     out["problems"].sort(key=lambda p: SEVERITY[p[0]])
+    out["restore"] = restorable(out["host"], out["now"])
     return out
 
 

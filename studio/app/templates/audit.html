@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Audit log{% endblock %}
 {% block crumbs %}{% if ws is defined %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Audit log</span>{% else %}<span class="here">Audit log</span>{% endif %}{% endblock %}
+{% set through = {'studio': 'Studio', 'api': 'API', 'mcp': 'MCP', 'odata': 'Excel (OData)', 'keycloak': 'Sign-in', 'app': 'App'} %}
 {% block content %}
 <div class="page-head"><div><h1>Audit log</h1><div class="sub">{% if ws is defined %}What people did in {{ ws['project-name'] }}{% else %}What people did on the platform{% endif %}, in Studio, its API and through MCP; kept {{ days }} days. SQL is under Query insights.</div></div>
   <div class="actions"><a role="button" class="secondary" href="{{ base }}.csv{{ '?' ~ keep if keep }}">Download CSV</a></div></div>
@@ -9,18 +10,23 @@
   <label class="grow">Action or item <input type="search" name="q" value="{{ f.q }}"></label>
   <label>From <input type="date" name="since" value="{{ f.since }}"></label>
   <label>Until <input type="date" name="until" value="{{ f.until }}"></label>
-  <label>Through <select name="via"><option value="">anything</option>{% for v, l in [('studio', 'Studio'), ('api', 'API'), ('mcp', 'MCP'), ('odata', 'Excel (OData)'), ('keycloak', 'Sign-in')] %}<option value="{{ v }}" {{ 'selected' if f.via == v }}>{{ l }}</option>{% endfor %}</select></label>
+  <label>Through <select name="via"><option value="">anything</option>{% for v, l in [('studio', 'Studio'), ('api', 'API'), ('mcp', 'MCP'), ('odata', 'Excel (OData)'), ('keycloak', 'Sign-in'), ('app', 'App')] %}<option value="{{ v }}" {{ 'selected' if f.via == v }}>{{ l }}</option>{% endfor %}</select></label>
   <label class="check"><input type="checkbox" name="failed" value="1" {{ 'checked' if f.failed }}> Refused or failed</label>
   {% if ws is not defined %}<label class="check"><input type="checkbox" name="tests" value="1" {{ 'checked' if f.tests }}> Also the tests'</label>{% endif %}
   <button type="submit" class="small secondary">Apply</button>{% if keep %} <a class="small clear" href="{{ base }}">Clear</a>{% endif %}
 </form>
 {% if rows %}
 <div class="table-scroll"><table class="items panel audit"><thead><tr><th>When</th><th>Person</th><th>Action</th>{% if ws is not defined %}<th>Workspace</th>{% endif %}<th>On</th></tr></thead><tbody>
-{% for r in rows %}<tr><td><small title="{{ r.at | ts }}">{{ r.at | rel }}</small></td><td>{{ r.who }}<div class="muted"><small>{{ {'studio': 'Studio', 'api': 'API', 'mcp': 'MCP', 'odata': 'Excel (OData)', 'keycloak': 'Sign-in'}.get(r.via, r.via) }}</small></div></td>
-  <td>{{ r.action }}{% if r.n > 1 %} <small class="muted">{{ r.n }} times</small>{% endif %}
-    {% if not r.ok %}<div class="audit-why"><span class="status failure">refused</span>{% if r.detail.error %} <small class="muted">{{ r.detail.error }}</small>{% endif %}</div>{% endif %}</td>
+{% for r in rows %}<tr><td><small title="{% if r.visit and r.visit | length > 1 %}{{ r.visit[-1].at | ts }} to {% endif %}{{ r.at | ts }}">{{ r.at | rel }}</small></td><td><span title="{{ r.who }}">{{ r.person }}</span>{% if r.person in twins and r.who != r.person %} <small class="muted">{{ r.who }}</small>{% endif %}<div class="muted"><small>{{ through.get(r.via, r.via) }}</small></div></td>
+  {% if r.visit %}<td>Opened an app{% if r.newer or r.older %} <small class="muted">{{ 'began earlier and went on later' if r.newer and r.older else 'went on later' if r.newer else 'began earlier' }}: more on the {{ 'pages around this one' if r.newer and r.older else 'newer page' if r.newer else 'older page' }}</small>{% endif %}</td>
+  {% else %}<td>{{ r.action }}{% if r.n > 1 %} <small class="muted">{{ r.n }} times</small>{% endif %}
+    {% if not r.ok %}<div class="audit-why"><span class="status failure">refused</span>{% if r.detail.error %} <small class="muted">{{ r.detail.error }}</small>{% endif %}</div>{% endif %}</td>{% endif %}
   {% if ws is not defined %}<td><small>{% if r.project_id in names %}<a href="/w/{{ r.project_id }}">{{ names[r.project_id] }}</a>{% elif r.project_id %}<span class="muted" title="Workspace {{ r.project_id }} (deleted, or not known)">…{{ r.project_id[-8:] }}</span>{% endif %}</small></td>{% endif %}
-  <td><small>{{ r.target }}{% for k, v in r.detail.items() if k != 'error' %}<div class="muted">{{ k.replace('_', ' ') }}: {{ v }}</div>{% endfor %}</small></td></tr>
+  {% if r.visit %}<td><small><b title="App {{ r.target }}">{{ r.item or 'App ' ~ r.target ~ ' (deleted)' }}</b>
+    <div class="muted"{% if r.full %} title="{{ r.full | join(', ') }}"{% endif %}>{% if r.tables %}Read {{ 'at least ' if r.cut }}{{ r.tables | join(', ') }}{% else %}Read data{% endif %}</div></small>
+    <details class="audit-sql"><summary>Show the {{ 'query' if r.queries == 1 else r.queries ~ ' queries' }}</summary>
+    {% for q in r.visit %}<small class="muted">{{ q.at | ts }}{% if q.rows is not none %}, {{ q.rows }} row{{ 's' if q.rows != '1' }}{% endif %}{% if q.n > 1 %}, {{ q.n }} times{% endif %}{% if q.cut %}, the start of it{% endif %}</small><pre>{{ q.sql }}</pre>{% endfor %}</details></td></tr>
+  {% else %}<td><small><span{% if r.number %} title="{{ r.number }}"{% endif %}>{{ r.target }}</span>{% for k, v in r.detail.items() if k != 'error' %}<div class="muted">{{ k.replace('_', ' ') }}: {{ v }}</div>{% endfor %}</small></td></tr>{% endif %}
 {% endfor %}</tbody></table></div>
 <p>{% if f.page %}<a href="{{ base }}?{{ keep }}{{ '&' if keep }}page={{ f.page - 1 }}">Newer</a>{% endif %} {% if more %}<a href="{{ base }}?{{ keep }}{{ '&' if keep }}page={{ f.page + 1 }}">Older</a>{% endif %}</p>
 {% else %}<div class="empty">Nothing{% if keep %} matches{% else %} yet{% endif %}.</div>{% endif %}

@@ -1,8 +1,5 @@
+{# What "Needs you" (_status_needs.html) doesn't say: who gets the alerts, what was resolved, the emails. #}
 <h2>Alerts</h2>
-{% if open %}<ul class="st-alerts">{% for a in open %}
-  <li class="{{ a.level }}"><b>{{ 'problem' if a.level == 'bad' else 'check' }}</b> {{ a.text }} <small class="muted">· for {{ ((now - a.first_seen) // 60 * 60) | dur }}{% if a.notified_at %} · emailed{% else %} · not emailed yet{% endif %}</small></li>
-{% endfor %}</ul>{% else %}<p><small>Nothing wrong now.</small></p>{% endif %}
-{% if not mail_on %}<p class="notice warning"><small>Email isn't set up (SMTP_HOST in .env): alerts are kept here but not sent.</small></p>{% endif %}
 <p class="muted"><small>Problems are emailed to the platform admins once they've lasted {{ lasts.bad // 60 }} minutes
 ({{ lasts.warn // 60 }} for warnings), with a reminder while they last and a note when they're resolved.
 </small></p>

@@ -62,8 +62,9 @@ the same gateway list:
 **The Docker socket** is held by two small services only, and user code can reach neither. `docker-guard` serves JupyterHub and Studio (pipeline runs): it allows
 containers from `ghcr.io/poldrix-org/poldrix-*` images on the user-code networks with `poldrix-nb-*` volumes, and
 refuses exec, privileged mode, host mounts, volume drivers, host networking and other images or networks. `sysmon`
-reads container and host numbers for Status › Status: a fixed list of GET requests, stripped of environments, commands
-and mounts. It mounts the socket read-only, which doesn't make Docker's API read-only: its own code is what keeps it
+reads container and host numbers for Status (and, from four small files next to the backups, when the last one was
+stored, where, its size and the last restore test's result): a fixed list of GET requests, stripped of environments,
+commands and mounts. It mounts the socket read-only, which doesn't make Docker's API read-only: its own code is what keeps it
 to those requests, and it sits on an internal network (`poldrix_sysmon`) that only Studio joins, behind a shared
 secret.
 

@@ -67,9 +67,9 @@
 </table>
 {% endif %}
 
-{% for g in live.groups %}
-<section class="st-group lvl-{{ g.level }}" id="st-{{ g.key }}">
-  <h3><span class="st-dot {{ g.level }}"></span>{{ g.title }} <small class="muted">{{ g.running }} of {{ g.count }} running{% if g.cpu %} · CPU {{ g.cpu }}%{% endif %}{% if g.mem %} · {{ g.mem | bytes }}{% endif %}</small></h3>
+{# A group with something wrong stands open, first; one that's fine is a line that opens. #}
+{% macro head(g) %}<span class="st-dot {{ g.level }}"></span>{{ g.title }} <small class="muted">{{ g.running }} of {{ g.count }} running{% if g.cpu %} · CPU {{ g.cpu }}%{% endif %}{% if g.mem %} · {{ g.mem | bytes }}{% endif %}</small>{% endmacro %}
+{% macro services(g) %}
   <table class="items panel st-ctr">
     <thead><tr><th>{{ 'Person' if g.key == 'notebooks' else 'Service' }}</th><th>State</th><th>Up</th><th title="Restarts since the container was created">Restarts</th><th>CPU</th><th>Memory</th><th>Network ↓ ↑</th><th>Disk R W</th></tr></thead>
     <tbody>{% for c in g.rows %}
@@ -86,8 +86,15 @@
         <td><small>{% if c.blk_read_bps is not none %}{{ c.blk_read_bps | bytes(true) }} · {{ c.blk_write_bps | bytes(true) }}{% endif %}</small></td></tr>
     {% endfor %}</tbody>
   </table>
-</section>
+{% endmacro %}
+{% for g in live.groups if g.level in ('bad', 'warn') %}
+<section class="st-group lvl-{{ g.level }}" id="st-{{ g.key }}">
+  <h3>{{ head(g) }}</h3>{{ services(g) }}</section>
 {% endfor %}
+{% set fine = live.groups | rejectattr('level', 'in', ('bad', 'warn')) | list %}
+{% if fine %}<div class="card st-folds">{% for g in fine %}
+<details class="st-fold" id="st-{{ g.key }}"><summary>{{ head(g) }}<span class="st-more"><span class="when-shut">Show {{ g.rows | length }} {{ 'service' if g.rows | length == 1 else 'services' }}</span><span class="when-open">Hide</span></span></summary>{{ services(g) }}</details>
+{% endfor %}</div>{% endif %}
 <p class="muted"><small>Updated {{ live.now | ts }}{% if h %} · CPU % of one core (100% = a whole core) · memory without the page cache, against the container's limit{% endif %}.</small></p>
 </div>
-{% if oob %}{% include "_status_needs.html" %}{% endif %}
+{% if oob %}{% include "_status_needs.html" %}{% include "_status_restore.html" %}{% endif %}

@@ -2,7 +2,7 @@
 import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from .. import datagov, audit, groups, people, db, recycle, services as svc, rest, status as platform_status, tablesecurity
+from .. import config, datagov, audit, groups, leaving, people, db, recycle, services as svc, rest, status as platform_status, tablesecurity
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _admin, flash_redirect, page
@@ -27,10 +27,38 @@ async def admin_page(request: Request, user: User = Depends(current_user)):
     from .. import directory
     from ..directory import manage
     notice = people.take(user.sub, request.query_params.get("notice")) or {}
-    return await page(request, "admin.html", user, people=await people.people(), mail=people.mail_enabled(),
+    return await page(request, "admin.html", user, people=await leaving.with_counts(await people.people()), mail=people.mail_enabled(),
                       directory=manage.status() if directory.CONNECTED else None, dir_source=directory.SOURCE,
                       default_quota=svc.DEFAULT_WORKSPACE_QUOTA, scim_token=notice.get("scim_token"),
                       invite=notice if "invited" in notice or "added" in notice else None)
+
+
+@router.get("/admin/people/{sub}/hand-over", response_class=HTMLResponse)
+async def admin_hand_over(request: Request, sub: str, to: str = "", user: User = Depends(current_user)):
+    """What's in someone's name (tables, products, roles in domains) and, once `to` is picked, what would go to whom. Changes nothing."""
+    _admin(user)
+    people._sub_or_raise(sub)
+    who, error = None, ""
+    if to.strip():
+        try:
+            who = await leaving.receiver(sub, to)
+        except ApiError as e:
+            error = str(e)
+    return await page(request, "admin_hand_over.html", user, p=await leaving.name_of(sub), plan=await leaving.plan(user, sub), to=to.strip(), who=who, error=error,
+                      result=people.take(user.sub, request.query_params.get("notice")))
+
+
+@router.post("/admin/people/{sub}/hand-over")
+async def admin_hand_over_do(sub: str, to: str = Form(...), mark: str = Form(...), user: User = Depends(current_user)):
+    """Hand it over, as the page showed it."""
+    _admin(user)
+    people._sub_or_raise(sub)
+    back = f"/admin/people/{sub}/hand-over"
+    try:
+        res = await leaving.hand_over(user, sub, to, mark)
+    except ApiError as e:
+        return flash_redirect(back, str(e), "error")
+    return RedirectResponse(f"{back}?notice={people.stash(user.sub, res)}", status_code=303)
 
 
 # ── platform admin: groups, for row and column security (groups.py) ──
@@ -225,6 +253,28 @@ async def _name_admins(info: dict[str, dict]):
     await asyncio.gather(*(one(pid, d) for pid, d in info.items()))
 
 
+async def _whom_to_call(info: dict[str, dict], user: User):
+    """A workspace no person of its own administers (nobody, a service account, or only the platform's first account): the owners of
+    its domain (call), and whether that account is its only admin (platform_only). An owner who's disabled can't be called."""
+    first = {user.sub} if user.username == config.ADMIN_USER else {r["sub"] for r in db.q("select distinct sub from sessions where username=?", config.ADMIN_USER)} \
+        or {r["sub"] for r in db.q("select sub from audit where who=? and sub != '' order by at desc limit 1", config.ADMIN_USER)}
+    alone = {pid for pid, d in info.items() if d.get("admin_ids") is not None and not {m.split("~", 1)[-1] for m in d["admin_ids"]} - first
+             or d.get("admin_service")}
+    if not alone:
+        return
+    try:
+        away = {p["sub"] for p in await people.people() if not p["enabled"]}
+    except Exception:                                    # noqa: BLE001 — (Keycloak away: every owner is named)
+        away = set()
+    domains = {d["id"]: d for d in datagov.domains()}
+    of = {r["project_id"]: domains.get(r["domain_id"]) for r in db.q("select project_id, domain_id from workspace_domains")}
+    for pid in alone:
+        d, dom = info[pid], of.get(pid)
+        d["platform_only"] = bool(d.get("admin_names")) and not d.get("admin_service")
+        d["domain"] = dom["name"] if dom else ""
+        d["call"] = [datagov.label(p) for p in (dom["owners"] if dom else []) if p["sub"] not in away | first]
+
+
 @router.get("/admin/workspaces", response_class=HTMLResponse)
 async def admin_workspaces(request: Request, user: User = Depends(current_user)):
     """Every workspace, those whose last run failed first: admins, members, contents, table sizes, last run (view only)."""
@@ -234,6 +284,7 @@ async def admin_workspaces(request: Request, user: User = Depends(current_user))
     wss = [w for w in (await svc.lk(await svc._ops(), "GET", "/project-list"))["projects"] if w["project-id"] not in gone]
     info = await _workspace_info(user, wss)
     await _name_admins(info)
+    await _whom_to_call(info, user)
     sizes = {r["project_id"]: (r["b"], r["n"]) for r in db.q(
         "select l.project_id, sum(t.bytes) b, count(*) n from table_maintenance t join lakehouses l on l.catalog = t.catalog group by l.project_id")}
     from .. import wslimits

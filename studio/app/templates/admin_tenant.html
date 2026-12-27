@@ -6,10 +6,11 @@
   <p class="sub">Features you switch off for everyone on the platform. Off is enforced on the server, however people come in
     (Studio, MCP, the REST API), and their buttons are hidden. Each change is in the audit log.</p></div></div>
 <table class="items panel tenant">
-  <thead><tr><th>Feature</th><th>State</th><th>Changed</th><th></th></tr></thead>
+  <thead><tr><th>Feature</th><th>State</th><th>Used, 30 days</th><th>Changed</th><th></th></tr></thead>
   <tbody>{% for s in settings %}
   <tr><td class="name">{{ s.label }}<div class="meta">{{ s.what }}</div></td>
-    <td>{% if s.on %}<span class="badge mark-certified">on</span>{% else %}<span class="badge gov-issue bad">off</span>{% endif %}</td>
+    <td>{% if s.on %}<span class="badge mark-certified">on</span>{% else %}<span class="badge">off</span>{% endif %}</td>
+    <td>{% if s.fixed %}<small class="muted">—</small>{% else %}{% for u in used[s.key] %}<div><small>{{ u }}</small></div>{% else %}<small class="muted">nobody</small>{% endfor %}{% if s.key == 'downloads' %}<div><small class="muted">a report's own export isn't logged</small></div>{% endif %}{% endif %}</td>
     <td>{% if s.by %}<small class="muted">{{ s.by }} {{ s.at | rel }}</small>{% else %}<small class="muted">never: on</small>{% endif %}</td>
     <td>{% if s.fixed %}<small class="muted">{{ s.fixed }}</small>{% else %}<form method="post" action="/admin/tenant"><input type="hidden" name="key" value="{{ s.key }}"><input type="hidden" name="on" value="{{ '0' if s.on else '1' }}">
       <button type="submit" class="small {{ 'secondary' if s.on }}" aria-label="Turn {{ s.label }} {{ 'off' if s.on else 'on' }}">Turn {{ 'off' if s.on else 'on' }}</button></form>{% endif %}</td></tr>

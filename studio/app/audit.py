@@ -9,10 +9,12 @@ import asyncio
 import contextvars
 import csv
 import datetime as dt
+import functools
 import io
 import json
 import logging
 import re
+import sqlite3
 import time
 import urllib.parse
 
@@ -28,6 +30,7 @@ create table if not exists audit (id integer primary key autoincrement, at real,
 create table if not exists audit_signins (key text primary key, at real);
 create index if not exists ix_audit_at on audit(at);
 create index if not exists ix_audit_project on audit(project_id, at);
+create index if not exists ix_audit_action on audit(action, at);
 """
 FIELDS = ("name", "to", "ref", "role", "member", "member_id", "user_id", "email", "kind", "schema", "table", "mode", "state", "tags", "path", "new_name",
           "target", "keep_days", "enabled", "workspaces", "label", "schedule", "format", "status", "catalog", "lakehouse",
@@ -82,7 +85,7 @@ NAMES = {
     "POST /api/v1/lakehouses/{catalog}/quality/run": "Ran quality checks", "POST /api/v1/workspaces/{pid}/functions/{name}/{function}": "Called a user data function", "POST /libraries": "Created a variable library", "POST /libraries/{lid}": "Changed a variable library", "POST /agents": "Created a data agent", "POST /agents/{aid}": "Changed a data agent", "POST /tokens": "Created an access token", "POST /tokens/{tid}/revoke": "Revoked an access token",
     "POST /settings/events": "Switched the workspace's events", "POST /settings/monitoring": "Changed the workspace's monitoring", "POST /admin/gateway": "Allowed a private server (gateway)", "POST /admin/gateway/remove": "Removed a private server from the gateway",
     "POST /admin/invite": "Invited a person", "POST /admin/people/{sub}/kind": "Changed a person's kind", "POST /admin/people/{sub}/quota": "Changed a person's quota",
-    "POST /admin/people/{sub}/enabled": "Enabled or disabled a person", "POST /admin/groups": "Made a group", "POST /admin/groups/{gid}/rename": "Renamed a group",
+    "POST /admin/people/{sub}/enabled": "Enabled or disabled a person", "POST /admin/people/{sub}/hand-over": "Handed over what a person looked after", "POST /admin/groups": "Made a group", "POST /admin/groups/{gid}/rename": "Renamed a group",
     "POST /admin/groups/{gid}/delete": "Deleted a group", "POST /admin/groups/{gid}/members": "Put a person in a group", "POST /admin/groups/{gid}/members/remove": "Took a person out of a group",
     "POST /monitor/cancel": "Canceled a run", "POST /monitor/rerun": "Ran a pipeline again",
     "POST /monitor/queries/stop": "Stopped a query", "POST /monitor/kernels/stop": "Stopped a kernel",
@@ -555,16 +558,19 @@ async def look_signins():
 PAGE = 200
 
 
-def _where(pid, who, q, since, until, via, only_failed):
+def _where(pid, who, q, since, until, via, only_failed, people=(), items=()):
+    """people: ids and sign-in names whose shown name holds `who` (shownames.like); items: apps whose name holds `q` (items_like)."""
     w, a = ["1=1"], []
     if pid is not None:
         w.append("project_id=?"); a.append(pid)
     if who:
-        w.append("who like ? escape '\\'"); a.append("%" + _like(who) + "%")
+        w.append("(who like ? escape '\\' or lower(who) in (select value from json_each(?)) or sub in (select value from json_each(?)))")
+        a += ["%" + _like(who) + "%", json.dumps(list(people)), json.dumps(list(people))]
     if q:
         old = [k for k, v in NAMES.items() if q.strip().lower() in v.lower()]                # (older entries: by address, see named())
-        w.append("(action like ? escape '\\' or target like ? escape '\\' or detail like ? escape '\\' or action in (select value from json_each(?)))")
-        a += ["%" + _like(q) + "%"] * 3 + [json.dumps(old)]
+        w.append("(action like ? escape '\\' or target like ? escape '\\' or detail like ? escape '\\' or action in (select value from json_each(?)) "
+                 "or (action=? and project_id || '/' || target in (select value from json_each(?))))")
+        a += ["%" + _like(q) + "%"] * 3 + [json.dumps(old + ([APP_READ] if q.strip().lower() in OPENED.lower() else [])), APP_READ, json.dumps(list(items))]
     if via:
         w.append("via=?"); a.append(via)
     if only_failed:
@@ -591,13 +597,120 @@ def day(s: str, end: bool = False) -> float | None:
     return dt.datetime.combine(d + dt.timedelta(days=1 if end else 0), dt.time(), ZoneInfo(TZ)).timestamp()
 
 
-def entries(pid: str | None = None, who="", q="", since="", until="", via="", failed=False, page: int = 0, limit: int = PAGE, tests: bool = True) -> list[dict]:
-    w, a = _where(pid, who, q, day(since), day(until, True), via, failed)
+def entries(pid: str | None = None, who="", q="", since="", until="", via="", failed=False, page: int = 0, limit: int = PAGE, tests: bool = True,
+            people=(), items=()) -> list[dict]:
+    w, a = _where(pid, who, q, day(since), day(until, True), via, failed, people, items)
     if not tests:
-        from . import testtraces
-        w += f" and {testtraces.NOT_PEOPLE} and project_id not in (select pid from test_workspaces)"
+        w += _no_tests()
     return [{**r, "action": named(r["action"]), "detail": json.loads(r["detail"] or "{}")} for r in
             db.q(f"select * from audit where {w} order by at desc, id desc limit ? offset ?", *a, limit, page * PAGE)]
+
+
+def _no_tests() -> str:
+    from . import testtraces
+    return f" and {testtraces.NOT_PEOPLE} and project_id not in (select pid from test_workspaces)"
+
+
+# ── the log as a story (the page only: the log and its CSV keep every entry) ──
+APP_READ, OPENED = "Read data in an app", "Opened an app"
+VISIT = 1800                            # seconds: the same person in the same app again within this is the same visit
+SQL_KEPT = 300                          # (apps.py keeps this much of a query)
+_OF = (("/apps/{aid}", "apps"), ("/pipelines/{pipeline_id}", "pipelines"), ("/copyjobs/{pipeline_id", "pipelines"), ("/sparkjobs/{pipeline_id", "pipelines"),
+       ("/alerts/{pipeline_id", "pipelines"), ("/queries/{qid}", "queries"))
+ITEM_OF = {name: table for route, name in NAMES.items() for part, table in _OF if part in route}     # what a number in an entry's target is
+ITEM_OF |= {APP_READ: "apps", "Built an app with AI": "apps"}
+
+
+@functools.lru_cache(maxsize=4096)
+def tables_in(sql: str) -> tuple[str, ...]:
+    """The tables a query names in full, as it's written; of one the log cut short, those in the part it has."""
+    if len(sql) < SQL_KEPT:
+        try:
+            import sqlglot
+            from sqlglot import exp
+            tree = sqlglot.parse_one(sql, dialect="trino")
+            return tuple(sorted({".".join(p for p in (t.catalog, t.db, t.name) if p) for t in tree.find_all(exp.Table) if t.db}))
+        except Exception:                                 # noqa: BLE001 — (sqlglot can't read it: by its words)
+            pass
+    plain = re.sub(r"'(?:[^']|'')*'?|--[^\n]*|/\*.*?\*/|(?i:\bdistinct\s+from\b)", " ", sql, flags=re.S)
+    return tuple(sorted({m.replace('"', "") for m in re.findall(r'(?i)\b(?:from|join)\s+((?:"?\w+"?\.){2}"?\w+"?)(?![\w."])', plain)}))
+
+
+def story(rows: list[dict]) -> list[dict]:
+    """The entries as the page shows them, newest first: what one person read in one app in one visit is one line, with its
+    queries under it. Everything else stays a line of its own, refused and failed ones always."""
+    out, last = [], {}
+    names = _item_names(rows)
+    for r in rows:
+        table, first = ITEM_OF.get(r["action"]), (r["target"] or "").split(" / ")[0]
+        r = {**r, "item": names.get((table, r["project_id"], first)) if table else None}
+        if r["action"] != APP_READ or not r["ok"]:
+            if r["item"]:
+                r["number"], r["target"] = r["target"], " / ".join([r["item"], *r["target"].split(" / ")[1:]])
+            out.append(r)
+            continue
+        sql = str(r["detail"].get("sql") or "")
+        q = {"sql": sql, "rows": r["detail"].get("rows"), "at": r["at"], "id": r["id"], "n": r["n"], "cut": len(sql) >= SQL_KEPT}
+        key = (r["sub"] or r["who"], r["project_id"], r["target"])
+        v = last.get(key)
+        if v is None or v["visit"][-1]["at"] - r["at"] > VISIT:
+            v = last[key] = {**r, "visit": [], "queries": 0}
+            out.append(v)
+        v["visit"].append(q)
+        v["queries"] += r["n"]
+    for v in out:
+        if "visit" in v:
+            full = {t for q in v["visit"] for t in tables_in(q["sql"])}
+            v["full"], v["tables"] = sorted(full), sorted({".".join(t.split(".")[-2:]) for t in full})
+            v["cut"] = any(q["cut"] for q in v["visit"])
+    return out
+
+
+def cut_visits(rows: list[dict], pid, f: dict, also: dict, newer: bool, older: bool):
+    """The visits that began on the older page or go on on the newer one (within the same filters) say so: their queries are there."""
+    w, a = _where(pid, f["who"], f["q"], day(f["since"]), day(f["until"], True), f["via"], f["failed"], **also)
+    w += "" if f["tests"] else _no_tests()
+    seen = set()
+    for i, v in enumerate(rows + rows[::-1]):
+        if "visit" not in v:
+            continue
+        end = "newer" if i < len(rows) else "older"
+        key = (end, v["sub"] or v["who"], v["project_id"], v["target"])
+        if key in seen or not (newer if end == "newer" else older):
+            continue                                     # (only the first and the last of each on the page can be cut)
+        seen.add(key)
+        q = v["visit"][0 if end == "newer" else -1]
+        cond, lo, hi = ("(at > ? or (at = ? and id > ?))", q["at"], q["at"] + VISIT) if end == "newer" else ("(at < ? or (at = ? and id < ?))", q["at"] - VISIT, q["at"])
+        v[end] = bool(db.q(f"select 1 from audit where action=? and at between ? and ? and {cond} and ok=1 and sub=? and who=? and project_id=? and target=? and {w} limit 1",
+                           APP_READ, lo, hi, q["at"], q["at"], q["id"], v["sub"], v["who"], v["project_id"], v["target"], *a))
+
+
+def _item_names(rows: list[dict]) -> dict[tuple, str]:
+    """{(table, workspace, number): name} of the apps, pipelines and queries the entries give by number."""
+    want: dict[str, set] = {}
+    for r in rows:
+        first = (r["target"] or "").split(" / ")[0]
+        if first.isdigit() and r["action"] in ITEM_OF:
+            want.setdefault(ITEM_OF[r["action"]], set()).add(int(first))
+    out = {}
+    for table, ids in want.items():
+        try:
+            for r in db.q(f"select id, project_id, name from {table} where id in (select value from json_each(?))", json.dumps(sorted(ids))):
+                out[(table, r["project_id"], str(r["id"]))] = r["name"]
+        except sqlite3.OperationalError:                  # (nothing of that kind was ever made here)
+            pass
+    return out
+
+
+def items_like(q: str, pid: str | None = None) -> list[str]:
+    """The apps whose name holds `q`, as "<workspace>/<number>": the log has only their number."""
+    if not q.strip():
+        return []
+    try:
+        rows = db.q("select id, project_id from apps where name like ? escape '\\'" + (" and project_id=?" if pid else ""), "%" + _like(q) + "%", *([pid] if pid else []))
+    except sqlite3.OperationalError:
+        return []
+    return [f"{r['project_id']}/{r['id']}" for r in rows]
 
 
 def to_csv(rows: list[dict], names: dict[str, str]) -> bytes:

@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -324,6 +325,36 @@ def room_for(work: Path) -> str:
 MARK = {"PASS": "✓", "PARTIAL": "–", "FAIL": "✗"}
 
 
+def leave_result(receipt: dict[str, Any], prepared_at: str = "", host: str | None = None) -> bool:
+    """The result, short, where Studio's Status page finds it: next to the last backup's time (LIVE/restore-test, read by sysmon).
+    Only on the platform's own server, and only of its own backup (`host`: whose the snapshot is): a drill elsewhere, or of
+    another installation's snapshot, says nothing about this one's. True when it was left."""
+    if not (LIVE / "last-ok").exists() or (host is not None and host != socket.gethostname()):
+        return False
+    short = {"verified_at": receipt["verified_at"], "prepared_at": prepared_at, "snapshot": receipt["snapshot"], "status": receipt["status"],
+             "passed": receipt["passed"], "total": receipt["total"], "open": [c["name"] for c in receipt["checks"] if not c["ok"]]}
+    tmp = LIVE / "restore-test.tmp"
+    try:
+        tmp.write_text(json.dumps(short) + "\n", encoding="utf-8")
+        tmp.chmod(0o644)
+        tmp.replace(LIVE / "restore-test")
+    except OSError as e:
+        print(f"The result couldn't be left for the Status page: {e}", file=sys.stderr)
+        return False
+    return True
+
+
+def not_fetched(snapshot: str, why: str, tried: bool = True) -> int:
+    """The snapshot didn't come back from where backups are kept: that's a failed restore test (unless nothing was tried: no
+    target set up here, or no poldrix-backup)."""
+    print(f"✗ The snapshot couldn't be fetched: {why}", file=sys.stderr)
+    if not tried:
+        return 1
+    leave_result({"verified_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "snapshot": snapshot, "status": "FAIL", "passed": 0, "total": 1,
+                  "checks": [{"name": "Fetch the snapshot", "ok": False}]})
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--snapshot", default="latest", help="Restic snapshot ID or 'latest' (default: latest)")
@@ -349,11 +380,9 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 r = subprocess.run(["poldrix-backup", "fetch", args.snapshot, str(tmp_dir)], capture_output=True, text=True, timeout=args.timeout)
             except (OSError, subprocess.TimeoutExpired) as e:
-                print(f"✗ The snapshot couldn't be fetched: {e}", file=sys.stderr)
-                return 1
+                return not_fetched(args.snapshot, str(e), tried=isinstance(e, subprocess.TimeoutExpired))
             if r.returncode != 0:
-                print(f"✗ The snapshot couldn't be fetched: {r.stderr.strip() or r.stdout.strip()}", file=sys.stderr)
-                return 1
+                return not_fetched(args.snapshot, r.stderr.strip() or r.stdout.strip(), tried=r.returncode != 2)      # (2: poldrix-backup has no target)
             snap_dir = tmp_dir
             snap_label = args.snapshot
 
@@ -362,6 +391,8 @@ def main(argv: list[str] | None = None) -> int:
             out_p = Path(args.out)
             out_p.parent.mkdir(parents=True, exist_ok=True)
             out_p.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        info = info_of(root_of(snap_dir))
+        left = leave_result(receipt, info.get("prepared_at", ""), info.get("host", ""))
         if args.json:
             print(json.dumps(receipt, indent=2))
         else:
@@ -371,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {'✓' if c['ok'] else '✗' if c['verified'] else '– not verified:'} {c['name']}: {c['detail']}")
             print(f"  sha256 of the result: {receipt['receipt_sha256']}")
             print(f"  verified_at:          {receipt['verified_at']}")
+            if left:
+                print("  Studio's Status page shows this result from now on.")
         return {"PASS": 0, "FAIL": 1, "PARTIAL": 2}[receipt["status"]]
     finally:
         if tmp_dir is not None:

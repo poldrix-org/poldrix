@@ -66,3 +66,15 @@ async def of(keys, workspaces: dict[str, str] | None = None) -> dict[str, str]:
         else:
             out[k] = known.get(k.lower()) or k
     return out
+
+
+async def like(text: str, workspaces: dict[str, str] | None = None) -> list[str]:
+    """The ids and sign-in names (lower case) shown under a name that holds `text`: a filter by person finds people by what
+    the page calls them. `workspaces`: as of()."""
+    text = (text or "").strip().lower()
+    if not text:
+        return []
+    services = [r[k] if k == "sa_user_id" else f"{SERVICE}{r[k]}" for r in db.q("select sa_user_id, client_id from identities")
+                for k in ("sa_user_id", "client_id") if r[k]]
+    shown = {**await _known(), **await of(services, workspaces)}
+    return sorted({k.lower() for k, name in shown.items() if text in name.lower()})

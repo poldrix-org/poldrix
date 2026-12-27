@@ -65,13 +65,25 @@ async def _audit_page(request, user, f, pid=None, ws=None):
     base = f"/w/{pid}/audit" if pid else "/admin/audit"
     if pid:                                      # (a workspace's own log shows everything)
         f["tests"] = True
+    from .. import shownames
+    seen = names if pid else None                # (a workspace's own log names only the workspaces this person sees)
+    also = {"people": await shownames.like(f["who"], seen) if f["who"] else [], "items": audit.items_like(f["q"], pid)}
     if request.url.path.endswith(".csv"):
-        rows = audit.entries(pid, **{**f, "page": 0}, limit=100_000)
+        rows = audit.entries(pid, **{**f, "page": 0}, limit=100_000, **also)
         return Response(audit.to_csv(rows, names), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="audit-{time.strftime("%Y%m%d")}.csv"'})
-    rows = audit.entries(pid, **f, limit=audit.PAGE + 1)
+    got = audit.entries(pid, **f, limit=audit.PAGE + 1, **also)
+    rows, more = audit.story(got[:audit.PAGE]), len(got) > audit.PAGE
+    if f["page"] or more:
+        audit.cut_visits(rows, pid, f, also, newer=bool(f["page"]), older=more)
+    shown = await shownames.of({r["sub"] for r in rows} | {r["who"] for r in rows}, seen)
+    logins: dict[str, set] = {}
+    for r in rows:
+        r["person"] = next((shown[k] for k in (r["sub"], r["who"]) if k and shown[k] != k), r["who"])
+        logins.setdefault(r["person"], set()).add(r["sub"] or r["who"])
+    twins = {p for p, ids in logins.items() if len(ids) > 1}          # (two people of one name: their sign-in names too)
     keep = urllib.parse.urlencode({k: ("1" if v is True else v) for k, v in f.items() if v and k != "page" and not (pid and k == "tests")})
-    return await page(request, "audit.html", user, rows=rows[:audit.PAGE], more=len(rows) > audit.PAGE, f=f, names=names, base=base, keep=keep,
+    return await page(request, "audit.html", user, rows=rows, more=more, twins=twins, f=f, names=names, base=base, keep=keep,
                       days=audit.KEEP_DAYS, **({"ws": ws} if ws else {}))
 
 
@@ -95,10 +107,12 @@ async def _insights_page(request, user, pid, ws, view, range, q, person, tests=T
     # (a workspace's page opens on who uses its data; the platform's on what runs most)
     view, range = view if view in insights.VIEWS else "people" if pid else "frequent", insights.chosen(user.sub, range)
     days = insights.RANGES[range][1]
-    rows = await asyncio.to_thread(insights.rows, view, pid, days, q, person, tests, sort, direction, own)
+    mine = {w["project-id"]: w["project-name"] for w in await svc.workspaces(user)} if pid else None    # (a workspace's page: others' names stay out)
+    shown = await insights.names(await asyncio.to_thread(insights.people_in, pid, days, q, person, tests, own), mine) if sort == "person" else None
+    rows = await asyncio.to_thread(insights.rows, view, pid, days, q, person, tests, sort, direction, own, shown)
     total = await asyncio.to_thread(insights.totals, pid, days, q, person, tests, own)
     common = None if q or person else await asyncio.to_thread(insights.failing, pid, days, tests)
-    people_ = await insights.names({r["sub"] for r in rows if r.get("sub")} | ({person} if person else set()))
+    people_ = await insights.names({r["sub"] for r in rows if r.get("sub")} | ({person} if person else set()), mine)
     return await page(request, "insights.html", user, columns=insights.COLUMNS[view], order=insights.ordered(view, sort, direction), text=insights.TEXT, sorted_=sort, rows=rows, total=total, view=view, range=range, q=q, person=person, people=people_,
                       views=insights.VIEWS, ranges=insights.RANGES, label=insights.source_label, days=insights.KEEP_DAYS, tests=tests, own=own, common=common, named=insights.named,
                       base=f"/w/{pid}/insights" if pid else "/admin/queries", **({"ws": ws} if ws else {}))
@@ -135,7 +149,7 @@ async def admin_capacity(request: Request, range: str = "", tests: str = "", use
     total, disk0 = (now.get("mem") or {}).get("total"), (now.get("fs") or [{}])[0]
     fs = disk0.get("total")
     return await page(request, "capacity.html", user, range=range, ranges=capacity.RANGES, days=capacity.KEEP_DAYS, names=names, mine=mine, known=known,
-                      room=capacity.growth(disk, fs, disk0.get("free")), cpu=capacity.chart(host, "cpu", 100), mem=capacity.chart(host, "mem", total), disk=capacity.chart(disk, "mem", fs),
+                      room=capacity.growth(disk, fs, disk0.get("free")), fills=await asyncio.to_thread(capacity.fills, days), cpu=capacity.chart(host, "cpu", 100), mem=capacity.chart(host, "mem", total), disk=capacity.chart(disk, "mem", fs),
                       mem_total=total, disk_total=fs, workspaces=await asyncio.to_thread(capacity.workspaces, days, names, None, bool(tests), deleted, known),
                       services=await asyncio.to_thread(capacity.services, days), items=await asyncio.to_thread(capacity.items, days, names, None, bool(tests)), tests=bool(tests))
 

@@ -174,3 +174,21 @@ def test_an_existing_install_gets_its_own_queries_marked(i):
         c.execute("alter table trino_queries drop column own")
     ins.init(); ins.init()
     assert i.totals("pa", 7, own=False)["n"] == 1 and i.totals("pa", 7, own=False)["own"] == 1
+
+
+def test_checks_are_known_by_their_table_and_not_as_their_source(i):
+    e = event("SELECT count(*), count_if(x) FROM ins_a.dbo.t")
+    e["context"]["source"] = i.checks_source("ins_a.dbo.t")
+    assert i.add(e)
+    r, = i.rows("recent", "pa", 7)
+    assert (r["source"], r["checks"], i.titled(r)) == ("poldrix-checks", "ins_a.dbo.t", ("Checks", "ins_a.dbo.t")) and i.source_label(r["source"]) == "Quality checks"
+    assert i.checks_source("ins_a.dbo.t\u00e9") == "poldrix-checks"                               # (a header: plain letters only)
+    old = 'SELECT count(*), count_if(a IS NULL), count_if((a IS NULL) AND ("d" > 1)) FROM "ins_a"."dbo"."t"'
+    assert i.checked_before(old, "") == "ins_a.dbo.t" and i.checked_before("SELECT count(*) FROM t", "ins_a.dbo.t") == ""
+
+
+def test_a_query_that_writes_says_what_it_does(i):
+    assert i.writes("-- nightly\nCREATE OR REPLACE TABLE gold.x AS SELECT 1", "", "ins_a") == ("Builds", "ins_a.gold.x")
+    assert i.writes('insert into "ins_a"."dbo"."My t" select 1') == ("Adds to", "ins_a.dbo.My t")
+    assert i.writes("MERGE INTO t USING s ON 1=1", "ins_a.dbo.t, ins_a.dbo.s") == ("Updates", "ins_a.dbo.t")
+    assert i.writes("DELETE FROM a.b.c WHERE x") == ("Deletes from", "a.b.c") and i.writes("SELECT 'insert into x'") is None

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Capacity{% endblock %}
 {% macro line(c, title, unit, sub='', room=none) %}<section class="cap-chart"><h2 class="as-h3">{{ title }}</h2>
-{% if c %}{% if room %}<p class="cap-now"><b>{{ show(room.free, unit) }} free</b> <small class="muted">of {{ show(room.total, unit) }}</small>{% if room.grew is not none %}<span class="cap-more cap-grew{{ ' short' if room.short }}">{% if room.grew > 0 %}Grew {{ show(room.grew, unit) }}{% elif room.grew < 0 %}Shrank {{ show(-room.grew, unit) }}{% else %}Didn't grow{% endif %} in {{ room.over }}{% if room.short %}, more than is free{% endif %}</span>{% else %}<span class="cap-more"></span>{% endif %}</p>
+{% if c %}{% if room %}<p class="cap-now"><b>{{ show(room.free, unit) }} free</b> <small class="muted">of {{ show(room.total, unit) }}</small>{% if room.full %}<span class="cap-more cap-grew cap-full{{ ' short' if room.short }}">Full in about {{ room.full }} at this pace</span>{% endif %}{% if room.grew is not none %}<span class="cap-more cap-grew{{ ' short' if room.short and not room.full }}">{% if room.grew > 0 %}Grew {{ show(room.grew, unit) }}{% elif room.grew < 0 %}Shrank {{ show(-room.grew, unit) }}{% else %}Didn't grow{% endif %} in {{ room.over }}{% if room.short %}, more than is free{% endif %}</span>{% else %}<span class="cap-more"></span>{% endif %}</p>
 {% else %}<p class="cap-now"><b>{{ show(c.now, unit) }}</b> <small class="muted">now{{ sub }}</small><small class="cap-more muted">{{ show(c.avg, unit) }} on average · {{ show(c.max, unit) }} at most</small></p>{% endif %}
 <div class="cap-plot" data-points='{{ c.points | tojson }}' data-unit="{{ unit }}"><span class="cap-top muted">{{ show(c.top, unit) }}</span>
 <svg viewBox="0 0 {{ c.w }} {{ c.h }}" preserveAspectRatio="none" role="img" aria-label="{{ title }}: {{ show(c.now, unit) }} now, {{ show(c.avg, unit) }} on average, {{ show(c.max, unit) }} at most"><line x1="0" x2="{{ c.w }}" y1="{{ c.h - 1 }}" y2="{{ c.h - 1 }}" class="axis"/><path d="{{ c.path }}"/><line class="cross" y1="0" y2="{{ c.h }}" hidden/></svg><span class="cap-tip" hidden></span></div>
@@ -9,8 +9,8 @@
 {% else %}<p class="muted">Not enough readings yet.</p>{% endif %}</section>{% endmacro %}
 {% macro show(v, unit) %}{% if unit == 'bytes' %}{{ (v or 0) | filesizeformat(true) }}{% else %}{{ '%.0f' % (v or 0) }}%{% endif %}{% endmacro %}
 {% block content %}
-<div class="page-head"><div><h1>Capacity</h1><div class="sub">What the platform and its workspaces use. Readings every minute, kept {{ days }} days.</div></div></div>
-<form class="filters" method="get" action="/admin/capacity"><label>Time <select name="range" onchange="this.form.submit()">{% for k, (l, _) in ranges.items() %}<option value="{{ k }}" {{ 'selected' if range == k }}>{{ l }}</option>{% endfor %}</select></label><label class="check"><input type="checkbox" name="tests" value="1" {{ 'checked' if tests }} onchange="this.form.submit()"> Also the tests'</label></form>
+<div class="page-head"><div><h1>Capacity</h1><div class="sub">What the platform and its workspaces use. Readings every minute, kept {{ days }} days.</div></div>
+<form class="filters cap-time" method="get" action="/admin/capacity"><select name="range" aria-label="Time" onchange="this.form.submit()">{% for k, (l, _) in ranges.items() %}<option value="{{ k }}" {{ 'selected' if range == k }}>{{ l }}</option>{% endfor %}</select><label class="check"><input type="checkbox" name="tests" value="1" {{ 'checked' if tests }} onchange="this.form.submit()"> Also the tests'</label></form></div>
 <div class="cap-charts">{{ line(cpu, 'CPU, all cores', '%') }}{{ line(mem, 'Memory', 'bytes', ' of ' ~ (mem_total | filesizeformat(true)) if mem_total else '') }}{{ line(disk, 'Disk', 'bytes', ' of ' ~ (disk_total | filesizeformat(true)) if disk_total else '', room) }}</div>
 
 {% macro how(what) %}<a href="https://github.com/poldrix-org/poldrix/blob/main/docs/operate.md#what-fills-the-disk" target="_blank" rel="noopener">{{ what }}</a>{% endmacro %}
@@ -36,10 +36,11 @@
 {% else %}<tr><td colspan="9" class="muted">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
 <p class="muted"><small>Storage counts everything a lakehouse keeps: tables with their history, dropped tables that wait, and Files; once a day. A query that touches two workspaces counts in both. SQL is known since query insights started.</small></p>
 
-<h2>Services</h2>
+{% set services = services | selectattr('mem_max') | list %}{% set most = services | first %}
+{% if services %}<details class="card cap-services"><summary><h2>Services</h2> <small class="muted">{{ services | length }} of them · {{ most.name }} uses most: {{ most.mem | filesizeformat(true) }} of memory on average, {{ '%.0f' % (most.cpu or 0) }}% of a core</small></summary>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Services"><table class="items panel" data-sort="cap-sv" data-sort-first="2 desc"><thead><tr><th>What</th><th>Kind</th><th class="num">Memory, average</th><th class="num">Memory, most</th><th class="num">CPU, average</th><th class="num">CPU, most</th></tr></thead><tbody>
-{% for r in services if r.mem_max %}<tr><td class="name" data-v="{{ r.name | lower }}">{{ r.name }}</td><td data-v="{{ r.kind }}"><small>{{ r.kind }}</small></td><td class="n num" data-v="{{ r.mem or 0 }}">{{ r.mem | filesizeformat(true) }}</td><td class="n num" data-v="{{ r.mem_max or 0 }}">{{ r.mem_max | filesizeformat(true) }}</td><td class="n num" data-v="{{ r.cpu or 0 }}">{{ '%.1f' % r.cpu }}%</td><td class="n num" data-v="{{ r.cpu_max or 0 }}">{{ '%.0f' % r.cpu_max }}%</td></tr>{% endfor %}</tbody></table></div>
-<p class="muted"><small>CPU is in percent of one core. A notebook server counts only while it runs.</small></p>
+{% for r in services %}<tr><td class="name" data-v="{{ r.name | lower }}">{{ r.name }}</td><td data-v="{{ r.kind }}"><small>{{ r.kind }}</small></td><td class="n num" data-v="{{ r.mem or 0 }}">{{ r.mem | filesizeformat(true) }}</td><td class="n num" data-v="{{ r.mem_max or 0 }}">{{ r.mem_max | filesizeformat(true) }}</td><td class="n num" data-v="{{ r.cpu or 0 }}">{{ '%.1f' % r.cpu }}%</td><td class="n num" data-v="{{ r.cpu_max or 0 }}">{{ '%.0f' % r.cpu_max }}%</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted"><small>CPU is in percent of one core. A notebook server counts only while it runs.</small></p></details>{% endif %}
 
 <h2>What uses most</h2>
 <div class="cap-tops">

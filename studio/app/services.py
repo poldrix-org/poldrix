@@ -653,7 +653,7 @@ def weight(rows) -> int:
 import contextvars as _cv
 RUN: _cv.ContextVar = _cv.ContextVar("sql_run", default=None)      # (person's sub, run id) or None
 _RUNNING: dict[tuple[str, str], set] = {}
-SOURCE: _cv.ContextVar = _cv.ContextVar("sql_source", default="poldrix-studio")      # who asks, for query insights (upkeep: insights.UPKEEP)
+SOURCE: _cv.ContextVar = _cv.ContextVar("sql_source", default="poldrix-studio")      # who asks, for query insights (upkeep: insights.UPKEEP, quality checks: insights.checks_source)
 _TYPES: _cv.ContextVar = _cv.ContextVar("sql_types", default=None)    # a list to fill with the result's column types
 
 

@@ -5,9 +5,9 @@ import urllib.parse
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from urllib.parse import quote
-from .. import gateway, audit, capacity, datagov, db, insights, people, recycle, services as svc, status as platform_status
+from .. import gateway, audit, capacity, datagov, db, insights, nbstore, people, recycle, services as svc, status as platform_status
 from ..auth import User, current_user
-from ..services import ApiError
+from ..services import ApiError, Forbidden
 from .common import _admin, _workspace, flash_redirect, page
 
 router = APIRouter()
@@ -116,19 +116,21 @@ async def workspace_audit(request: Request, pid: str, f: dict = Depends(_audit_f
     return await _audit_page(request, user, f, pid, ws)
 
 
-async def _insights_page(request, user, pid, ws, view, range, q, person, tests=True, sort="", direction="", own=False):
-    # (opens on what uses the most of the SQL engine)
-    view, range = view if view in insights.VIEWS else "heaviest", insights.chosen(user.sub, range)
+async def _insights_page(request, user, pid, ws, view, range, q, person, tests=True, sort="", direction="", own=False, only_mine=False):
+    # (opens on what uses the most of the SQL engine; only_mine: this person's own queries, whatever is asked)
+    views = {k: v for k, v in insights.VIEWS.items() if not (only_mine and k == "people")}
+    person, whose = ("", user.sub or "-") if only_mine else (person, person)
+    view, range = view if view in views else "heaviest", insights.chosen(user.sub, range)
     days = insights.RANGES[range][1]
     mine = {w["project-id"]: w["project-name"] for w in await svc.workspaces(user)} if pid else None    # (a workspace's page: others' names stay out)
-    shown = await insights.names(await asyncio.to_thread(insights.people_in, pid, days, q, person, tests, own), mine) if sort == "person" else None
-    rows = await asyncio.to_thread(insights.rows, view, pid, days, q, person, tests, sort, direction, own, shown)
-    total = await asyncio.to_thread(insights.totals, pid, days, q, person, tests, own)
-    common = None if q or person else await asyncio.to_thread(insights.failing, pid, days, tests)
+    shown = await insights.names(await asyncio.to_thread(insights.people_in, pid, days, q, whose, tests, own), mine) if sort == "person" else None
+    rows = await asyncio.to_thread(insights.rows, view, pid, days, q, whose, tests, sort, direction, own, shown, True)
+    total = await asyncio.to_thread(insights.totals, pid, days, q, whose, tests, own)
+    common = None if q or person else await asyncio.to_thread(insights.failing, pid, days, tests, whose)
     people_ = await insights.names({r["sub"] for r in rows if r.get("sub")} | ({person} if person else set()), mine)
     columns = [c for c in insights.COLUMNS[view] if c[0] != "people" or any(r["people"] > 1 for r in rows)] if view in insights.GROUPS else insights.COLUMNS[view]
     return await page(request, "insights.html", user, columns=columns, grouped=view in insights.GROUPS, order=insights.ordered(view, sort, direction), text=insights.TEXT, sorted_=sort, rows=rows, total=total, view=view, range=range, q=q, person=person, people=people_,
-                      views=insights.VIEWS, ranges=insights.RANGES, label=insights.source_label, days=insights.KEEP_DAYS, tests=tests, own=own, common=common, named=insights.named,
+                      views=views, only_mine=only_mine, titled=insights.titled, ranges=insights.RANGES, label=insights.source_label, days=insights.KEEP_DAYS, tests=tests, own=own, common=common,
                       base=f"/w/{pid}/insights" if pid else "/admin/queries", **({"ws": ws} if ws else {}))
 
 
@@ -142,8 +144,10 @@ async def admin_queries(request: Request, view: str = "", range: str = "", q: st
 @router.get("/w/{pid}/insights", response_class=HTMLResponse)
 async def workspace_queries(request: Request, pid: str, view: str = "", range: str = "", q: str = "", person: str = "", own: str = "", sort: str = "", dir_: str = Query("", alias="dir"), user: User = Depends(current_user)):
     ws = await _workspace(user, pid)
-    await svc.require(user, pid, "read_grants", "see query insights")
-    return await _insights_page(request, user, pid, ws, view, range, q, person, True, sort, dir_, bool(own))
+    everybodys = "read_grants" in await svc.allowed(user, pid)
+    if not everybodys and not (await nbstore.access(user, pid))[1]:          # (a contributor: their own queries only)
+        raise Forbidden("You're a viewer in this workspace; ask an admin to see its queries.")
+    return await _insights_page(request, user, pid, ws, view, range, q, person, True, sort, dir_, bool(own), only_mine=not everybodys)
 
 
 @router.get("/admin/capacity", response_class=HTMLResponse)

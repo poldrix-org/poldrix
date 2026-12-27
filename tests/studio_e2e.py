@@ -810,7 +810,7 @@ def audit_log(c: Ctx):
 
 
 def query_insights(c: Ctx):
-    """Queries show in the workspace's query insights, failed ones with their error; admins only."""
+    """Queries show in the workspace's query insights, failed ones with their error; the platform's are for its admins."""
     W = f"{STUDIO}/w/{c.pid}"
     for n in (1, 2, 3):
         c.sql(f"SELECT count(*) AS qi{c.run} FROM bronze.orders WHERE 1 < {n}")

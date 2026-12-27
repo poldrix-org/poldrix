@@ -3,16 +3,16 @@ import time
 
 import pytest
 
-from app import capacity as cap, db, insights, maintenance, pipelines as pl
+from app import approvals, capacity as cap, db, insights, jobs, maintenance, monitor, pipelines as pl, runs
 
 
 @pytest.fixture
 def c():
-    db.init(); pl.init(); insights.init(); maintenance.init(); cap.init()
-    for t in ("cap_samples", "cap_storage", "cap_runs", "trino_queries"):
+    db.init(); pl.init(); insights.init(); maintenance.init(); runs.init(); approvals.init(); jobs.init(); cap.init()
+    for t in ("cap_samples", "cap_storage", "cap_runs", "trino_queries", "runs", "jobs"):
         db.x(f"delete from {t}")
     yield cap
-    for t in ("cap_samples", "cap_storage", "cap_runs", "trino_queries"):
+    for t in ("cap_samples", "cap_storage", "cap_runs", "trino_queries", "runs", "jobs"):
         db.x(f"delete from {t}")
 
 
@@ -46,10 +46,21 @@ def test_workspaces_add_up(c):
     for d, b in ((2, 100), (0, 250)):
         db.x("insert into cap_storage values (?,?,?,?,1)", day(d), "lh", "p1", b)
     db.x("insert into cap_runs values ('r', 'p1', 7, 'nightly', ?, 60, 0)", now - 100)
+    ran = lambda rid, pid, status, secs: db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, started, ended) values (?,7,?,?,'{}',?,?,?)",   # noqa: E731
+                                              rid, pid, status, now - 200, now - 190, now - 190 + secs)
+    ran("r", "p1", "FAILURE", 60); ran("s", "p1", "CANCELED", 5); ran("t", "p2", "FAILURE", 9)
     db.x("insert into trino_queries (query_id, at, projects, cpu, bytes, sql, shape) values ('q', ?, ',p1,p2,', 2.5, 10, 's', 'h')", now - 50)
     w = {x["pid"]: x for x in c.workspaces(7, {"p1": "One"}, now)}
-    assert (w["p1"]["name"], w["p1"]["bytes"], w["p1"]["before"], w["p1"]["sql"], w["p1"]["secs"], w["p1"]["failed"]) == ("One", 250, 100, 2.5, 60, 1)
+    assert (w["p1"]["name"], w["p1"]["bytes"], w["p1"]["before"], w["p1"]["sql"], w["p1"]["secs"], w["p1"]["failed"]) == ("One", 250, 100, 2.5, 65, 1)       # (a canceled run isn't a failed one)
+    assert w["p1"]["failed"] == monitor.counted(["p1"], now - 7 * 86400)["p1"]["failed"] and w[""]["failed"] == 1
     assert w[""]["sql"] == 2.5 and w[""]["name"] == "1 deleted workspace" and c.items(7, {}, now)["pipelines"][0]["name"] == "nightly"
+
+
+def test_when_the_disk_is_full_at_this_pace(c):
+    day, g = 86400, 1 << 30
+    full = lambda days, grew, free: c.growth([{"at": 0, "mem": 100 * g}, {"at": days * day, "mem": (100 + grew) * g}], 500 * g, free * g)["full"]     # noqa: E731
+    assert full(7, 7, 10) == "10 days" and full(7, 7, 35) == "5 weeks" and full(7, 7, 120) == "4 months" and full(7, 70, 1) == "1 day"
+    assert full(7, 7, 400) is None and full(7, -3, 10) is None and full(2, 7, 10) is None         # (over a year, shrinking, too few days)
 
 
 def test_the_time_is_remembered_per_person():

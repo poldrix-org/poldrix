@@ -282,6 +282,13 @@ def _refresh_errors(v: dict) -> str:
         return ""
 
 
+def counted(pids, since: float) -> dict[str, dict]:
+    """{pid: {"n": its runs, "failed", "secs": how long they took}} since then: every kind of run Monitor lists, counted as it does
+    (also for All workspaces and Capacity)."""
+    return {r["pid"]: {"n": r["n"], "failed": r["bad"], "secs": r["secs"] or 0.0} for r in _named(
+        f"select pid, count(*) n, sum(status='failed') bad, sum(max(finish - start, 0)) secs from ({_ALL_RUNS}) group by pid", mine=json.dumps(list(pids)), since=since)}
+
+
 def per_workspace(wss: dict[str, str], days: int = 7) -> dict[str, dict]:
     """{pid: {"last": its newest run of the last 30 days (None), "failed": how many failed in the last `days`, "still": how many of its
     pipelines and jobs still fail (still_failing)}}, for the lists of workspaces."""
@@ -289,8 +296,8 @@ def per_workspace(wss: dict[str, str], days: int = 7) -> dict[str, dict]:
     for r in still_failing(wss, days)["failing"]:
         out[r["pid"]]["still"] += 1
     now, args = time.time(), {"mine": json.dumps(list(wss))}
-    for r in _named(f"select pid, count(*) n from ({_ALL_RUNS}) where status='failed' group by pid", **args, since=now - days * 86400):
-        out[r["pid"]]["failed"] = r["n"]
+    for pid, r in counted(wss, now - days * 86400).items():
+        out[pid]["failed"] = r["failed"]
     newest = _named(f"select * from (select *, row_number() over (partition by pid order by start desc) nth from ({_ALL_RUNS})) where nth=1", **args, since=now - WINDOW)
     pipes = {p["id"]: p for pid in {r["pid"] for r in newest} for p in pl.list_for(pid)}
     for row in _rows(newest, pipes, wss):

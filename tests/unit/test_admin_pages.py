@@ -274,7 +274,7 @@ def test_capacity_names_every_live_workspace_and_only_deleted_ones_are_deleted(w
     now = time.time()
     for i, (pid, failed) in enumerate((("w-sales", 2), ("w-log", 3), ("w-gone", 1))):
         for k in range(failed):
-            db.x("insert into cap_runs values (?,?,?,?,?,?,0)", f"{i}-{k}", pid, i, "p", now - 100, 5)
+            db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, started, ended) values (?,?,?,'FAILURE','{}',?,?,?)", f"{i}-{k}", i, pid, now - 100, now - 100, now - 95)
     html = web.get("/admin/capacity?range=7d").text
     assert '<a href="/w/w-sales">Sales</a>' in html and "Logistics" in html and 'href="/w/w-log"' not in html and "1 deleted workspace" in html
     assert 'href="/monitor?view=runs&status=failed&range=7d&ws=w-sales">2 failed</a>' in html and "3 failed" in html and "ws=w-log" not in html
@@ -455,7 +455,11 @@ def story(web, monkeypatch):
 
     async def allowed(*a, **k):
         return None
+
+    async def acts(*a, **k):
+        return {"read_grants"}
     monkeypatch.setattr(services, "require", allowed)
+    monkeypatch.setattr(services, "allowed", acts)
     if hasattr(apps, "init"):
         apps.init()
 
@@ -552,6 +556,41 @@ def test_pipelines_are_named_by_their_workspace(story):
 def _query(i, sub, shape, cpu, wall=1.0, error=""):
     db.x("insert into trino_queries (query_id, at, sub, source, type, state, catalog, projects, tables, sql, shape, wall, cpu, queued, bytes, rows, memory, error, own) "
          "values (?,?,?,'','SELECT','FINISHED','sales',',w-sales,',?,?,?,?,?,0,1,1,1,?,0)", f"h{i}", time.time() - 60, sub, f"sales.gold.{shape}", f"select * from {shape}", shape, wall, cpu, error)
+
+
+def test_a_contributor_sees_their_own_queries_and_a_viewer_none(story, monkeypatch):
+    from app import nbstore, services as svc
+    db.x("delete from trino_queries")
+    _query(1, "adm", "mine", 1, error="MINE: broke")
+    for i in (2, 3, 4):
+        _query(i, "u2", "secret", 90, error="SECRET: broke")
+    writes = [True]
+
+    async def none(*a, **k):
+        return set()
+
+    async def access(*a, **k):
+        return True, writes[0]
+    monkeypatch.setattr(svc, "allowed", none)
+    monkeypatch.setattr(nbstore, "access", access)
+    for ask in ("", "?view=heaviest", "?view=recent", "?view=failed&own=1", "?view=recent&person=u2", "?view=people", "?view=people&sort=person", "?view=recent&q=secret", "?sort=people"):
+        html = story.get("/w/w-sales/insights" + ask).text
+        assert "Your own queries on" in html and "SECRET" not in html and "gold.secret" not in html and "Noor" not in html and "By person" not in html, ask
+    assert "sales.gold.mine" in story.get("/w/w-sales/insights").text and "4 quer" not in story.get("/w/w-sales/insights").text
+    writes[0] = False
+    r = story.get("/w/w-sales/insights")
+    assert r.status_code == 403 and "ask an admin to see its queries" in r.text and "gold.mine" not in r.text
+
+
+def test_the_checks_of_a_table_are_one_line_that_opens_to_each(story):
+    db.x("delete from trino_queries")
+    for i, shape in enumerate(("c1", "c2", "c2")):
+        _query(i, "u1", shape, 2)
+    db.x("update trino_queries set checks='sales.gold.orders'")
+    _query(9, "u1", "report", 1)
+    html = story.get("/admin/queries").text
+    assert html.count('<details class="q iq">') == 2 and "2 queries, opens to each" in html and html.count('class="iq-each"') == 2
+    assert re.search(r"Checks</span> sales\.gold\.orders", html)
 
 
 def test_query_insights_opens_on_what_uses_the_most_and_leaves_out_people_when_each_has_one(story, monkeypatch):
@@ -893,3 +932,14 @@ def test_what_fills_the_disk_is_measured_once_and_kept(web, monkeypatch):
     db.x("insert into cap_disk values ('2020-01-01', 'images', 1)"); cap.prune()
     assert not db.q("select 1 from cap_disk where day='2020-01-01'")
     db.x("delete from cap_disk")
+
+
+def test_a_refusal_keeps_its_whole_reason(web):
+    from app import audit
+    db.x("delete from audit")
+    why = "Trino said no: " + "x" * 500
+    audit.record("ann", "u1", "studio", "Did it", ok=False, detail={"error": why, "note": "y" * 500})
+    d = json.loads(db.q("select detail from audit")[0]["detail"])
+    assert d["error"] == why and len(d["note"]) == 200
+    html = web.get("/admin/audit").text
+    assert re.search(r'<details class="audit-why"><summary title="[^"]*">' + re.escape(why) + "</summary>", html)

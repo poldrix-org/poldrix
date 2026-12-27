@@ -17,7 +17,9 @@ in the repository folder.
   ([how to test](backup.md#checking-that-a-backup-can-be-restored)); what Poldrix can't tell, it calls *not known*.
   While there's a problem with the backup, *Needs you* gives the answer instead.
 - **Status › Query insights**: which table most failed queries have in common. Poldrix's own queries (the nightly
-  maintenance) are left out of the lists unless you tick *Also Poldrix's own*.
+  maintenance) are left out of the lists unless you tick *Also Poldrix's own*; the red line counts them, and says so. The
+  quality checks of one table are one line that opens to each query. In a workspace, under *Usage › Queries*, its admins
+  see everybody's queries and its contributors their own.
 - `docker compose -p poldrix ps -a`: the containers; `scripts/logs.sh <service>` (e.g. `studio`, `traefik`,
   `poldrix-init`) a service's log.
 - `./poldrix check`: the server, DNS and certificate checks of the install, again.
@@ -29,7 +31,8 @@ in the repository folder.
 
 ## What fills the disk
 
-**Status › Capacity** splits the disk Docker is on by kind, measured once a day (and after Studio starts) and kept 90
+**Status › Capacity** says when the disk is full at the pace of the time you chose (after three days of readings, and when
+that's within a year), and splits the disk Docker is on by kind, measured once a day (and after Studio starts) and kept 90
 days, with what grew most: container images, build cache, databases and streams, lakehouse files, notebook and other
 volumes, the backups' copy on this server, and the rest (the system, the containers' logs, which are capped at 300 MB a
 container, anything else on that disk). The page removes nothing. To free space, on the server:

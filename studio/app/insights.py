@@ -38,6 +38,12 @@ def init():
                                "(tables like '%$%' or sql like '%$%' or sql like '%alter%' or sql like '%analyze%' or sql like '%create%')").fetchall():
                 if is_own(r["source"], r["sub"], r["sql"], r["tables"], services):
                     c.execute("update trino_queries set own=1 where query_id=?", (r["query_id"],))
+        if "checks" not in {r[1] for r in c.execute("pragma table_info(trino_queries)")}:    # (the table a quality check ran on)
+            c.execute("alter table trino_queries add column checks text default ''")
+            for r in c.execute("select query_id, sql, tables from trino_queries where source like 'poldrix-studio%' and own = 0 and "
+                               "(sql like 'SELECT count%' or sql like 'SELECT coalesce(sum(n)%')").fetchall():
+                if table := checked_before(r["sql"], r["tables"]):
+                    c.execute("update trino_queries set checks=? where query_id=?", (table, r["query_id"]))
         c.execute("create index if not exists ix_trino_queries_projects on trino_queries(projects)")
         c.execute("create index if not exists ix_trino_queries_failed on trino_queries(at) where error != ''")
 
@@ -60,12 +66,67 @@ def is_own(source: str, sub: str, sql: str, tables: str, services: set[str]) -> 
     somebody's use of the data? By its source; what's older than that source, by what it does."""
     if (source or "").startswith(UPKEEP):
         return True
-    if not (source or "").startswith("poldrix-studio"):
+    if not (source or "").startswith(("poldrix-studio", CHECKS)):
         return False
     names = [t for t in (tables or "").split(", ") if t]
     if sub in services and (_UPKEEP_SQL.match(sql or "") or (not names and _META.search(sql or ""))):
         return True
     return bool(names) and all("$" in t for t in names)
+
+
+# ── quality checks, and what a query writes ───────────────────────────────
+CHECKS = "poldrix-checks"               # the source of a table's quality checks, with the table: poldrix-checks:<lakehouse>.<schema>.<table>
+_CHECK_SQL = re.compile(                # what ran before they had their own source: the queries qualityrules.py writes
+    r'(?s)^SELECT (?:count\(\*\), count_if\(.*?\), count_if\(\(.*?\) AND \('
+    r'|coalesce\(sum\(n\), 0\), coalesce\(sum\(n\), 0\) - coalesce\(sum\(n - 1\) FILTER'
+    r'|count_if\(ok IS NOT NULL\), count_if\(ok\) FROM '
+    r'|count\(\*\), count\(r\.__found\) FROM '
+    r'|count\(\*\), count_if\(here = 1 AND there = 1 AND )')
+_FROM = re.compile(r'\bFROM "([^"]+)"\."([^"]+)"\."([^"]+)"')
+_PART = r'(?:"(?:[^"]|"")+"|\w+)'
+_WRITES = re.compile(r"(?is)^(?:\s+|--[^\n]*\n|/\*.*?\*/)*"
+                     r"(create\s+(?:or\s+replace\s+)?(?:materialized\s+view|table|view)(?:\s+if\s+not\s+exists)?|refresh\s+materialized\s+view"
+                     r"|insert\s+into|merge\s+into|update|delete\s+from|truncate\s+table)"
+                     rf"\s+({_PART}(?:\s*\.\s*{_PART}){{0,2}})")
+_DOES = {"create": "Builds", "refresh": "Builds", "insert": "Adds to", "merge": "Updates", "update": "Updates", "delete": "Deletes from", "truncate": "Empties"}
+
+
+def checks_source(table: str) -> str:
+    """services.SOURCE for the checks of a table (a header: only plain letters fit; else the query's own tables tell)."""
+    return f"{CHECKS}:{table}" if table.isascii() and table.isprintable() else CHECKS
+
+
+def _only(tables: str) -> str:
+    names = [t for t in (tables or "").split(", ") if t]
+    return names[0] if len(names) == 1 else ""
+
+
+def checked_before(sql: str, tables: str) -> str:
+    """The table an older quality check was about, by the shape of its SQL; "" when it isn't one."""
+    if not _CHECK_SQL.match(sql or ""):
+        return ""
+    m = _FROM.search(sql)
+    return ".".join(m.groups()) if m else _only(tables)
+
+
+def writes(sql: str, tables: str = "", catalog: str = "") -> tuple[str, str] | None:
+    """("Builds", "sales.gold.orders") for a query that writes; None for one that only reads."""
+    m = _WRITES.match(sql or "")
+    if not m:
+        return None
+    parts = [p[1:-1].replace('""', '"') if p.startswith('"') else p.lower() for p in re.findall(_PART, m[2])]
+    name = ".".join(parts)
+    if len(parts) < 3:                                    # (named from where it ran: the engine reported it in full)
+        full = [t for t in (tables or "").split(", ") if t.endswith("." + name)]
+        name = full[0] if len(full) == 1 else f"{catalog}.{name}" if len(parts) == 2 and catalog else name
+    return _DOES[m[1].split()[0].lower()], name
+
+
+def titled(r: dict) -> tuple[str, str]:
+    """A query's name in the lists: (what it does, or "" when it only reads; the table that is about, or the ones it reads)."""
+    if r.get("checks"):
+        return "Checks", r["checks"]
+    return writes(r["sql"], r["tables"], r.get("catalog") or "") or ("", r["tables"] or named(r["sql"]))
 
 
 # ── from Trino ────────────────────────────────────────────────────────────
@@ -111,17 +172,21 @@ def add(e: dict) -> bool:
     err = ""
     if fail:
         err = f"{(fail.get('errorCode') or {}).get('name', '')}: {fail.get('failureMessage') or ''}".strip(": ")[:1000]
-    sub, source = str(ctx.get("principal") or ctx.get("user") or ""), str(ctx.get("source") or "")[:100]
+    sub, source, checks = str(ctx.get("principal") or ctx.get("user") or ""), str(ctx.get("source") or ""), ""
+    if source.startswith(CHECKS):                          # (the table apart: the source is also in other workspaces' monitoring)
+        source, _, checks = source.partition(":")
+        checks = checks or _only(", ".join(tables)) or named(sql)
+    source = source[:100]
     with db.conn() as c:
         own = is_own(source, sub, sql, ", ".join(tables), _services(c))
     db.x("insert or replace into trino_queries (query_id, at, sub, source, type, state, catalog, projects, tables, sql, shape, wall, cpu, queued, "
-         "bytes, rows, memory, error, own) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", qid, _time(e.get("createTime")),
+         "bytes, rows, memory, error, own, checks) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", qid, _time(e.get("createTime")),
          sub, source, kind, str(meta.get("queryState") or ""),
          str(ctx.get("catalog") or ""), "," + ",".join(projects) + ",", ", ".join(tables)[:1000], sql[:MAX_SQL], shape(sql),
          seconds(st.get("wallTime")), seconds(st.get("cpuTime")), seconds(st.get("queuedTime")), int(st.get("totalBytes") or st.get("physicalInputBytes") or 0),
-         int(st.get("outputRows") or 0), int(st.get("peakUserMemoryBytes") or 0), err, int(own))
+         int(st.get("outputRows") or 0), int(st.get("peakUserMemoryBytes") or 0), err, int(own), "" if own else checks)
     from . import observatory
-    observatory.queried({"query_id": qid, "tables": ", ".join(tables), "projects": "," + ",".join(projects) + ",", "source": str(ctx.get("source") or ""),
+    observatory.queried({"query_id": qid, "tables": ", ".join(tables), "projects": "," + ",".join(projects) + ",", "source": source,
                          "type": kind, "state": str(meta.get("queryState") or ""), "wall": seconds(st.get("wallTime")), "cpu": seconds(st.get("cpuTime")), "rows": int(st.get("outputRows") or 0),
                          "bytes": int(st.get("totalBytes") or st.get("physicalInputBytes") or 0), "error": err, "who": str(ctx.get("principal") or ctx.get("user") or "")})
     return True
@@ -225,10 +290,10 @@ def named(sql: str) -> str:
     return next(iter(_failed_on("", sql)), "")
 
 
-def failing(pid, days, tests=True) -> dict | None:
+def failing(pid, days, tests=True, sub="") -> dict | None:
     """What most failed queries have in common: the table most of them are on, the statement that fails most there, and its last
     error. Poldrix's own queries count too: a broken table shows in its maintenance first. None when nothing stands out."""
-    w, a = _scope(pid, days, "", "", tests)
+    w, a = _scope(pid, days, "", sub, tests)
     rows_ = db.q(f"select tables, shape, sql, error, own, max(at) at, count(*) n from trino_queries where {w} and error != '' group by tables, shape", *a)
     on: dict[str, list] = {}
     for r in rows_:
@@ -247,7 +312,8 @@ def failing(pid, days, tests=True) -> dict | None:
     what = m[1].lower() if m else "analyze" if re.match(r"(?i)\s*analyze\b", top["sql"]) else ""
     error = re.sub(r"^[A-Z][A-Z_]+: ", "", " ".join(top["error"].split()))
     return {"table": table, "n": n, "total": total, "runs": runs, "runs_failed": sum(r["n"] for r in its if r["shape"] == top["shape"]),
-            "what": what, "error": error[:160] + ("…" if len(error) > 160 else ""), "at": max(r["at"] for r in its), "own": any(r["own"] for r in its)}
+            "what": what, "error": error[:160] + ("…" if len(error) > 160 else ""), "at": max(r["at"] for r in its), "own": any(r["own"] for r in its),
+            "own_counted": any(r["own"] for r in rows_)}
 
 
 def people_in(pid, days: int, q="", sub="", tests=True, own=True) -> set[str]:
@@ -256,8 +322,10 @@ def people_in(pid, days: int, q="", sub="", tests=True, own=True) -> set[str]:
     return {r["sub"] for r in db.q(f"select distinct sub from trino_queries where {w}", *a) if r["sub"]}
 
 
-def rows(view: str, pid, days: int, q="", sub="", tests=True, sort="", direction="", own=True, shown: dict[str, str] | None = None) -> list[dict]:
-    """shown: {sub: the name the page shows}, to sort by it (else by the sign-in name)."""
+def rows(view: str, pid, days: int, q="", sub="", tests=True, sort="", direction="", own=True, shown: dict[str, str] | None = None,
+         by_table=False) -> list[dict]:
+    """shown: {sub: the name the page shows}, to sort by it (else by the sign-in name). by_table: the quality checks of one table
+    are one line, with its queries in "each"."""
     w, a = _scope(pid, days, q, sub, tests, own)
     order = ordered(view, sort, direction)[2]
     if shown and sort == "person" and view in ("people", "recent", "failed"):
@@ -266,9 +334,19 @@ def rows(view: str, pid, days: int, q="", sub="", tests=True, sort="", direction
         if view != "people":
             return db.q(f"select *, {NAME} from trino_queries where {w} {'and error != ?' if view == 'failed' else ''} order by {order} limit ?", *a, LIMIT)
     if view in GROUPS:
-        return db.q("select shape, count(*) n, avg(wall) avg, max(wall) max, sum(wall) total, sum(cpu) cpu, sum(bytes) bytes, sum(error != '') failed, "
-                    f"count(distinct sub) people, max(at) at, sql, tables, source from trino_queries where {w} "
-                    + ("and error='' " if view == "slow" else "") + f"group by shape order by {order} limit ?", *a, LIMIT)
+        line = "case when coalesce(checks, '') != '' then 'checks:' || checks else shape end" if by_table else "shape"
+        some = " and error=''" if view == "slow" else ""
+        out = db.q("select shape, count(*) n, avg(wall) avg, max(wall) max, sum(wall) total, sum(cpu) cpu, sum(bytes) bytes, sum(error != '') failed, "
+                    f"count(distinct sub) people, max(at) at, sql, tables, source, catalog, checks from trino_queries where {w}{some} "
+                   f"group by {line} order by {order} limit ?", *a, LIMIT)
+        if by_table and (tables := [r["checks"] for r in out if r["checks"]]):
+            each: dict[str, list] = {}
+            for r in db.q("select checks, sql, count(*) n, avg(wall) avg, sum(cpu) cpu, sum(error != '') failed, max(at) at from trino_queries "
+                          f"where {w}{some} and checks in (select value from json_each(?)) group by checks, shape order by cpu desc", *a, json.dumps(tables)):
+                each.setdefault(r["checks"], []).append(r)
+            for r in out:
+                r["each"] = each.get(r["checks"], []) if r["checks"] else []
+        return out
     if view == "people":
         return db.q(f"select sub, {NAME}, count(*) n, avg(wall) avg, max(wall) max, sum(cpu) cpu, sum(bytes) bytes, sum(error != '') failed, max(at) at "
                     f"from trino_queries where {w} group by sub order by {order} limit ?", *a, LIMIT)
@@ -296,6 +374,8 @@ async def names(subs, workspaces: dict[str, str] | None = None) -> dict[str, str
 def source_label(s: str) -> str:
     if s.startswith(UPKEEP):
         return "Poldrix's maintenance"
+    if s.startswith(CHECKS):
+        return "Quality checks"
     if s.startswith("poldrix-studio"):
         return "Studio"
     if s.startswith("pipeline:"):

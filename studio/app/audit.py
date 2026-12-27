@@ -361,7 +361,7 @@ def record(who: str, sub: str, via: str, action: str, pid: str = "", target: str
     """Never raises: what people do must not depend on the log."""
     try:
         _touched(pid, who, sub, ok and not action.startswith(LOOKING))
-        d = json.dumps({k: str(v)[:200] for k, v in (detail or {}).items()}, ensure_ascii=False)
+        d = json.dumps({k: str(v)[:1000 if k == "error" else 200] for k, v in (detail or {}).items()}, ensure_ascii=False)
         now = at or time.time()
         with db.conn() as c:
             last = c.execute("select id from audit where sub=? and who=? and action=? and via=? and project_id=? and target=? and ok=? and detail=? and at>? "

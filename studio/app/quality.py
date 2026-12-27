@@ -802,6 +802,8 @@ async def run(pid: str, tid: int, user=None, via: str = "manual", who: str = "")
             raise ApiError("This table has no checks any more.")
         t, checks = r[0], _checks(tid)
         snap = None
+        from . import insights
+        was_source = svc.SOURCE.set(insights.checks_source(".".join((t["catalog"], t["schema_name"], t["table_name"]))))    # (query insights: one line per table)
         try:
             reader = await _reader(pid, user)
             found, error = await asyncio.wait_for(_measure(reader, t, checks), LIMIT), ""
@@ -809,6 +811,8 @@ async def run(pid: str, tid: int, user=None, via: str = "manual", who: str = "")
         except (ApiError, asyncio.TimeoutError) as e:
             error = str(e)[:500] or f"it took longer than {LIMIT // 60} minutes"
             found = [{"ok": None, "text": error}] * len(checks)
+        finally:
+            svc.SOURCE.reset(was_source)
         now, rid = time.time(), f"{int(time.time() * 1000)}-{tid}"
         with db.conn() as c:
             for x, f in zip(checks, found):

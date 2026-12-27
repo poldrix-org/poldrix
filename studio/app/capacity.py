@@ -222,14 +222,29 @@ def services(days: int, now: float | None = None) -> list[dict]:
 
 
 def growth(rows: list[dict], total: float | None, free: float | None = None) -> dict | None:
-    """What the disk has free now and how much it grew between the first and the last reading; `short` when that's more than is free."""
+    """What the disk has free now and how much it grew between the first and the last reading; `short` when that's more than is free;
+    `full`: when it's full at this pace ("5 weeks"), None when it didn't grow, with under 3 days of readings or over a year away."""
     if not rows or not total:
         return None
     left = free if free is not None else max(0, total - (rows[-1]["mem"] or 0))
     secs = rows[-1]["at"] - rows[0]["at"]
     grew = (rows[-1]["mem"] or 0) - (rows[0]["mem"] or 0)
     n, unit = (round(secs / 86400), "day") if secs >= 86400 else (round(secs / 3600), "hour")
-    return {"free": left, "total": total, "grew": grew if n else None, "over": f"{n} {unit}{'s' if n != 1 else ''}", "short": grew > left}
+    return {"free": left, "total": total, "grew": grew if n else None, "over": f"{n} {unit}{'s' if n != 1 else ''}", "short": grew > left,
+            "full": _ahead(left / (grew / secs)) if grew > 0 and secs >= FULL_AFTER * 86400 else None}
+
+
+FULL_AFTER = 3                         # days of readings before the page says when the disk is full
+
+
+def _ahead(secs: float) -> str | None:
+    """About how long: days for two weeks, weeks for two months, then months; None when it's over a year."""
+    days = secs / 86400
+    if days > 365:
+        return None
+    n, unit = (days, "day") if days < 14 else (days / 7, "week") if days < 61 else (days / 30.4, "month")
+    n = max(1, round(n))
+    return f"{n} {unit}{'s' if n != 1 else ''}"
 
 
 def fills(days: int, now: float | None = None) -> dict | None:
@@ -270,9 +285,11 @@ def workspaces(days: int, names: dict[str, str], now: float | None = None, tests
             w["sql"] += r["cpu"] or 0
             w["queries"] += r["n"]
             w["read"] += r["b"] or 0
-    for r in db.q("select project_id, count(*) n, sum(secs) s, sum(1 - ok) f from cap_runs where start >= ? group by project_id", since):
-        w = row(r["project_id"])
-        w["runs"], w["secs"], w["failed"] = r["n"], r["s"] or 0, r["f"]
+    from . import monitor
+    ran = {r["p"] for r in db.q("select distinct workspace_id p from runs where created >= ? - 86400", since) if r["p"]}
+    for pid, r in monitor.counted({*names, *out, *ran}, since).items():        # (the runs Monitor and All workspaces count)
+        w = row(pid)
+        w["runs"], w["secs"], w["failed"] = r["n"], r["secs"], r["failed"]
     if not tests:
         from . import testtraces
         hide = testtraces.workspaces()

@@ -120,6 +120,25 @@ def _by_notebooks(pid: str, p: dict) -> dict[tuple[str, str, str], str]:
     return out
 
 
+def _refreshed(steps: list[dict]) -> set[tuple[str, str, str]]:
+    """The lake views its Refresh steps rebuild: the one named, or all of the lakehouse's."""
+    out = set()
+    for s in pl.all_steps(steps):
+        if s.get("kind") == "refresh" and s.get("lakehouse"):
+            one = tuple((s.get("target") or "").split(".", 1))
+            views = [one] if len(one) == 2 else [(r["schema_name"], r["name"]) for r in db.q("select schema_name, name from lake_views where catalog=?", s["lakehouse"])]
+            out |= {(s["lakehouse"], *v) for v in views}
+    return out
+
+
+def _elsewhere(pid: str, steps: list[dict]) -> set[tuple[str, str, str]]:
+    """What its notebooks wrote when they ran by hand or in another pipeline (lineage), in this workspace's lakehouses: here they write it too."""
+    books = _books(steps)
+    return {(r["out_catalog"], r["out_schema"], r["out_table"])
+            for r in db.q("select distinct out_catalog, out_schema, out_table, via from lineage_writes where via_kind in ('notebook', 'pipeline') and out_schema<>''")
+            if (r["via"] or "").partition(":")[2 if ":" in (r["via"] or "") else 0].rsplit("/", 1)[-1] in books and lakefiles.project_of(r["out_catalog"]) == pid} if books else set()
+
+
 def _books(steps: list[dict]) -> set[str]:
     return {s["notebook"].rsplit("/", 1)[-1] for s in pl.all_steps(steps) if s.get("kind") == "notebook" and s.get("notebook")}
 
@@ -205,7 +224,7 @@ async def of(user, pid: str, p: dict, visible: set[str]) -> dict:
     from . import schedules, triggers
     names = {x["id"]: x["name"] for x in pl.list_for(pid)}
     own = [schedules.describe_entry(e) for e in pl.schedules_of(p)] + [triggers.describe(t, names) for t in (p.get("settings") or {}).get("triggers") or []]
-    tables = set(writes(p["steps"])) | set(_by_notebooks(pid, p))
+    tables = set(writes(p["steps"])) | set(_by_notebooks(pid, p)) | _refreshed(p["steps"]) | _elsewhere(pid, p["steps"])
     whole = sorted({f"{t[0]}.{t[1]}" for s in pl.all_steps(p["steps"]) for t in pl.loaded_tables(s) if t[2] == "*"})
     starts, off = _seen(starters(pid, p), visible | {pid})
     found, known = await readers(user, tables, visible | {pid}, p["id"])

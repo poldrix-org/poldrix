@@ -2547,7 +2547,7 @@ def streaming_alerts(c: Ctx):
         send(m="a", temp=91)
         send(m="b", temp=70)
         send(m="b", temp=85)
-        check("per key, once while it lasts", until(lambda: fired(made["hot"]).count("answered 200") == 2) is not None and fired(made["hot"]).count(' a met ') == 1, fired(made["hot"]))
+        check("per key, once while it lasts", until(lambda: fired(made["hot"]).count("answered 200") == 2) is not None and fired(made["hot"]).count(' met a ') == 1, fired(made["hot"]))
         check("lasting: both, after 6 s", until(lambda: fired(made["stays"]).count("for ") >= 2) is not None, fired(made["stays"]))
         for k in range(3):
             send(m="c", temp=95)
@@ -2560,10 +2560,10 @@ def streaming_alerts(c: Ctx):
         check(f"tried on what came: {out[:90]}", "It would have fired 4 times" in out, out[:400])
         send(m="silent", temp=1)
         t0 = time.time()
-        while time.time() - t0 < 25 and "silent nothing for" not in fired(made["gone"]):      # others keep the stream busy
+        while time.time() - t0 < 25 and "nothing for 10 s silent" not in fired(made["gone"]):      # others keep the stream busy
             for _ in range(5):
                 send(m="busy", temp=1)
-        check("nothing for 10 s, on a busy stream too", "silent nothing for" in fired(made["gone"]) and " busy " not in fired(made["gone"]), fired(made["gone"])[:500])
+        check("nothing for 10 s, on a busy stream too", "nothing for 10 s silent" in fired(made["gone"]) and " busy " not in fired(made["gone"]), fired(made["gone"])[:500])
         # a pipeline, with the event's values
         r = c.s.post(f"{W}/pipelines/save", headers=O, json={"name": f"sa {c.run}", "schedule": "", "steps": [{"kind": "set", "name": "s", "variable": "x", "value": "{{ machine }} at {{ temp }}"}],
                                                              "settings": {"parameters": [{"name": "machine", "default": ""}, {"name": "temp", "default": ""}]}})
@@ -2584,7 +2584,7 @@ def streaming_alerts(c: Ctx):
             time.sleep(2)
         send(m="a", temp=92)                       # (a was hot already: not again)
         send(m="d", temp=88)
-        check("after a restart: what's new fires", until(lambda: " d met" in fired(made["hot"]), 60) is not None, fired(made["hot"])[:400])
+        check("after a restart: what's new fires", until(lambda: " met d " in fired(made["hot"]), 60) is not None, fired(made["hot"])[:400])
         time.sleep(4)
         check("...and what was hot already doesn't", fired(made["hot"]).count(" met ") == n0 + 1, fired(made["hot"])[:600])
         runs = lambda: list(dict.fromkeys(re.findall(rf"/pipelines/{pid_}/runs/([0-9a-f-]+)", c.s.get(f"{W}/pipelines/{pid_}").text)))
@@ -2599,12 +2599,12 @@ def streaming_alerts(c: Ctx):
         time.sleep(6)
         send(m="z", temp=99)
         time.sleep(4)
-        check("turned off", " z met" not in fired(made["hot"]), fired(made["hot"])[:300])
+        check("turned off", " met z " not in fired(made["hot"]), fired(made["hot"])[:300])
         s = requests.Session()
         c.ensure_user(c.user2, False)
         c.login(s, f"{STUDIO}/login", c.user2)
         r = s.get(f"{W}/rules/{made['hot']}/events")
-        check("someone outside the workspace can't see it", "<td" not in r.text, r.text[:200])
+        check("someone outside the workspace can't see it", "rule-events" not in r.text and " met" not in html.unescape(r.text), f"{r.status_code} {r.url}")
         c.s.post(f"{W}/pipelines/{pid_}/delete", headers=O)
     finally:
         for i in made.values():
@@ -2905,7 +2905,7 @@ def overviews(c: Ctx):
     r = c.s.post(f"{W}/rules", headers=O, data={"name": f"ov rule {c.run}", "stream": stream, "kind": "change", "c_field": ["t"], "c_op": [">"], "c_value": ["1"], "webhook": "https://example.com/x"})
     ri = re.search(r"/rules/(\d+)", r.url)[1]
     t = strip(c.s.get(f"{STUDIO}/alerts").text)
-    check("the alerts page has all three", f"{c.lh}.bronze.ov" in t and f"ov alert {c.run}" in t and f"ov rule {c.run}" in t and "id is at least 5: 1 of 1 rows" in t, t[:1500])
+    check("the alerts page has all three", f"{c.lh}.bronze.ov" in t and f"ov alert {c.run}" in t and f"ov rule {c.run}" in t and "id is out of range on 1 of 1 rows" in t, t[:1500])
     t = strip(c.s.get(f"{STUDIO}/alerts", params={"kind": "quality", "state": "firing", "ws": c.pid}).text)
     check("filtered", f"{c.lh}.bronze.ov" in t and f"ov rule {c.run}" not in t, t[:800])
     r = c.s.post(f"{W}/rules/{ri}/switch", headers=O, data={"on": "0", "back": "/alerts"})

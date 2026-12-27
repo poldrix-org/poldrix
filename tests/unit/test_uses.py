@@ -38,6 +38,24 @@ def test_what_steps_write_is_read_from_their_own_text():
     assert pu.writes([{"kind": "sql", "connection": "crm", "sql": "insert into a.b select 1"}]) == {}          # (an outside database: no lakehouse table)
 
 
+def test_what_it_writes_is_also_its_views_and_what_its_notebooks_wrote_elsewhere(shop):
+    from app import lakeviews, openlineage
+    with db.conn() as c:
+        c.executescript(lakeviews.SCHEMA)
+        c.executescript(openlineage.SCHEMA)
+    for v in ("a", "b"):
+        db.x("insert into lake_views (catalog, schema_name, name, deps) values ('sales','gold',?,'[]')", v)
+    wrote = "insert into lineage_writes (out_catalog, out_schema, out_table, src_kind, src, via_kind, via, last_seen) values (?,'silver',?,'none','',?,?,1)"
+    db.x(wrote, "sales", "orders", "pipeline", "99:nb_silver.ipynb")                # (the same notebook, in another pipeline)
+    db.x(wrote, "sales", "lines", "notebook", "x/nb_silver.ipynb")                  # (by hand)
+    db.x(wrote, "sales", "other", "notebook", "nb_other.ipynb")
+    db.x(wrote, "far", "orders", "notebook", "nb_silver.ipynb")                     # (another workspace's)
+    p = pipeline("pl_silver", [{"kind": "notebook", "name": "n", "notebook": "nb_silver.ipynb"}, {"kind": "refresh", "name": "r", "lakehouse": "sales", "target": ""}])
+    assert [x["name"] for x in run(pu.of(U, "w1", pl.get("w1", p), {"w1"}))["writes"]] == ["gold.a", "gold.b", "silver.lines", "silver.orders"]
+    one = pipeline("pl_one", [{"kind": "refresh", "name": "r", "lakehouse": "sales", "target": "gold.b"}])
+    assert [x["name"] for x in run(pu.of(U, "w1", pl.get("w1", one), {"w1"}))["writes"]] == ["gold.b"]
+
+
 def rule(name, pipe, params, pid="w1", **action):
     d = {"kind": "event", "conditions": [], "actions": [{"kind": "pipeline", "pipeline": pipe, "parameters": params, **action}]}
     return db.x("insert into stream_rules (project_id, stream, name, definition) values (?,'s',?,?)", pid, name, json.dumps(d))

@@ -240,8 +240,10 @@
       try {
         const html = await call(url, body, {html: true, signal: abort.signal});
         this.showResult(html);
+        const bad = $(".sql-part.failed .notice.error", this.results);
+        this.ran(bad ? bad.textContent.trim() : "");
       } catch (e) {
-        if (e.name !== "AbortError") { toast(e.message, "error"); this.lastError(e.message); }
+        if (e.name !== "AbortError") { toast(e.message, "error"); this.ran(e.message); }
       } finally { if (this.run_ === mine) { this.run_ = null; this.busy(false); } }
     }
     cancel(run) {                                    // (a run that's replaced: stopped in the engine too, not only here)
@@ -249,7 +251,7 @@
       const fd = new FormData(); fd.set("run", run.id);
       call(`/w/${this.pid}/sql-stop`, fd).catch(() => {});
     }
-    lastError(text) { document.dispatchEvent(new CustomEvent("toast", {detail: {text, kind: "error"}})); }
+    ran(error) { if (this.lens === "sql") document.dispatchEvent(new CustomEvent("sql-ran", {detail: {error}})); }     // (sql-ai.js: Fix knows what went wrong)
     showResult(html) {
       this.results.innerHTML = html;
       if (window.htmx) window.htmx.process(this.results);
@@ -308,12 +310,52 @@
     }
 
     // ── views ──
+    async setLens(l) {
+      const box = $(".qs-sqlask", this.root);
+      if (this.lens === "sql" && (l === "ask" && box || l === "sql")) { this.showAsk(l === "ask" && box.hidden); return; }   // (in SQL, Ask is a box above the query)
+      if (l === this.lens) { if (l !== "ask") return; l = "visual"; }
+      const from = this.lens;
+      if (from === "sql") {                          // the SQL as steps (what the blocks can't show stays SQL)
+        const sql = this.text();
+        if (sql.trim() && sql !== this.lastGen && !/^\s*(select\s+1|show\s+schemas)\s*;?\s*$/i.test(sql)) {
+          try {
+            const r = await call(`/w/${this.pid}/qs/from-sql`, {target: this.target(), sql, spec: this.spec.source && this.spec.source.kind ? this.spec : null});
+            this.spec = r.spec; this.sel = this.spec.steps.length;
+            if (r.notes && r.notes.length) toast(r.notes.join(" "), "ok");
+          } catch (e) { toast(e.message, "error"); return; }
+        }
+      } else if (l === "sql" && this.spec.source && this.spec.source.kind) {
+        if (!this.info || this.stale) await this.refresh(false);
+        if (this.info && this.info.error) { toast((this.info.error_at ? `Step ${this.info.error_at} doesn't work yet` : "The query doesn't work yet") + ": fix or remove it first, then switch to SQL.", "error"); return; }
+        if (this.info && this.info.sql && this.text() !== this.info.sql) this.setText(this.info.sql);
+        this.lastGen = this.text();                  // (back to Visual without editing: the same steps)
+      }
+      this.showLens(l);
+      if (l !== "sql" && from === "sql") this.refresh(true);
+      const fd = new FormData(); fd.set("lens", l === "sql" ? "sql" : "visual");
+      call("/me/query-lens", fd).catch(() => {});
+    }
+    showAsk(on) {
+      const box = $(".qs-sqlask", this.root);
+      if (!box) return;
+      box.hidden = !on;
+      $$("[data-lens=ask]", this.root).forEach(b => b.setAttribute("aria-pressed", String(!!on)));
+      if (on) $("input", box).focus(); else if (this.ta._ace) this.ta._ace.focus();
+    }
+    hint() {                                         // (where the rows come, until there are some)
+      const h = $(".qs-hint", this.results), empty = !this.results.childNodes.length;
+      if (this.lens === "sql" && empty) this.results.append(el("p", {class: "qs-hint", text: "The rows show here, right under the query. Ctrl+Enter runs it."}));
+      else if (this.lens !== "sql" && h) h.remove();
+    }
+
     showLens(l, first) {
       this.lens = l;
       $$("[data-lens]", this.root).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lens === l)));
       $$(".qs-lens", this.root).forEach(p => { p.hidden = !(p.dataset.for === l || (l === "ask" && p.dataset.for === "visual")); });
       $$(".qs-sqlonly", this.root).forEach(x => { x.hidden = l !== "sql"; });
       if (this.d.modeField) { const m = $(this.d.modeField); if (m) m.value = l === "sql" ? "sql" : "visual"; }
+      const box = $(".qs-sqlask", this.root); if (box) box.hidden = true;
+      this.hint();
       this.syncSpec();
       if (!first && this.ta._ace && l === "sql") this.ta._ace.resize();
     }
@@ -521,7 +563,8 @@
 
     // ── the source ──
     sourcePicker() {
-      const box = el("div", {class: "qs-start"}, el("h3", {text: "Start from a table"}));
+      const tree = !!document.getElementById("lh-tree") && !this.d.dataflow;
+      const box = el("div", {class: "qs-start"}, el("h3", {}, "Start from a table", tree ? el("small", {class: "muted", text: " or click one in the list at the left"}) : null));
       const list = el("div", {class: "qs-pick"}), find = el("input", {type: "search", placeholder: "Find a table", "aria-label": "Find a table"});
       box.append(find, list);
       if (this.d.dataflow) box.append(el("p", {}, el("small", {class: "muted", text: "Or start from "}),
@@ -529,15 +572,31 @@
           onclick: () => { this.spec.source = {kind: k, lakehouse: this.lakehouse()}; this.editing = {at: 0, step: {...this.spec.source}, source: true}; this.draw(); }}))));
       else box.append(el("p", {class: "muted"}, el("small", {text: "Or start from SQL: write it in the SQL view and come back here. Parts the blocks can't show stay as SQL."})));
       schemaOf(this.pid, this.target()).then(s => {
+        const st = s.start || {main: [], products: [], other: []}, open = {products: false, other: false};
         const names = Object.keys(s.tables || {}).filter(t => !/^(dataflow_staging|information_schema)\./.test(t)).sort();
-        const show = () => { const q = find.value.toLowerCase();
-          list.replaceChildren(...names.filter(t => t.includes(q)).slice(0, 80).map(t => el("button", {type: "button", class: "secondary small", text: t,
-            onclick: () => { this.spec.source = {kind: "table", lakehouse: this.tablesLakehouse(), table: t}; this.spec.steps = []; this.changed(0); }}))); };
+        const pick = (t, shown, version, certified) => el("button", {type: "button", class: "secondary small", title: t, onclick: () => this.startFrom(t)}, shown,
+          version ? el("small", {class: "muted", text: " " + version}) : null, certified ? el("span", {class: "badge cert", text: "Certified"}) : null);
+        const groups = (gs) => gs.map(g => el("div", {class: "qs-pick-g", role: "group", "aria-label": g.schema}, el("div", {class: "qs-x-schema", text: g.schema}), ...g.tables.map(t => pick(t.name, t.shown, t.version, t.certified))));
+        const count = (gs) => gs.reduce((n, g) => n + g.tables.length, 0);
+        const show = () => {
+          const q = find.value.trim().toLowerCase();
+          if (q) {                                   // (every table, a product's older versions too)
+            const hit = names.filter(t => t.toLowerCase().includes(q));
+            list.replaceChildren(el("div", {class: "qs-pick-g"}, ...hit.slice(0, 80).map(t => pick(t, t)),
+              hit.length ? (hit.length > 80 ? el("small", {class: "muted", text: `and ${hit.length - 80} more: type more of the name`}) : null) : el("small", {class: "muted", text: "No table has that in its name."})));
+            return;
+          }
+          const n = {products: count(st.products), other: count(st.other)};
+          const more = (k, text) => n[k] && !open[k] ? el("button", {type: "button", class: "link-btn", text, onclick: () => { open[k] = true; show(); const f = $(`[data-part=${k}] button`, list); if (f) f.focus(); }}) : null;
+          list.replaceChildren(...groups(st.main), ...["products", "other"].filter(k => open[k]).map(k => el("div", {dataset: {part: k}}, ...groups(st[k]))),
+            el("div", {class: "qs-mores"}, more("products", `Show ${n.products} table${n.products === 1 ? "" : "s"} of data products (newest version)`), more("other", `Show ${n.other} other table${n.other === 1 ? "" : "s"}`)));
+        };
         find.addEventListener("input", show); show();
         if (!names.length) list.append(el("small", {class: "muted", text: "No tables in this lakehouse yet."}));
       });
       return box;
     }
+    startFrom(t) { this.spec.source = {kind: "table", lakehouse: this.tablesLakehouse(), table: t}; this.spec.steps = []; this.changed(0); }
     explorerPick(b) {
       const name = b.dataset.qsInsert, kind = b.dataset.kind;
       if (this.lens === "sql") { if (this.ta._ace) { this.ta._ace.insert(name); this.ta._ace.focus(); } return; }
@@ -900,6 +959,15 @@
       st.showLens("visual"); st.changed(st.spec.steps.length); toast("Accepted: the steps are changed. Save to keep them.");
     } else if (b.dataset.qsAsk === "discard") { st.proposal = null; out.replaceChildren(); }
   });
+
+  // the lakehouse's own list, while the query has no table yet: a click there starts from it
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest('#lh-tree a[hx-get*="/table?"]'), box = a && !e.ctrlKey && !e.metaKey && $("#pane .qs-visual:not([hidden]) .qs-start");
+    if (!box) return;
+    const p = new URL(a.getAttribute("hx-get"), location.origin).searchParams;
+    e.preventDefault(); e.stopImmediatePropagation();
+    box.closest(".qstudio")._studio.startFrom(`${p.get("schema")}.${p.get("table")}`);
+  }, true);
 
   // ── start ────────────────────────────────────────────────────────────────
   function boot(scope) {

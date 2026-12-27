@@ -2483,6 +2483,13 @@
 ],
 [
 [
+"GET"
+],
+"/w/{pid}/lh/{catalog}/files-sql/list",
+"files_sql_list"
+],
+[
+[
 "POST"
 ],
 "/w/{pid}/lh/{catalog}/files-sql",

@@ -112,8 +112,36 @@ async def sql_schema(pid: str, target: str, user: User = Depends(current_user)):
     from .. import sqlai
     await _sql_target(user, pid, target)
     tables = await sqlai.tables_of(user, pid, target)
-    return JSONResponse({"tables": {t: [c.split(" ", 1) if " " in c else [c, ""] for c in cols] for t, cols in tables.items()}},
+    start = {}
+    if target.startswith("lakehouse:"):
+        lh, mark = target.split(":", 1)[1], marks.all_for(pid)
+        start = _start_groups(tables, {t for t in tables if (m := mark.get(datagov.table_ref(lh, *t.split(".", 1)))) and m.get("state") == "certified" and not m.get("expired")})
+    return JSONResponse({"tables": {t: [c.split(" ", 1) if " " in c else [c, ""] for c in cols] for t, cols in tables.items()}, "start": start},
                         headers={"Cache-Control": "private, max-age=60"})
+
+
+def _start_groups(names, certified=()) -> dict:
+    """What a new visual query may start from: {"main", "products", "other"}, each [{"schema", "tables"}]. main: the gold and the
+    certified tables (all but the products' when there are none); products: each view once, its newest version."""
+    schemas: dict[str, list[str]] = {}
+    for t in sorted(names):
+        schema, _, name = t.partition(".")
+        if schema not in ("dataflow_staging", "information_schema"):
+            schemas.setdefault(schema, []).append(name)
+    out: dict[str, list] = {"main": [], "products": [], "other": []}
+    for schema, ts in schemas.items():
+        top, old = productviews.newest(schema, ts)
+        parts: dict[str, list] = {}
+        for n in ts:
+            if n in old:
+                continue
+            shown, version = top.get(n) or (n, "")
+            ok = f"{schema}.{n}" in certified
+            part = "products" if schema.startswith("product_") else "main" if ok or schema.startswith("gold") else "other"
+            parts.setdefault(part, []).append({"name": f"{schema}.{n}", "shown": shown, "version": version, "certified": ok})
+        for part, rows in parts.items():
+            out[part].append({"schema": schema, "tables": rows})
+    return out if out["main"] else {**out, "main": out["other"], "other": []}
 
 
 @router.get("/w/{pid}/sql-explorer", response_class=HTMLResponse)

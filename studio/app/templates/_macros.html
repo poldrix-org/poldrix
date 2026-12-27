@@ -78,16 +78,16 @@
 
 {# The person's own recent queries under a SQL editor (results.py) #}
 {% macro query_history(pid, editor, target) -%}
-<details class="qh-box" hx-get="/w/{{ pid }}/sql-history?target={{ target | urlencode }}&editor={{ editor | urlencode }}" hx-trigger="toggle" hx-target="find .qh-body">
-  <summary>Your recent queries</summary><div class="qh-body"><small class="muted">Loading…</small></div></details>
+<details class="menu item-menu pop qh-box" hx-get="/w/{{ pid }}/sql-history?target={{ target | urlencode }}&editor={{ editor | urlencode }}" hx-trigger="toggle" hx-target="find .qh-body">
+  <summary role="button" class="btn small secondary" title="The queries you ran here">Recent queries ▾</summary><div class="menu-list qh-body"><small class="muted">Loading…</small></div></details>
 {%- endmacro %}
 
-{# "Ask AI" under a SQL editor (static/sql-ai.js): `editor` finds its textarea, `target` says what
+{# "Ask AI" of a SQL editor, opened by a button with data-ask="#its box" or Query Studio's Ask (static/sql-ai.js): `editor` finds its textarea, `target` says what
    it runs on (or target_from: the select that does) #}
 {% macro sql_ai(pid, model, editor, target='', target_from='') -%}
 <section class="sql-ai" aria-label="Ask AI" data-url="/w/{{ pid }}/sql-ai" data-editor="{{ editor }}" data-target="{{ target }}" {% if target_from %}data-target-from="{{ target_from }}"{% endif %}>
   <div class="sql-ai-row"><b aria-hidden="true">✦</b><input type="text" maxlength="2000" placeholder="Ask for a query, e.g. total sales per month for the last year" aria-label="Ask AI about SQL">
-    <button type="button" class="small" data-sqlai="ask">Ask</button>
+    <button type="button" class="small secondary" data-sqlai="ask">Ask</button>
     <button type="button" class="small secondary" data-sqlai="explain">Explain</button>
     <button type="button" class="small secondary" data-sqlai="fix">Fix</button>
     <button type="button" class="small secondary" data-sqlai="stop" hidden>Stop</button>

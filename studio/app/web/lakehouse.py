@@ -3,7 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
 from html import escape
-from .. import audit, datagov, lakeviews, maintenance, marks, quality, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, productviews, reports as rpt, results, services as svc
+from .. import audit, dataroles, datagov, lakeviews, maintenance, marks, quality, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, productviews, reports as rpt, results, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _part, _sql_target, _workspace, _writer, page, tpl
@@ -177,6 +177,23 @@ def _promote_ctx(pid: str, can_write: bool) -> dict:
 async def files_sql_pane(request: Request, pid: str, catalog: str, path: str = "", user: User = Depends(current_user)):
     await _sql_target(user, pid, f"files:{catalog}")
     return _part(request, "_files_sql.html", user, pid=pid, catalog=catalog, query=filesql.example(path), can_write=(await nbstore.access(user, pid))[1])
+
+
+@router.get("/w/{pid}/lh/{catalog}/files-sql/list", response_class=HTMLResponse)
+async def files_sql_list(request: Request, pid: str, catalog: str, path: str = "", user: User = Depends(current_user)):
+    """One folder of the lakehouse's files, as the person may see it, beside SQL on Files: each file with a first query for it."""
+    await _sql_target(user, pid, f"files:{catalog}")
+    error, entries = "", []
+    try:
+        spid, scat, spath = await shortcuts.resolve(user, pid, catalog, path)
+        entries = shortcuts.decorate(catalog, path, await lakefiles.listing(spid, scat, spath), listed_from=scat if scat != catalog else None)
+        entries = dataroles.filter_listing(entries, "Files/" + spath, await dataroles.files_scope(user, spid, scat))
+    except ApiError as e:
+        error, entries = str(e), []                          # (nothing unfiltered: what a reader may see couldn't be said)
+    for e in entries:
+        e["path"] = f"{path}/{e['name']}".strip("/")
+        e["example"], e["quoted"] = filesql.example(e["path"]), "'Files/" + e["path"].replace("'", "''") + "'"
+    return _part(request, "_files_sql_list.html", user, pid=pid, catalog=catalog, path=path, entries=entries[:500], more=max(0, len(entries) - 500), error=error)
 
 
 @router.post("/w/{pid}/lh/{catalog}/files-sql", response_class=HTMLResponse)

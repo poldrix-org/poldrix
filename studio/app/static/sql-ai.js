@@ -1,4 +1,4 @@
-/* "✦ Ask AI" under the SQL editors (_macros.html: sql_ai): a question becomes SQL, or the query in
+/* "✦ Ask" of the SQL editors (_macros.html: sql_ai), opened above the query by its button: a question becomes SQL, or the query in
  * the editor is explained or fixed (with the error of the last run). Answers come from a model:
  * built with textContent only. SQL in them gets buttons; nothing runs without the person. */
 (function () {
@@ -18,6 +18,20 @@
   function setError(t) {
     lastError = t;
     document.querySelectorAll(".sql-ai [data-sqlai=fix]").forEach(b => { b.textContent = t ? "Fix the error" : "Fix"; b.classList.toggle("attention", !!t); });
+    document.querySelectorAll("[data-ask-fix]").forEach(b => { b.hidden = !t; });
+  }
+  // Query Studio says how each run ended ("" when it worked)
+  document.addEventListener("sql-ran", (e) => setError(e.detail.error || ""));
+  // the box stands above the query once asked for: its button (data-ask: the box), or Query Studio's Ask
+  function open(b, on) {
+    const st = b.closest(".qstudio") && b.closest(".qstudio")._studio;
+    if (st) { st.showAsk(on); return b.closest(".qstudio").querySelector(".sql-ai"); }
+    const wrap = document.querySelector(b.dataset.ask || b.dataset.askFix);
+    if (!wrap) return null;
+    wrap.hidden = on === undefined ? !wrap.hidden : !on;
+    document.querySelectorAll("[data-ask]").forEach(x => { if (document.querySelector(x.dataset.ask) === wrap) x.setAttribute("aria-expanded", String(!wrap.hidden)); });
+    if (!wrap.hidden) wrap.querySelector("input").focus();
+    return wrap.querySelector(".sql-ai");
   }
 
   function inline(into, text) {
@@ -117,6 +131,12 @@
     st.busy = false;
   }
   document.addEventListener("click", (e) => {
+    const o = e.target.closest && e.target.closest("[data-ask], [data-ask-fix]");
+    if (!o) return;
+    const fix = o.dataset.askFix !== undefined, box = open(o, fix ? true : undefined);
+    if (fix && box) box.querySelector("[data-sqlai=fix]").click();
+  });
+  document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest("[data-sqlai]");
     if (!b) return;
     const box = b.closest(".sql-ai"), st = of(box), sql = (editor(box) || {}).value || "";
@@ -135,6 +155,7 @@
     if (!b) return;
     const t = document.querySelector(b.dataset.useSql);
     if (!t) return;
+    const menu = b.closest("details.qh-box"); if (menu) menu.open = false;
     if (window.poldrixSql && window.poldrixSql.set(t, b.nextElementSibling.value, true)) return;
     t.focus(); t.select();
     if (!document.execCommand || !document.execCommand("insertText", false, b.nextElementSibling.value)) t.value = b.nextElementSibling.value;

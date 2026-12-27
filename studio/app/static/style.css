@@ -920,11 +920,10 @@ button.pe-link { cursor: pointer; border-radius: 0 6px 6px 0; } button.pe-link:h
 .sql-ai { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 10px 12px; margin: 10px 0 14px; display: flex; flex-direction: column; gap: 6px; }
 .sql-ai-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .sql-ai-row input { flex: 1 1 260px; margin: 0; } .sql-ai-row button { margin: 0; } .sql-ai-row b { color: var(--accent); }
 .sql-ai .attention { border-color: var(--danger); color: var(--danger); } .sql-ai-state.error { color: var(--danger); } .sql-ai-state:empty { display: none; }
-.sql-ai-log { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow: auto; border-top: 1px solid var(--border); padding-top: 10px; }
+.sql-ai-log { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow: auto; border-top: 1px solid var(--border); padding-top: 10px; }
 .sql-ai-q { margin: 0; font-weight: 600; } .sql-ai-a { border-left: 3px solid var(--accent); padding-left: 12px; min-width: 0; } .sql-ai-a p { margin: 0 0 6px; }
 .sql-ai-code { margin: 4px 0 10px; } .sql-ai-code pre { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; } .sql-ai-act { display: flex; gap: 6px; }
 .sql-ai [hidden] { display: none; }
-.qh-box { margin: 0 0 12px; } .qh-box > summary { cursor: pointer; font-size: 13px; color: var(--muted); } .qh-body { max-height: 320px; overflow: auto; margin-top: 8px; }
 .dl-form { display: flex; gap: 6px; align-items: center; margin: 8px 0 4px; } .dl-form button { margin: 0; }
 .stream-numbers { display: flex; gap: 28px; flex-wrap: wrap; } .stream-numbers > div { display: flex; flex-direction: column; } .stream-numbers b { font-size: 20px; }
 .pe-branch.on-case { border-left: 3px solid var(--accent); } .pe-branch.on-default { border-left: 3px solid var(--border-strong); }
@@ -1554,8 +1553,8 @@ form.inline .people-pick > input:not([type="checkbox"]) { flex: none; }   /* (an
   .qs-explorer { position: static; max-height: 260px; }
   .qs-row { grid-template-columns: 1fr; gap: 2px; }
 }
-.qs-promote { position: relative; margin: 0 0 0 auto; }
-.qs-promote-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: min(380px, 90vw); display: grid; gap: 8px; padding: 12px; }
+.qs-promote { position: relative; margin: 0; }
+.qs-promote-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; width: min(380px, 90vw); display: grid; gap: 8px; padding: 12px; }
 .qs-promote-menu label { margin: 0; display: grid; gap: 3px; font-size: 13px; }
 .qs-promote-menu label.check { display: flex; }
 .qs-promote-code { max-height: 300px; overflow: auto; font-size: 12px; margin: 0; }
@@ -2221,3 +2220,25 @@ fieldset.agent-tables-box { min-width: 0; }
 /* a notebook: what Jupyter's own toolbar had, under More */
 .nb-cell-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); } .nb-cell-acts > small { flex: 1 1 100%; }
 .nb-cell-acts label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 400; } .nb-cell-acts select { width: auto; margin: 0; padding: 4px 8px; font-size: 13px; }
+/* SQL editors: Run's line, the rows right under it, Ask above the query, the rest behind buttons */
+.run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 12px; } .run-line button { margin: 0; }
+.qs-bar-end { display: inline-flex; flex-wrap: wrap; gap: 8px; margin-left: auto; } .qs-bar .attention, .run-line .attention { border-color: var(--danger); color: var(--danger); }
+.qs-hint { display: grid; place-items: center; min-height: max(180px, calc(100vh - 520px)); margin: 0; padding: 16px; text-align: center; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
+.qs-sqlask .sql-ai, #eh-ask .sql-ai, #qs-ask .sql-ai { margin: 0 0 4px; }
+details.item-menu.qh-box .menu-list.qh-body { width: min(820px, calc(100vw - 16px)); max-height: min(420px, 60vh); overflow: auto; } .qh-body form { display: block; }
+.q-head { align-items: center; margin-bottom: 4px; } .q-head > h1 { flex: 1 1 320px; margin: 0; min-width: 0; } .q-head h1 input { font-size: 18px; font-weight: 650; margin: 0; width: 100%; } .q-head .actions { align-items: center; } .q-head .actions select { width: auto; margin: 0; max-width: 100%; }
+.q-line { font-size: 13px; margin: 0 0 12px; }
+button.link-btn, .qstudio button.link-btn { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-size: inherit; } button.link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.q-vals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 10px; } .q-vals label { display: inline-flex; align-items: center; gap: 6px; margin: 0; } .q-vals input { width: 150px; margin: 0; padding: 4px 8px; font-size: 13px; }
+#q-params { margin: 0 0 12px; } #q-params h3 { margin: 0 0 6px; } .q-sched[hidden], #q-params[hidden] { display: none; } .q-copy > summary { cursor: pointer; margin: 0; } .q-copy[open] > summary { margin-bottom: 8px; }
+.qs-start { grid-template-columns: minmax(0, 1fr); } .qs-start h3 small { font-weight: 400; } .qs-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.qs-pick-g { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .qs-pick-g > .qs-x-schema { flex: 1 1 100%; } .qs-pick-g button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; } .qs-pick-g .badge { margin-left: 6px; } .qs-mores { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; }
+.fsql { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 14px; align-items: stretch; } .fsql-files { padding: 10px 12px; min-width: 0; } .fsql-files > input { margin: 8px 0; } .fsql-main textarea { margin-top: 0; } .fsql-main { min-width: 0; }
+.fsql-list { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; max-height: 60vh; overflow: auto; } .fsql-list .fsql-list { margin: 0 0 4px 14px; max-height: none; } .fsql-list details { border: 0; padding: 0; margin: 0; background: none; } .fsql-list summary { cursor: pointer; padding: 3px 0; overflow-wrap: anywhere; }
+.fsql-list button { all: unset; cursor: pointer; display: block; box-sizing: border-box; width: 100%; padding: 3px 0; overflow-wrap: anywhere; } .fsql-list button:hover { color: var(--accent); text-decoration: underline; } .fsql-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+details.item-menu.fsql-how .menu-list { width: min(760px, calc(100vw - 16px)); } .fsql-how pre { margin: 0; max-height: 300px; overflow: auto; font-size: 12px; }
+@media (max-width: 860px) { .fsql { grid-template-columns: minmax(0, 1fr); } .fsql-list { max-height: 200px; } }
+#eh-tree a { display: flex; align-items: center; gap: 6px; min-width: 0; } #eh-tree .tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .eh-keep { margin-left: auto; }
+.eh-dialog table.items { margin-bottom: 14px; }
+details.item-menu.pop > summary.btn { border: 1px solid var(--border-strong); font-size: 14px; line-height: 1.5; font-weight: 600; letter-spacing: 0; padding: 7px 14px; } details.item-menu.pop > summary.btn.small { font-size: 13px; padding: 4px 10px; min-height: 0; }
+details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }

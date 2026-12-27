@@ -24,7 +24,8 @@ previews and plans.
   `EXEC`, materialized lake views and `{{ parameters }}`.
 - **Plan** shows how the engine runs the statement: what it reads (each table with the filters it hands to the table,
   estimated rows, data files and stored bytes) and the plan as a tree, the result at the top.
-- **✦ Ask AI** (beside the editor) writes, explains and fixes SQL, as before. **Your recent queries** lists your history.
+- **✦ Ask** opens a box above the query that writes, explains and fixes SQL; after a failed run **✦ Fix the error** stands on
+  Run's line. The rows come right under the query. **Recent queries** lists your history.
 - A saved query beside a **table list**: tables and views with their columns, *Certified* and *Promoted* badges,
   descriptions on hover, and what the table rules mask for you. Click a name to put it in the SQL.
 
@@ -96,7 +97,7 @@ cursor) in SQL. It can make:
 ## Saved queries
 
 A saved query keeps the view it was saved in. A visual one keeps its steps, and its SQL is made from them, so
-`run_saved_query`, `EXEC` and pipelines run it like any other. Git, workspace bundles and **Copy…** carry the steps. In
+`run_saved_query`, `EXEC` and pipelines run it like any other. Git, workspace bundles and **Copy the query…** (in the ⋯ menu) carry the steps. In
 a `.sql` file they are the second line, `-- visual: {…}`, above the SQL they make. A new query opens in the view you
 used last.
 

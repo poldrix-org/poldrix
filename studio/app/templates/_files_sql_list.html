@@ -1,0 +1,6 @@
+{# One folder of the lakehouse's files beside SQL on Files: a folder opens in place, a click on a file puts it in the query. #}
+{% set url = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/files-sql/list" %}
+{% for e in entries %}<li>{% if e.dir %}<details><summary hx-get="{{ url }}?path={{ e.path | urlencode }}" hx-target="next ul" hx-trigger="click once">{{ e.name }}/</summary><ul class="fsql-list"><li class="muted"><small>Loading…</small></li></ul></details>
+  {% else %}<button type="button" data-example="{{ e.example }}" data-path="{{ e.quoted }}" title="{{ e.path }}">{{ e.name }}</button>{% endif %}</li>
+{% else %}<li class="muted"><small>{{ error or ('Nothing in this folder.' if path else 'No files in this lakehouse yet.') }}</small></li>{% endfor %}
+{% if more %}<li class="muted"><small>and {{ '{:,}'.format(more) }} more: a query can read the whole folder</small></li>{% endif %}

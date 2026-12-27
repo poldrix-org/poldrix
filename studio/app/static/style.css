@@ -2250,7 +2250,7 @@ table.items td.name a.status { display: inline; color: var(--danger); font-weigh
 .dq-line { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 10px; } .dq-incident { margin: 0 0 12px; }
 #quality-checks td { vertical-align: top; } #quality-checks > thead th:nth-child(1) { width: 34%; } #quality-checks > thead th:nth-child(5) { width: 22%; }
 #quality-checks .dq-do { text-align: right; white-space: nowrap; } #quality-checks .dq-do .menu-list { display: grid; gap: 8px; width: auto; min-width: 190px; } #quality-checks .dq-do .menu-list[hidden] { display: none; }
-.content tr.dq-under > td { background: var(--panel-2); padding: 10px 16px 14px; } tr.dq-under:not(:has(> td > *)) { display: none; }
+.content tr.dq-under > td { background: var(--panel-2); padding: 10px 16px 14px; } .dq-under > td > * { contain: inline-size; } .content .dq-rows th { white-space: nowrap; } tr.dq-under:not(:has(> td > *)) { display: none; }
 .dq-under .dq-detail > small.muted { display: none; } .dq-under .dq-detail { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .dq-under .dq-detail > .dq-spark, .dq-under .dq-detail:not(.dq-older) > .dq-preview-head > :not(button) { display: none; }
 .dq-under .dq-detail:not(.dq-older) > .dq-preview-head { float: right; margin: 0; } .dq-under .dq-detail > details { border: 0; background: none; box-shadow: none; padding: 0; margin: 10px 0 0; }
 .dq-asks { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; } .dq-fails > .dq-more { margin: 4px 0 8px; display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 13.5px; }
@@ -2356,7 +2356,7 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 /* a data product: what's in it first, its certification's form on request */
 .prod-in td { vertical-align: baseline; } .prod-in td.name { white-space: nowrap; } .prod-in td:nth-child(2) { white-space: nowrap; } .prod-in td:last-child { width: 75%; } .prod-in + .prod-version, .table-scroll + .prod-version { margin-top: 14px; }
 .prod-cert-form label { display: block; margin: 0 0 8px; } .prod-cert-form select, .prod-cert-form input[type=date] { width: auto; min-width: 180px; } .prod-cert-form textarea { width: 100%; } .prod-cert-form button { display: block; margin: 0 0 8px; } .prod-cert h3 { font-size: 13.5px; margin: 0 0 6px; } .prod-evidence { margin: 0; padding-left: 18px; } .prod-evidence li { margin: 3px 0; }
-@media (max-width: 700px) { .prod-in td.name, .prod-in td:nth-child(2) { white-space: normal; } }
+@media (max-width: 700px) { .prod-in, .prod-in tbody, .prod-in tr, .content .prod-in td { display: block; width: auto; min-width: 0; } .content .prod-in td { white-space: normal; overflow-wrap: anywhere; border: 0; padding: 2px 12px; } .prod-in tr { padding: 8px 0; border-bottom: 1px solid var(--border); } .audit details.audit-on > summary { display: block; white-space: normal; overflow-wrap: anywhere; } }
 .prod-cert { scroll-margin-top: 150px; } .prod-cert .prod-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px 32px; }
 .prod-cert .prod-cols > form, .prod-cert .prod-cols > div { padding: 0; margin: 0; border: 0; background: none; box-shadow: none; }
 /* a workspace's quality in one line */

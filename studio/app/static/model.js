@@ -1844,6 +1844,12 @@ function pView(n) {
 const tableOf = {},
   FORMATS = [[",.2f", "1,234.56"], [",.0f", "1,235"], [".1%", "12.3%"], ["$,.2f", "$1,234.56"], ["$,.0f", "$1,235"], ["", "as it is"]],
   FN = ["sum(", "avg(", "count(", "count(DISTINCT ", "min(", "max(", "nullif(", "coalesce(", "round(", "approx_distinct("];
+function sample(f) {                    // a number as this format writes it; one that isn't known shows its code
+  const known = FORMATS.find(x => x[0] === (f || "")), m = /^(\$?)(,?)(?:\.(\d))?([df%])$/.exec(f || "");
+  if (known || !m) return known ? known[1] : f;
+  const pct = m[4] === "%", places = m[4] === "d" ? 0 : m[3] === undefined ? 6 : +m[3];
+  return m[1] + (pct ? 12.3456 : 1234.56).toLocaleString("en-US", {minimumFractionDigits: places, maximumFractionDigits: places, useGrouping: !!m[2]}) + (pct ? "%" : "");
+}
 function folderBox(x, id) {
   const known = [...new Set(S.d.measures.map(y => y.folder).filter(Boolean))].sort();
   return [
@@ -2053,7 +2059,7 @@ function pMeasure(id, wide) {      // (wide: in its row of the list, else beside
       ...S.d.measures.filter(x => x.expression.toLowerCase().includes(`[${id}]`)).map(x => x.name),
       ...S.d.views.filter(v => v.measures.some(x => x.split("@")[0] === id)).map(v => v.name)
     ],
-    fm = FORMATS.some(f => f[0] === (m.format || "")) ? FORMATS : [...FORMATS, [m.format, m.format]];
+    fm = FORMATS.some(f => f[0] === (m.format || "")) ? FORMATS : [...FORMATS, [m.format, sample(m.format)]];
   const name = lbl(
       "Name",
       h(
@@ -2185,7 +2191,7 @@ function measures() {
   const many = S.d.tables.length > 5 || S.d.measures.length > 15,
     open = V.sel.k === "m" && V.sel.id,
     list = S.d.measures.filter(m => !many || !V.find || m.name === open || m.name.includes(V.find)),
-    shown = (f) => (FORMATS.find(x => x[0] === (f || "")) || [f, f])[1];
+    shown = (f) => sample(f);
   if (!list.length) return h(
     "section",
     {class: "mb-card mb-meas"},

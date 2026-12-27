@@ -1,0 +1,6 @@
+{% macro line(x) %}{% if x and x['items'] %}<details class="used-by"><summary>{{ words(x) }}</summary><ul>{% for i in x['items'] %}<li><a href="{{ i.url }}">{{ i.name | breakable }}</a> <small class="muted">{{ i.kind }}</small></li>{% endfor %}</ul></details>
+{% elif x %}<div class="used-by">{{ words(x) }}</div>{% else %}<div class="used-by muted">{{ 'Not used' if u.whole else 'No use found' }}</div>{% endif %}{% endmacro %}
+{% if parts is not none %}{% for v in parts %}<div data-used="{{ v }}">{{ line(u.by.get(v)) }}</div>{% endfor %}
+{% if '' in u.by and kind == 'library' %}<div data-used-other>{{ line(u.by['']) }}<small class="muted">Which of its values they read can't be told from here.</small></div>{% endif %}
+{% else %}{{ line(u.by.get('')) }}{% endif %}
+{% if not u.whole %}<small class="muted" data-used-note>Not every notebook could be read just now.</small>{% endif %}

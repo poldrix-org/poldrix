@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse, HTMLResponse
 from .. import audit, variables, nbstore, udf
 from ..auth import User, current_user
 from ..services import ApiError
-from .common import _file_new, _workspace, _writer, page
+from .common import _file_new, _workspace, _writer, page, tpl
 
 router = APIRouter()
 
@@ -71,6 +71,29 @@ async def call_functions(request: Request, pid: str, uid: int, user: User = Depe
     except ApiError as e:
         audit.failed(str(e))
         return JSONResponse({"error": str(e)}, status_code=400)
+
+
+# ── what uses a library, functions, an environment or a model (usedby.py) ──
+@router.get("/w/{pid}/used-by/{kind}", response_class=HTMLResponse)
+async def used_by(request: Request, pid: str, kind: str, ref: str = "", user: User = Depends(current_user)):
+    """htmx, on the item's own page: a line per value (library) or named environment, or one for the item."""
+    from .. import environments, semantic, usedby
+    from .governance import _member_of
+    await _workspace(user, pid)
+    parts = None
+    if kind == "library":
+        x = variables.get(pid, int(ref) if ref.isdigit() else 0)
+        ref, parts = x["name"], [v["name"] for v in x["variables"]]
+    elif kind == "function":
+        ref = udf.get(pid, int(ref) if ref.isdigit() else 0)["name"]
+    elif kind == "environment":
+        ref, parts = "", ["", *(e["name"] for e in await environments.listing(pid))]
+    elif kind == "semantic":
+        ref = str(semantic.get(pid, int(ref) if ref.isdigit() else 0)["id"])
+    else:
+        raise ApiError("A library, functions, an environment or a semantic model.")
+    u = await usedby.of(kind, pid, ref, await _member_of(user))
+    return tpl.TemplateResponse(request, "_used_by.html", {"u": u, "parts": parts, "kind": kind, "words": usedby.words})
 
 
 # ── variable libraries (variables.py) ──

@@ -6,10 +6,11 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from html import escape
 from .. import (
-    aiconfig, copyjobs, datagov, audit, mailer, subs, triggers, connections as cn, approvals, pipelinegrants,
+    aiconfig, copyjobs, datagov, audit, mailer, pipelineuses, subs, triggers, connections as cn, approvals, pipelinegrants,
     launcher, nbstore, pipelines as pl, recycle, schedules, runs as rq, semantic, services as svc, shownames, sparkadvice, streamjobs, udf)
 from ..auth import User, current_user
 from ..services import ApiError
+from .governance import _member_of
 from .common import _file_new, _granted_to, _streams, _workspace, _writer, flash_redirect, page, tpl
 
 router = APIRouter()
@@ -101,6 +102,9 @@ async def save_pipeline(request: Request, pid: str, id: int = 0, user: User = De
         if not body.get("same_name") and (other := pl.same_name(pid, name, id or None)):
             return JSONResponse({"error": f"There's a pipeline called {other['name']} already: two of one name are hard to tell apart (Monitor, alerts).",
                                  "same_name": True, "step": 0}, status_code=409)
+        if id and not body.get("breaks_ok"):
+            if broken := await pipelineuses.breaks(user, pid, pl.get(pid, id), steps, settings, _member_of):
+                return JSONResponse({"error": " ".join(broken), "breaks": broken}, status_code=409)
         if id:
             pl.update(pid, id, name, steps, schedule, settings, user=user)
             pipeline_id = id
@@ -112,6 +116,14 @@ async def save_pipeline(request: Request, pid: str, id: int = 0, user: User = De
     except ApiError as e:
         return JSONResponse({"error": str(e), **({"step": e.step} if isinstance(e, pl.StepError) else {})}, status_code=400)
     return {"url": f"/w/{pid}/pipelines/{pipeline_id}"}
+
+
+@router.get("/w/{pid}/pipelines/{pipeline_id:int}/uses", response_class=HTMLResponse)
+async def pipeline_uses(request: Request, pid: str, pipeline_id: int, user: User = Depends(current_user)):
+    """What starts a pipeline, what it writes and who reads that (htmx, on its page and its editor)."""
+    await _workspace(user, pid)
+    u = await pipelineuses.of(user, pid, pl.get(pid, pipeline_id), await _member_of(user))
+    return tpl.TemplateResponse(request, "_pipeline_uses.html", {"u": u, "kinds": pipelineuses.KINDS})
 
 
 @router.post("/w/{pid}/pipelines")

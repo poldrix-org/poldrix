@@ -1,0 +1,11 @@
+{% macro some(items, hidden, empty) %}{% set shown = items[:3] %}{% for x in shown %}{{ caller(x) }}{% endfor %}
+{% if items | length > 3 %}<details><summary><small>{{ items | length - 3 }} more</small></summary>{% for x in items[3:] %}{{ caller(x) }}{% endfor %}</details>{% endif %}
+{% if hidden %}<div><small class="muted">{{ 'and ' if items }}{{ hidden }} in workspaces you can't open</small></div>{% elif not items %}<div class="muted">{{ empty }}</div>{% endif %}{% endmacro %}
+<div class="pipe-uses card">
+<div><h3>Started by</h3>{% for o in u.own %}<div>{{ o }}</div>{% endfor %}
+{% if u.starts or u.starts_hidden or not u.own %}{% call(x) some(u.starts, u.starts_hidden, 'Only when someone runs it') %}<div><a href="{{ x.url }}">{{ x.name }}</a><small class="muted">{{ x.kind }}{% if x.off %}, off{% endif %}{% if x.at %}, last {{ x.at | rel }}{% endif %}{% if x.passes and not x.may %}; passes {{ x.passes | length }} value{{ 's' if x.passes | length != 1 }}{% endif %}</small></div>{% endcall %}{% endif %}</div>
+<div><h3>Writes</h3>{% for w in u.whole %}<div>{{ w.split('.')[1] }}<small class="muted">every table of the schema, in {{ w.split('.')[0] }}</small></div>{% endfor %}
+{% if u.writes or not u.whole %}{% call(x) some(u.writes, 0, 'No table that Poldrix knows of') %}<div><a href="{{ x.url }}">{{ x.name | breakable }}</a><small class="muted">in {{ x.lakehouse }}</small></div>{% endcall %}{% endif %}</div>
+<div><h3>Read by</h3>{% call(x) some(u.reads, u.reads_hidden, 'Nothing that Poldrix knows of') %}<div><a href="{{ x.url }}">{{ x.name | breakable }}</a><small class="muted">{{ kinds[x.kind] }}{% if x.how %}, {{ x.how }}{% endif %}</small></div>{% endcall %}
+{% if not u.reports %}<div><small class="muted">Reports couldn't be looked up just now.</small></div>{% endif %}</div>
+</div>

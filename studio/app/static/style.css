@@ -2049,6 +2049,7 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 .fold-card[open] > summary { margin-bottom: 10px; }
 .run-stop { min-width: 180px; }
 .monitor-runs .fold-toggle { display: block; margin: 3px 0 0 30px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--accent-2); }
+.monitor-runs tbody td.run-span.run-span { white-space: normal; } .run-to { white-space: nowrap; }
 .monitor-runs .fold-toggle:hover { text-decoration: underline; } .monitor-runs tr[data-fold] > td:first-child { padding-left: 34px; }
 .need-card .need-line { font-size: 13px; overflow-wrap: anywhere; }
 /* alerts */
@@ -2060,3 +2061,11 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 .rule-events pre.code, .peek pre.code { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; margin: 6px 0; }
 .peek td { overflow-wrap: anywhere; } .peek td:first-child { white-space: nowrap; } .peek .peek-open { text-align: right; }
 .peek-open button { padding: 0; border: 0; background: none; color: var(--accent-2); font-weight: 400; cursor: pointer; } .peek-open button:hover { text-decoration: underline; background: none; }
+/* what a pipeline depends on, and what uses an item */
+.pipe-uses { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; padding: 12px 16px; margin: 0 0 12px; font-size: 13.5px; overflow-wrap: anywhere; }
+.pipe-uses h3 { margin: 0 0 3px; font-size: 12px; font-weight: 600; color: var(--muted); } .pipe-uses small.muted { display: block; font-size: 12.5px; } .pipe-uses div > div + div, .pipe-uses details { margin-top: 5px; }
+@media (max-width: 640px) { .pipe-uses { grid-template-columns: minmax(0, 1fr); } }
+.used-by { margin-top: 4px; font-size: 12.5px; font-weight: 400; } .used-by > summary, .rule-what summary, .pipe-uses summary { font-weight: 400; } .used-by > summary { cursor: pointer; color: var(--accent-2); } .used-by ul { margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.6; } .mb-used { padding: 0 14px 6px; }
+#vl-table td { vertical-align: top; } #vl-table .vl-note { min-width: 270px; min-height: 0; font-size: 13px; }
+dialog.confirm p { white-space: pre-line; }
+.pe-more { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); display: block; } .pe-more > summary { cursor: pointer; } .pe-more > summary small { color: var(--muted); font-weight: 400; } .pe-more > * + * { margin-top: 10px; }

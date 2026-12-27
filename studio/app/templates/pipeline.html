@@ -91,6 +91,7 @@
 {% from "_canvas.html" import canvas %}
 {{ canvas(p, P, stopped=failure.here if failure else none) }}
 {% endif %}
+<div hx-get="/w/{{ P }}/pipelines/{{ p.id }}/uses" hx-trigger="load"></div>
 {% if p.steps | selectattr('kind', 'equalto', 'alert') | list %}{% set fired = alert_events(p.id) %}
 <h2>Fired</h2>
 <table class="items panel"><thead><tr><th>When</th><th class="num">Rows</th><th>What happened</th><th>Run</th></tr></thead><tbody>{% for e in fired %}

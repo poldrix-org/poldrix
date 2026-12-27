@@ -15,6 +15,8 @@
 </div>
 <p class="notice error" id="pe-error" role="alert" tabindex="-1" hidden></p>
 
+{% if p %}<div id="pipe-uses" hx-get="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/uses" hx-trigger="load"></div>{% endif %}
+
 <div class="pl pl-run pl-edit" id="pe">
   <div class="pl-canvas" id="pe-canvas" role="group" aria-label="Steps"></div>
   <section class="pl-pane card" id="pe-pane" aria-label="Selected step"></section>

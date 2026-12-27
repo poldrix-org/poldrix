@@ -308,6 +308,10 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   copy, as warnings, when the job says so), Spark job definitions (a
   `.py` file run with Spark on a lakehouse), dataflows (`studio/app/dataflow.py`: steps without code compiled into one
   SQL query; files and connections are staged in `dataflow_staging` first) and mirrored databases.
+- **Before a change:** a pipeline's page and editor say what starts it, which tables it writes and who reads those; saving
+  asks first when a parameter, table or column that is used goes away (`studio/app/pipelineuses.py`). Variable libraries,
+  functions, environments and semantic models say which pipelines, notebooks, agents and apps use them
+  (`studio/app/usedby.py`). Things in workspaces the person isn't in are counted, not named.
 - **Sources outside:** a Copy step reads a REST API (paged; at most 500,000 records a run) or an SFTP server
   (only new or changed files) (`images/pipelines/poldrix_pipelines/copysources.py`). An eventstream takes events from
   your own Kafka, MQTT, RabbitMQ, Amazon Kinesis or Google Pub/Sub through a pipeline that runs every minute and

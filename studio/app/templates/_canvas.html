@@ -48,8 +48,8 @@
 {% endmacro %}
 {# Pipeline canvas (Fabric-style): trigger + one box per step, arrows in run order, and a details
    pane for the selected box. With `states` (a run), boxes show each step's state and the pane its
-   log, error and outputs. #}
-{% macro canvas(p, P, states=None, run_id=None, setup=None, status=None) %}
+   log, error and outputs. `stopped`: the step the last run failed at, on the pipeline's own page: red, and opened. #}
+{% macro canvas(p, P, states=None, run_id=None, setup=None, status=None, stopped=None) %}
 {% set kind_icon = {'quality': 'query', 'notebook': 'notebook', 'sql': 'query', 'script': 'file', 'copy': 'lakehouse', 'alert': 'alert', 'mirror': 'mirror', 'web': 'connection', 'lookup': 'query', 'set': 'environment', 'if': 'pipeline', 'foreach': 'pipeline', 'fail': 'alert', 'wait': 'trigger', 'refresh': 'view', 'email': 'alert', 'report': 'report', 'pipeline': 'pipeline', 'until': 'trigger', 'switch': 'pipeline', 'function': 'function', 'dataflow': 'dataflow', 'semantic': 'semantic'} %}
 <div class="pl pl-run" data-pl>
   <div class="pl-canvas pl-graph" role="group" aria-label="Steps">
@@ -66,7 +66,7 @@
       {% set s = p.steps[i - 1] %}
       {% set st = states[i - 1] if states else None %}
       {% set title, detail = step_summary(s) %}
-      <button type="button" class="pl-node {{ st.state if st else '' }}" data-step="{{ i }}" aria-pressed="false"
+      <button type="button" class="pl-node {{ st.state if st else 'failed' if i == stopped else '' }}" data-step="{{ i }}" aria-pressed="false"
               data-name="{{ pl_step_name(s, i) }}" data-after='{{ pl_deps(s, i, p.steps) | tojson | forceescape }}'>
         <span class="pl-ico">{{ icon(kind_icon.get(s.kind, 'pipeline'), 'sm') }}</span>
         {% set klabel = i ~ ' · ' ~ kind_labels.get(s.kind, s.kind) ~ ((' · ' ~ s.name) if s.get('name') else '') %}

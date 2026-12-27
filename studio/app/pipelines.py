@@ -1952,6 +1952,49 @@ def resumable(run_ids) -> set[str]:
     return out
 
 
+def stopped_at(run_ids) -> dict[str, dict]:
+    """The step each failed run stopped at: {run id: {"n": its number, "name", "title", "more": how many others failed too}}, by the
+    steps the run had. A step whose failure a later step dealt with doesn't count; a run that never got to a step isn't here."""
+    ids, out = [r for r in run_ids if r][:500], {}
+    for r in db.q("select n.run_id, n.steps, r.record from run_nonces n join run_records r on r.run_id = n.run_id "
+                  f"where n.run_id in ({','.join('?' * len(ids))})", *ids) if ids else []:
+        try:
+            steps, record = json.loads(r["steps"] or "[]"), json.loads(r["record"] or "{}")
+            dealt = {d["step"] for s in steps if s["name"] in record for d in json.loads(s.get("after") or "[]") if d["on"] in ("failure", "completion")}
+        except (ValueError, KeyError, TypeError):
+            continue
+        bad = [(i, s) for i, s in enumerate(steps, start=1) if (record.get(s["name"]) or {}).get("state") == "failed"]
+        bad = [x for x in bad if x[1]["name"] not in dealt] or bad
+        if bad:
+            i, s = bad[0]
+            out[r["run_id"]] = {"n": i, "name": s["name"], "title": step_summary(s)[0] or s["name"], "more": len(bad) - 1}
+    return out
+
+
+def others_ended(steps: list[dict], states: list[dict], stopped: str) -> str:
+    """How a failed run's other steps ended, as a sentence; "" when there are none. stopped: the name of the step it stopped at."""
+    names = [step_name(s, i) for i, s in enumerate(steps, start=1)]
+    behind = {stopped}                                    # (what runs after it, directly or through others)
+    for i, s in enumerate(steps, start=1):
+        if any(d["step"] in behind for d in deps(s, i, steps)):
+            behind.add(names[i - 1])
+    n = {"ok": 0, "behind": 0, "skipped": 0, "failed": 0, "canceled": 0}
+    for name, st in zip(names, states):
+        if name != stopped:
+            k = {"success": "ok", "failed": "failed", "canceled": "canceled"}.get(st["state"], "behind" if name in behind else "skipped")
+            n[k] += 1
+    was = lambda k: "was" if n[k] == 1 else "were"                                            # noqa: E731
+    parts = [f"{n['ok']} succeeded"] if n["ok"] else []
+    parts += [f"{n['failed']} failed too"] if n["failed"] else []
+    parts += [f"{n['canceled']} {was('canceled')} canceled"] if n["canceled"] else []
+    parts += [f"{n['behind']} {was('behind')} skipped because of it"] if n["behind"] else []
+    parts += [f"{n['skipped']} {was('skipped')} skipped, as {'its' if n['skipped'] == 1 else 'their'} conditions weren't met"] if n["skipped"] else []
+    if not parts:
+        return ""
+    well = n["ok"] and not (n["failed"] or n["canceled"] or n["behind"])
+    return ("The other steps ended well: " if well else "The other steps: ") + ", ".join(parts) + "."
+
+
 async def continue_paused(pipeline: dict, run_id: str, user: User | None, tags: dict | None = None) -> str:
     """Continue a run that paused at its Approval step, from that step, with the steps and values it was launched with:
     an edit of the pipeline while it waited doesn't slip into what was approved. The steps that finished are kept."""

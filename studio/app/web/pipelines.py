@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response, Streamin
 from html import escape
 from .. import (
     aiconfig, copyjobs, datagov, audit, mailer, subs, triggers, connections as cn, approvals, pipelinegrants,
-    launcher, nbstore, pipelines as pl, recycle, schedules, runs as rq, semantic, services as svc, sparkadvice, streamjobs, udf)
+    launcher, nbstore, pipelines as pl, recycle, schedules, runs as rq, semantic, services as svc, shownames, sparkadvice, streamjobs, udf)
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _file_new, _granted_to, _streams, _workspace, _writer, flash_redirect, page, tpl
@@ -147,9 +147,9 @@ async def pipeline_page(request: Request, pid: str, pipeline_id: int,
     p = await pl.mark_missing(pid, pl.get(pid, pipeline_id))
     _, can_write = await nbstore.access(user, pid)
     runs = await pl.runs(pipeline_id)
-    copy_tables = None
+    copy_tables, last = None, None
     if copyjobs.is_copy_job(p):                  # each table as the last run left it
-        last, used = None, p["steps"]
+        used = p["steps"]
         if runs:
             used = pl.run_steps(runs[0]["id"]) or p["steps"]          # (the steps that run had: tables added since don't shift)
             try:
@@ -159,9 +159,42 @@ async def pipeline_page(request: Request, pid: str, pipeline_id: int,
         copy_tables = {"run": runs[0] if runs and last else None, "tables": copyjobs.table_states(p["settings"]["copy_job"], used, last["states"] if last else None)}
     marks = [{"status": {"SUCCESS": "success", "FAILURE": "failed", "STARTED": "running"}.get(r["status"], str(r["status"]).lower()), "start": r["start"]} for r in runs]
     stream = {**streamjobs.status(p["id"]), "cfg": pl.streaming_of(p)} if pl.streaming_of(p) else None
+    stops = pl.stopped_at([r["id"] for r in runs if r["status"] == "FAILURE"])
+    grants = await _grant_box(user, pid, p)
+    names = await shownames.of([r["by"] for r in runs if r["trigger"] in BY_PERSON] + [g["by"] for g in (grants or {}).get("grants", [])],
+                               {pid: ws["project-name"]})
     return await page(request, "pipeline.html", user, ws=ws, p=p, runs=runs, handled=pl.handled([r["id"] for r in runs if r["status"] == "SUCCESS"]),
-                can_write=can_write, enabled=pl.identity(pid) is not None, copy_tables=copy_tables, modes=copyjobs.MODES, grants=await _grant_box(user, pid, p),
-                stream=stream, marks=marks, moved_words=pl.moved_words)
+                can_write=can_write, enabled=pl.identity(pid) is not None, copy_tables=copy_tables, modes=copyjobs.MODES, grants=grants,
+                stream=stream, marks=marks, moved_words=pl.moved_words, stops=stops, names=names, by_person=BY_PERSON,
+                failure=await _failure(pid, p, runs[0]["id"], stops.get(runs[0]["id"]), last, can_write) if runs and runs[0]["status"] == "FAILURE" and not stream else None)
+
+
+BY_PERSON = ("manual", "livy", "approval")               # (these runs' "by" is somebody's sign-in name)
+
+
+async def _failure(pid: str, p: dict, run_id: str, at: dict | None, state: dict | None, can_write: bool) -> dict:
+    """Why the pipeline's last run failed, for its page: {n, title: the step it stopped at (None when it got to none), here: that step's
+    number in the pipeline as it is now, why (pipelines.error_parts) or text, others: how the rest ended, resume, items}."""
+    steps = pl.run_steps(run_id) or p["steps"]
+    if state is None:
+        try:
+            state = await asyncio.wait_for(_run_state(pid, p["id"], run_id, steps=steps, full=can_write), 8)
+        except Exception:                                # noqa: BLE001 (slow: the page without the reason, as the run's page has it)
+            state = None
+    out = {"n": at["n"] if at else None, "title": at["title"] if at else "", "more": at["more"] if at else 0, "here": None, "why": None, "text": "", "others": "",
+           "resume": can_write and bool(pl.resumable([run_id])), "items": bool(state and state["failed_items"])}
+    states = state["states"] if state else []
+    if at:
+        out["here"] = next((i for i, s in enumerate(p["steps"], start=1) if pl.step_name(s, i) == at["name"]), None)
+        if len(states) >= at["n"]:
+            out["why"] = states[at["n"] - 1].get("why") if can_write else None
+            out["others"] = pl.others_ended(steps, states, at["name"])
+    elif can_write:
+        out["why"] = next((s["why"] for s in states if s.get("why")), None)
+    if not out["why"]:                                   # (a viewer, or its log is gone: the run's own first line, when that says more than which step)
+        text = pl.error_summary(run_id)
+        out["text"] = "" if text.startswith("failed: ") else text
+    return out
 
 
 @router.get("/w/{pid}/pipelines/{pipeline_id:int}/series", response_class=HTMLResponse)

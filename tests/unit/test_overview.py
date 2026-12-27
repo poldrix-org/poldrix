@@ -2,6 +2,7 @@
 import asyncio
 import datetime as dt
 import json
+import time
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -150,15 +151,15 @@ def test_what_needs_a_person_is_counted_at_most_once_a_minute(w, monkeypatch):
 
     def runs_of(wss, *a, **k):
         assert wss == {"p": "Sales"}                             # (only workspaces they're in)
-        return {"p": {"last": None, "failed": 1}}
+        return {"failing": [{"kind": "pipeline", "name": "pl_x", "pid": "p", "pipeline_id": 3, "times": 1, "since": time.time() - 7200}], "recovered": {"p": 1}}
     monkeypatch.setattr(ov, "all_alerts", alerts_of)
     monkeypatch.setattr(svc, "my_workspaces", mine)
-    monkeypatch.setattr(monitor, "per_workspace", runs_of)
+    monkeypatch.setattr(monitor, "still_failing", runs_of)
     monkeypatch.setattr(datagov, "todo_count", lambda user: 0)
     monkeypatch.setattr(ov, "_needs", {})
     assert ov.needs_known(U) is None
     got = run(ov.needs(U))
-    assert [(x["n"], x["what"], x["about"]) for x in got] == [(2, "alerts firing", "Tables behind or failing their checks"), (1, "run failed in 7 days", "In Sales")]
+    assert [(x["n"], x["what"], x["about"]) for x in got] == [(2, "alerts firing", "Tables behind or failing their checks"), (1, "pipeline still failing", "1 other failure in 7 days, fine since")]
     assert run(ov.needs(U)) == got == ov.needs_known(U) and asked == ["firing"]
 
 

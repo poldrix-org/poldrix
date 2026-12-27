@@ -1,0 +1,260 @@
+"""Pages about runs, as people read them: why a pipeline's last run failed and where each run stopped, what still fails (home,
+Monitor), repeated good runs on one line, and tables that are late together on one line of the alerts."""
+import asyncio
+import html as h
+import json
+import re
+import time
+
+import pytest
+
+from app import alerts, db, monitor as mon, nbstore, overview as ov, pipelines as pl, runs as rq, services as svc, shownames
+from app.auth import User
+
+W = {"w1": "Sales", "w2": "Ops"}
+DAY = 86400
+
+
+@pytest.fixture
+def web(fresh_db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main, people
+    from app.auth import current_user
+    who = {"write": True}
+
+    async def workspaces(user, *a, **k):
+        return [{"project-id": p, "project-name": n} for p, n in W.items()] + [{"project-id": "w3", "project-name": "Shared only"}]
+
+    async def mine(user, *a, **k):
+        return [{"project-id": p, "project-name": n} for p, n in W.items()]
+
+    async def access(user, pid):
+        return pid in W, who["write"]
+
+    async def inside(user, pid):
+        return pid in W
+
+    async def known():
+        return [{"sub": "s1", "username": "noor@example.com", "email": "noor@example.com", "name": "Noor Bakker"}]
+
+    async def nothing(*a, **k):
+        return []
+
+    async def no(*a, **k):
+        raise svc.Forbidden("no")
+    monkeypatch.setattr(svc, "workspaces", workspaces)
+    monkeypatch.setattr(svc, "my_workspaces", mine)
+    monkeypatch.setattr(svc, "in_workspace", inside)
+    monkeypatch.setattr(svc, "require", no)
+    monkeypatch.setattr(svc, "prewarm_soon", lambda u: None)
+    monkeypatch.setattr(nbstore, "access", access)
+    monkeypatch.setattr(nbstore, "workspaces", mine)
+    monkeypatch.setattr(nbstore, "list_files", nothing)
+    monkeypatch.setattr(pl, "outputs", nothing)
+    monkeypatch.setattr(people, "people", known)
+    shownames.forget()
+    mon._badge.clear()
+    me = User(sid="", sub="s1", username="noor@example.com", name="Noor Bakker", token="")
+    main.app.dependency_overrides[current_user] = lambda: me
+    c = TestClient(main.app)
+    c.who, c.me = who, me
+    yield c
+    main.app.dependency_overrides.clear()
+    shownames.forget()
+
+
+def pipeline(name, steps, pid="w1", **settings):
+    return db.x("insert into pipelines (project_id, name, steps, settings, created_by, created_at) values (?,?,?,?,'x',1)", pid, name, json.dumps(steps), json.dumps(settings))
+
+
+def add(rid, pipe, status, ago, took=60, pid="w1", trigger="schedule", by="schedule", record=None, steps=None, log=(), error=""):
+    at = time.time() - ago
+    db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, started, ended, error) values (?,?,?,?,?,?,?,?,?)", rid, pipe, pid, status,
+         json.dumps({"poldrix/workspace": pid, "poldrix/pipeline": str(pipe), "poldrix/trigger": trigger, "poldrix/by": by}), at, at, None if status == "STARTED" else at + took, error)
+    if record is not None:
+        db.x("insert into run_nonces (nonce, pipeline_id, created_at, steps, params, run_id) values (?,?,?,?,'{}',?)", "n" + rid, pipe, at, json.dumps(pl.launch_steps(steps)), rid)
+        db.x("insert into run_records values (?,?,?)", rid, json.dumps(record), at)
+    if log:
+        rq.add_log(rid, [{"level": lv, "message": m} for lv, m in log])
+
+
+def text(page):
+    return re.sub(r"\s+", " ", h.unescape(re.sub(r"<[^>]+>", " ", page.replace("<wbr>", ""))))
+
+
+STEPS = [{"kind": "notebook", "name": "land", "notebook": "nb_land.ipynb"},
+         {"kind": "notebook", "name": "bench", "notebook": "nb_bench.ipynb", "retries": 1},
+         {"kind": "if", "name": "news", "condition": "true", "after": json.dumps([{"step": "land", "on": "success"}])},
+         {"kind": "notebook", "name": "silver", "notebook": "nb_silver.ipynb", "after": json.dumps([{"step": "news", "on": "true"}])},
+         {"kind": "notebook", "name": "report", "notebook": "nb_report.ipynb", "after": json.dumps([{"step": "bench", "on": "success"}])}]
+OUT = {"land": {"state": "success", "out": {}}, "bench": {"state": "failed"}, "news": {"state": "success", "out": {}}}
+WHY = "HTTPError: 503 <b>away</b> (cell 2, line 8: r.raise_for_status())"
+LOG = [("INFO", "step 1/5 (notebook): state success"), ("WARNING", f"step 2/5 (notebook): try 1 of 2 failed ({WHY}); trying again in 30 s"), ("ERROR", f"step 2/5 (notebook): {WHY}"),
+       ("INFO", "step 2/5 (notebook): state failed"), ("INFO", "step 3/5 (if): state success"), ("INFO", "step 4/5 (notebook): state skipped (runs after news on true; it was success, false)"),
+       ("INFO", "step 5/5 (notebook): state skipped (runs after bench on success; it was failed)")]
+
+
+# ── a pipeline's page ───────────────────────────────────────────────────────────────────────────────────────────────
+def test_a_failing_pipeline_says_where_and_why_and_offers_the_rerun(web):
+    p = pipeline("pl_load", STEPS)
+    add("ok1", p, "SUCCESS", 3 * DAY, trigger="manual", by="noor@example.com", steps=STEPS, record={s["name"]: {"state": "success"} for s in STEPS})
+    add("bad1", p, "FAILURE", DAY, took=600, steps=STEPS, record=OUT, log=LOG, error="failed: bench\nbench: x")
+    page = web.get(f"/w/w1/pipelines/{p}").text
+    t = text(page)
+    assert "Step 2, nb_bench: HTTPError: 503 <b>away</b> Cell 2, line 8. The same on both tries." in t and "<b>away</b>" not in page
+    assert "The other steps: 2 succeeded, 1 was skipped because of it, 1 was skipped, as its conditions weren't met." in t
+    assert f'action="/w/w1/pipelines/{p}/runs/bad1/resume"' in page and "Rerun from the failed step" in t
+    assert re.search(r'class="pl-node failed" data-step="2"', page) and page.count('class="pl-node failed"') == 1
+    runs = text(page[page.index('id="pipeline-runs"'):])
+    assert "failed" in runs and "10 min" in runs and "2 · nb_bench" in runs and "Noor Bakker" in runs and "noor@example.com" not in runs
+
+
+def test_a_viewer_learns_which_step_but_not_what_the_log_says(web):
+    p = pipeline("pl_load", STEPS)
+    add("bad1", p, "FAILURE", DAY, steps=STEPS, record=OUT, log=LOG, error=f"failed: bench\nbench: {WHY}")
+    web.who["write"] = False
+    page = web.get(f"/w/w1/pipelines/{p}").text
+    assert "Step 2, nb_bench failed." in text(page) and "HTTPError" not in page and "/resume" not in page
+
+
+def test_the_failed_step_is_found_by_name_after_an_edit_and_a_handled_failure_isnt_it(web):
+    steps = [{"kind": "notebook", "name": "a", "notebook": "nb_a.ipynb"}, {"kind": "notebook", "name": "b", "notebook": "nb_b.ipynb", "after": json.dumps([{"step": "a", "on": "completion"}])}]
+    p = pipeline("pl_x", [{"kind": "wait", "name": "new", "value": "1"}, *steps])
+    add("r", p, "FAILURE", 60, steps=steps, record={"a": {"state": "failed"}, "b": {"state": "failed"}})
+    assert pl.stopped_at(["r"]) == {"r": {"n": 2, "name": "b", "title": "nb_b", "more": 0}}
+    assert re.search(r'class="pl-node failed" data-step="3"', web.get(f"/w/w1/pipelines/{p}").text)
+
+
+def test_a_pipeline_that_goes_well_says_nothing_of_failures(web):
+    p = pipeline("pl_ok", STEPS)
+    add("r", p, "SUCCESS", 60)
+    page = web.get(f"/w/w1/pipelines/{p}").text
+    assert "last-why" not in page and "Stopped at" not in page and "pl-node failed" not in page and "Took" in page
+
+
+# ── what still fails ────────────────────────────────────────────────────────────────────────────────────────────────
+def job(title, status, ago, pid="w1"):
+    at = time.time() - ago
+    db.x("insert into jobs (project_id, kind, title, url, status, message, who, started, finished) values (?,'maintenance',?,'/x',?,'no room','schedule',?,?)", pid, title, status, at, at + 5)
+
+
+def test_only_what_still_fails_is_counted_and_the_link_shows_exactly_those(web):
+    p, q, gone = pipeline("pl_flaky", STEPS), pipeline("pl_broken", STEPS, "w2"), 98765
+    for i in range(6):
+        add(f"f{i}", p, "SUCCESS" if i % 2 == 0 else "FAILURE", 100 + i * 100)          # (its last run went well)
+    add("b0", q, "STARTED", 10, pid="w2")                                                 # (runs now: says nothing yet)
+    add("b1", q, "FAILURE", 3600, pid="w2"), add("b2", q, "FAILURE", 7200, pid="w2"), add("b3", q, "SUCCESS", 9000, pid="w2"), add("b4", q, "FAILURE", 9900, pid="w2")
+    add("g", gone, "FAILURE", 50)                                                         # (deleted: nobody can mend it)
+    add("s", pipeline("Theirs", STEPS, "w3"), "FAILURE", 50, pid="w3")
+    for n in range(3):
+        job("Nightly maintenance (sales)", "failed", 100 + n * DAY)
+    got = mon.still_failing(W)
+    assert [(r["name"], r["times"]) for r in got["failing"]] == [("Nightly maintenance (sales)", 3), ("pl_broken", 2)] and got["recovered"] == {"w1": 3, "w2": 1}
+    card = ov._still_failing(got, mon.STILL)
+    assert (card["n"], card["what"], card["about"]) == (2, "jobs still failing", "4 other failures in 7 days, all fine since")
+    assert card["lines"] == ["Nightly maintenance (sales), 3 nights in a row", "pl_broken, 2 times in a row, for 2 h"]
+    page = web.get(card["url"]).text
+    rows = text(page[page.index("<tbody>"):page.index("</tbody>")])
+    assert "pl_broken" in rows and "Nightly maintenance (sales)" in rows and "pl_flaky" not in rows and "Theirs" not in rows and "Still failing 2" in text(page)
+    assert mon.runs(web.me, W, status="still")["total"] == 2 and mon.runs(web.me, W, status="still", ws="w2")["total"] == 1
+    assert mon.per_workspace(W)["w1"]["still"] == 1
+
+
+def test_one_broken_pipeline_links_to_its_page_and_none_makes_no_card():
+    r = {"kind": "pipeline", "pid": "w1", "pipeline_id": 7, "name": "pl_x", "times": 1, "since": time.time() - 3 * DAY}
+    card = ov._still_failing({"failing": [r], "recovered": {}}, "still")
+    assert (card["what"], card["url"], card["lines"], card["about"]) == ("pipeline still failing", "/w/w1/pipelines/7", ["pl_x, since 3 days ago"], "")
+
+
+# ── good runs in a row share a line ─────────────────────────────────────────────────────────────────────────────────
+def test_good_runs_in_a_row_fold_and_everything_else_keeps_its_line(web):
+    p, q = pipeline("pl_often", STEPS), pipeline("pl_night", STEPS)
+    for i, st in enumerate(["STARTED", *["SUCCESS"] * 4, "FAILURE", "FAILURE", "FAILURE", "SUCCESS", "SUCCESS", *["SUCCESS"] * 3]):
+        add(f"o{i:02}", p if i not in (8, 9) else q, st, 100 + i * 300, took=10 + i, by="noor@example.com" if i == 2 else "schedule", trigger="manual" if i == 2 else "schedule")
+    got = mon.runs(web.me, W, fold=True)
+    assert [(r["run_id"], r["fold"] and r["fold"]["n"]) for r in got["rows"]] == [("o00", None), ("o01", 4), ("o05", None), ("o06", None), ("o07", None), ("o08", None), ("o09", None), ("o10", 3)]
+    fold = got["rows"][1]["fold"]
+    assert fold["mixed"] and round(fold["took"]) == 12 and round(fold["last"] - fold["first"]) == 900 and not got["rows"][-1]["fold"]["mixed"]
+    assert got["total"] == 13 and got["counts"] == {"failed": 3, "running": 1, "success": 9, "canceled": 0} and (got["from"], got["to"]) == (1, 13)
+    page = web.get("/monitor").text
+    assert "Show all 4 runs" in page and "4 succeeded" in text(page) and "about 12 s" in text(page)
+    opened = web.get(h.unescape(re.search(r'hx-get="(/monitor/fold[^"]+)"', page)[1])).text
+    assert [x for x in re.findall(r"/runs/(o\d+)\"", opened)] == ["o01", "o02", "o03", "o04"] and "fold-toggle" not in opened
+
+
+def test_folded_pages_count_lines_and_name_runs(web):
+    p, q = pipeline("pl_a", STEPS), pipeline("pl_b", STEPS)
+    for i in range(40):                                                                   # 10 times: three of a, one of b
+        add(f"r{i:02}", q if i % 4 == 3 else p, "SUCCESS", 100 + i * 60)
+    seen, page = [], 0
+    while True:
+        got = mon.runs(web.me, W, page=page, size=6, fold=True)
+        seen += [r["fold"]["n"] if r["fold"] else 1 for r in got["rows"]]
+        page += 1
+        if page == got["pages"]:
+            break
+    assert seen == [3, 1] * 10 and page == 4 and (got["from"], got["to"]) == (37, 40) and mon.runs(web.me, W, page=99, size=6, fold=True)["page"] == 3
+    only = mon.runs(web.me, W, q="pl_a", fold=True)["rows"]
+    assert len(only) == 1 and only[0]["fold"]["n"] == 30                                  # (of the list as it's filtered)
+    f = only[0]["fold"]
+    inside = mon.runs(web.me, W, q="pl_a", page=1, size=20, one={"kind": "pipeline", "pid": "w1", "item": p, "name": "", "first": f["first"], "last": f["last"]})
+    assert (inside["total"], len(inside["rows"]), inside["pages"]) == (30, 10, 2)
+
+
+def test_the_runs_of_a_fold_only_for_who_may_see_the_workspace(web):
+    p = pipeline("Theirs", STEPS, "w3")
+    add("t", p, "SUCCESS", 50, pid="w3")
+    r = web.get(f"/monitor/fold?key=t&kind=pipeline&pid=w3&item={p}&first=0&last=9999999999")
+    assert "Workspace not found" in r.text and "Theirs" not in r.text
+
+
+# ── alerts ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+def late(table, days, hours=1, owner="", other=False, catalog="sales", schema="bronze_shop"):
+    now = time.time()
+    t = db.x("insert into quality_tables (project_id, catalog, schema_name, table_name, schedule, checked) values ('w1',?,?,?,'0 * * * *',?)", catalog, schema, table, now)
+    c = db.x("insert into quality_checks (table_id, kind, columns, params, severity) values (?,'fresh','[]',?,'fail')", t, json.dumps({"hours": hours}))
+    db.x("insert into quality_results (table_id, check_id, run, at, ok, value, text, broken) values (?,?,'r',?,0,?,'old',0)", t, c, now, now - days * DAY)
+    if other:
+        c = db.x("insert into quality_checks (table_id, kind, columns, params, severity) values (?,'not_null','[\"id\"]','{}','fail')", t)
+        db.x("insert into quality_results (table_id, check_id, run, at, ok, text, broken) values (?,?,'r',?,0,'2 rows',0)", t, c, now)
+    return db.x("insert into quality_incidents (project_id, table_id, catalog, schema_name, table_name, state, opened_at, updated_at, owner_name) values "
+                "('w1',?,?,?,?,'open',?,?,?)", t, catalog, schema, table, now - days * DAY, now, owner)
+
+
+@pytest.fixture
+def shop(web, monkeypatch):
+    db.x("insert into lakehouses (catalog, warehouse_id, project_id, warehouse_name) values ('sales', 'w', 'w1', 'sales')")
+    copy = lambda t: {"kind": "copy", "name": t, "lakehouse": "sales", "target": f"bronze_shop.{t}"}      # noqa: E731
+    p = pipeline("pl_shop", [copy("orders"), copy("lines"), copy("both")], schedules=[{"cron": "*/5 * * * *"}])
+    add("r1", p, "SUCCESS", 60)
+    db.x("update runs set moved=? where id='r1'", json.dumps([{"step": i, "lakehouse": "sales", "into": f"bronze_shop.{t}", "rows": 0, "changed": 0, "connection": ""} for i, t in enumerate(("orders", "lines", "both"), 1)]))
+    return web
+
+
+def test_tables_late_together_share_a_line_only_when_one_pipeline_fills_them(shop):
+    late("orders", 21), late("lines", 5, owner="Kim")
+    late("both", 9, other=True)                                                          # (more is wrong with it)
+    late("manual", 7)                                                                     # (no pipeline known)
+    pipeline("pl_else", [{"kind": "copy", "name": "c", "lakehouse": "sales", "target": "bronze_shop.other"}])
+    late("other", 6)                                                                      # (another pipeline's)
+    every = asyncio.run(ov.all_alerts(shop.me))
+    got = {a["name"]: a for a in ov.grouped(every)}
+    assert len(every) == 5 and set(got) == {"sales.bronze_shop", "sales.bronze_shop.both", "sales.bronze_shop.manual", "sales.bronze_shop.other"}
+    g = got["sales.bronze_shop"]
+    assert g["lines"] == ["Nothing new for 5 to 21 days; they should change every hour"] and g["pipe"]["name"] == "pl_shop" and g["pipe"]["nothing"] and g["incidents"] == 2
+    assert {t["late"]["table"] for t in g["tables"]} == {"orders", "lines"} and g["with"] == "Kim; nobody yet for 1"
+    page = shop.get("/alerts").text
+    t = text(page)
+    assert "4 firing" in t and "2 tables late · data quality" in t and "All filled by pl_shop : every 5 minutes" in t and "but brought in nothing new" in t
+    assert f'/w/w1/pipelines/{g["pipe"]["id"]}"' in page and all(f"/w/w1/quality/incidents/{x['incident']['id']}" in page for x in g["tables"])
+    ov._needs.clear()
+    assert asyncio.run(ov.needs(shop.me))[0]["n"] == 4                                    # (as many as the page has lines)
+
+
+def test_since_and_who_has_it_are_one_column(shop):
+    late("orders", 5, owner="Kim <i>")
+    late("manual", 7)
+    page = shop.get("/alerts").text
+    t = text(page)
+    assert "5 days , with Kim <i> incident #" in t and "<i>" not in page.split('id="alerts"')[1].split("</table>")[0]
+    assert '<b class="nobody">nobody yet</b>' in page and "<th>With</th>" not in page and '<a href="/w/w1">Sales</a>' in page

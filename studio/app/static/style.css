@@ -1936,7 +1936,7 @@ table.items tr.group-more:hover > td { background: var(--panel-2); }
 /* ── govern ── */
 .run-count { font-size: 13px; margin: 0 0 8px; } .run-pages { display: flex; gap: 14px; align-items: baseline; }
 /* alerts: the message has the room, the rest stays short */
-#alerts td.name { width: 27%; } #alerts .alert-what { width: 34%; min-width: 240px; } #alerts .alert-what div { font-size: 13.5px; line-height: 1.45; }
+#alerts td.name { width: 30%; min-width: 260px; } #alerts .alert-what { width: 34%; min-width: 240px; } #alerts .alert-what div { font-size: 13.5px; line-height: 1.45; }
 /* a check that can't run (not failing data), and a query of one's own behind Details */
 .dq-broken { margin-top: 4px; font-size: 12.5px; } .dq-broken a { white-space: nowrap; }
 details.dq-sql { border: 0; background: none; box-shadow: none; padding: 0; margin: 2px 0 0; } details.dq-sql > summary { padding: 0; color: var(--accent); cursor: pointer; }
@@ -2041,3 +2041,17 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 /* a lakehouse on its overview */
 #lh-tables td.name { min-width: 190px; }
 .conn-name { font-weight: 600; }
+/* ── runs ── */
+/* a pipeline's page: why its last run failed */
+.last-why { flex: 1 1 100%; margin: 0; font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; } .last-why > div:first-child { color: var(--danger); }
+.last-next { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; flex: 1 1 100%; } .last-next form { margin: 0; }
+.fold-card { display: block; padding: 12px 14px; margin: 14px 0; } .fold-card > summary { cursor: pointer; font-weight: 600; } .fold-card > summary small { font-weight: 400; }
+.fold-card[open] > summary { margin-bottom: 10px; }
+.run-stop { min-width: 180px; }
+.monitor-runs .fold-toggle { display: block; margin: 3px 0 0 30px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--accent-2); }
+.monitor-runs .fold-toggle:hover { text-decoration: underline; } .monitor-runs tr[data-fold] > td:first-child { padding-left: 34px; }
+.need-card .need-line { font-size: 13px; overflow-wrap: anywhere; }
+/* alerts */
+#alerts .alert-where a { font-size: 13px; font-weight: 400; color: var(--accent-2); display: inline; } #alerts .alert-who { min-width: 190px; font-size: 13px; }
+.nobody { color: var(--danger); }
+#alerts .alert-tables { font-size: 13px; font-weight: 400; margin-top: 4px; } #alerts .alert-tables ul { margin: 6px 0 0; padding-left: 18px; } #alerts .alert-tables li + li { margin-top: 6px; }

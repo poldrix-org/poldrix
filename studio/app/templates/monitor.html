@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, ai_explain %}{% set ai_model = ai_for(user, "whyfailed") %}
+{% from "_macros.html" import icon %}{% set ai_model = ai_for(user, "whyfailed") %}
 {% block title %}Monitor{% endblock %}
 {% block content %}
 {% set type_icon = {'pipeline': 'pipeline', 'notebook': 'notebook', 'mirror': 'mirror', 'alert': 'alert', 'lakeview': 'view', 'job': 'lakehouse'} %}
@@ -49,9 +49,10 @@
 
 <div id="monitor-body">
 {% if view == 'runs' %}
-{% set sel = (f.status or '').split(',') | select | list %}
+{% set still = f.status == 'still' %}{% set sel = [] if still else (f.status or '').split(',') | select | list %}
 <div class="chips status-chips" role="group" aria-label="Status (pick one or more)">
-  <a class="chip {{ 'active' if not sel }}" href="/monitor?{{ qs(f, view='runs', status='') }}">All {{ '{:,}'.format(all_runs) }}</a>
+  <a class="chip {{ 'active' if not sel and not still }}" href="/monitor?{{ qs(f, view='runs', status='') }}">All {{ '{:,}'.format(all_runs) }}</a>
+  {% if still %}<a class="chip toggle st-failed active" role="button" aria-pressed="true" title="Show every run" href="/monitor?{{ qs(f, view='runs', status='') }}">✓ Still failing {{ '{:,}'.format(total) }}</a>{% endif %}
   {% for k, label in statuses.items() %}
   {% set on = k in sel %}
   {% set next = (sel | reject('equalto', k) | list) if on else (sel + [k]) %}
@@ -59,46 +60,13 @@
      title="{{ 'Hide' if on else 'Also show' }} {{ label | lower }} runs" href="/monitor?{{ qs(f, view='runs', status=next | join(',')) }}">{% if on %}✓ {% endif %}{{ label }} {{ '{:,}'.format(counts[k]) }}</a>
   {% endfor %}
 </div>
-<p class="muted run-count">Newest first, {{ size }} at a time. The counts cover all {{ {'24h': '24 hours', '30d': '30 days'}.get(f.range, '7 days') }}.</p>
+<p class="muted run-count">{% if still %}The last run of each pipeline and job that still fails. {% else %}Newest first, {{ size }} lines at a time; good runs of one pipeline in a row share a line. {% endif %}The counts cover all {{ {'24h': '24 hours', '30d': '30 days'}.get(f.range, '7 days') }}.</p>
 <table class="items panel monitor-runs">
   <thead><tr><th>Name</th><th>Type</th><th>Workspace</th><th>Status</th><th>Started</th><th>Duration</th><th>Started by</th><th></th></tr></thead>
-  <tbody>{% for r in runs %}
-    {% set open = mine is not defined or r.pid in mine %}
-    {% set why = r.status == 'failed' and (r.message or (open and r.run_id and r.pipeline_id)) %}
-    {% if why %}<tr class="why-row" id="why-{{ loop.index }}" hidden><td colspan="8">
-      <div class="why-panel"{% if not r.message %} hx-get="/monitor/error?pid={{ r.pid }}&pipeline_id={{ r.pipeline_id }}&run_id={{ r.run_id }}" hx-trigger="why-open once" hx-target="find .why-body"{% endif %}>
-        <div class="why-head"><b>Why {{ r.name }} failed</b>{% if r.start %} <small class="muted">· run started {{ r.start | ts }}</small>{% endif %}
-          <button type="button" class="small secondary why-close" data-why="why-{{ loop.index }}" aria-label="Close why {{ r.name }} failed">Close</button></div>
-        {% if r.message %}<pre class="run-error">{{ r.message }}</pre>{% if ai_model and r.explain %}{{ ai_explain('', '', '', ai_model, '/monitor/explain/' ~ r.explain) }}{% endif %}
-        {% else %}<div class="why-body"><small class="muted">Loading…</small></div>{% endif %}
-      </div></td></tr>{% endif %}
-    <tr class="st-{{ r.status }}">
-      <td class="name">{% if r.url and open %}<a href="{{ r.url }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}</a>{% else %}{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}{% if r.kind == 'pipeline' and not r.exists %} <small class="muted">(deleted)</small>{% endif %}{% endif %}
-        {% if why %}<button type="button" class="why-toggle" data-why="why-{{ loop.index }}" aria-expanded="false" aria-controls="why-{{ loop.index }}">Why it failed</button>{% endif %}</td>
-      <td><small>{{ types.get(r.type, r.type) }}</small></td>
-      <td>{% if open %}<a href="/w/{{ r.pid }}">{{ r.workspace }}</a>{% else %}{{ r.workspace }}<div><small class="muted">not your workspace</small></div>{% endif %}</td>
-      <td><span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(r.status, r.status) }}">{{ statuses.get(r.status, r.status) | lower }}</span></td>
-      <td><small title="{{ r.start | ts if r.start else '' }}">{{ r.start | ts if r.start else '' }}</small></td>
-      <td><small>{% if r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.status == 'running' and r.start %}{{ r.start | rel | replace(' ago', '') }} so far{% endif %}</small></td>
-      <td><small>{% if r.trigger == 'schedule' %}schedule{% elif r.trigger == 'pipeline' %}after {{ r.by }}{% elif r.trigger == 'alert' %}alert {{ r.by }}{% elif r.trigger == 'stream' %}{{ r.by }}{% elif r.trigger == 'file' %}file arrival{% else %}{{ r.by }}{% endif %}</small></td>
-      <td class="item-actions">{% if r.pid in writable and r.kind == 'pipeline' and r.exists %}
-        {% if r.status == 'running' %}
-        <form method="post" action="/monitor/cancel" data-confirm="Stop this run of {{ r.name }}? Steps that already finished keep what they did." data-confirm-yes="Stop the run" data-confirm-no="Keep running">
-          <input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}">
-          <input type="hidden" name="run_id" value="{{ r.run_id }}"><input type="hidden" name="back" value="{{ back }}">
-          <button type="submit" class="small secondary">Cancel</button></form>
-        {% else %}
-        {% if r.run_id in resumable %}<form method="post" action="/w/{{ r.pid }}/pipelines/{{ r.pipeline_id }}/runs/{{ r.run_id }}/resume">
-          <button type="submit" class="small secondary" title="Keeps the steps that finished, with their outputs">Rerun from the failed step</button></form>{% endif %}
-        <form method="post" action="/monitor/rerun">
-          <input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}">
-          <input type="hidden" name="back" value="{{ back }}">
-          <button type="submit" class="small secondary" title="Run {{ r.name }} again now">Rerun</button></form>
-        {% endif %}{% endif %}</td></tr>
-  {% else %}<tr><td colspan="8" class="muted">No runs match.{% if f.status or f.type or f.by or f.q %} <a href="/monitor?view=runs&ws={{ f.ws }}">Clear the filters</a>{% endif %}</td></tr>{% endfor %}</tbody>
+  <tbody>{% include "_monitor_rows.html" %}{% if not runs %}<tr><td colspan="8" class="muted">{{ 'Nothing fails any more: the last run of everything went well.' if f.status == 'still' else 'No runs match.' }}{% if f.status or f.type or f.by or f.q %} <a href="/monitor?view=runs&ws={{ f.ws }}">Clear the filters</a>{% endif %}</td></tr>{% endif %}</tbody>
 </table>
-{% if total > size %}<p class="run-pages"><small class="muted">{{ '{:,}'.format(p * size + 1) }} to {{ '{:,}'.format(p * size + runs | length) }} of {{ '{:,}'.format(total) }}</small>
-  {% if p %}<a href="/monitor?{{ qs(f, view='runs', p=p - 1) }}">Newer</a>{% endif %} {% if (p + 1) * size < total %}<a href="/monitor?{{ qs(f, view='runs', p=p + 1) }}">Older</a>{% endif %}</p>{% endif %}
+{% if pages > 1 %}<p class="run-pages"><small class="muted">Runs {{ '{:,}'.format(first) }} to {{ '{:,}'.format(last) }} of {{ '{:,}'.format(total) }}</small>
+  {% if p %}<a href="/monitor?{{ qs(f, view='runs', p=p - 1) }}">Newer</a>{% endif %} {% if p + 1 < pages %}<a href="/monitor?{{ qs(f, view='runs', p=p + 1) }}">Older</a>{% endif %}</p>{% endif %}
 
 {% elif view == 'health' %}
 <table class="items panel monitor-health">
@@ -184,6 +152,15 @@ document.addEventListener("click", (e) => {
     if (t && b.classList.contains("why-close")) t.focus();
   }
 });
+// "Show all 49 runs": the runs a line stands for, under it (fetched the first time, by htmx); again: away
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("#monitor-body .fold-toggle");
+  if (!b) return;
+  const open = b.getAttribute("aria-expanded") !== "true";
+  b.setAttribute("aria-expanded", String(open));
+  b.textContent = open ? b.dataset.hide : b.dataset.show;
+  document.querySelectorAll(`#monitor-body tr[data-fold="${CSS.escape(b.dataset.key)}"]`).forEach((r) => { r.hidden = !open; });
+});
 // Auto-refresh: re-fetch this view 15 s after the previous refresh *finished* (never overlapping a
 // slow one), and swap the results in place. Paused while you read an error, have a menu or
 // dialog open, or are typing in a filter; skipped while the tab is hidden. Off = remembered.
@@ -202,7 +179,7 @@ document.addEventListener("click", (e) => {
   }
   setInterval(tick, 1000);
   function paused() {
-    if (document.querySelector("#monitor-body details[open], #monitor-body tr.why-row:not([hidden]), details.item-menu[open], dialog[open]")) return "paused while a panel is open";
+    if (document.querySelector("#monitor-body details[open], #monitor-body tr.why-row:not([hidden]), #monitor-body .fold-toggle[aria-expanded='true'], details.item-menu[open], dialog[open]")) return "paused while a panel is open";
     const a = document.activeElement;
     if (a && a.closest && a.closest("form.filters") && a.matches("input, select")) return "paused while you edit the filters";
     return "";

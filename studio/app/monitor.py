@@ -21,6 +21,7 @@ RANGES = {"24h": ("Last 24 hours", 86400), "7d": ("Last 7 days", 7 * 86400), "30
 TYPES = {"pipeline": "Pipeline", "notebook": "Scheduled notebook", "mirror": "Mirror", "alert": "Alert",
          "lakeview": "Lake view refresh", "job": "Background job"}
 STATUSES = {"failed": "Failed", "running": "Running", "success": "Succeeded", "canceled": "Canceled"}
+STILL = "still"                      # (of the Runs filter: only what still fails, still_failing)
 _RUN_STATUS = {"SUCCESS": "success", "FAILURE": "failed", "CANCELED": "canceled", "CANCELING": "running",
             "QUEUED": "running", "NOT_STARTED": "running", "STARTING": "running", "STARTED": "running",
             "MANAGED": "running"}
@@ -152,9 +153,49 @@ def _where(user: User, pipes: dict[int, dict], wss: dict[str, str], type_: str, 
     return " and ".join(where), args
 
 
-def runs(user: User, wss: dict[str, str], status="", ws="", type_="", range_="7d", by="", q="", page: int = 0, size: int = PAGE) -> dict:
+_WHAT = "kind || ' ' || pid || ' ' || coalesce(item, name)"       # (which pipeline, lake view refresh or background job a run is of)
+# runs that ended well or not, with that one's number of runs since (nth) and its last good one; not of a deleted pipeline
+_DECIDED = f"""select *, {_WHAT} what, row_number() over (partition by {_WHAT} order by start desc, id desc) nth,
+  max(case when status='success' then start end) over (partition by {_WHAT}) ok_at
+from ({_ALL_RUNS}) where status in ('success', 'failed') and (kind != 'pipeline' or item in (select id from pipelines))"""
+
+
+def still_failing(wss: dict[str, str], days: int = 7) -> dict:
+    """What fails now in these workspaces: {"failing": the pipelines, refreshes and jobs whose last run failed, in the last `days`, each
+    its last run as Monitor shows it with `times` (failures in a row, of the last 30 days) and `since` (when the first of them started),
+    newest first; "recovered": {workspace: failed runs of the last `days` that a success followed}}. A run that still runs, waits or was
+    canceled says nothing either way."""
+    now = time.time()
+    args = {"mine": json.dumps(list(wss)), "since": now - WINDOW, "from": now - days * 86400}
+    got = _named(f"with d as materialized ({_DECIDED}), s as (select what, count(*) times, min(start) first from d "
+                 "where status='failed' and (ok_at is null or start > ok_at) group by what) "
+                 "select d.*, s.times, s.first from d join s on s.what=d.what where nth=1 and status='failed' and start >= :from order by start desc, id desc", **args)
+    fine = {r["pid"]: r["n"] for r in _named(f"select pid, count(*) n from ({_DECIDED}) where status='failed' and start >= :from and start <= ok_at group by pid", **args)}
+    pipes = {p["id"]: p for pid in {r["pid"] for r in got} for p in pl.list_for(pid)}
+    return {"failing": [{**row, "id": r["id"], "times": r["times"], "since": r["first"]} for r, row in zip(got, _rows(got, pipes, wss))], "recovered": fine}
+
+
+FOLD = 3                             # so many good runs of one pipeline in a row share a line
+_BY = "trigger || ' ' || coalesce(who, '')"
+# the list as lines: `line` is 1 for a run with a line of its own and for the newest of a fold; n, first, took (median), one: of its fold
+_LINES = f"""
+with f as materialized (select *, {_WHAT} what from ({_ALL_RUNS}) where {{where}}),
+a as (select *, case when status='success' and lag(status) over w='success' and lag(what) over w=what then 0 else 1 end fresh from f window w as (order by start desc, id desc)),
+g as (select *, sum(fresh) over (order by start desc, id desc rows unbounded preceding) grp from a),
+n as (select *, count(*) over (partition by grp) n, row_number() over (partition by grp order by start desc, id desc) nth,
+  row_number() over (partition by grp order by finish - start) slow from g),
+m as (select *, min(start) over (partition by grp) first, max(case when slow = (n + 1) / 2 then finish - start end) over (partition by grp) took,
+  min({_BY}) over (partition by grp) = max({_BY}) over (partition by grp) one from n)
+select *, case when n < {FOLD} or nth = 1 then 1 else 0 end line, sum(1) over (order by start desc, id desc rows unbounded preceding) at from m"""
+
+
+def runs(user: User, wss: dict[str, str], status="", ws="", type_="", range_="7d", by="", q="", page: int = 0, size: int = PAGE, fold: bool = False,
+         one: dict | None = None) -> dict:
     """The runs of these workspaces ({pid: name}) in a period, newest first, one page of them:
-    {rows, counts ({status: n} of the whole period, whatever the status filter), all, total (with the status filter), page}."""
+    {rows, counts ({status: n} of the whole period, whatever the status filter), all, total (with the status filter), page, pages, from, to}.
+    status "still": only the last run of what still fails (still_failing). All numbers count runs.
+    fold: FOLD or more good runs of one pipeline in a row are one row, its newest run with fold: {n, first, last, took, mixed}; a page has
+    `size` such rows then. one: only the runs of one fold ({kind, pid, item, name, first, last}), not folded."""
     mine = {ws: wss[ws]} if ws in wss else {} if ws else wss
     pipes = {p["id"]: p for pid in mine for p in pl.list_for(pid)}
     where, args = _where(user, pipes, mine, type_, by, q)
@@ -162,12 +203,35 @@ def runs(user: User, wss: dict[str, str], status="", ws="", type_="", range_="7d
     per = {r["status"]: r["n"] for r in _named(f"select status, count(*) n from ({_ALL_RUNS}) where {where} group by status", **args)}
     wanted = [s for s in (status or "").split(",") if s in STATUSES]       # several at once: "failed,running"
     total = sum(n for s, n in per.items() if not wanted or s in wanted)
-    page = max(0, min(int(page), max(0, (total - 1) // size)))
+    if status == STILL:
+        args["still"] = json.dumps([f"{r['kind']} {r['id']}" for r in still_failing(mine, RANGES.get(range_, RANGES["7d"])[1] // 86400)["failing"]])
+        where += " and kind || ' ' || id in (select value from json_each(:still))"
+        total = _named(f"select count(*) n from ({_ALL_RUNS}) where {where}", **args)[0]["n"]
     if wanted:
         where += " and status in (select value from json_each(:wanted))"
         args["wanted"] = json.dumps(wanted)
+    if one:
+        where += (" and status='success' and kind=:o_kind and pid=:o_pid and start between :o_first and :o_last and "
+                  + ("item=:o_item" if one.get("item") else "item is null and name=:o_name"))
+        args |= {f"o_{k}": v for k, v in one.items()}
+        total = _named(f"select count(*) n from ({_ALL_RUNS}) where {where}", **args)[0]["n"]
+    out = {"counts": {s: per.get(s, 0) for s in STATUSES}, "all": sum(per.values()), "total": total}
+    if fold:
+        lines = _LINES.format(where=where)
+        ask = f"select *, count(*) over () lines from ({lines}) where line=1 order by start desc, id desc limit :size offset :skip"
+        page = max(0, int(page))
+        got = _named(ask, **args, size=size, skip=page * size)
+        if page and not got:                               # (past the end: the last page)
+            n = _named(f"select sum(line) n from ({lines})", **args)[0]["n"] or 0
+            page = max(0, (n - 1) // size)
+            got = _named(ask, **args, size=size, skip=page * size)
+        rows = [{**row, "fold": {"n": r["n"], "first": r["first"], "last": r["start"], "took": r["took"], "mixed": not r["one"], "item": r["item"] or "",
+                                 "name": r["name"] if not r["item"] else ""} if r["n"] >= FOLD else None} for r, row in zip(got, _rows(got, pipes, mine))]
+        end = got[-1]["at"] + (got[-1]["n"] - 1 if got[-1]["n"] >= FOLD else 0) if got else 0
+        return {**out, "rows": rows, "page": page, "pages": ((got[0]["lines"] - 1) // size + 1) if got else 0, "from": got[0]["at"] if got else 0, "to": end}
+    page = max(0, min(int(page), max(0, (total - 1) // size)))
     got = _named(f"select * from ({_ALL_RUNS}) where {where} order by start desc, id desc limit :size offset :skip", **args, size=size, skip=page * size)
-    return {"rows": _rows(got, pipes, mine), "counts": {s: per.get(s, 0) for s in STATUSES}, "all": sum(per.values()), "total": total, "page": page}
+    return {**out, "rows": _rows(got, pipes, mine), "page": page, "pages": (total - 1) // size + 1, "from": page * size + 1 if got else 0, "to": page * size + len(got)}
 
 
 def _rows(got: list[dict], pipes: dict[int, dict], wss: dict[str, str]) -> list[dict]:
@@ -202,8 +266,11 @@ def _refresh_errors(v: dict) -> str:
 
 
 def per_workspace(wss: dict[str, str], days: int = 7) -> dict[str, dict]:
-    """{pid: {"last": its newest run of the last 30 days (None), "failed": how many failed in the last `days`}}, for the lists of workspaces."""
-    out = {pid: {"last": None, "failed": 0} for pid in wss}
+    """{pid: {"last": its newest run of the last 30 days (None), "failed": how many failed in the last `days`, "still": how many of its
+    pipelines and jobs still fail (still_failing)}}, for the lists of workspaces."""
+    out = {pid: {"last": None, "failed": 0, "still": 0} for pid in wss}
+    for r in still_failing(wss, days)["failing"]:
+        out[r["pid"]]["still"] += 1
     now, args = time.time(), {"mine": json.dumps(list(wss))}
     for r in _named(f"select pid, count(*) n from ({_ALL_RUNS}) where status='failed' group by pid", **args, since=now - days * 86400):
         out[r["pid"]]["failed"] = r["n"]

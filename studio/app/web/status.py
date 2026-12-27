@@ -130,7 +130,7 @@ async def runs_cancel(run_id: str, user: User = Depends(current_user)):
 
 @router.get("/alerts", response_class=HTMLResponse)
 async def alerts_page(request: Request, ws: str = "", kind: str = "", state: str = "", user: User = Depends(current_user)):
-    everything = await overview.all_alerts(user)
+    everything = overview.grouped(await overview.all_alerts(user))
     rows = [a for a in everything if (not ws or a["pid"] == ws) and (not kind or a["kind"] == kind) and (not state or a["state"] == state)]
     counts = {}
     for a in everything:

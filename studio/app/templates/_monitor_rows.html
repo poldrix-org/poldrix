@@ -1,0 +1,38 @@
+{% from "_macros.html" import icon, ai_explain %}{% set type_icon = {'pipeline': 'pipeline', 'notebook': 'notebook', 'mirror': 'mirror', 'alert': 'alert', 'lakeview': 'view', 'job': 'lakehouse'} %}
+{# Monitor's rows of runs: a run each, or several good runs of one pipeline in a row (r.fold); also what such a row opens to (fold_key) #}
+{% for r in runs %}
+    {% set open = mine is not defined or r.pid in mine %}{% set fold = r.fold %}
+    {% set why = r.status == 'failed' and (r.message or (open and r.run_id and r.pipeline_id)) %}
+    {% if why %}<tr class="why-row" id="why-{{ loop.index }}" hidden><td colspan="8">
+      <div class="why-panel"{% if not r.message %} hx-get="/monitor/error?pid={{ r.pid }}&pipeline_id={{ r.pipeline_id }}&run_id={{ r.run_id }}" hx-trigger="why-open once" hx-target="find .why-body"{% endif %}>
+        <div class="why-head"><b>Why {{ r.name }} failed</b>{% if r.start %} <small class="muted">· run started {{ r.start | ts }}</small>{% endif %}
+          <button type="button" class="small secondary why-close" data-why="why-{{ loop.index }}" aria-label="Close why {{ r.name }} failed">Close</button></div>
+        {% if r.message %}<pre class="run-error">{{ r.message }}</pre>{% if ai_model and r.explain %}{{ ai_explain('', '', '', ai_model, '/monitor/explain/' ~ r.explain) }}{% endif %}
+        {% else %}<div class="why-body"><small class="muted">Loading…</small></div>{% endif %}
+      </div></td></tr>{% endif %}
+    <tr class="st-{{ r.status }}"{% if fold_key %} data-fold="{{ fold_key }}"{% endif %}>
+      <td class="name">{% if r.url and open %}<a href="{{ r.url }}">{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}</a>{% else %}{{ icon(type_icon.get(r.type, 'pipeline'), 'sm') }} {{ r.name }}{% if r.kind == 'pipeline' and not r.exists %} <small class="muted">(deleted)</small>{% endif %}{% endif %}
+        {% if why %}<button type="button" class="why-toggle" data-why="why-{{ loop.index }}" aria-expanded="false" aria-controls="why-{{ loop.index }}">Why it failed</button>{% endif %}
+        {% if fold %}{% set key = r.run_id or r.kind ~ loop.index %}{% set all = 'Show all ' ~ '{:,}'.format(fold.n) ~ ' runs' %}<button type="button" class="fold-toggle" aria-expanded="false" data-key="{{ key }}" data-show="{{ all }}" data-hide="Hide the {{ '{:,}'.format(fold.n) }} runs"
+          hx-get="/monitor/fold?{{ qs(f, key=key, kind=r.kind, pid=r.pid, item=fold['item'], name=fold.name, first=fold.first, last=fold.last) }}" hx-trigger="click once" hx-target="closest tr" hx-swap="afterend">{{ all }}</button>{% endif %}</td>
+      <td><small>{{ types.get(r.type, r.type) }}</small></td>
+      <td>{% if open %}<a href="/w/{{ r.pid }}">{{ r.workspace }}</a>{% else %}{{ r.workspace }}<div><small class="muted">not your workspace</small></div>{% endif %}</td>
+      <td><span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(r.status, r.status) }}">{% if fold %}{{ '{:,}'.format(fold.n) }} {% endif %}{{ statuses.get(r.status, r.status) | lower }}</span></td>
+      <td><small>{% if fold %}{% set a, b = fold.first | ts, fold.last | ts %}{{ a }} to {{ b[11:] if a[:10] == b[:10] else b }}{% else %}{{ r.start | ts if r.start else '' }}{% endif %}</small></td>
+      <td><small>{% if fold %}{% if fold.took is not none %}about {{ fold.took | dur }}{% endif %}{% elif r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.status == 'running' and r.start %}{{ r.start | rel | replace(' ago', '') }} so far{% endif %}</small></td>
+      <td><small>{% if fold and fold.mixed %}several{% elif r.trigger == 'schedule' %}schedule{% elif r.trigger == 'pipeline' %}after {{ r.by }}{% elif r.trigger == 'alert' %}alert {{ r.by }}{% elif r.trigger == 'stream' %}{{ r.by }}{% elif r.trigger == 'file' %}file arrival{% else %}{{ r.by }}{% endif %}</small></td>
+      <td class="item-actions">{% if r.pid in writable and r.kind == 'pipeline' and r.exists %}
+        {% if r.status == 'running' %}
+        <form method="post" action="/monitor/cancel" data-confirm="Stop this run of {{ r.name }}? Steps that already finished keep what they did." data-confirm-yes="Stop the run" data-confirm-no="Keep running">
+          <input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}">
+          <input type="hidden" name="run_id" value="{{ r.run_id }}"><input type="hidden" name="back" value="{{ back }}">
+          <button type="submit" class="small secondary">Cancel</button></form>
+        {% else %}
+        {% if r.run_id in resumable %}<form method="post" action="/w/{{ r.pid }}/pipelines/{{ r.pipeline_id }}/runs/{{ r.run_id }}/resume">
+          <button type="submit" class="small secondary" title="Keeps the steps that finished, with their outputs">Rerun from the failed step</button></form>{% endif %}
+        <form method="post" action="/monitor/rerun">
+          <input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}">
+          <input type="hidden" name="back" value="{{ back }}">
+          <button type="submit" class="small secondary" title="Run {{ r.name }} again now">Rerun</button></form>
+        {% endif %}{% endif %}</td></tr>
+{% endfor %}{% if fold_key and more %}<tr data-fold="{{ fold_key }}"><td colspan="8"><button type="button" class="small secondary" hx-get="{{ more }}" hx-target="closest tr" hx-swap="outerHTML">Show more</button> <small class="muted">{{ '{:,}'.format(left) }} left</small></td></tr>{% endif %}

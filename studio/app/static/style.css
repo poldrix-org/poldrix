@@ -2487,6 +2487,7 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
   .content .cards-phone td :is(button, .btn, a[role=button]).small:not([hidden]) { min-height: 40px; display: inline-flex; align-items: center; }
   .content .cards-phone details.audit-why { width: 100%; min-width: 0; } .content .cards-phone details.audit-why > summary { display: block; line-height: 40px; } .content .cards-phone details.audit-why[open] > summary { line-height: 1.45; padding: 10px 0; }
   .qs-x-t > summary, .qs-x-old > summary { min-height: 40px; } .qstudio .qs-x-t summary button.qs-x-name { line-height: 40px; } .qs-x-cols button, .qstudio .qs-x-m button.qs-x-name { min-height: 40px; display: inline-flex; align-items: center; }
+}
 /* ── round 4: data ── */
 /* failing rows: the check's own column in red, right after the key */
 .content .dq-rows :is(th, td).dq-own { background: var(--danger-soft); } .dq-rows td.dq-own { font-weight: 650; }

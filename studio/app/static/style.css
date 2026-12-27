@@ -2474,3 +2474,13 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
 .hist-end > details[open] { flex: 1 1 100%; } .hist-end > details[open]::before { content: none; } .hist-end summary { display: inline; font-weight: 400; color: var(--accent-2); text-decoration: underline; text-underline-offset: 2px; list-style: none; } .hist-end summary::-webkit-details-marker { display: none; }
 .diff-row > td { background: var(--panel-2); padding: 10px 14px; } .diff-row[hidden] { display: none !important; } .diff-row pre.diff { margin: 0; max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; } .diff-row pre.diff span[hidden] { display: none; } .diff-all { margin-top: 6px; }
 .hist-apart { margin-top: 16px; } .hist-apart > summary small { font-weight: 400; }
+/* a report's or an app's bar on a phone: the name, the day and the menu on one line; the warning only says what's wrong */
+.dl-more { display: none; } .embed-bar .menu-list:focus { outline: none; }
+@media (min-width: 701px) { .phone-only { display: none !important; } }
+@media (max-width: 700px) {
+  .embed-bar.slim { flex-wrap: nowrap; padding: 6px 14px; min-height: 0; } .embed-bar.slim .ib-title { flex: 1; flex-wrap: nowrap; } .embed-bar.slim h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; } .embed-bar.slim .dl-day { flex: none; } .embed-bar.slim .bar-logo { display: none; }
+  .embed-bar.slim .bar-buttons { flex: none; flex-wrap: nowrap; } .embed-bar.slim .bar-buttons > :not(.item-menu, .menu) { display: none; }
+  .embed-bar.slim :is(.app-about, #report-numbers, #add-chart) { position: static; width: 0; } .embed-bar.slim :is(.app-about, #report-numbers, #add-chart) > summary { visibility: hidden; position: absolute; right: 14px; bottom: 0; width: 1px; height: 1px; padding: 0; min-height: 0; overflow: hidden; }
+  .embed-bar.slim #add-chart > .menu-list { left: 14px; right: 14px; width: auto; }
+  .content.full > .data-line.notice { margin: 8px 14px; padding: 6px 10px; font-size: 13px; } .data-line:not(.all) .dl-rest { display: none; } .data-line:not(.all) .dl-more { display: inline; text-decoration: underline; }
+}

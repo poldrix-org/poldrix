@@ -57,6 +57,7 @@ tpl.env.globals["ai_for"] = lambda user, feature="": aiconfig.describe(aiconfig.
 tpl.env.globals["marks_for"] = marks.all_for
 from .. import tenant as _tenant
 tpl.env.globals["tenant_on"] = _tenant.on
+tpl.env.globals["mail_on"] = lambda: mailer.enabled()
 tpl.env.globals["mark_of"] = marks.get
 tpl.env.globals["gov_shown"] = datagov.shown
 from .. import privatedata as _private                                # noqa: E402

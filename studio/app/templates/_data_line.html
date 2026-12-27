@@ -1,11 +1,12 @@
 {# The line above a report, app, data agent or scorecard (dataline.py): the day its data runs to and what's wrong with it, for who
    reads its numbers. They can close it; the badge beside the name (_data_day.html) stays, and opens it again. `reads`: "this report". #}
 {% if line %}{% if line.bad %}<div class="data-line notice warning" id="data-line" role="status"{{ ' hidden' if line.closed }}><p>
-  {%- if line.day %}<b>{{ 'The data of ' ~ line.behind if line.behind else 'Data' }} is in up to {{ line.day }}.</b> {% endif %}
+  {%- if line.day %}<b class="dl-rest">{{ 'The data of ' ~ line.behind if line.behind else 'Data' }} is in up to {{ line.day }}. </b>{% endif %}
   {%- for x in line.plain %}{{ x }}. {% endfor %}
-  {%- if line.with %}{{ line.with }} {% endif %}
-  {%- set linked = line.bad | selectattr('url') | list %}{% if linked | length == 1 %}<a href="{{ linked[0].url }}">See the details</a>
-  {%- elif linked %}See {% for t in linked %}<a href="{{ t.url }}">{{ t.name }}</a>{{ ', ' if not loop.last }}{% endfor %}{% endif %}</p>
+  {%- if line.with %}<span class="dl-rest">{{ line.with }} </span>{% endif %}
+  {%- set linked = line.bad | selectattr('url') | list %}{% if linked %}<span class="dl-rest">{% endif %}{% if linked | length == 1 %}<a href="{{ linked[0].url }}">See the details</a>
+  {%- elif linked %}See {% for t in linked %}<a href="{{ t.url }}">{{ t.name }}</a>{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if linked %}</span>{% endif %}
+  {%- if line.day or line.with or linked %}<button type="button" class="as-link dl-more" onclick="this.closest('.data-line').classList.add('all')">Details</button>{% endif %}</p>
   {% if line.item %}<button type="button" class="small secondary dl-close" aria-label="Close this warning" title="Close it until something changes" hx-post="/data-line" hx-swap="none"
     hx-vals="{{ {'item': line.item, 'problems': line.problems | tojson} | tojson | forceescape }}" onclick="document.getElementById('data-line').hidden = true">×</button>{% endif %}</div>
 {% else %}<p class="data-line" role="status">{% if line.day %}<b>Data to {{ line.day }}{% if line.behind %} on {{ line.behind }}{% endif %}.</b> {% endif %}

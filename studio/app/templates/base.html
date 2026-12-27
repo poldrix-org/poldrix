@@ -229,6 +229,9 @@ document.addEventListener("submit", (e) => {
   };
   document.addEventListener("click", (e) => {
     const a = e.target.closest('a[href^="#"]');
+    // on a phone a bar's buttons stand in its ⋯ menu: one that opens a panel of the bar
+    const b = e.target.closest("[data-bar-panel]"), panel = b && document.getElementById(b.dataset.barPanel);
+    if (panel) { b.closest("details").open = false; panel.open = true; const l = panel.querySelector(".menu-list"); if (l) { l.tabIndex = -1; l.focus({preventScroll: true}); } }
     if (a && toPart(a.getAttribute("href").slice(1))) { e.preventDefault(); e.stopImmediatePropagation(); }
   });
   window.addEventListener("load", () => toPart(location.hash.slice(1)));

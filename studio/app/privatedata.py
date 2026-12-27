@@ -284,6 +284,12 @@ def looked_at(catalog: str, schema: str, table: str) -> bool:
     return bool(db.q("select 1 from private_scans where catalog=? and schema_name=? and table_name=? and coalesce(error, '')=''", catalog, schema, table))
 
 
+def last_look(catalog: str, schema: str, table: str) -> dict | None:
+    """The last look at the table for private data: {at, error ("" when it worked)}; None before the first."""
+    r = db.q("select at, coalesce(error, '') as error from private_scans where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
+    return r[0] if r else None
+
+
 def tables_all() -> list[str]:
     """lakehouse.schema.table of every table with private columns (not dismissed), on the whole platform."""
     return sorted({f"{r['catalog']}.{r['schema_name']}.{r['table_name']}" for r in db.q("select catalog, schema_name, table_name from private_columns where dismissed_by=''")})

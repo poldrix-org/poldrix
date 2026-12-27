@@ -31,8 +31,8 @@
     <p class="dq-more">{% if n > 6 %}<button type="button" class="as-link" onclick="this.closest('details').querySelectorAll('tr[hidden]').forEach(r => { r.hidden = false; }); this.closest('details').querySelector('summary small').textContent = this.dataset.now; this.remove()" data-now="{{ '{:,}'.format(n) }}{% if all is not none and all > n %} of {{ '{:,}'.format(all) }}{% endif %}">show {{ n }}</button>{% endif %}
       {% if rows.query %}<a href="/w/{{ pid }}/lh/{{ catalog }}?pane=sql&sql={{ rows.query | urlencode }}">open all in Query Studio</a>{% endif %}</p>
     {% if rows.note %}<p class="muted"><small>{{ rows.note }}</small></p>{% endif %}
-    <div class="table-scroll"><table class="items dq-rows"><thead><tr>{% for col in rows.columns %}<th>{{ col }}</th>{% endfor %}</tr></thead><tbody>
-    {% for r in rows.rows %}<tr{{ ' hidden' if loop.index > 6 }}>{% for v in r %}<td>{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
+    <div class="table-scroll"><table class="items dq-rows"><thead><tr>{% set own = rows.own or [] %}{% for col in rows.columns %}<th{% if loop.index0 in own %} class="dq-own"{% endif %}>{{ col }}</th>{% endfor %}</tr></thead><tbody>
+    {% for r in rows.rows %}<tr{{ ' hidden' if loop.index > 6 }}>{% for v in r %}<td{% if loop.index0 in own %} class="dq-own dq-bad"{% endif %}>{% if v is none %}<span class="muted">null</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
   {% elif rows.note %}<p class="muted"><small>{{ rows.note }}</small></p>{% endif %}{% endif %}
 
   <details><summary>History <small class="muted">({{ history | length }} run{{ 's' if history | length != 1 }})</small></summary>

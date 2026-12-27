@@ -1,5 +1,5 @@
 {% from "_macros.html" import schedule_picker, people_pick %}
-{% from "_quality_macros.html" import pct_text, pct_class, sparkline %}
+{% from "_quality_macros.html" import pct_text, pct_class, score_class, sparkline %}
 {% set base = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/table/quality" %}
 {% macro names() %}<input type="hidden" name="schema" value="{{ schema }}"><input type="hidden" name="table" value="{{ table }}">{% endmacro %}
 {% if error %}<p class="notice error">{{ error }}</p>{% elif message %}<p class="notice">{{ message }}</p>{% endif %}
@@ -133,7 +133,7 @@ dqKind(document.querySelector('#quality-add [name=kind]'));
 {% if g.bad or (g.good and g.new) %}<tr class="row-group dq-rest"><td colspan="6"><button type="button" data-folds="{{ key }}" aria-expanded="{{ 'false' if folded else 'true' }}">{{ cs | length }} {{ words }} <small class="muted">{{ cs[:3] | map(attribute='title') | join(' · ') }}{% if cs | length > 3 %} and {{ cs | length - 3 }} more{% endif %}</small></button></td></tr>{% endif %}
 {% for c in cs %}{{ check_row(c, key, folded) }}{% endfor %}{% endif %}{% endfor %}
 </tbody></table>
-{% if g.dims | length > 1 %}<div class="dq-by"><small class="muted">By dimension</small><div class="dq-dims">{% for d, v, how in g.dims %}<span class="dq-dim {{ how }}" title="{{ dimensions[d] }}: the {{ dimensions[d] | lower }} checks' % correct, weighted">{{ dimensions[d] }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</div></div>{% endif %}
+{% if g.dims | length > 1 %}<div class="dq-by"><small class="muted">By dimension</small><div class="dq-dims">{% for d, v in g.dims %}<span class="dq-dim {{ score_class(v) }}" title="{{ dimensions[d] }}: the {{ dimensions[d] | lower }} checks' % correct, weighted">{{ dimensions[d] }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</div></div>{% endif %}
 <div class="sec-acts dq-foot"><small class="muted">{% if q.schedule %}Checked {% set w = q.schedule | schedule %}{{ w[:1] | lower }}{{ w[1:] }}{% else %}No schedule: checked when somebody or a pipeline does it{% endif %}</small>
   {% if can_write %}<button type="button" class="small secondary" data-opens="#quality-settings" aria-expanded="false" aria-controls="quality-settings">Schedule and alerts…</button>{% endif %}
   <small class="muted"><a href="{{ base }}/odcs?{{ at }}" download>Export as an ODCS data contract</a> (YAML: other tools read the rules they know)</small></div>

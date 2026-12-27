@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from html import escape
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 from .. import dataroles, readiness
 from .. import (
     audit, governance, groups as grp, history, jobs, anomalies, privatedata, lakeviews, mailer, maintenance, marks, dropped, db, sharing,
@@ -36,16 +37,11 @@ async def _quality_tab(request, user, pid, catalog, schema, table, message="", e
 
 def _grouped(q: dict) -> dict:
     """The checks as the tab lists them: bad (fail, warn or can't run), good, new (not run yet); and dims, each dimension's %
-    with a colour that says how its checks stand, as in their own rows: red when one fails, however high the % is."""
+    (coloured by its height, as on Data quality)."""
     out = {"bad": [], "good": [], "new": []}
     for c in q["checks"]:
         out["new" if not c["last"] else "good" if c["last"]["ok"] and not c["broken"] else "bad"].append(c)
-    dims = []
-    for d, pct in ((q.get("score") or {}).get("dimensions") or {}).items():
-        cs = [c for c in q["checks"] if c["dimension"] == d and c["last"]]
-        bad = [c for c in cs if c in out["bad"]]
-        dims.append((d, pct, "dq-none" if not cs else "dq-ok" if not bad else "dq-bad" if any(c["severity"] == "fail" and not c["broken"] for c in bad) else "dq-warn"))
-    return {**out, "dims": dims}
+    return {**out, "dims": list(((q.get("score") or {}).get("dimensions") or {}).items())}
 
 
 def _open_incidents(pid, q) -> list:
@@ -79,6 +75,15 @@ def check_from_form(f) -> dict:
     if kind in ("sql", "ratio", "query_rule"):
         raw["sql"] = g("sql")
     return raw
+
+
+def _last_night(at) -> bool:
+    """Was it in the night before today (from ten in the evening to six in the morning, the platform's time)?"""
+    if not at:
+        return False
+    zone = ZoneInfo(schedules.TZ)
+    t, day = dt.datetime.fromtimestamp(at, zone), dt.datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+    return day - dt.timedelta(hours=2) <= t < day + dt.timedelta(hours=6)
 
 
 async def _security_tab(request, user, pid, catalog, schema, table, message="", error=""):
@@ -115,10 +120,11 @@ async def _security_tab(request, user, pid, catalog, schema, table, message="", 
     except ApiError:
         who = None
     shares = sharing.of_table(catalog, schema, table)
+    looked = privatedata.last_look(catalog, schema, table)
     today = dt.date.today()
     terms = {"today": today.isoformat(), "default": (today + dt.timedelta(days=sharing.POLICY_DAYS)).isoformat(), "first": (today + dt.timedelta(days=1)).isoformat(),
              "last": (today + dt.timedelta(days=sharing.MOST_DAYS)).isoformat(), "soon": sharing.SOON_DAYS, "days": sharing.POLICY_DAYS}
-    return _part(request, "_table_security.html", user, pid=pid, catalog=catalog, schema=schema, table=table, x=x, admin=admin, limited=limited, who=who, ruled=ruled, people=people_, columns=columns, groups=groups_,
+    return _part(request, "_table_security.html", user, pid=pid, catalog=catalog, schema=schema, table=table, x=x, admin=admin, limited=limited, who=who, ruled=ruled, looked=looked, last_night=_last_night(looked and looked["at"]), through=sharing.through_products(catalog, schema, table), people=people_, columns=columns, groups=groups_,
                  private=private, can_write=(await nbstore.access(user, pid))[1], shares=[sharing.listed(s, wss, today) for s in shares],
                  ended=[sharing.listed(s, wss, today) for s in sharing.ended_of_table(catalog, schema, table)], flags=sharing.flags(catalog, schema, table, shares), terms=terms,
                  share_to=sorted(((p, n, sharing.crosses(pid, catalog, schema, table, p)) for p, n in wss.items() if p != pid), key=lambda x: x[1].lower()),
@@ -354,7 +360,8 @@ async def table_quality_check(request: Request, pid: str, catalog: str, schema: 
                                                "sample is not null as sample from quality_results where check_id=? order by id desc limit 60", check)]
     chosen = next((h for h in full if h["id"] == result), full[0] if full else None)
     try:
-        rows = await quality.failing_rows(user, pid, check, chosen["id"] if chosen else None) if chosen and not chosen["ok"] else None
+        rows = quality.failing_first({**c, "catalog": catalog, "schema_name": schema, "table_name": table},
+                                     await quality.failing_rows(user, pid, check, chosen["id"]), q["checks"]) if chosen and not chosen["ok"] else None
     except ApiError as e:
         rows = {"error": str(e)}
     from .. import qualityexplain
@@ -819,17 +826,28 @@ async def lh_lakeviews_reschedule(request: Request, pid: str, catalog: str, pipe
 @router.get("/w/{pid}/lh/{catalog}/new-table", response_class=HTMLResponse)
 async def lh_new_table_form(request: Request, pid: str, catalog: str, user: User = Depends(current_user)):
     await _writer(user, pid)
-    return _part(request, "_new_table.html", pid=pid, catalog=catalog, form={}, error=None)
+    return _part(request, "_new_table.html", pid=pid, catalog=catalog, form={}, error=None, schemas=await _own_schemas(user, catalog))
+
+
+async def _own_schemas(user, catalog: str) -> list[str]:
+    """The schemas a new table may go in, those with tables first, by layer; not a product's or the platform's."""
+    from .lakehouse import LAYERS, _layer
+    try:
+        have = [s for s in await svc.explore(user, catalog) if _layer(s["schema"]) not in ("product", "monitoring") and not s.get("denied")]
+    except ApiError:                                        # (the form works without the list)
+        return []
+    return [s["schema"] for s in sorted(have, key=lambda s: (not s["tables"], LAYERS.index(_layer(s["schema"])), s["schema"]))]
 
 
 @router.post("/w/{pid}/lh/{catalog}/new-table", response_class=HTMLResponse)
-async def lh_new_table(request: Request, pid: str, catalog: str, schema: str = Form(...),
+async def lh_new_table(request: Request, pid: str, catalog: str, schema: str = Form(""), new_schema: str = Form(""),
                        table: str = Form(...), columns: str = Form(...), user: User = Depends(current_user)):
     await _writer(user, pid)
+    schema = schema or new_schema.strip()                   # ("A new schema…" in the list: its name beside it)
     try:
         await svc.create_table(user, catalog, schema, table, columns)
     except ApiError as e:
-        return _part(request, "_new_table.html", pid=pid, catalog=catalog, error=str(e),
+        return _part(request, "_new_table.html", pid=pid, catalog=catalog, error=str(e), schemas=await _own_schemas(user, catalog),
                      form={"schema": schema, "table": table, "columns": columns})
     return HTMLResponse("", headers={"HX-Redirect": f"/w/{pid}/lh/{catalog}?schema={schema}&table={table}"})
 

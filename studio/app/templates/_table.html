@@ -24,6 +24,7 @@
     </div></details>{% endif %}
   </div>
   {# what's known about it, in two lines (on a phone behind one line, so the tab comes first); the description in full on Preview only #}
+  {% if gov and gov.description %}<p class="table-short">{{ gov.description | first_sentence }}</p>{% endif %}
   <details class="table-about" open><summary>About this {{ kind }}</summary>
     {% if gov and gov.description %}<p class="table-desc description">{{ gov.description }}</p>{% endif %}
     {% set who = gov and (gov.owner_name or gov.steward_name) %}{% set add = can_write and gov and not gov.description %}
@@ -57,7 +58,8 @@
 {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
 <div class="results table-preview">
 <table>
-  <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  {% set types = {} %}{% for c in columns %}{% set _ = types.update({c.name: c.type}) %}{% endfor %}
+  <thead><tr>{% for c in cols %}<th>{{ c }}{% if types[c] %}<small class="col-type" title="{{ types[c] }}">{{ types[c] }}</small>{% endif %}</th>{% endfor %}</tr></thead>
   <tbody>{% for r in rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ cols | length or 1 }}" class="muted">no rows</td></tr>{% endfor %}</tbody>
 </table>
 </div>
@@ -100,14 +102,20 @@ document.querySelectorAll(".table-tabs [data-tab]").forEach(t => t.addEventListe
   const tabs = [...row.querySelectorAll("[data-tab]")], sum = more.querySelector("summary");
   const fits = () => { const shown = [...bar.querySelectorAll(":scope > div > [data-tab], :scope > details:not([hidden])")]; return shown.every(x => x.offsetTop === shown[0].offsetTop); };
   const fit = () => {
+    const had = document.activeElement;
     tabs.forEach(t => row.appendChild(t)); more.hidden = true;
-    if (fits()) return mark();
-    more.hidden = false;
-    for (let i = tabs.length - 1; i > 0 && !fits(); i--) list.prepend(tabs[i]);
-    mark();
+    if (!fits()) {
+      more.hidden = false; mark();
+      for (let i = tabs.length - 1; i > 0 && !fits(); i--) { list.prepend(tabs[i]); mark(); }
+    }
+    if (tabs.includes(had)) (list.contains(had) ? sum : had).focus({preventScroll: true});
   };
-  const mark = () => sum.classList.toggle("active", !!list.querySelector(".active"));   // (the open tab is under "…")
-  tabs.forEach(t => t.addEventListener("click", () => { if (list.contains(t)) more.open = false; setTimeout(mark); }));
+  const mark = () => {                  // (the open tab is under "…": its name stands there)
+    const t = list.querySelector(".active");
+    sum.classList.toggle("active", !!t); sum.textContent = t ? t.textContent.trim() + " …" : "…";
+    sum.setAttribute("aria-label", t ? `${t.textContent.trim()}, more tabs` : "More tabs");
+  };
+  tabs.forEach(t => t.addEventListener("click", () => { if (list.contains(t)) more.open = false; setTimeout(fit); }));
   let w = 0;                            // (only when the width changes: moving tabs changes the height, which would call it again)
   new ResizeObserver(() => { if (bar.clientWidth !== w) { w = bar.clientWidth; fit(); } }).observe(bar);
   fit();

@@ -11,9 +11,14 @@
 </div>
     <ol><li>In Excel, press <b>Enable Content</b>.</li>
       <li>Sign in with <b>Basic</b>: any user name, and a token as the password. <a href="/tokens" target="_blank" rel="noopener">Make an access token</a>.</li></ol></div>
-  {% if private %}<p class="notice {{ 'error' if policy == 'block' else 'warning' }}"><small>{% if policy == 'block' %}The private data policy blocks these tables' unmasked private columns:
-    Excel gets them only without those columns (Power Query's <i>Choose Columns</i>), or once they're masked.{% elif policy == 'warn' %}These tables have private columns that aren't masked: Excel gets them, with a warning in the audit log.{% else %}These tables have private columns that aren't masked.{% endif %}
-    {% for t, cols in private %}<br><code>{{ t }}</code>: {{ cols | join(', ') }}{% endfor %}</small></p>{% endif %}
+  {% if private %}<div class="notice {{ 'error' if policy == 'block' else 'warning' }} xl-private" data-key="poldrix-xl-private:{{ catalog }}.{{ schema }}" data-says="{{ policy }}{% for t, cols in private %} {{ t }}:{{ cols | join(',') }}{% endfor %}"><button type="button" class="pe-x" aria-label="Close this note" title="Close it until something changes">✕</button><small>{% if policy == 'block' %}The private data policy blocks these tables' unmasked private columns:
+    Excel gets them only without those columns (Power Query's <i>Choose Columns</i>), or once they're masked.{% elif policy == 'warn' %}These private columns aren't masked for you: Excel gets them as they are, with a warning in the audit log.{% else %}These private columns aren't masked for you: Excel gets them as they are.{% endif %}
+    {% for t, cols in private %}<br><code>{{ t }}</code>: {{ cols | join(', ') }}{% endfor %}</small></div>
+  <script>(() => {                      // (closed: it stays away until what it says changes)
+    const n = document.querySelector(".xl-private"), d = n.dataset;
+    try { n.hidden = localStorage.getItem(d.key) === d.says; } catch (e) { /* no storage */ }
+    n.querySelector("button").onclick = () => { n.hidden = true; try { localStorage.setItem(d.key, d.says); } catch (e) { /* no storage */ } };
+  })();</script>{% endif %}
   {% if not downloads %}<p class="notice warning"><small>Downloads are turned off on this platform, so Excel gets no rows until a platform admin turns them on (Admin › Tenant settings).</small></p>{% endif %}
   <details class="xl-other"><summary>Another way: with the address <small class="muted">Power BI, or an Excel you already have open</small></summary>
     <p>One feed is one schema: its tables and views. Pick the layer people should read (gold, a product's schema).</p>

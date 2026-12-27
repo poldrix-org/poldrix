@@ -195,7 +195,8 @@
         {% if not edit %}{{ draft_button('Draft descriptions with AI', 'columns') }}{% if may_describe %}
         <button type="button" class="small secondary" id="gov-columns-edit" data-tour="gov-columns-edit"{{ ' data-missing' if cinfo.values() | selectattr('description') | list | length < cols | length }} hx-get="{{ base }}?edit=columns" hx-target="#gov-columns" hx-select="#gov-columns" hx-swap="outerHTML">Edit</button>{% endif %}{% endif %}</div>{% endif %}</div>
     {% set used = '/w/' ~ pid ~ '/lh/' ~ catalog ~ '/table/column-uses?schema=' ~ (schema | urlencode) ~ '&table=' ~ (table | urlencode) ~ '&column=' %}
-    {% macro col_name(name) %}<code>{{ name | breakable if name | length > 30 else name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}{% endmacro %}
+    {% macro private_mark(name) %}{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}{% endmacro %}
+    {% macro col_name(name) %}<code>{{ name | breakable if name | length > 30 else name }}</code>{{ private_mark(name) }}{% endmacro %}
     {% if not cols %}<p class="muted">Columns show here once a workspace member opens the table (or within ten minutes).</p>
     {% elif edit %}
     {# (those nobody described yet come first) #}
@@ -204,11 +205,11 @@
         <caption class="sr-only">Columns of {{ schema }}.{{ table }}, to edit</caption>
         <thead><tr><th>Column</th><th>What it holds</th><th>Glossary term</th><th title="A header for people: in Excel (the add-in, Open in Excel) where they choose friendly names">Display name</th><th title="How the numbers are shown in Excel (the feed, the add-in, Open in Excel)">Shown as</th></tr></thead>
         <tbody id="gov-cols-list">{% for name, typ in edit_cols %}{% set c = cinfo.get(name, {}) %}
-          <tr data-name="{{ name }}"><td>{{ col_name(name) }}<div><small class="muted">{{ typ }}</small></div></td>
+          <tr data-name="{{ name }}"><td><code>{{ name | breakable }}</code>{{ private_mark(name) }}<div><small class="muted">{{ typ }}</small></div></td>
             <td data-label="What it holds"><textarea name="d:{{ name }}" rows="1" maxlength="2000" aria-label="Description of {{ name }}" placeholder="What it holds">{{ c.description or '' }}</textarea></td>
             <td data-label="Glossary term"><select name="t:{{ name }}" aria-label="Glossary term of {{ name }}"><option value="">—</option>
               {% for t in terms %}<option value="{{ t.id }}" {{ 'selected' if c.term_id == t.id }}>{{ t.name }}{{ ' · ' ~ t.domain_name if t.domain_name and (not p.domain or t.domain_id != p.domain.id) }}{{ ' (draft)' if t.status == 'draft' }}</option>{% endfor %}</select></td>
-            <td data-label="Display name"><input name="l:{{ name }}" value="{{ c.label or '' }}" maxlength="80" aria-label="Display name of {{ name }}" placeholder="{{ name | replace('_', ' ') | capitalize }}"></td>
+            <td data-label="Display name"><input name="l:{{ name }}" title="{{ c.label or name | replace('_', ' ') | capitalize }}" value="{{ c.label or '' }}" maxlength="80" aria-label="Display name of {{ name }}" placeholder="{{ name | replace('_', ' ') | capitalize }}"></td>
             {% if typ.split('(')[0] in number_types %}<td data-label="Shown as"><select name="f:{{ name }}" aria-label="How {{ name }} is shown"><option value="">as it is</option>
               {% for k, v in col_formats.items() %}<option value="{{ k }}" {{ 'selected' if c.format == k }}>{{ v }}</option>{% endfor %}</select></td>{% else %}<td class="gov-none"><span class="muted">—</span></td>{% endif %}</tr>
         {% endfor %}</tbody></table>
@@ -262,27 +263,31 @@
   <section role="tabpanel" id="tab-contract" aria-label="Contract" hidden>{% endif %}
   <section class="gov-part" id="gov-contract" data-tour="gov-contract" aria-labelledby="gov-contract-h">
     {% set k = contract.contract %}
-    <h2 id="gov-contract-h">Contract
+    {% set kept = (k.columns | map('first') | list) if k else [] %}{% set out = cols | map('first') | reject('in', kept) | list if k else [] %}{% set changing = saved == 'contract' and error %}
+    <div class="gov-contract-line"><h2 id="gov-contract-h">Contract
       {% if k and contract.broken %}<span class="badge gov-issue bad">broken</span>{% elif k %}<span class="badge mark-certified">kept</span>{% endif %}</h2>
+      {% if k %}<span class="muted">{% if out %}{{ cols | length - out | length }} of {{ cols | length }} columns with their types, not {{ out[:4] | join(', ') }}{% if out | length > 4 %} and {{ out | length - 4 }} more{% endif %}{% else %}all {{ kept | length }} column{{ 's' if kept | length != 1 }} with their types{% endif %} · set by {{ contract_by }} <span title="{{ k.at | ts }}">{{ k.at | rel }}</span></span>
+      <button type="button" class="as-link" data-opens="#gov-promise" aria-expanded="{{ 'true' if contract.broken else 'false' }}" aria-controls="gov-promise">Show the promise</button>{% else %}<span class="muted">none yet</span>{% endif %}
+      {% if may_contract and cols %}<button type="button" class="small secondary" data-opens="#gov-contract-form"{{ ' data-missing' if not k }} aria-expanded="{{ 'true' if changing else 'false' }}" aria-controls="gov-contract-form">{{ 'Change' if k else 'Make a contract' }}</button>{% endif %}
+      {{ said('contract') }}</div>
     {% if k %}
       {% if contract.broken %}<p class="notice error" role="alert">Broken{% if contract.since %} since {{ contract.since | rel }}{% endif %}: {{ contract.broken | join('; ') }}.
         Undo the change, or update the contract{% if readers %} and tell the readers ({{ readers | join(', ') }}){% endif %}.</p>{% endif %}
-      <p class="muted"><small>The owner promises these {{ k.columns | length }} column{{ 's' if k.columns | length != 1 }} with these types to the table's readers{% if readers %}
-        ({{ readers | join(', ') }}){% endif %}; added columns never break it. Set by {{ k.by }} {{ k.at | rel }}.{% if k.note %} “{{ k.note }}”{% endif %}</small></p>
-      <p class="gov-promised"><small>Promised: {% for n, t in k.columns %}<code>{{ n }}</code> {{ t }}{% if contract.off[n] %} <span class="badge gov-issue bad">{{ contract.off[n] }}</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</small></p>
+      <div id="gov-promise"{{ ' hidden' if not contract.broken }}><p class="muted"><small>The owner promises these {{ k.columns | length }} column{{ 's' if k.columns | length != 1 }} with these types to the table's readers{% if readers %}
+        ({{ readers | join(', ') }}){% endif %}; added columns never break it. Set by {{ contract_by }} {{ k.at | rel }}.{% if k.note %} “{{ k.note }}”{% endif %}</small></p>
+      <p class="gov-promised"><small>Promised: {% for n, t in k.columns %}<code>{{ n }}</code> {{ t }}{% if contract.off[n] %} <span class="badge gov-issue bad">{{ contract.off[n] }}</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</small></p></div>
     {% else %}
-      <p class="muted"><small>No contract. With one, the owner promises the table's readers its columns and types: a change that breaks it is
+      <p class="muted"><small>With one, the owner promises the table's readers its columns and types: a change that breaks it is
         stopped in the SQL editor until it's confirmed, and mailed to the owner and the owners of the tables built from it.</small></p>
     {% endif %}
     {% if may_contract and cols %}
-    <form hx-post="{{ base }}/contract" {{ hx('contract') }}>
+    <form id="gov-contract-form" hx-post="{{ base }}/contract" {{ hx('contract') }}{{ ' hidden' if not changing }}>
       <fieldset class="gov-contract-cols"><legend>{{ 'Columns in the contract' if k else 'Make a contract of these columns, with their types as they are now' }}</legend>
-        {% set inn = (k.columns | map('first') | list) if k else [] %}
-        {% for name, typ in cols %}<label><input type="checkbox" name="c:{{ name }}" {{ 'checked' if not k or name in inn }}> <code>{{ name }}</code> <small class="muted">{{ typ }}</small></label>{% endfor %}
+        {% for name, typ in cols %}<label><input type="checkbox" name="c:{{ name }}" {{ 'checked' if not k or name in kept }}> <code>{{ name }}</code> <small class="muted">{{ typ }}</small></label>{% endfor %}
       </fieldset>
       <div class="gov-row"><label class="grow">Note <small class="muted">(for the readers)</small><input name="note" maxlength="500" value="{{ k.note if k else '' }}" placeholder="Feeds the monthly sales report; ask before changing"></label>
         <button type="submit" class="small" id="gov-contract-save">{{ 'Update the contract' if k else 'Make the contract' }}</button>
-        {% if k %}<button type="submit" name="remove" value="1" class="small secondary">Take it off</button>{% endif %} {{ said('contract') }}</div>
+        {% if k %}<button type="submit" name="remove" value="1" class="small secondary">Take it off</button>{% endif %} {{ cancel('gov-contract-form') }}</div>
     </form>
     {% endif %}
     {% if changes %}

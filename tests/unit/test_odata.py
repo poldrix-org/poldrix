@@ -368,7 +368,7 @@ def test_use_in_excel_pane(monkeypatch):
                 {"schema": "gold_core", "tables": [{"name": "customers", "kind": "table"}, {"name": "orders", "kind": "view"}]}], set(), []
     monkeypatch.setattr(web, "_workspace", workspace)
     monkeypatch.setattr(web, "_lh_tree", tree)
-    monkeypatch.setattr(dlp, "unmasked", lambda c, s, t, product=False: {"email": "email"} if t == "customers" else {})
+    monkeypatch.setattr(dlp, "unmasked", lambda c, s, t, product=False, sub=None: {"email": "email"} if t == "customers" else {})
     monkeypatch.setattr(dlp, "for_table", lambda pid, c, s, t: "block")
     monkeypatch.setattr(tenant, "on", lambda key: False)
     app = FastAPI()

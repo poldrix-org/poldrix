@@ -385,6 +385,33 @@ def product_of(catalog: str, schema: str, table: str) -> dict | None:
     return None
 
 
+def through_products(catalog: str, schema: str, table: str) -> list[dict]:
+    """The published data products of this lakehouse that show the table (as it is, or through their views), with how many
+    workspaces read it that way: [{id, name, workspaces: [project id]}] of those with active subscriptions."""
+    import sqlite3
+    from . import products as pr, productsubs, productviews
+    try:
+        found = db.q("select id from products where catalog=? and id in (select product_id from product_subs where status='active') order by name", catalog)
+    except sqlite3.OperationalError:                      # (no products here)
+        return []
+    out, me = [], (schema.lower(), table.lower())
+    for r in found:
+        p, holds, pids = pr.get(r["id"]), {}, []
+        for s in productsubs.of_product(p["id"], ("active",)):
+            v = s["version"]
+            if v not in holds:
+                try:
+                    reach = productviews.reach(p, productsubs.version_of(p, s["major"], s["minor"])["tables"])
+                    holds[v] = me in [(a.lower(), b.lower()) for a, b in reach["tables"] + reach["views"]]
+                except ApiError:                          # (a version or a view that can't be read says nothing)
+                    holds[v] = False
+            if holds[v] and s["to_pid"] not in pids:
+                pids.append(s["to_pid"])
+        if pids:
+            out.append({"id": p["id"], "name": p["name"], "workspaces": pids})
+    return out
+
+
 def _across(s: dict) -> bool:
     """A share across domains: as it was made (policy), or, for shares from before the policy, as the domains are now."""
     p = s.get("policy") or "before"

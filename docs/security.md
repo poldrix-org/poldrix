@@ -344,7 +344,8 @@ files, so the catalog refuses such a table to the people it limits.
 A masked column keeps its type and shows, to those it holds for: nothing (empty), `***`, the last four characters
 (phones, card numbers), the first letter and the domain of an e-mail address (`k***@example.com`), the network of
 an IP address (`10.1.2.x`; IPv6: its first three groups), or the year of a date. For a column found to hold private
-data, the Security tab suggests the mask that fits what was found, and offers only masks the column's type takes.
+data, the Security tab suggests the mask that fits what was found, and offers only masks the column's type takes. The tab says when
+the table was last looked at, and which data products other workspaces read it through.
 
 A rule is for every viewer, for chosen people, or for **groups** ("Sales managers", "Finance"), and a mask can leave
 out people or groups ("not for Finance"). Name groups rather than people one by one: when somebody changes job, the

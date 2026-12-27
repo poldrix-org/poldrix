@@ -1,8 +1,12 @@
 <div class="page-head"><div><h1>New table</h1><div class="sub">An empty Iceberg table in <code>{{ catalog }}</code>. To create one from a file, use <em>Get data</em>.</div></div></div>
 {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
 <form hx-post="/w/{{ pid }}/lh/{{ catalog }}/new-table" hx-target="#pane" style="max-width:640px">
-  <div class="grid">
-    <label>Schema <input name="schema" value="{{ form.schema or 'dbo' }}" required pattern="[a-z][a-z0-9_]{0,62}"></label>
+  <div class="grid" style="align-items:start">
+    {% set at = form.schema or (schemas[0] if schemas else 'dbo') %}{% set fresh = at not in schemas %}
+    {% if schemas %}<label>Schema <select name="schema" onchange="const n = document.getElementById('nt-schema'); n.hidden = n.firstElementChild.disabled = !!this.value; if (!this.value) n.firstElementChild.focus()">
+      {% for s in schemas %}<option{{ ' selected' if s == at }}>{{ s }}</option>{% endfor %}<option value=""{{ ' selected' if fresh }}>A new schema…</option></select>
+      <span id="nt-schema"{{ ' hidden' if not fresh }}><input name="new_schema" aria-label="Name of the new schema" placeholder="silver_orders" value="{{ at if fresh }}" required{{ ' disabled' if not fresh }} pattern="[a-z][a-z0-9_]{0,62}"></span></label>
+    {% else %}<label>Schema <input name="schema" value="{{ at }}" required pattern="[a-z][a-z0-9_]{0,62}"></label>{% endif %}
     <label>Table <input name="table" value="{{ form.table or '' }}" required pattern="[a-z][a-z0-9_]{0,62}"></label>
   </div>
   <label>Columns <small>(comma separated <code>name type</code>; bigint, integer, double, decimal(10,2), varchar, boolean, date, timestamp(6), …)</small>

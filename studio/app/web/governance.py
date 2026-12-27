@@ -108,13 +108,14 @@ async def _gov_table(request, user, pid, catalog, schema, table, message="", err
     evidence = readiness.evidence(pid, (catalog, schema, table), info, [c[0] for c in columns], {c for c, x in cinfo.items() if x["description"]},
                                   facts["quality"], contract, facts["owner_left"]) if req and datagov.may_assign(p) else []
     may, mark = datagov.may_describe(p, info, user.sub), marks.get(pid, ref)
-    shown = await shownames.of([x for x in (info["by"], mark.get("who")) if x], {})
+    set_by = (contract["contract"] or {}).get("by") or ""
+    shown = await shownames.of([x for x in (info["by"], mark.get("who"), set_by) if x], {})
     editing = may and bool(columns) and (edit == "columns" or (saved == "columns" and bool(error)))      # (what couldn't be saved stays open)
     return _part(request, "_gov_table.html", user=user, edit=editing,
                  edit_cols=sorted(columns, key=lambda c: bool(cinfo.get(c[0], {}).get("description"))) if editing else [], pid=pid, catalog=catalog, schema=schema, table=table, ref=ref, info=info, saved=saved,
                  copies=copyflags.of_table(catalog, schema, table), may_dismiss=copyflags.may_dismiss(p, info, user.sub),
                  drafts=drafts, may_draft=may_draft, may_decide=aidocs.may_decide(p, info, user.sub),
-                 contract=contract, changes=changes, may_contract=contracts.may_set(p, info, user.sub), readers=contracts.readers(catalog, schema, table),
+                 contract=contract, contract_by=shown.get(set_by, set_by), changes=changes, may_contract=contracts.may_set(p, info, user.sub), readers=contracts.readers(catalog, schema, table),
                  cols=columns, cinfo=cinfo, evidence=evidence, mark={**mark, "who": shown.get(mark.get("who"), mark.get("who"))}, by=shown.get(info["by"], info["by"]), p=p,
                  uncertified=not marks.endorsed(mark) and ref in marks.relied_on(pid),
                  may_describe=may, may_assign=datagov.may_assign(p), may_endorse=datagov.may_endorse(p), facts=facts,

@@ -71,7 +71,9 @@ Each run keeps, per check: in scope, passed, the % and the table's Iceberg snaps
 
 Failing rows aren't copied anywhere. **Show failing rows** reads the table as it was at that run (Iceberg time travel to
 the run's snapshot), as the person asking, so their own row and column rules hold. If table maintenance has expired
-that snapshot, the rows failing now are shown instead. Checks over other datasets or queries (`reconcile`, `aggregate`,
+that snapshot, the rows failing now are shown instead. On the page the table's key comes first, then the check's own
+column in red, then the columns it's worked out from (where a lake view says so), then the rest; tools get the table's own
+order. Checks over other datasets or queries (`reconcile`, `aggregate`,
 `query_rule`, `sql`) keep a sample of up to 100 failing rows with the run, readable by the workspace's
 writers.
 

@@ -33,6 +33,15 @@ tpl.env.filters["leading_int"] = lambda s: int(m[0]) if (m := re.match(r"\d+", s
 tpl.env.filters["breakable"] = _breakable
 
 
+def _first_sentence(text) -> str:
+    """The first sentence of a description ("Invoiced sales, one row per line."); a full stop in a number or in "e.g." doesn't end it."""
+    line = next((x.strip() for x in str(text or "").splitlines() if x.strip()), "")
+    return re.split(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!etc\.)\s+(?=[A-Z0-9\"'(])", line, maxsplit=1)[0]
+
+
+tpl.env.filters["first_sentence"] = _first_sentence
+
+
 def _initial(name: str) -> str:
     """An item's letter for its tile: of its name without the type prefix the naming convention gives it (app_, rpt_…) or
     a layer (gold_…), so app_executive_cockpit is E, not A."""

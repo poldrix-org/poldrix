@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import item_menu, icon, when, mark_badges, run_status %}
+{% from "_macros.html" import item_menu, icon, mark_badges, run_status %}
 {% block title %}{{ ws['project-name'] }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span>{% if crumbs_path %}<a href="/w/{{ ws['project-id'] }}" data-drop="0" data-drop-name="{{ ws['project-name'] }} (top level)">{{ ws['project-name'] }}</a>{% for f in crumbs_path %}<span class="sep">/</span>{% if loop.last %}<span class="here">{{ icon('folder', 'sm') }} {{ f.name }}</span>{% else %}<a href="/w/{{ ws['project-id'] }}?folder={{ f.id }}" data-drop="{{ f.id }}" data-drop-name="{{ f.name }}">{{ f.name }}</a>{% endif %}{% endfor %}{% else %}<span class="here">{{ ws['project-name'] }}</span>{% endif %}{% endblock %}
 {% block content %}
@@ -49,7 +49,7 @@
 {% if present | length > 1 or tree or can_find or failing %}<div class="list-tools ws-tools">
 {% if present | length > 1 or failing %}<div class="chips" id="filters" role="group" aria-label="Show">
   <button type="button" class="chip active" aria-pressed="true" data-types="">All</button>
-  {% if failing %}<button type="button" class="chip bad" aria-pressed="false" data-types="failing" title="What failed last time it ran">Failing {{ failing }}</button>{% endif %}
+  {% if failing %}<button type="button" class="chip bad" aria-pressed="false" data-types="failing" title="The last run of these failed, as Monitor's Still failing counts them">Failing {{ failing }}</button>{% endif %}
   {% for g, types in (list_groups or item_groups).items() if types | select('in', present) | list %}<button type="button" class="chip" aria-pressed="false" data-types="{{ types | join(' ') }}">{{ g }}</button>
   {% endfor %}
 </div>{% endif %}
@@ -69,13 +69,13 @@
   {% endif %}
   {% set marks = marks_for(ws['project-id']) %}
   {# one item's row; depth > 0: inside a folder shown folded (static/style.css .nested) #}
-  {% macro item_row(it, marks, depth=0, parent=none, anc=[]) %}
-    <tr data-type="{{ it.type }}"{% if depth %} class="nested" data-parent="{{ parent }}" data-anc="{{ anc | join(' ') }} {{ parent }}" style="--depth:{{ depth }}" hidden{% endif %}{% if can_write and it.ref %} draggable="true" data-ref="{{ it.ref }}"{% endif %} data-name="{{ it.name }}"{% if last_runs is not none and last_runs.get(it.ref, {}).status == 'failed' %} data-failing="1"{% endif %}>
+  {% macro item_row(it, marks, depth=0, parent=none, anc=[], fold=false) %}{% set bad = failing_of.get(it.ref) if it.ref else none %}{% set said = (bad or []) | selectattr('said', 'defined') | list %}
+    <tr data-type="{{ it.type }}"{% if depth %} class="nested" data-parent="{{ parent }}" data-anc="{{ anc | join(' ') }} {{ parent }}" style="--depth:{{ depth }}" hidden{% endif %}{% if can_write and it.ref %} draggable="true" data-ref="{{ it.ref }}"{% endif %} data-name="{{ it.name }}"{% if bad %} data-failing="1"{% endif %}{% if fold %} data-builder hidden{% endif %}>
       <td class="name">{% if it.url and is_item(it.url) %}{% set on = item_key(it.url) in starred_items %}<button type="button" class="row-star" data-url="{{ it.url }}" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Favorite: {{ it.name }}" title="{{ 'A favorite: on your home page' if on else 'Favorite: keep it on your home page' }}">{{ '★' if on else '☆' }}</button>{% else %}<span class="row-star-gap"></span>{% endif %}{% if it.url %}<a href="{{ it.url }}">{{ icon(it.type) }} <span title="{{ it.name }}">{{ it.name }}</span></a>{% else %}{{ icon(it.type) }} {{ it.name }}{% endif %} {{ mark_badges(marks.get(it.ref)) }}</td>
       <td>{{ item_types[it.type][0] }}</td>
-      <td><small title="{{ it.detail }}">{{ it.detail }}</small></td>
-      {% if last_runs is not none %}<td class="ws-last-run">{% set lr = last_runs.get(it.ref) %}{% if lr %}<a href="{{ lr.url }}" title="{{ lr.start | rel }}: open the run">{{ run_status(lr.status) }}</a><small class="muted">{{ lr.start | ts }}</small>{% endif %}</td>{% endif %}
-      <td style="white-space:nowrap"><small>{{ when(it.modified) }}</small></td>
+      <td>{% if said %}<small class="error" title="{% for b in said %}{{ b.said }}{% if b.why %}: {{ b.why }}{% endif %}. {% endfor %}{{ it.detail }}">{{ said | map(attribute='said') | join(', ') }}</small>{% else %}<small title="{{ it.detail }}">{{ it.detail }}</small>{% endif %}</td>
+      {% if last_runs is not none %}<td class="ws-last-run">{% set lr = said[0] if said else last_runs.get(it.ref) %}{% if lr %}<a href="{{ lr.url }}" title="{{ lr.start | rel }}: open {{ 'what failed' if said else 'the run' }}">{% if lr.status == 'failed' and not bad %}<span class="badge">failed</span>{% else %}{{ run_status(lr.status) }}{% endif %}</a><small class="muted">{{ lr.start | ts }}</small>{% endif %}</td>{% endif %}
+      <td style="white-space:nowrap"><small>{% if it.modified %}<span title="{{ it.modified }}">{{ it.modified.strftime('%Y-%m-%d') }}</span>{% endif %}</small></td>
       {% if can_write %}<td class="item-actions">{% if it.ref %}{% set tl = item_types[it.type][0] %}{{ item_menu(ws['project-id'], it.ref, it.name, tl if tl[1:2].isupper() else tl | lower,
           can_rename=it.type in renamable, can_delete=it.type in deletable or it.type == 'lakehouse', move_targets=move_targets, here=folder) }}{% endif %}</td>{% endif %}
     </tr>
@@ -110,8 +110,11 @@
   {% endfor %}
   {% for g, its in groups %}{% if g %}<tr class="group-row" data-group-row><th colspan="{{ 4 + (1 if can_write else 0) + (1 if last_runs is not none else 0) }}" scope="rowgroup">{{ g }} <small data-n>{{ its | length }}</small></th></tr>{% endif %}
   {% for it in its %}{{ item_row(it, marks) }}{% endfor %}{% endfor %}
+  {% if builders %}{% set bad_n = builders | selectattr('ref') | selectattr('ref', 'in', failing_of) | list | length %}<tr class="group-row" data-group-row data-builders><th colspan="{{ 4 + (1 if last_runs is not none else 0) }}" scope="rowgroup"><button type="button" class="fold-rows" id="builders-toggle" aria-expanded="false"><b>For builders</b> <small data-n hidden>{{ builders | length }}</small><small class="muted" data-words>{{ builder_words | join(' · ') }}</small>{% if bad_n %} <small class="error">{{ bad_n }} failing</small>{% endif %}</button></th></tr>
+  {% for it in builders %}{{ item_row(it, marks, fold=true) }}{% endfor %}{% endif %}
   </tbody>
 </table>
+{% if failing_more %}<p class="error"><small>Failing too: {% for r in failing_more %}<a href="{{ r.url or '/monitor?view=runs&status=still&ws=' ~ ws['project-id'] }}">{{ r.name }}</a>{{ ', ' if not loop.last }}{% endfor %}</small></p>{% endif %}
 <p class="muted" id="items-none" hidden>No item of that name{% if folder %} in this folder{% endif %}.</p>
 {% else %}
 {% if folder %}<div class="empty">This folder is empty.{% if can_write %} Move items here with their <b>⋯</b> menu → Move to, or make a <b>New item</b> while the folder is open.{% endif %}</div>
@@ -179,27 +182,36 @@
   const box = document.getElementById('items-q'), norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const fits = (r) => (!want.length || (want[0] === 'failing' ? !!r.dataset.failing : want.includes(r.dataset.type))) && words.every(w => norm(r.dataset.name).includes(w));
   const found = () => rows().filter(r => !r.classList.contains('up-row') && fits(r));
+  const some = () => want.length || words.length;
+  // for who only reads, what's for builders is one line that opens; a filter shows what fits of it
+  const fold = document.getElementById('builders-toggle'), foldKey = 'poldrix.ws.builders';
+  let unfolded = false;
+  try { unfolded = localStorage.getItem(foldKey) === '1'; } catch (e) {}
+  if (fold) fold.addEventListener('click', () => { unfolded = !unfolded; try { localStorage.setItem(foldKey, unfolded ? '1' : ''); } catch (e) {} show(); });
   function heads() {                   // a group's heading counts what's shown of it, and goes with its last item
     let head = null, n = 0;
-    const done = () => { if (head) { head.hidden = !n; head.querySelector('[data-n]').textContent = n; } };
+    const done = () => { if (!head) return;
+      const line = 'builders' in head.dataset;
+      head.hidden = !n && !(line && !some()); head.querySelector('[data-n]').textContent = n;
+      if (line) { head.querySelector('[data-n]').hidden = !some(); head.querySelector('[data-words]').hidden = !!some(); fold.setAttribute('aria-expanded', String(!!some() || unfolded)); fold.disabled = !!some(); } };
     for (const r of document.querySelectorAll('#items tbody tr')) {
       if (r.hasAttribute('data-group-row')) { done(); head = r; n = 0; } else if (!r.hidden && r.style.display !== 'none') n++;
     }
     done();
   }
   function show() {
-    const some = want.length || words.length;
     document.getElementById('items-none').hidden = !words.length || found().length > 0;
     for (const r of rows()) {
-      if (some) { r.hidden = false; r.style.display = r.classList.contains('up-row') || fits(r) ? '' : 'none'; continue; }
+      if (some()) { r.hidden = false; r.style.display = r.classList.contains('up-row') || fits(r) ? '' : 'none'; continue; }
       r.style.display = '';
+      if ('builder' in r.dataset) r.hidden = !unfolded;
       if (r.classList.contains('nested')) r.hidden = !(r.dataset.anc || '').trim().split(/\s+/).every(id => open.has(id));
     }
     document.querySelectorAll('[data-toggle]').forEach(b => { const on = open.has(b.dataset.toggle);
       b.setAttribute('aria-expanded', String(on)); b.textContent = on ? '▾' : '▸'; });
     const all = document.querySelectorAll('[data-toggle]'), ea = document.getElementById('expand-all');
     if (ea) { const every = all.length && [...all].every(b => open.has(b.dataset.toggle));
-      ea.textContent = every ? 'Collapse all' : 'Expand all'; ea.setAttribute('aria-pressed', String(!!every)); ea.hidden = !!some; }
+      ea.textContent = every ? 'Collapse all' : 'Expand all'; ea.setAttribute('aria-pressed', String(!!every)); ea.hidden = !!some(); }
     heads();
   }
   document.addEventListener('click', (e) => {

@@ -1,4 +1,4 @@
-"""Monitor → runs: why a run failed opens full width in a row just above that run, not in the narrow name cell."""
+"""Monitor → runs: why a run failed opens full width in a row just under that run, not in the narrow name cell."""
 import re
 from datetime import datetime, timezone
 
@@ -21,14 +21,14 @@ def _render(runs):
         types=mon.TYPES, statuses=mon.STATUSES, counts={s: 0 for s in mon.STATUSES}, writable=set(), resumable=set(), back="/monitor", pages=1, first=1, last=len(runs), still=False)
 
 
-def test_the_reason_opens_in_a_full_width_row_above_its_run():
+def test_the_reason_opens_in_a_full_width_row_under_its_run():
     h = _render([{"name": "ok"},
                  {"name": "Load sales", "status": "failed", "message": "Table <orders> not found\n" + "x" * 400},
                  {"name": "Nightly", "status": "failed", "run_id": "r9", "pipeline_id": 7}])
     rows = re.findall(r"<tr[^>]*>.*?</tr>", h, re.S)
     body = [r for r in rows if "<th>" not in r]
-    assert len(body) == 5                                                    # ok, (why, run) × 2
-    why1, run1, why2, run2 = body[1:]
+    assert len(body) == 5                                                    # ok, (run, why) × 2
+    run1, why1, run2, why2 = body[1:]
     assert 'class="why-row"' in why1 and "hidden" in why1.split(">", 1)[0] and 'colspan="7"' in why1
     assert "Table &lt;orders&gt; not found" in why1 and "Load sales" in run1 and "Table" not in run1
     assert f'data-why="{re.search(r"id=\"(why-\d+)\"", why1).group(1)}"' in run1   # (the toggle in the run's row opens that one)

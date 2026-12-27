@@ -19,6 +19,7 @@
   {% endfor %}
 </div>
 
+{% if account_kind == 'admin' and view != 'sessions' %}<p class="muted"><small>{{ 'These are your own workspaces.' if workspaces else "This page is about your own workspaces, and you're in none." }} Those of everybody: <a href="/admin/workspaces">All workspaces</a>, <a href="/admin/runs">Runs</a>.</small></p>{% endif %}
 {% if view == 'runs' %}
 {% set still = f.status == 'still' %}{% set sel = [] if still else (f.status or '').split(',') | select | list %}
 <div id="monitor-top">
@@ -30,6 +31,7 @@
   <td><small class="error still-why" title="{{ r.why }}">{{ r.why }}</small></td>
   <td class="item-actions">{% if r.kind == 'pipeline' and r.pid in writable %}{% if r.run_id in resumable %}<form method="post" action="/w/{{ r.pid }}/pipelines/{{ r.pipeline_id }}/runs/{{ r.run_id }}/resume"><button type="submit" class="small secondary" title="From the failed step: keeps the steps that finished, with their outputs" aria-label="Rerun {{ r.name }} from the failed step">Rerun</button></form>
     {% else %}<form method="post" action="/monitor/rerun"><input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="pipeline_id" value="{{ r.pipeline_id }}"><input type="hidden" name="back" value="{{ back }}"><button type="submit" class="small secondary" aria-label="Rerun {{ r.name }}">Rerun</button></form>{% endif %}
+    {% elif r.maintain and r.pid in writable %}<form method="post" action="/monitor/maintain"><input type="hidden" name="pid" value="{{ r.pid }}"><input type="hidden" name="catalog" value="{{ r.maintain }}"><input type="hidden" name="back" value="{{ back }}"><button type="submit" class="small secondary" aria-label="Run the maintenance of {{ r.maintain }} again">Run maintenance again</button></form>
     {% elif r.url %}<a role="button" class="small secondary" href="{{ r.url }}" aria-label="Open {{ r.name }}">Open</a>{% endif %}</td></tr>
 {% endfor %}</tbody></table>
 {% if failing | length > 10 %}<p><a href="/monitor?{{ qs(f, view='runs', status='still') }}">Show all {{ failing | length }}</a></p>{% endif %}</section>{% endif %}
@@ -146,7 +148,7 @@
 {% endif %}
 </div>
 <script>
-// "Why it failed": the message and the AI explanation open full width, in a row just above the run they're about
+// "Why it failed": the message and the AI explanation open full width, in a row just under the run they're about
 // (the runs table's name cell is too narrow for them). Delegated: the table is swapped on each refresh.
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("#monitor-body [data-why]");

@@ -157,25 +157,28 @@ def _where(user: User, pipes: dict[int, dict], wss: dict[str, str], type_: str, 
 
 
 _WHAT = "kind || ' ' || pid || ' ' || coalesce(item, name)"       # (which pipeline, lake view refresh or background job a run is of)
+# (the same for what still fails: a lakehouse maintained by hand makes last night's failure good)
+_NIGHTLY = "name like 'Nightly maintenance (%)'"
+_ITS = f"case when kind='job' and {_NIGHTLY} then 'job ' || pid || ' Maintain ' || substr(name, 22, length(name) - 22) else {_WHAT} end"
 # runs that ended well or not, with that one's number of runs since (nth) and its last good one; not of a deleted pipeline
-_DECIDED = f"""select *, {_WHAT} what, row_number() over (partition by {_WHAT} order by start desc, id desc) nth,
-  max(case when status='success' then start end) over (partition by {_WHAT}) ok_at
+_DECIDED = f"""select *, {_ITS} what, row_number() over (partition by {_ITS} order by start desc, id desc) nth,
+  max(case when status='success' then start end) over (partition by {_ITS}) ok_at
 from ({_ALL_RUNS}) where status in ('success', 'failed') and (kind != 'pipeline' or item in (select id from pipelines))"""
 
 
 def still_failing(wss: dict[str, str], days: int = 7) -> dict:
     """What fails now in these workspaces: {"failing": the pipelines, refreshes and jobs whose last run failed, in the last `days`, each
-    its last run as Monitor shows it with `times` (failures in a row, of the last 30 days) and `since` (when the first of them started),
-    newest first; "recovered": {workspace: failed runs of the last `days` that a success followed}}. A run that still runs, waits or was
+    its last run as Monitor shows it with `times` (failures in a row, of the last 30 days; `nights`: of the nightly maintenance) and `since`
+    (when the first of them started), newest first; "recovered": {workspace: failed runs of the last `days` that a success followed}}. A run that still runs, waits or was
     canceled says nothing either way."""
     now = time.time()
     args = {"mine": json.dumps(list(wss)), "since": now - WINDOW, "from": now - days * 86400}
-    got = _named(f"with d as materialized ({_DECIDED}), s as (select what, count(*) times, min(start) first from d "
+    got = _named(f"with d as materialized ({_DECIDED}), s as (select what, count(*) times, sum({_NIGHTLY}) nights, min(start) first from d "
                  "where status='failed' and (ok_at is null or start > ok_at) group by what) "
-                 "select d.*, s.times, s.first from d join s on s.what=d.what where nth=1 and status='failed' and start >= :from order by start desc, id desc", **args)
+                 "select d.*, s.times, s.nights, s.first from d join s on s.what=d.what where nth=1 and status='failed' and start >= :from order by start desc, id desc", **args)
     fine = {r["pid"]: r["n"] for r in _named(f"select pid, count(*) n from ({_DECIDED}) where status='failed' and start >= :from and start <= ok_at group by pid", **args)}
     pipes = {p["id"]: p for pid in {r["pid"] for r in got} for p in pl.list_for(pid)}
-    return {"failing": [{**row, "id": r["id"], "times": r["times"], "since": r["first"]} for r, row in zip(got, _rows(got, pipes, wss))], "recovered": fine}
+    return {"failing": [{**row, "id": r["id"], "times": r["times"], "nights": r["nights"] or 0, "since": r["first"]} for r, row in zip(got, _rows(got, pipes, wss))], "recovered": fine}
 
 
 FOLD = 2                             # so many good runs of one pipeline on one day share a line
@@ -262,6 +265,19 @@ def _rows(got: list[dict], pipes: dict[int, dict], wss: dict[str, str]) -> list[
     return out
 
 
+def how_long(r: dict) -> str:
+    """How often one of still_failing failed, in words; "" for once."""
+    if r.get("nights", 0) > 1:                                    # (at most one a night)
+        return f"{r['nights']} nights in a row"
+    return f"{r['times']} times in a row" if r["times"] > 1 else ""
+
+
+def maintained(r: dict) -> str:
+    """The lakehouse whose maintenance this run is (all of it), "" for another run."""
+    m = re.fullmatch(r"Nightly maintenance \((\w+)\)|Maintain (\w+)", r["name"]) if r["kind"] == "job" else None
+    return (m[1] or m[2]) if m else ""
+
+
 def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
     """What still fails (still_failing), each with why in a line: what a viewer may read of it too."""
     out = still_failing(wss, days)["failing"]
@@ -270,6 +286,7 @@ def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
     for r in out:
         text = pl.readable(errors.get(r["run_id"]) or "") if r["kind"] == "pipeline" else r["message"]
         line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        r["maintain"] = maintained(r)
         r["why"] = line if len(line) <= 300 else line[:299] + "…"
     return out
 

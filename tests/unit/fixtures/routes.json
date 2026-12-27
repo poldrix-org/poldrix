@@ -2303,6 +2303,13 @@
 [
 "POST"
 ],
+"/monitor/maintain",
+"monitor_maintain"
+],
+[
+[
+"POST"
+],
 "/monitor/cancel",
 "monitor_cancel"
 ],

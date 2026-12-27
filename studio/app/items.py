@@ -75,6 +75,11 @@ LIST_TYPES = {"shortcuts": ("Shortcuts", "This workspace's shortcuts: where each
 LIST_GROUPS = {g: ts + tuple(t for t in LIST_TYPES if t.rstrip("s") in ts) for g, ts in GROUPS.items()}   # (the list's filters)
 
 
+# for who only reads: what they open first; the rest, for who builds, is one line that opens (workspace.html)
+READER_GROUPS = {"Reports & apps": ("report", "app", "scorecard"), "Data agents": ("agent",), "Data": ("lakehouse",)}
+READER_FILTERS = {"Reports & apps": READER_GROUPS["Reports & apps"], "AI": GROUPS["AI"], "Data": (*LIST_GROUPS["Data"], "semantic"),
+                  "Code": GROUPS["Code"], "Real-time": GROUPS["Real-time"]}
+
 SCREEN = 15                         # as many items as fit a screen: a list of more shows them in their groups
 
 
@@ -87,6 +92,19 @@ def grouped(its: list[dict]) -> list[tuple[str, list[dict]]]:
     out = [(g, sorted((i for i in by_name if i["type"] in ts), key=lambda i: ts.index(i["type"]))) for g, ts in LIST_GROUPS.items()]
     out.append(("Other", [i for i in by_name if not any(i["type"] in ts for ts in LIST_GROUPS.values())]))
     return [(g, xs) for g, xs in out if xs]
+
+
+def for_readers(its: list[dict]) -> tuple[list[tuple[str, list[dict]]], list[dict]]:
+    """A list for somebody who only reads: (its groups, reports and apps first; what's for builders, by type). Nothing for a reader
+    in it: as everybody has it."""
+    by_name = sorted(its, key=lambda i: i["name"].lower())
+    out = [(g, sorted((i for i in by_name if i["type"] in ts), key=lambda i: ts.index(i["type"]))) for g, ts in READER_GROUPS.items()]
+    out = [(g, xs) for g, xs in out if xs]
+    if not out:
+        return grouped(its), []
+    theirs = {t for ts in READER_GROUPS.values() for t in ts}
+    order = {t: n for n, t in enumerate(("semantic", *CONTENT_ORDER))}
+    return out, sorted((i for i in by_name if i["type"] not in theirs), key=lambda i: order.get(i["type"], len(order)))
 
 
 def listed(its: list[dict]) -> list[dict]:
@@ -225,7 +243,7 @@ async def workspace_items(user: User, pid: str, ws_name: str = "") -> list[dict]
     from . import connections as cn
     for c in cn.list_for(pid):
         out.append({"type": "connection", "name": c["name"], "url": f"/w/{pid}/connections", "ref": f"connection:{c['name']}",
-                    "detail": f"{cn.KINDS[c['kind']][0]} · {c['host']}/{c['database']}",
+                    "detail": f"{cn.KINDS[c['kind']][0].split(' (')[0]} · {c['host']}/{c['database']}",
                     "modified": _dt(c["created_at"])})
     from . import querysets
     for q in db.q("select * from queries where project_id=? order by name", pid):
@@ -250,7 +268,7 @@ async def workspace_items(user: User, pid: str, ws_name: str = "") -> list[dict]
     from . import apps
     for x in apps.list_for(pid):
         out.append({"type": "app", "name": x["name"], "url": f"/w/{pid}/apps/{x['id']}", "ref": f"app:{x['id']}",
-                    "detail": "Streamlit app", "modified": _dt(x["updated_at"])})
+                    "detail": x["description"] or "", "modified": _dt(x["updated_at"])})
     for x in udf.list_for(pid):
         out.append({"type": "function", "name": x["name"], "url": f"/w/{pid}/functions/{x['id']}", "ref": f"function:{x['id']}",
                     "detail": f"{_n(len(x['functions']), 'function')}", "modified": _dt(x["updated_at"])})
@@ -264,7 +282,7 @@ async def workspace_items(user: User, pid: str, ws_name: str = "") -> list[dict]
                     "detail": f"{_n(len(x['variables']), 'variable')} · {x['active'] or 'default'}", "modified": _dt(x["updated_at"])})
     for r in rpt.linked(pid):
         out.append({"type": "report", "name": r["title"], "url": f"/w/{pid}/report/{r['dashboard_id']}", "ref": f"report:{r['dashboard_id']}",
-                    "detail": "report", "modified": _dt(r["created_at"])})
+                    "detail": "", "modified": _dt(r["created_at"])})
     from . import datagov, itemshares                 # shared with this workspace by others: read-only here (no ref: not renamed, moved or deleted here)
     names = await datagov.workspace_names()
     for x in semantic.list_for(pid, shared=True):
@@ -682,7 +700,7 @@ async def file_renamed(pid: str, old: str, new: str) -> list[str]:
 # ── deleting items (item pages' ⋯ menu, the workspace list) ──────────────
 # what a workspace holds, most important first (the Workspaces lists' Contents column)
 CONTENT_ORDER = ("lakehouse", "sqldb", "pipeline", "dataflow", "copyjob", "mirror", "notebook", "sparkjob", "report", "semantic", "app", "agent",
-                 "query", "scorecard", "function", "alert", "streamrule", "library", "connection")
+                 "query", "scorecard", "function", "alert", "streamrule", "eventstream", "eventhouse", "library", "connection", "experiment", "model", "environment", "shortcuts")
 
 
 def _plural(label: str, n: int) -> str:
@@ -709,7 +727,19 @@ def counts(pid: str, notebooks: int | None = None) -> list[str]:
                        ("streamrule", streamrules.list_for(pid)), ("library", variables.list_for(pid)), ("connection", cn.list_for(pid))):
         n[kind] = len(rows)
     n["query"] = db.q("select count(*) n from queries where project_id=?", pid)[0]["n"]
-    return [f"{n[k]} {_plural(TYPES[k][0], n[k])}" for k in CONTENT_ORDER if n.get(k)]
+    return _in_words(n)
+
+
+def _in_words(n: dict[str, int]) -> list[str]:
+    return [f"{n[k]} {'shortcuts page' if k == 'shortcuts' else _plural(TYPES[k][0], n[k])}" for k in CONTENT_ORDER if n.get(k)]
+
+
+def contents(its: list[dict]) -> list[str]:
+    """counts() of a workspace's items as its own page lists them (listed), so that both say the same number."""
+    n: dict[str, int] = {}
+    for i in its:
+        n[i["type"]] = n.get(i["type"], 0) + 1
+    return _in_words(n)
 
 
 DELETABLE = ("notebook", "query", "pipeline", "alert", "mirror", "copyjob", "sparkjob", "report", "eventstream", "shortcut", "agent", "library", "semantic",

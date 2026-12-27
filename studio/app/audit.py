@@ -88,7 +88,7 @@ NAMES = {
     "POST /admin/invite": "Invited a person", "POST /admin/people/{sub}/kind": "Changed a person's kind", "POST /admin/people/{sub}/quota": "Changed a person's quota",
     "POST /admin/people/{sub}/enabled": "Enabled or disabled a person", "POST /admin/people/{sub}/hand-over": "Handed over what a person looked after", "POST /admin/groups": "Made a group", "POST /admin/groups/{gid}/rename": "Renamed a group",
     "POST /admin/groups/{gid}/delete": "Deleted a group", "POST /admin/groups/{gid}/members": "Put a person in a group", "POST /admin/groups/{gid}/members/remove": "Took a person out of a group",
-    "POST /monitor/cancel": "Canceled a run", "POST /monitor/rerun": "Ran a pipeline again",
+    "POST /monitor/cancel": "Canceled a run", "POST /monitor/rerun": "Ran a pipeline again", "POST /monitor/maintain": "Ran maintenance",
     "POST /monitor/queries/stop": "Stopped a query", "POST /monitor/kernels/stop": "Stopped a kernel",
 }
 NAMES.update({

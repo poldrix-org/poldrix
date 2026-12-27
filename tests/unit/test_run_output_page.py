@@ -29,6 +29,16 @@ def test_an_exit_is_not_a_failure():
     assert "An Exception was encountered" not in page and "Traceback of it" not in page and "Go to the error" not in page and "so far" in page
 
 
+def test_an_exit_as_notebooks_record_it():
+    """No error text: only the line exit() printed (images/notebook/poldrix.py keeps the traceback out)."""
+    nb = nbformat.reads(book().decode(), as_version=4)
+    nb.cells[-1].outputs = [new_output("stream", name="stdout", text="loaded\nNotebook exited: '0'\n")]
+    page = show(nbformat.writes(nb).encode())
+    assert '<span class="ok">succeeded</span>' in page and "ended with the value 0" in page and "Go to the error" not in page
+    nb.cells[-1].outputs = [new_output("stream", name="stdout", text="Notebook exited: '0'\nand went on\n")]
+    assert '<span class="bad">failed</span>' in show(nbformat.writes(nb).encode())
+
+
 def test_a_failure_opens_its_cell_and_is_one_click_away():
     page = show(book("ValueError", "no rows"))
     assert '<span class="bad">failed</span>' in page and 'href="#error"' in page and "Traceback of it" in page and "An Exception was encountered" in page

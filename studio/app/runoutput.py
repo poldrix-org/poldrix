@@ -1,5 +1,6 @@
 """A run's executed notebook as a page: which run it is and how it ended on one line on top, the results first, each cell's code
 folded to one line (or everything, with_code). No scripts: the page is sandboxed (web/pipelines.py), so folding is plain HTML."""
+import ast
 import re
 from html import escape
 
@@ -41,7 +42,21 @@ def ending(nb) -> dict:
     cell, error = last
     if error is not None and str(error.get("ename") or "").rsplit(".", 1)[-1] == EXIT:
         return {"failed": False, "error": cell, "exit": str(error.get("evalue") or "")}
-    return {"failed": True, "error": cell, "exit": None}
+    value = _exited(cell) if error is None else None
+    return {"failed": value is None, "error": cell, "exit": value}
+
+
+def _exited(cell) -> str | None:
+    """The value of a cell that ended the notebook by itself: images/notebook/poldrix.py leaves the exit's error text out, so what
+    tells is the last line it printed (notebookutils/notebook.py: "Notebook exited: 'value'"). None: it didn't."""
+    said = "".join("".join(o.get("text") or "") for o in cell.get("outputs") or [] if o.get("output_type") == "stream" and o.get("name") == "stdout")
+    m = re.fullmatch(r"Notebook exited: (.+)", (said.strip().splitlines() or [""])[-1])
+    if not m:
+        return None
+    try:
+        return str(ast.literal_eval(m[1]))
+    except (ValueError, SyntaxError):
+        return m[1]
 
 
 def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here: str, notebook: str = "", with_code: bool = False) -> str:

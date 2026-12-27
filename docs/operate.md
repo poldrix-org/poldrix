@@ -118,6 +118,12 @@ Shut the server down in order (`qm shutdown`, `systemctl poweroff`), never by cu
 - **Another platform admin**: in Keycloak's admin console, `https://auth.<domain>/admin`, signed in as `admin` with
   `KEYCLOAK_ADMIN_PASSWORD` from `.env`: realm **poldrix** → Users → the person → Groups → join `poldrix-admins`.
   It takes effect at their next sign-in.
+- **Someone leaves**: Configuration › People says what each person looks after (tables they own or are steward of, data
+  products, roles in domains). Someone disabled, or whose account is gone, who still looks after something comes first,
+  with **Hand over…**: pick who gets it, look at the list, then hand it over. Each table and product goes through its own
+  page's check, with its own audit entry: tables need an admin of the workspace or an owner or steward of its domain, products
+  an owner of the domain; being a platform admin isn't enough, and the page says beforehand what you can't hand over and
+  who can. Roles in domains change on the domain's page, or in the group they come from. Nothing changes hands by itself.
 - **Someone lost their second factor** (a new laptop, a lost phone, no recovery codes): check it's really them asking (a
   call, in person), then reset it. A guest or creator: Configuration › People → **Reset 2FA** (or MCP
   `reset_second_factor`). A platform admin, also the only one, on the server: `./poldrix reset-2fa <username or email>`

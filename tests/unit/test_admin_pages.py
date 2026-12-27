@@ -612,3 +612,86 @@ def test_tenant_settings_say_who_uses_a_feature(web):
     assert "ix_audit_action" in str(db.q("explain query plan select count(*) from audit where action in ('a') and at >= 1"))
     for t in ("app_opens", "item_shares", "ai_models", "ai_settings"):
         db.x(f"delete from {t}")
+
+
+# ── What a person looks after, and handing it over ──────────────────────────────────────────────────────────────────
+LEFT, NEW = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+GONE = "33333333-3333-4333-8333-333333333333"
+
+
+@pytest.fixture
+def leaver(web, monkeypatch):
+    """Someone who left: two tables they own (one also as steward) in Sales, one in Logistics, a product; Ada may change Sales only."""
+    from app import datagov, dataroles, people, products, productsubs, services
+    products.init(); productsubs.init()
+
+    async def everyone():
+        return [{"sub": NEW, "username": "noor", "email": "noor@example.org", "name": "Noor Haddad", "kind": "guest", "enabled": True, "pending": False, "directory": True, "created": 0, "quota": None},
+                {"sub": LEFT, "username": "sam", "email": "sam@example.org", "name": "Sam Old", "kind": "creator", "enabled": False, "pending": False, "directory": False, "created": 0, "quota": None}]
+
+    async def found(user, email):
+        return {"id": f"oidc~{NEW}", "name": "Noor Haddad", "email": email} if email == "noor@example.org" else {"id": f"oidc~{LEFT}", "name": "Sam Old", "email": email} if email.startswith("sam") else None
+
+    async def powers(user, pid, ref=None):
+        return {"admin": pid == "w-sales", "domain_roles": set()}
+
+    async def kc(method, path, **k):
+        return type("R", (), {"status_code": 404 if path.endswith(GONE) else 200, "json": lambda self: {}})()
+
+    async def roles(*a):
+        return {}
+    monkeypatch.setattr(people, "people", everyone)
+    monkeypatch.setattr(people, "_kc", kc)
+    monkeypatch.setattr(services, "find_person", found)
+    monkeypatch.setattr(datagov, "powers", powers)
+    monkeypatch.setattr(datagov, "_roles", roles)
+    tables = ("asset_info", "products", "domains", "domain_people", "workspace_domains")
+    for t in tables:
+        db.x(f"delete from {t}")
+    for pid, ref, owner, steward in (("w-sales", "table:sales.gold.orders", LEFT, LEFT), ("w-sales", "table:sales.gold.customers", LEFT, "x-other"), ("w-log", "table:log.gold.trips", LEFT, None),
+                                     ("w-bin", "table:old.gold.gone", LEFT, None), ("w-sales", "table:sales.gold.lost", GONE, None)):
+        db.x("insert into asset_info (project_id, ref, owner_sub, owner_name, steward_sub, steward_name) values (?,?,?,?,?,?)", pid, ref, owner, "Sam Old" if owner == LEFT else "Lee <Gone>", steward, steward or "")
+    db.x("insert into recycle (project_id, kind, ref, name, payload, at) values ('w-bin', 'workspace', 'w-bin', 'Old', '{}', 1)")
+    db.x("insert into products (id, slug, name, project_id, owner_sub, owner_name, tables) values (71, 'orders', 'Orders', 'w-log', ?, 'Sam Old', '[]')", LEFT)
+    db.x("insert into domains (id, name) values (902, 'Trade')")
+    db.x("insert into domain_people (domain_id, sub, name, role) values (902, ?, 'Sam Old', 'steward')", LEFT)
+    yield web
+    for t in tables:
+        db.x(f"delete from {t}")
+
+
+def test_people_say_what_they_look_after_and_who_left_comes_first(leaver):
+    html = leaver.get("/admin/people").text
+    rows = re.findall(r"<tr>.*?</tr>", html[html.index("<tbody>"):], re.S)
+    assert [("Sam Old" in r, "Lee &lt;Gone&gt;" in r, "Noor Haddad" in r) for r in rows] == [(True, False, False), (False, True, False), (False, False, True)]
+    assert "3 tables, 1 product still theirs" in rows[0] and "also steward of 1 table, 1 domain role" in rows[0] and "Hand over…" in rows[0] and "Enable" in rows[0]
+    assert "their account is gone" in rows[1] and "1 table still theirs" in rows[1] and "nothing" in rows[2] and "Hand over" not in rows[2]
+    assert html.count("People from the directory are disabled and enabled there.") == 1 and "Disabled and enabled in the directory" not in html
+
+
+def test_handing_over_shows_first_changes_what_it_may_and_says_what_not(leaver):
+    from app import audit
+    url = f"/admin/people/{LEFT}/hand-over"
+    page_ = leaver.get(url).text
+    assert "sales.gold.orders" in page_ and "owner and steward" in page_ and "old.gold.gone" not in page_ and page_.count("not by you") == 2
+    assert "steward" in page_ and "the domain&#39;s page" in page_.replace("the domain's page", "the domain&#39;s page") and 'method="post" action="/admin/people' not in page_
+    ask = leaver.get(url, params={"to": "noor@example.org"}).text
+    assert "Hand 2 things to Noor Haddad?" in ask and "1 table and 1 product of Logistics" in ask
+    mark = re.search(r'name="mark" value="(\w+)"', ask)[1]
+    owners = lambda: {r["ref"].split(".")[-1]: (r["owner_sub"], r["steward_sub"]) for r in db.q("select * from asset_info")}   # noqa: E731
+    before = owners()
+    assert "same person" in leaver.get(url, params={"to": "sam@example.org"}).text and "Nobody uses" in leaver.get(url, params={"to": "who@example.org"}).text
+    r = leaver.post(url, data={"to": "noor@example.org", "mark": "0" * 24}, follow_redirects=False)
+    assert r.status_code == 303 and owners() == before                       # (another list than the one shown: nothing changes)
+    after = leaver.post(url, data={"to": "noor@example.org", "mark": mark}).text
+    assert "Noor Haddad has 2 tables now." in after and "Not log.gold.trips:" in after and "Not Orders:" in after
+    now = owners()
+    assert now["orders"] == (NEW, NEW) and now["customers"] == (NEW, "x-other") and now["trips"] == (LEFT, None) and now["gone"] == (LEFT, None)
+    assert db.q("select owner_sub from products where id=71")[0]["owner_sub"] == LEFT
+    log = [(e["action"], e["ok"]) for e in audit.entries() if e["action"] != "Handed over what a person looked after"]
+    assert sorted(log) == sorted([("Named a table's owner and steward", 1)] * 2 + [("Named a table's owner and steward", 0), ("Handed a data product to someone", 0)])
+
+
+def test_only_platform_admins_hand_over(leaver, monkeypatch):
+    leaver.as_("u1")
+    assert leaver.get(f"/admin/people/{LEFT}/hand-over").status_code == 403 and leaver.post(f"/admin/people/{LEFT}/hand-over", data={"to": "x", "mark": "x"}).status_code == 403

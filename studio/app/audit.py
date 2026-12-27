@@ -85,7 +85,7 @@ NAMES = {
     "POST /api/v1/lakehouses/{catalog}/quality/run": "Ran quality checks", "POST /api/v1/workspaces/{pid}/functions/{name}/{function}": "Called a user data function", "POST /libraries": "Created a variable library", "POST /libraries/{lid}": "Changed a variable library", "POST /agents": "Created a data agent", "POST /agents/{aid}": "Changed a data agent", "POST /tokens": "Created an access token", "POST /tokens/{tid}/revoke": "Revoked an access token",
     "POST /settings/events": "Switched the workspace's events", "POST /settings/monitoring": "Changed the workspace's monitoring", "POST /admin/gateway": "Allowed a private server (gateway)", "POST /admin/gateway/remove": "Removed a private server from the gateway",
     "POST /admin/invite": "Invited a person", "POST /admin/people/{sub}/kind": "Changed a person's kind", "POST /admin/people/{sub}/quota": "Changed a person's quota",
-    "POST /admin/people/{sub}/enabled": "Enabled or disabled a person", "POST /admin/groups": "Made a group", "POST /admin/groups/{gid}/rename": "Renamed a group",
+    "POST /admin/people/{sub}/enabled": "Enabled or disabled a person", "POST /admin/people/{sub}/hand-over": "Handed over what a person looked after", "POST /admin/groups": "Made a group", "POST /admin/groups/{gid}/rename": "Renamed a group",
     "POST /admin/groups/{gid}/delete": "Deleted a group", "POST /admin/groups/{gid}/members": "Put a person in a group", "POST /admin/groups/{gid}/members/remove": "Took a person out of a group",
     "POST /monitor/cancel": "Canceled a run", "POST /monitor/rerun": "Ran a pipeline again",
     "POST /monitor/queries/stop": "Stopped a query", "POST /monitor/kernels/stop": "Stopped a kernel",

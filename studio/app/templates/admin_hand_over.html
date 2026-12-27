@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import people_pick %}
+{% block title %}Hand over{% endblock %}
+{% block crumbs %}<a href="/admin/people">People</a><span class="sep">/</span><span class="here">{{ p.name }}</span>{% endblock %}
+{% macro n(k, one) %}{{ k }} {{ one }}{{ 's' if k != 1 }}{% endmacro %}
+{% block content %}
+{% set own = plan.tables | length + plan.products | length %}
+<div class="page-head"><div><h1>What {{ p.name }} looks after</h1>
+  <div class="sub">{% if p.email %}{{ p.email }} · {% endif %}{{ 'active' if p.enabled else ('disabled' if p.listed else 'no account any more') }}. Tables and products in their name stay theirs until you hand them over here, or their own page names someone else.</div></div></div>
+{% if result %}<div class="notice" role="status">{% if result.done %}{{ result.to }} has {{ result.done }} now.{% else %}Nothing was handed over.{% endif %}
+  {% for why, names in result.failed.items() %}<div>Not {{ names[:5] | join(', ') }}{% if names | length > 5 %} and {{ names | length - 5 }} more{% endif %}: {{ why }}</div>{% endfor %}</div>{% endif %}
+{% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+{% if own %}
+<section class="card hand-over">
+  {% if who %}
+  <h2>Hand {{ n(plan.can, 'thing') if plan.can != own else 'everything' }} to {{ who.name or who.email }}?</h2>
+  <p>{{ who.name or who.email }}{% if who.email and who.email != who.name %} ({{ who.email }}){% endif %} becomes what {{ p.name }} is now, for what's listed below{% if plan.can != own %} except what's marked{% endif %}. Each change is in the audit log.</p>
+  <div class="actions">{% if plan.can %}<form method="post" action="/admin/people/{{ p.sub }}/hand-over" class="inline"><input type="hidden" name="to" value="{{ to }}"><input type="hidden" name="mark" value="{{ plan.mark }}">
+    <button type="submit">Hand over {{ n(plan.can, 'thing') if plan.can != own else 'all ' ~ own if own > 1 else 'it' }}</button></form>{% endif %}
+    <a role="button" class="secondary" href="/admin/people/{{ p.sub }}/hand-over">Pick someone else</a></div>
+  {% else %}
+  <h2>Hand over</h2>
+  <form method="get" action="/admin/people/{{ p.sub }}/hand-over" class="hand-over-to">
+    {{ people_pick("hand-over-to", "To whom", "to", required=true, only=true, placeholder="Type a name") }}
+    <button type="submit" class="secondary">Show what goes to them</button></form>
+  <small class="muted">Nothing changes yet: you see it first.</small>
+  {% endif %}
+  {% if plan.refused %}<div class="hand-over-no"><b>You can't hand over</b>
+    <ul>{% for r in plan.refused %}<li>{{ r.what }} of {{ r.workspace }}: {% if r.domain %}an owner{{ ' or steward' if not r.products }} of the domain {{ r.domain }} can{% if not r.products %}, or an admin of the workspace{% endif %}{% elif r.products %}it's in no domain, so only its owner can: put the workspace in a domain first{% else %}an admin of the workspace can{% endif %}.</li>{% endfor %}</ul>
+    <small class="muted">To do it yourself, <a href="/admin/workspaces">join the workspace as admin</a> (its admins are told){% if plan.refused | selectattr('products') | list %}; for products, become an owner of the domain{% endif %}.</small></div>{% endif %}
+</section>
+{% endif %}
+{% if plan.tables %}<h2>Tables <span class="count">{{ plan.tables | length }}</span></h2>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Table</th><th>They are its</th><th>Workspace</th><th>Domain</th><th></th></tr></thead><tbody>
+{% for t in plan.tables %}<tr><td class="name"><a href="/governance/t/{{ t.pid }}/{{ t.name.split('.', 2) | join('/') }}">{{ t.name }}</a></td><td><small>{{ t.roles | join(' and ') }}</small></td><td><small>{{ t.workspace }}</small></td><td><small>{{ t.domain or '—' }}</small></td>
+  <td>{% if not t.may %}<span class="badge gov-issue">not by you</span>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>{% endif %}
+{% if plan.products %}<h2>Data products <span class="count">{{ plan.products | length }}</span></h2>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Product</th><th>Workspace</th><th>Domain</th><th></th></tr></thead><tbody>
+{% for x in plan.products %}<tr><td class="name"><a href="/products/{{ x.id }}">{{ x.name }}</a></td><td><small>{{ x.workspace }}</small></td><td><small>{{ x.domain or '—' }}</small></td><td>{% if not x.may %}<span class="badge gov-issue">not by you</span>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>{% endif %}
+{% if plan.roles %}<h2>Roles in domains <span class="count">{{ plan.roles | length }}</span></h2>
+<p class="muted">These aren't handed over here: they change where they were given.</p>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Domain</th><th>Role</th><th>Changes in</th></tr></thead><tbody>
+{% for r in plan.roles %}<tr><td class="name"><a href="/governance/domains/{{ r.id }}#members">{{ r.domain }}</a></td><td><small>{{ r.role }}</small></td>
+  <td><small>{% if r.group %}the group {{ r.group }}, which gives it (<a href="/admin/groups">Groups</a>, or the directory it comes from){% else %}<a href="/governance/domains/{{ r.id }}#members">the domain's page</a>{% endif %}</small></td></tr>
+{% endfor %}</tbody></table></div>{% endif %}
+{% if not own and not plan.roles %}<div class="empty">Nothing is in their name.</div>{% endif %}
+{% endblock %}

@@ -63,26 +63,31 @@ password and set up 2FA at the first sign-in.{% endif %}</div>
   <small class="muted">To invite someone straight into a workspace, use that workspace's Settings → Members.</small>
 </div>
 {% endif %}
-<table class="items panel" style="margin-top:18px">
-  <thead><tr><th>Person</th><th>Kind</th><th>Workspaces</th><th>Status</th><th></th></tr></thead>
+{% if people | selectattr('directory') | list %}<p class="muted" style="margin:18px 0 -6px"><small>People from the directory are disabled and enabled there.</small></p>{% endif %}
+<div class="table-scroll" style="margin-top:18px"><table class="items panel">
+  <thead><tr><th>Person</th><th>Kind</th><th>Workspaces</th><th>Looks after</th><th>Status</th><th></th></tr></thead>
   <tbody>{% for p in people %}
-  <tr>
+  {% set after %}<td>{% if p.still %}<span class="badge gov-issue bad">{{ p.still }} still theirs</span>{% if p.also %}<div><small class="muted">also {{ p.also }}</small></div>{% endif %}<div style="margin-top:6px"><a role="button" class="btn small" href="/admin/people/{{ p.sub }}/hand-over">Hand over…</a></div>
+      {% elif p.after %}<small><a class="after" href="/admin/people/{{ p.sub }}/hand-over" title="See it, or hand it over">{{ p.after }}</a></small>{% else %}<small class="muted">nothing</small>{% endif %}</td>{% endset %}
+  {% if p.gone %}<tr><td class="name">{{ p.name }}<div class="meta">their account is gone</div></td><td></td><td><span class="muted">—</span></td>{{ after }}<td><span class="error">no account</span></td><td></td></tr>
+  {% else %}<tr>
     <td class="name">{{ p.name }}<div class="meta">{{ p.email }}{% if p.invited_by %} · invited by {{ p.invited_by }}{% endif %}</div></td>
     <td>{% if p.directory %}{{ p.kind }}<div class="meta">from the directory</div>{% else %}<form method="post" action="/admin/people/{{ p.sub }}/kind" class="inline">
       <select name="kind" onchange="this.form.requestSubmit()">{% for k in ['creator', 'guest'] %}<option {{ 'selected' if k == p.kind }}>{{ k }}</option>{% endfor %}</select></form>{% endif %}</td>
     <td>{% if p.kind == 'creator' %}<form method="post" action="/admin/people/{{ p.sub }}/quota" class="inline" style="flex-wrap:nowrap">
-      {{ p.created }} of <input name="workspaces" type="number" min="0" max="100" style="width:5rem;flex:0 0 5rem" value="{{ p.quota if p.quota is not none else '' }}" placeholder="{{ default_quota }}">
+      <span style="white-space:nowrap">{{ p.created }} of</span> <input name="workspaces" type="number" min="0" max="100" style="width:5rem;flex:0 0 5rem" value="{{ p.quota if p.quota is not none else '' }}" placeholder="{{ default_quota }}">
       <button class="small secondary">Set</button></form>{% else %}<span class="muted">—</span>{% endif %}</td>
+    {{ after }}
     <td>{% if not p.enabled %}<span class="error">disabled</span>{% elif p.pending %}invited, not set up yet{% else %}active{% endif %}</td>
     <td style="white-space:nowrap">
       {% if p.pending and p.enabled %}<form method="post" action="/admin/invites/resend" class="inline"><input type="hidden" name="email" value="{{ p.email }}"><button class="small secondary">Resend</button></form>{% endif %}
       {% if p.pending and p.invited_at and not p.accepted %}<form method="post" action="/admin/invites/revoke" class="inline" data-confirm="Revoke the invitation to {{ p.email }}? Their invitation link stops working, and the account it made goes."><input type="hidden" name="email" value="{{ p.email }}"><button class="small danger">Revoke</button></form>{% endif %}
       {% if p.directory and p.enabled %}<form method="post" action="/admin/people/{{ p.sub }}/reset-2fa" class="inline" data-confirm="Reset {{ p.email }}'s second factor? Their passkeys, authenticator apps and recovery codes are removed and they're signed out; at their next sign-in they set up a new one. Check it's really them asking first (a call, in person)."><button class="small secondary" title="When they lost their passkey or phone">Reset 2FA</button></form>{% endif %}
-      {% if p.directory %}<small class="muted">Disabled and enabled in the directory</small>{% else %}
+      {% if not p.directory %}
       {% if p.enabled and not p.pending %}<form method="post" action="/admin/people/{{ p.sub }}/reset-2fa" class="inline" data-confirm="Reset {{ p.email }}'s second factor? Their passkeys, authenticator apps and recovery codes are removed and they're signed out; at their next sign-in they set up a new one. Check it's really them asking first (a call, in person)."><button class="small secondary" title="When they lost their passkey or phone">Reset 2FA</button></form>{% endif %}
       <form method="post" action="/admin/people/{{ p.sub }}/enabled" class="inline" {% if p.enabled %}data-confirm="Disable {{ p.email }}? They're signed out everywhere and their access tokens are revoked."{% endif %}>
         <input type="hidden" name="enabled" value="{{ 0 if p.enabled else 1 }}"><button class="small {{ 'danger' if p.enabled else 'secondary' }}">{{ 'Disable' if p.enabled else 'Enable' }}</button></form>{% endif %}
-    </td></tr>
-  {% else %}<tr><td colspan="5" class="muted">Nobody yet{% if not directory %}: invite someone above{% endif %}.</td></tr>{% endfor %}</tbody>
-</table>
+    </td></tr>{% endif %}
+  {% else %}<tr><td colspan="6" class="muted">Nobody yet{% if not directory %}: invite someone above{% endif %}.</td></tr>{% endfor %}</tbody>
+</table></div>
 {% endblock %}

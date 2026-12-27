@@ -2,7 +2,7 @@
 import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from .. import config, datagov, audit, groups, people, db, recycle, services as svc, rest, status as platform_status, tablesecurity
+from .. import config, datagov, audit, groups, leaving, people, db, recycle, services as svc, rest, status as platform_status, tablesecurity
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _admin, flash_redirect, page
@@ -27,10 +27,38 @@ async def admin_page(request: Request, user: User = Depends(current_user)):
     from .. import directory
     from ..directory import manage
     notice = people.take(user.sub, request.query_params.get("notice")) or {}
-    return await page(request, "admin.html", user, people=await people.people(), mail=people.mail_enabled(),
+    return await page(request, "admin.html", user, people=await leaving.with_counts(await people.people()), mail=people.mail_enabled(),
                       directory=manage.status() if directory.CONNECTED else None, dir_source=directory.SOURCE,
                       default_quota=svc.DEFAULT_WORKSPACE_QUOTA, scim_token=notice.get("scim_token"),
                       invite=notice if "invited" in notice or "added" in notice else None)
+
+
+@router.get("/admin/people/{sub}/hand-over", response_class=HTMLResponse)
+async def admin_hand_over(request: Request, sub: str, to: str = "", user: User = Depends(current_user)):
+    """What's in someone's name (tables, products, roles in domains) and, once `to` is picked, what would go to whom. Changes nothing."""
+    _admin(user)
+    people._sub_or_raise(sub)
+    who, error = None, ""
+    if to.strip():
+        try:
+            who = await leaving.receiver(sub, to)
+        except ApiError as e:
+            error = str(e)
+    return await page(request, "admin_hand_over.html", user, p=await leaving.name_of(sub), plan=await leaving.plan(user, sub), to=to.strip(), who=who, error=error,
+                      result=people.take(user.sub, request.query_params.get("notice")))
+
+
+@router.post("/admin/people/{sub}/hand-over")
+async def admin_hand_over_do(sub: str, to: str = Form(...), mark: str = Form(...), user: User = Depends(current_user)):
+    """Hand it over, as the page showed it."""
+    _admin(user)
+    people._sub_or_raise(sub)
+    back = f"/admin/people/{sub}/hand-over"
+    try:
+        res = await leaving.hand_over(user, sub, to, mark)
+    except ApiError as e:
+        return flash_redirect(back, str(e), "error")
+    return RedirectResponse(f"{back}?notice={people.stash(user.sub, res)}", status_code=303)
 
 
 # ── platform admin: groups, for row and column security (groups.py) ──

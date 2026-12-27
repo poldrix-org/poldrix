@@ -17,7 +17,8 @@
       <button type="button" data-lens="visual" aria-pressed="false" title="Steps as blocks: no SQL needed">Visual</button>
       {% if sql_lens %}<button type="button" data-lens="sql" aria-pressed="false">SQL</button>{% endif %}
       <button type="button" data-lens="ask" aria-pressed="false" title="Say what you want. In Visual: check the proposed steps before they change anything. In SQL: ask for a query, or have yours explained or fixed">✦ Ask</button></div>{% endif %}
-    <button type="button" data-qs="run" title="Ctrl+Enter: the statement at the cursor (or the selection). Ctrl+Shift+Enter: all of it.">Run</button>
+    {% if dataflow %}<button type="button" class="secondary" data-qs="run" title="The rows after the chosen step: a preview, nothing is written">Show the rows</button>
+    {% else %}<button type="button" data-qs="run" title="Ctrl+Enter: the statement at the cursor (or the selection). Ctrl+Shift+Enter: all of it.">Run</button>{% endif %}
     <button type="button" class="secondary" data-qs="stop" hidden>Stop</button>
     <span class="qs-sqlonly">
       <button type="button" class="secondary small" data-qs="format" title="Lay out the SQL (Shift+Alt+F)">Format</button>

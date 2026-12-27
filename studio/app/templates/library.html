@@ -34,7 +34,7 @@
   function draw() {
     active.replaceChildren(el("option", {value: ""}, "default"), ...D.sets.map(s => el("option", {value: s}, s)));
     active.value = D.sets.includes(D.active) ? D.active : "";
-    const head = el("tr", {}, el("th", {}, "Name"), el("th", {}, "Type"), el("th", {}, "Default"), ...D.sets.map((s, i) => el("th", {}, s + " ", el("button", {type: "button", class: "pe-x", "aria-label": `Remove value set ${s}`, onclick: () => { D.sets.splice(i, 1); D.variables.forEach(v => delete v.values[s]); if (D.active === s) D.active = ""; draw(); }}, "✕"))), el("th", {}, "Note"), el("th", {}));
+    const head = el("tr", {}, el("th", {}, "Name"), el("th", {class: "vl-type"}, "Type"), el("th", {}, "Default"), ...D.sets.map((s, i) => el("th", {}, s + " ", el("button", {type: "button", class: "pe-x", "aria-label": `Remove value set ${s}`, onclick: () => { D.sets.splice(i, 1); D.variables.forEach(v => delete v.values[s]); if (D.active === s) D.active = ""; draw(); }}, "✕"))), el("th", {class: "vl-notes"}, "Note"), el("th", {}));
     const rows = D.variables.map((v, i) => {
       const t = el("select", {"aria-label": `Type of ${v.name || "the variable"}`}, ...D.types.map(x => el("option", {value: x}, x))); t.value = v.type; t.addEventListener("change", () => { v.type = t.value; });
       return el("tr", {}, el("td", {}, input(() => v.name, x => { v.name = x.trim(); }, "Name", "api_host"), used[v.was] || null), el("td", {}, t), el("td", {}, input(() => v.value, x => { v.value = x; }, `Default of ${v.name || "the variable"}`)),

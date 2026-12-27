@@ -448,7 +448,7 @@
         const rows = counts && counts.rows ? counts.rows[k] : null, before = k && counts && counts.rows ? counts.rows[k - 1] : null;
         const b = el("div", {class: "qs-step" + (k === this.sel ? " on" : "") + (err ? " bad" : "") + (off ? " off" : "") + (this.flash === k ? " flash" : ""),
           role: "listitem", tabindex: "0", dataset: {k: String(k)}, title: err || ""},
-          el("div", {class: "qs-k", title: label}, el("span", {text: label})), el("span", {class: "qs-tools"},
+          el("div", {class: "qs-k", title: label}, el("span", {text: label})), el("span", {class: "qs-tools", role: "group", "aria-label": `Step ${k}`},
             el("button", {type: "button", class: "qs-t", title: "Change this step", "aria-label": `Change step ${k}`, text: "✎", onclick: (e) => { e.stopPropagation(); this.edit(k); }}),
             k ? el("button", {type: "button", class: "qs-t", title: off ? "Switch on" : "Switch off (keep it, skip it)", "aria-label": (off ? "Switch on" : "Switch off") + ` step ${k}`, text: off ? "○" : "◉",
               onclick: (e) => { e.stopPropagation(); st.off = !st.off; if (!st.off) delete st.off; this.changed(k); }}) : null,
@@ -520,10 +520,6 @@
       if (this.editing) out.push(this.editor());
       v.replaceChildren(...out);
       this.flash = null;
-      const s = $(".qs-step.on", strip);
-      if (s) { const still = matchMedia("(prefers-reduced-motion: reduce)").matches; strip.scrollLeft = this.scrollAt || 0;
-        strip.scrollTo({left: s.offsetLeft - (strip.clientWidth - s.offsetWidth) / 2, behavior: still ? "auto" : "smooth"}); }
-      strip.addEventListener("scroll", () => { this.scrollAt = strip.scrollLeft; });
     }
     joinChips(k, j) {
       const box = el("div", {class: "qs-diag"});

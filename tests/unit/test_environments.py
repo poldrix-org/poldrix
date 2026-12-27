@@ -294,7 +294,8 @@ def test_the_environment_page():
     ctx = dict(request=types.SimpleNamespace(url=types.SimpleNamespace(path="/")), text="", spark="", saved=0)
     html = _page("environment.html", envs=[e, {**e, "name": "llm", "locked": False, "packages": []}], can_write=True, **ctx)
     assert "a&lt;b&gt;" in html and "1 package, locked" in html and "locked at its first use" in html and html.count('value="relock"') == 1
-    assert "<button" not in _page("environment.html", envs=[e], can_write=False, **ctx)
+    html = _page("environment.html", envs=[e], can_write=False, **ctx)                     # (a viewer can look, not change)
+    assert 'type="submit"' not in html and "New environment" not in html and html.count("readonly") == 3
 
 
 def test_the_connections_page_shows_limits():

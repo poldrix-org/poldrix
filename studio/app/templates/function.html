@@ -5,20 +5,23 @@
 {% block title %}{{ title }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'function:' ~ x.id) }}{% endif %}{{ icon('function', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
 {% block content %}
-<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('function', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Python functions to call from pipelines, notebooks and here. A call runs with the rights of whoever makes it.</div>{% if x %}<div hx-get="/w/{{ P }}/used-by/function?ref={{ x.id }}" hx-trigger="load"></div>{% endif %}</div></div>
+<div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('function', 'lg') }}<div><h1 style="margin:0">{{ title }}</h1><div class="sub">Python functions to call from pipelines, notebooks and here. A call runs with the rights of whoever makes it.{% if x %} <span class="used-in" hx-get="/w/{{ P }}/used-by/function?ref={{ x.id }}" hx-trigger="load"></span>{% endif %}</div></div></div>
   {% if x and can_write %}<div class="actions">{{ item_menu(P, 'function:' ~ x.id, x.name, 'function', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
+<div class="{{ 'fx-cols' if x }}">
 <form id="fx" data-base="/w/{{ P }}/functions" data-id="{{ x.id if x }}">
-  <div class="filters"><label>Name <input id="fx-name" required pattern="[a-z][a-z0-9_]*" maxlength="63" value="{{ x.name if x }}" placeholder="pricing" {{ 'readonly' if not can_write }}></label></div>
-  <textarea id="fx-source" class="code" rows="22" spellcheck="false" aria-label="Python" style="width:100%;white-space:pre;overflow-x:auto;tab-size:4" {{ 'readonly' if not can_write }}>{{ x.source if x else example }}</textarea>
+  <div class="fx-name"><label for="fx-name">Name</label><input id="fx-name" required pattern="[a-z][a-z0-9_]*" maxlength="63" value="{{ x.name if x }}" placeholder="pricing" {{ 'readonly' if not can_write }}>{% if can_write %}<button type="submit">{{ 'Save' if x else 'Create' }}</button>{% endif %}</div>
+  <textarea id="fx-source" class="code" rows="28" spellcheck="false" aria-label="Python" style="width:100%;white-space:pre;overflow-x:auto;tab-size:4" {{ 'readonly' if not can_write }}>{{ x.source if x else example }}</textarea>
   <p class="notice error" id="fx-error" role="alert" hidden></p>
   <p class="notice" id="fx-warn" role="status" {{ 'hidden' if not problems }}>{{ problems | join('; ') }}</p>
-  {% if can_write %}<button type="submit">{{ 'Save' if x else 'Create' }}</button>{% endif %}
 </form>
-{% if x %}
-<section class="card" style="margin-top:16px"><h2 style="margin-top:0">Run</h2>
-<form id="fx-run"><div class="filters"><label>Function <select id="fx-fn"></select></label></div><p class="muted" id="fx-doc" style="margin:2px 0 8px"></p><div id="fx-args" class="grid"></div>
-<button type="submit" style="margin-top:10px">Run</button> <small class="muted" id="fx-state" role="status">{% if can_write %}Runs what's in the editor, saved or not.{% endif %}</small></form>
-<div id="fx-out" hidden><h3>Result</h3><pre class="code" id="fx-result" style="white-space:pre-wrap;max-height:400px;overflow:auto"></pre><div id="fx-logbox"><h3>Log</h3><pre class="code" id="fx-log" style="white-space:pre-wrap;max-height:300px;overflow:auto"></pre></div></div></section>
+{% if x %}<section class="card fx-run"><h2>Run</h2>
+<form id="fx-run"><label>Function <select id="fx-fn"></select></label><p class="muted" id="fx-doc" style="margin:2px 0 8px"></p><div id="fx-args"></div>
+<button type="submit" class="secondary">Run</button> <small class="muted" id="fx-state" role="status">{% if can_write %}Runs what's in the editor, saved or not.{% endif %}</small></form>
+<p class="muted" id="fx-none"><small>What the function returns shows here, beside the code.</small></p><div id="fx-out" hidden><h3>Result</h3><pre class="code" id="fx-result" style="white-space:pre-wrap;max-height:400px;overflow:auto"></pre><div id="fx-logbox"><h3>Log</h3><pre class="code" id="fx-log" style="white-space:pre-wrap;max-height:300px;overflow:auto"></pre></div></div></section>
+</div>
+<section class="card" id="fx-calls"><h2>Recent calls</h2>{% if runs %}<div class="table-scroll" tabindex="0" role="region" aria-label="Recent calls"><table class="items"><thead><tr><th>When</th><th>Function</th><th>Who</th><th>From</th><th class="num">Took</th><th>Result</th></tr></thead><tbody>
+{% for r in runs %}<tr{{ ' hidden' if loop.index > 5 }}><td>{{ r.at | ts }}</td><td><code>{{ r.function }}</code></td><td>{{ 'workspace identity' if r.who.startswith('service-account-') else r.who }}</td><td>{{ r.via }}</td><td class="num">{{ '%.1f' % (r.ms / 1000) }} s</td><td>{% if r.ok %}ok{% else %}<span class="error">failed{{ ':' if r.error }}</span>{% endif %}{% if r.error %} <small>{{ r.error }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% if runs | length > 5 %}<button type="button" class="link-btn" onclick="this.closest('section').querySelectorAll('tr[hidden]').forEach((r) => { r.hidden = false; }); this.remove()">Show {{ 'the last ' ~ runs | length if more_runs else 'all ' ~ runs | length }} calls</button>{% endif %}{% else %}<p class="muted">None yet.</p>{% endif %}</section>
 <details class="card"><summary>Use it elsewhere</summary>
 <p>In a notebook: <code>notebookutils.udf.getFunctions("{{ x.name }}").{{ x.functions[0].name }}({% for p in x.functions[0].params %}{{ p.name }}{{ ', ' if not loop.last }}{% endfor %})</code></p>
 <p>Its own address (an access token from <a href="/tokens">Access tokens</a>):</p>
@@ -28,9 +31,8 @@
 <p>In a pipeline: the Function step; later steps use <code>steps.&lt;name&gt;.result</code>.</p>
 <p class="muted"><small><code>udf.sql("SELECT … WHERE id = ?", [id]{{ ', lakehouse="' ~ endpoints[0] ~ '"' if endpoints }})</code> gives a list of dicts, <code>udf.df(…)</code> a DataFrame. One SELECT, INSERT, UPDATE, DELETE or MERGE at a time, on this workspace's lakehouses{% if endpoints %} ({{ endpoints | join(', ') }}){% endif %}.
 Functions have pandas, numpy and pydantic{% if packages %}, and what platform admins approved: {% for p in packages %}<code>{{ p.modules[0] if p.modules else p.name }}</code> ({{ p.name }} {{ p.version }}){{ ', ' if not loop.last }}{% endfor %}{% endif %}, no network, 1 GB of memory and two minutes; a result is 1 MB at most. Fabric's <code>@udf.connection(argName, alias)</code> (the alias is a lakehouse), <code>@udf.context(argName)</code> and <code>fn.UserThrownError</code> work too.</small></p></details>
-<section class="card"><h2 style="margin-top:0">Recent calls</h2>{% if runs %}<div class="table-scroll" tabindex="0" role="region" aria-label="Recent calls"><table class="items"><thead><tr><th>When</th><th>Function</th><th>Who</th><th>From</th><th class="num">Took</th><th>Result</th></tr></thead><tbody>
-{% for r in runs %}<tr><td>{{ r.at | ts }}</td><td><code>{{ r.function }}</code></td><td>{{ 'workspace identity' if r.who.startswith('service-account-') else r.who }}</td><td>{{ r.via }}</td><td class="num">{{ '%.1f' % (r.ms / 1000) }} s</td><td>{{ 'ok' if r.ok else 'failed' }}{% if r.error %}: <small>{{ r.error }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">None yet.</p>{% endif %}</section>
 {% endif %}
+{% if not x %}</div>{% endif %}
 <script type="application/json" id="fx-data">{{ {"functions": x.functions if x else [], "write": can_write} | tojson }}</script>
 <script>
 (() => {
@@ -83,7 +85,7 @@ Functions have pandas, numpy and pydantic{% if packages %}, and what platform ad
     try {
       const [ok, d] = await post(`${base}/${id}/${changed ? "try" : "call"}`, {function: pick.value, parameters: p, ...(changed ? {source: src.value} : {})});
       if (!ok) { fail(d.error || d.detail); state.textContent = ""; return; }
-      $("fx-out").hidden = false;
+      $("fx-out").hidden = false; $("fx-none").hidden = true;
       $("fx-result").textContent = d.error !== undefined ? d.error + (d.properties && Object.keys(d.properties).length ? "\n" + JSON.stringify(d.properties, null, 2) : "") : typeof d.result === "string" ? d.result : JSON.stringify(d.result, null, 2);
       $("fx-result").classList.toggle("error", d.error !== undefined);
       $("fx-log").textContent = d.log || ""; $("fx-logbox").hidden = !d.log;

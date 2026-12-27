@@ -25,8 +25,15 @@ async def environment_page(request: Request, pid: str, saved: int = 0, user: Use
         spark = (await nbstore.read(pid, "spark-defaults.conf"))[0].decode()
     except FileNotFoundError:
         spark = ""
+    envs = await environments.listing(pid)
     return await page(request, "environment.html", user, ws=ws, text=text, spark=spark, can_write=can_write, saved=saved,
-                      envs=await environments.listing(pid))
+                      libraries=_entries(text), settings=_entries(spark), envs=[{**e, "names": _entries(e["requirements"])} for e in envs])
+
+
+def _entries(text: str) -> list[str]:
+    """What a list of libraries or Spark settings holds, for one line: without comments and pip's options."""
+    lines = (ln.split(" #")[0].strip() for ln in text.splitlines())
+    return [ln for ln in lines if ln and not ln.startswith(("#", "-"))]
 
 
 @router.post("/w/{pid}/environment")

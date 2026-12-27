@@ -112,7 +112,8 @@ in Monitor. "Only when I run it" removes the schedule. Over MCP: `schedule_query
 ## Dataflows
 
 A dataflow is a visual query with a destination and a schedule. It opens in the same editor: Visual and Ask, the same
-blocks and step kinds, and **Writes to** / **Runs** beside them. It can also start from a file in Files or a database or
+blocks and step kinds. One line above them says where it writes and when it runs; **Change** opens the fields. **Show the
+rows** shows them after the step you picked; nothing is written. It can also start from a file in Files or a database or
 REST connection. Their rows preview from the file, or from the connection's first rows, until the first run stages them.
 
 ## Over MCP

@@ -453,10 +453,10 @@ async def run_query(user, pid, target, sql, can_write, limit: int = 500):
 
 
 # ── catalog (everything you can see, across workspaces) ─────────────────
-async def catalog(user: User) -> list[dict]:
-    """Every table and view the person can see, across workspaces, lakehouses and schemas. Lakekeeper's listings are
+async def catalog(user: User, pid: str = "") -> list[dict]:
+    """Every table and view the person can see, across workspaces (or in one), lakehouses and schemas. Lakekeeper's listings are
     asked side by side (at most 16 at once), not one after the other: the same rows, in the same order."""
-    wss = await svc.workspaces(user)
+    wss = [w for w in await svc.workspaces(user) if not pid or w["project-id"] == pid]
     gate = asyncio.Semaphore(16)
 
     async def rest(path):

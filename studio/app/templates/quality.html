@@ -1,31 +1,39 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon %}
-{% from "_quality_macros.html" import pct_text, pct_class, score_class, rollup_head %}
+{% from "_quality_macros.html" import pct_text, pct_class, score_class, score_trend %}
 {% block title %}Data quality{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">Data quality</span>{% endblock %}
 {% block content %}
+{% macro no_checks() %}{% if without %}{% set n = without | length %}<div class="dq-without muted">{{ n }} table{{ 's have' if n != 1 else ' has' }} no checks yet: <details class="prod-more"><summary>see which</summary><ul class="plain">{% for t in without %}<li><a href="/w/{{ ws['project-id'] }}/lh/{{ t.endpoint }}?schema={{ t.schema | urlencode }}&table={{ t.name | urlencode }}#quality">{{ t.endpoint }}.{{ t.schema }}.{{ t.name }}</a></li>{% endfor %}</ul></details></div>{% endif %}{% endmacro %}
 <div class="page-head"><div><h1>Data quality</h1><div class="sub">What the tables of {{ ws['project-name'] }} must keep to, and whether they do.</div></div></div>
 {% if tables %}
-{{ rollup_head(rollup) }}
+{% set worst = tables | selectattr('state', 'in', ['failing', 'broken', 'warning']) | list %}{% set planned = tables | selectattr('schedule') | list %}{% set r = rollup %}
+<div class="dq-line">
+  <span class="status {{ 'success' if r.tables_passing == r.tables else 'failure' if tables | selectattr('state', 'equalto', 'failing') | list else 'started' if worst else '' }}">{{ r.tables_passing }} of {{ r.tables }} table{{ 's' if r.tables != 1 }} clean</span>
+  {% for s, l in [('failing', 'failing'), ('broken', "with checks that can't run"), ('warning', 'with warnings'), ('new', 'not checked yet')] %}{% set n = tables | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span>{{ n }} {{ l }}</span>{% endif %}{% endfor %}
+  <span>{{ r.passing }} of {{ r.checks - r.broken }} checks pass{% if r.broken %}, {{ r.broken }} can't run{% endif %}</span>
+  {% if r.score is not none %}<span>score {{ pct_text(r.score) }}</span>{% endif %}
+  {% if r.dimensions %}<span class="dq-dims">{% for d, v in r.dimensions.items() %}<span class="dq-dim {{ score_class(v) }}">{{ d | capitalize }} <b>{{ pct_text(v) }}</b></span>{% endfor %}</span>{% endif %}
+  <span class="dq-trend">{{ score_trend(r.trend) }}</span>
+</div>
 {% if unusual %}<section class="panel dq-unusual" id="unusual"><h2>Unusual <small class="muted">(a check's last % below what's usual for it, whether or not it meets its target)</small></h2>
 <table class="items"><thead><tr><th>Table</th><th>Check</th><th class="n">Now</th><th class="n">Usually</th><th>When</th></tr></thead><tbody>
 {% for u in unusual %}<tr><td><a href="/w/{{ ws['project-id'] }}/lh/{{ u.catalog }}?schema={{ u.schema | urlencode }}&table={{ u.name | urlencode }}#quality">{{ u.table }}</a></td><td>{{ u.check }}</td>
   <td class="n"><b class="dq-warn">{{ pct_text(u.pct) }}</b></td><td class="n">{{ pct_text(u.median) }} <small class="muted">(≥ {{ pct_text(u.low) }})</small></td><td><small>{{ u.at | rel }}</small></td></tr>{% endfor %}
 </tbody></table></section>{% endif %}
-<p>{% for s, l in [('failing', 'failing'), ('broken', 'with checks that can\'t run'), ('warning', 'with warnings'), ('ok', 'fine'), ('new', 'not checked yet')] %}{% set n = tables | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="badge">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
-<div class="table-scroll"><table class="items panel"><thead><tr><th>Table</th><th>State</th><th class="n">Checks pass</th><th class="n">Score</th><th>What's wrong</th><th>Since</th><th>With</th><th>Checked</th><th>Schedule</th></tr></thead><tbody>
+<div class="table-scroll"><table class="items panel"><thead><tr><th>Table</th><th>State</th><th class="n">Checks pass</th><th class="n">Score</th>{% if worst %}<th>What's wrong</th>{% endif %}<th>Checked</th>{% if planned %}<th>Schedule</th>{% endif %}</tr></thead><tbody>
 {% for t in tables %}{% set wrong = t.checks | selectattr('last') | rejectattr('last.ok') | list %}{% set bad = wrong | rejectattr('broken') | list %}{% set tab = "/w/" ~ ws['project-id'] ~ "/lh/" ~ t.catalog ~ "?schema=" ~ (t.schema_name | urlencode) ~ "&table=" ~ (t.table_name | urlencode) ~ "#quality" %}
 <tr><td class="name"><a href="{{ tab }}">{{ icon('table', 'sm') }} {{ t.name }}</a></td>
   <td><span class="status {{ {'failing': 'failure', 'broken': 'started', 'warning': 'started', 'ok': 'success'}.get(t.state, '') }}">{{ {'broken': "can't run"}.get(t.state, t.state) }}</span></td>
   <td class="n">{{ t.score.passing }} of {{ t.score.checks - t.score.broken }}</td>
   <td class="n"><span class="dq-pct {{ score_class(t.score.score) }}">{{ pct_text(t.score.score) }}</span></td>
-  <td>{% for c in bad[:4] %}<div><small>{{ c.title }}: <b class="{{ pct_class(c.pct, c.target, false, c.severity) }}">{{ pct_text(c.pct) }}</b> {{ c.last.text }}</small></div>{% endfor %}{% if bad | length > 4 %}<small class="muted">and {{ bad | length - 4 }} more</small>{% endif %}
-    {% for why, cs in wrong | selectattr('broken') | groupby('broken') %}<div class="dq-broken"><span class="status started">{{ cs | length }} can't run</span> <small>{{ why }}.</small> <a href="{{ tab }}">{{ 'Repair it' if cs | length == 1 else 'Repair them' }}</a></div>{% endfor %}</td>
-  {% set i = now.get(t.id) %}<td><small>{% if i %}<span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% endif %}</small></td>
-  <td><small>{% if i and i.project_id in mine %}<div>{{ i.owner_name or 'nobody yet' }}</div>{% if i.state == 'accepted' %}<div class="muted">accepted until {{ i.accepted_until }}</div>{% endif %}<a href="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}">Open the incident</a>{% elif i %}<span class="muted">a workspace you aren't in</span>{% endif %}</small></td>
+  {% if worst %}<td class="dq-wrong">{% for c in bad[:4] %}<div><small>{{ c.title }}: <b class="{{ pct_class(c.pct, c.target, false, c.severity) }}">{{ pct_text(c.pct) }}</b> {{ c.last.text }}</small></div>{% endfor %}{% if bad | length > 4 %}<small class="muted">and {{ bad | length - 4 }} more</small>{% endif %}
+    {% for why, cs in wrong | selectattr('broken') | groupby('broken') %}<div class="dq-broken"><span class="status started">{{ cs | length }} can't run</span> <small>{{ why }}.</small> <a href="{{ tab }}">{{ 'Repair it' if cs | length == 1 else 'Repair them' }}</a></div>{% endfor %}
+    {% set i = now.get(t.id) %}{% if i %}<div><small class="muted">since <span title="{{ i.opened_at | ts }}">{{ i.opened_at | rel }}</span>{% if i.project_id in mine %}, with {{ i.owner_name or 'nobody yet' }}{% if i.state == 'accepted' %}, accepted until {{ i.accepted_until }}{% endif %}</small> <a class="small" href="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}">Open the incident</a>{% else %}, from a workspace you aren't in</small>{% endif %}</div>{% endif %}</td>{% endif %}
   <td><small>{% if t.checked %}<span title="{{ t.checked | ts }}">{{ t.checked | rel }}</span>{% else %}never{% endif %}</small></td>
-  <td><small>{{ (t.schedule | schedule) if t.schedule else '—' }}</small></td></tr>{% endfor %}
+  {% if planned %}<td><small>{{ (t.schedule | schedule) if t.schedule else 'none' }}</small></td>{% endif %}</tr>{% endfor %}
 </tbody></table></div>
+{{ no_checks() }}
 {% if closed %}{% include "_quality_incidents.html" %}{% endif %}
-{% else %}<div class="empty">No checks yet. Open a table in a lakehouse and add them on its <b>Quality</b> tab.</div>{% endif %}
+{% else %}<div class="empty">No checks yet. Open a table in a lakehouse and add them on its <b>Quality</b> tab.</div>{{ no_checks() }}{% endif %}
 {% endblock %}

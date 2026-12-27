@@ -333,4 +333,4 @@ def guide_html() -> tuple[str, list[tuple[str, str]]]:
                 flush()
             para.append(s)
     flush()
-    return "\n".join(out), toc
+    return "\n".join(out).replace("<p>How to build on Poldrix the way it is designed to be used. ", "<p>", 1), toc      # (the page says it under its title)

@@ -211,8 +211,14 @@ async def table_security_save(request: Request, pid: str, catalog: str, user: Us
 @router.get("/w/{pid}/quality", response_class=HTMLResponse)
 async def quality_page(request: Request, pid: str, user: User = Depends(current_user)):
     ws = await _workspace(user, pid)
-    from .. import qualityincidents, qualityscores
-    return await page(request, "quality.html", user, ws=ws, tables=quality.list_for(pid), rollup=qualityscores.workspace(pid), unusual=quality.unusual(pid),
+    from .. import items, qualityincidents, qualityscores
+    tables = quality.list_for(pid)
+    have = {t["name"] for t in tables}
+    try:                                                  # (as this person sees them; the subscribed products' views are checked by their owners)
+        without = [t for t in await items.catalog(user, pid) if t["kind"] == "table" and f"{t['endpoint']}.{t['schema']}.{t['name']}" not in have]
+    except Exception:                                     # noqa: BLE001 — the page is about those with checks
+        without = []
+    return await page(request, "quality.html", user, ws=ws, tables=tables, without=without, rollup=qualityscores.workspace(pid), unusual=quality.unusual(pid),
                       now=qualityincidents.open_by_table(pid), mine={pid, *await _member_of(user)}, closed=[i for i in qualityincidents.for_workspace(pid) if i["state"] == "closed"])
 
 

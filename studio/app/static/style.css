@@ -1686,7 +1686,6 @@ td.file-actions details.load-to-table { display: inline-block; text-align: left;
 td.file-actions details.load-to-table > summary { list-style: none; }
 td.file-actions details.load-to-table > summary::-webkit-details-marker { display: none; }
 td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px; }
-.bp-toc-list { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
 .bp-guide h2 { margin-top: 1.6em; border-top: 1px solid var(--line); padding-top: .8em; } .bp-guide h2:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
 .bp-guide li { margin: .35em 0; } .bp-guide i { color: var(--muted); }
 
@@ -1930,7 +1929,7 @@ table.dq-affected a { color: var(--text); } #dq-affected { margin-top: 16px; } #
 .cat-table td:nth-child(2) { width: 11%; } .cat-table td:nth-child(3) { width: 22%; min-width: 160px; } .cat-table td:nth-child(n+4) { white-space: nowrap; } .cat-table th.num, .cat-table td.num { width: 1%; } .cat-table td:last-child { width: 1%; }
 .cat-views, details.dm-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .cat-views > summary, details.dm-more > summary { padding: 0; cursor: pointer; color: var(--accent); font-weight: 400; } .cat-views ul.plain { margin: 4px 0 0 14px; }
 /* the demand map: counts first, names and expressions on asking */
-#dm-tables td { vertical-align: top; } #dm-tables td:nth-child(1), #dm-tables td:nth-child(2) { width: 24%; } details.dm-more code { overflow-wrap: anywhere; } .dm-cards .card { min-width: 0; overflow-wrap: anywhere; } .dm-cards code { white-space: normal; }
+#dm-tables td { vertical-align: top; } #dm-tables td:nth-child(1), #dm-tables td:nth-child(2) { width: 24%; } details.dm-more code { overflow-wrap: anywhere; }
 .prod-seen { display: inline-block; } .prod-seen::first-letter { text-transform: uppercase; }
 /* a goal that isn't met with a month or less to go */
 .goal-soon { color: var(--warn); font-weight: 600; }
@@ -2223,3 +2222,15 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 @media (max-width: 700px) { .prod-in td.name, .prod-in td:nth-child(2) { white-space: normal; } }
 .prod-cert { scroll-margin-top: 150px; } .prod-cert .prod-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px 32px; }
 .prod-cert .prod-cols > form, .prod-cert .prod-cols > div { padding: 0; margin: 0; border: 0; background: none; box-shadow: none; }
+/* a workspace's quality in one line */
+.dq-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 14px; } .dq-line .dq-trend { margin-left: auto; } .dq-line .dq-dim { background: var(--panel); } .dq-wrong { min-width: 260px; } .dq-wrong a.small { font-size: 12.5px; } .dq-without { margin: 10px 0; } .dq-without ul { margin: 8px 0 0; }
+/* the guide: contents beside the text, in view */
+.bp-read { display: grid; grid-template-columns: 250px minmax(0, 860px); gap: 20px; align-items: start; } .bp-read .bp-toc { position: sticky; top: 72px; max-height: calc(100vh - 90px); overflow-y: auto; margin: 0; } .bp-toc-list { margin: 0; } .bp-toc-list li { margin: 0 0 8px; } .bp-toc a[aria-current] { font-weight: 650; } .bp-guide h2 { scroll-margin-top: 72px; }
+@media (max-width: 900px) { .bp-read { grid-template-columns: minmax(0, 1fr); } .bp-read .bp-toc { position: static; max-height: none; } .bp-toc-list { display: flex; flex-wrap: wrap; gap: 4px 16px; } .bp-toc-list li { margin: 0; } }
+/* demand map */
+.dm-of { margin: 0; } .dm-of select { min-width: 260px; max-width: 100%; } .dm-cands td { vertical-align: middle; } .dm-cands code { overflow-wrap: anywhere; } .sec-head input[type=search] { width: 250px; max-width: 100%; margin: 0; }
+/* hand-over: from and to side by side */
+.ho-ends { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: end; } .ho-ends > span { padding-bottom: 12px; color: var(--muted); } .ho-items { margin: 0 0 12px; } .ho-items summary small { font-weight: 400; } .ho-past td:not(:nth-child(2)) { white-space: nowrap; }
+@media (max-width: 700px) { .ho-ends { grid-template-columns: minmax(0, 1fr); gap: 0; } .ho-ends > span { display: none; } .ho-past td:not(:nth-child(2)) { white-space: normal; } }
+/* storage: the lists beside each other */
+.st-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 14px; align-items: start; } .st-two > div { min-width: 0; } .st-two td.name { overflow-wrap: anywhere; }

@@ -48,7 +48,7 @@ def test_the_data_wranglers_kernel_values_are_text():
 
 
 REVIEWED_INNERHTML = {"nb-ai.js", "nb-wrangler.js", "observatory.js", "pipeline-edit.js", "qstudio.js", "tables.js"}
-REVIEWED_SAFE = {"best_practices_guide.html", "governance_table.html"}
+REVIEWED_SAFE = {"app_rules.html", "best_practices_guide.html", "governance_table.html"}
 
 
 def test_new_raw_html_gets_reviewed():

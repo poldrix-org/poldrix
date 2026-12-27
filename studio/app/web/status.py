@@ -131,11 +131,13 @@ async def runs_cancel(run_id: str, user: User = Depends(current_user)):
 @router.get("/alerts", response_class=HTMLResponse)
 async def alerts_page(request: Request, ws: str = "", kind: str = "", state: str = "", user: User = Depends(current_user)):
     everything = overview.grouped(await overview.all_alerts(user))
-    rows = [a for a in everything if (not ws or a["pid"] == ws) and (not kind or a["kind"] == kind) and (not state or a["state"] == state)]
+    rows = [a for a in everything if (not ws or a["pid"] == ws) and (not kind or a["kind"] == kind)]
     counts = {}
-    for a in everything:
+    for a in rows:
         counts[a["state"]] = counts.get(a["state"], 0) + 1
-    return await page(request, "alerts.html", user, alerts=rows, counts=counts, ws_id=ws, kind=kind, state=state, kinds=overview.KINDS, states=overview.STATES,
+    state = state if state in overview.STATES else ""
+    rows = [{**a, "takes": [t["take"] for t in a.get("tables") or [a] if overview.may_take(user, t)]} for a in rows if not state or a["state"] == state]
+    return await page(request, "alerts.html", user, alerts=rows, counts=counts, ws_id=ws, kind=kind, state=state, kinds=overview.KINDS, states=overview.STATES, order=overview.ORDER,
                       workspaces=sorted(await overview.mine(user), key=lambda w: w["name"].lower()))
 
 

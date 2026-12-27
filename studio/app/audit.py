@@ -64,7 +64,7 @@ NAMES = {
     "POST /pipelines/{pipeline_id}/schedules/{n}/switch": "Switched a pipeline's schedule on or off",
     "POST /pipelines/{pipeline_id}/delete": "Deleted a pipeline", "POST /pipelines/{pipeline_id}/runs/{run_id}/cancel": "Canceled a run",
     "POST /pipelines/{pipeline_id}/runs/{run_id}/resume": "Continued a failed run", "POST /connections": "Saved a connection",
-    "POST /connections/{name}/delete": "Deleted a connection", "POST /alerts": "Created an alert", "POST /alerts/{pipeline_id:int}": "Changed an alert",
+    "POST /connections/{name}/delete": "Deleted a connection", "POST /alerts": "Created an alert", "POST /alerts/{pipeline_id:int}": "Changed an alert", "POST /alerts/take": "Took an alert",
     "POST /queries": "Created a query", "POST /queries/{qid}": "Saved a query", "POST /queries/{qid}/delete": "Deleted a query",
     "POST /reports": "Created a report", "POST /report/{dash_id}/subscriptions": "Saved a report subscription",
     "POST /report/{dash_id}/subscriptions/{pipeline_id}/delete": "Deleted a report subscription",

@@ -167,6 +167,7 @@ document.addEventListener("submit", (e) => {
       t.append(w); a.append(t, x); ul.append(a);
     }
     box.hidden = list.length === 0;
+    document.dispatchEvent(new CustomEvent("poldrix:recent", {detail: list.map(it => ({...it, href: it.at && inside(it, it.at) ? place(it.at) : it.url}))}));      // (home shows the newest)
   };
   render();
   // what's deleted (or renamed, or in a workspace that's gone) leaves the list, whoever did it: asked now and then, and right after something was deleted here

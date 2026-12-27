@@ -52,7 +52,11 @@ async def home(request: Request, user: User = Depends(current_user)):
         runs = mon.recent({w["project-id"]: w["project-name"] for w in wss})
     except Exception:                              # noqa: BLE001 — the page opens without them
         runs = []
-    return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned, needs=overview.needs_known(user))
+    try:
+        to_open = await overview.to_open(user, {w["project-id"]: w["project-name"] for w in wss})
+    except Exception:                              # noqa: BLE001 — the page opens without them
+        to_open = []
+    return await page(request, "home.html", user, workspaces=wss, runs=runs, pinned_ids=pinned, needs=overview.needs_known(user), to_open=to_open)
 
 
 async def _workspace_info(user, wss: list[dict]) -> dict[str, dict]:

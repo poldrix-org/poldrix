@@ -3,14 +3,19 @@
 {% block title %}Alerts{% endblock %}
 {% block content %}
 {% macro incident(i) %}{% if i.accepted_until %}accepted until {{ i.accepted_until }}, {% endif %}incident <a href="{{ i.url }}">#{{ i.id }}</a>{% endmacro %}
-<div class="page-head"><div><h1>Alerts</h1><div class="sub">Everything that watches your data, across your workspaces.</div></div></div>
-<p>{% for s, l in states.items() %}{% set n = counts.get(s, 0) %}{% if n %}<a class="badge" href="/alerts?state={{ s }}">{{ n }} {{ l }}</a> {% endif %}{% endfor %}</p>
-<form class="filters" method="get" action="/alerts">
+<div class="page-head"><div><h1>Alerts</h1><div class="sub">Everything that watches your data, across your workspaces.{% if account_kind == 'admin' %} <a href="/admin/status">The platform's own alerts are on Status</a>.{% endif %}</div></div></div>
+<form class="filters alert-filters" method="get" action="/alerts">
   <label>Workspace <select name="ws" onchange="this.form.submit()"><option value="">All workspaces</option>{% for w in workspaces %}<option value="{{ w.pid }}" {{ 'selected' if w.pid == ws_id }}>{{ w.name }}</option>{% endfor %}</select></label>
   <label>Kind <select name="kind" onchange="this.form.submit()"><option value="">All kinds</option>{% for k, l in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == kind }}>{{ l }}</option>{% endfor %}</select></label>
-  <label>State <select name="state" onchange="this.form.submit()"><option value="">All states</option>{% for k, l in states.items() %}<option value="{{ k }}" {{ 'selected' if k == state }}>{{ l | capitalize }}</option>{% endfor %}</select></label></form>
+  {% if state %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+  <div class="chips status-chips" role="group" aria-label="State">
+    <a class="chip {{ 'active' if not state }}" {{ 'aria-current=true' if not state }} href="/alerts?{{ qs({'ws': ws_id, 'kind': kind}) }}">All {{ counts.values() | sum }}</a>
+    {% for s in order %}{% set l = states[s] %}{% set n = counts.get(s, 0) %}{% if n or state == s %}<a class="chip {{ {'firing': 'bad', 'error': 'bad', 'warning': 'warn'}.get(s, '') if n }} {{ 'active' if state == s }}" {{ 'aria-current=true' if state == s }} href="/alerts?{{ qs({'ws': ws_id, 'kind': kind, 'state': s}) }}">{{ l[:1] | upper }}{{ l[1:] }} {{ n }}</a>{% endif %}
+    {% endfor %}</div></form>
 {% if alerts %}<div class="table-scroll"><table class="items panel" id="alerts"><thead><tr><th>Alert</th><th>State</th><th>What's wrong</th><th>Since, and who has it</th><th></th></tr></thead><tbody>
-{% for a in alerts %}<tr><td class="name"><a href="{{ a.url }}">{{ icon({'alert': 'alert', 'stream': 'streamrule', 'quality': 'table'}[a.kind], 'sm') }} {{ a.name | breakable }}</a><div class="alert-where"><small class="muted">{% if a.tables %}{{ a.tables | length }} tables late · data quality{% else %}{{ kinds[a.kind] }}{% endif %} · </small><a href="/w/{{ a.pid }}">{{ a.workspace }}</a></div>
+{% for a in alerts %}{% if not state and a.state in ('watching', 'off') %}{% set same = alerts | selectattr('state', 'equalto', a.state) | list %}{% if a is sameas same[0] %}
+<tr class="fold-row"><td colspan="5"><button type="button" class="fold-rows" data-fold="{{ a.state }}" aria-expanded="false"><b>{{ same | length }} {{ 'watching, nothing wrong' if a.state == 'watching' else 'off' }}</b> <small class="muted">{{ same[:3] | map(attribute='name') | join(' · ') }}{% if same | length > 3 %} and {{ same | length - 3 }} more{% endif %}</small></button></td></tr>{% endif %}{% endif %}
+<tr{% if not state and a.state in ('watching', 'off') %} data-in="{{ a.state }}" hidden{% endif %}><td class="name"><a href="{{ a.url }}">{{ icon({'alert': 'alert', 'stream': 'streamrule', 'quality': 'table'}[a.kind], 'sm') }} {{ a.name | breakable }}</a><div class="alert-where"><small class="muted">{% if a.tables %}{{ a.tables | length }} tables late · data quality{% else %}{{ kinds[a.kind] }}{% endif %} · </small><a href="/w/{{ a.pid }}">{{ a.workspace }}</a></div>
     {% if a.tables %}<details class="alert-tables"><summary>Show the tables{{ ' and incidents' if a.incidents }}</summary><ul>{% for t in a.tables %}<li><a href="{{ t.url }}">{{ t.late.table | breakable }}</a>
       {% for l in t.lines %}<div>{{ l }}</div>{% endfor %}{% if t.incident %}<div>{% if t.with == 'nobody yet' %}<b class="nobody">nobody yet</b>{% else %}with {{ t.with }}{% endif %}, {{ incident(t.incident) }}</div>{% endif %}</li>{% endfor %}</ul></details>{% endif %}</td>
   <td><span class="status {{ {'firing': 'failure', 'error': 'failure', 'warning': 'started', 'watching': 'success'}.get(a.state, '') }}">{{ states[a.state] }}</span>{% if a.off %}<div><small class="muted">{{ a.off }}</small></div>{% endif %}</td>
@@ -20,7 +25,15 @@
   <td class="alert-who">{% if a.since %}<span title="{{ a.since | ts }}">{{ a.since | rel | replace('ago', '') | trim }}</span>{{ ', ' if a.with }}{% elif a.state == 'watching' and a.last %}<span title="{{ a.last | ts }}">last fired {{ a.last | rel }}</span>{% endif %}
     {%- if a.with == 'nobody yet' %}<b class="nobody">nobody yet</b>{% elif a.with %}with {{ a.with }}{% endif %}
     {% if a.incident %}<div>{{ incident(a.incident) }}</div>{% elif a.incidents %}<div>{{ a.incidents }} incident{{ 's' if a.incidents != 1 }}</div>{% endif %}</td>
-  <td style="text-align:right">{% if a.kind == 'stream' and a.write %}<form method="post" action="/w/{{ a.pid }}/rules/{{ a.id }}/switch"><input type="hidden" name="on" value="{{ 0 if a.on else 1 }}"><input type="hidden" name="back" value="/alerts"><button type="submit" class="small secondary" aria-label="{{ 'Turn off' if a.on else 'Turn on' }} {{ a.name }}">{{ 'Turn off' if a.on else 'Turn on' }}</button></form>{% endif %}</td></tr>{% endfor %}
+  <td class="item-actions">{% if a.takes %}<form method="post" action="/w/{{ a.pid }}/alerts/take">{% for t in a.takes %}<input type="hidden" name="target" value="{{ t }}">{% endfor %}<button type="submit" class="small secondary" aria-label="Take {{ a.name }}: you look after it">Take it</button></form>{% elif a.state in ('firing', 'error', 'warning') %}<a role="button" class="small secondary" href="{{ a.incident.url if a.incident else a.url }}" aria-label="Open {{ a.name }}">Open it</a>{% endif %}
+    {% if a.kind == 'stream' and a.write %}<form method="post" action="/w/{{ a.pid }}/rules/{{ a.id }}/switch"><input type="hidden" name="on" value="{{ 0 if a.on else 1 }}"><input type="hidden" name="back" value="/alerts"><button type="submit" class="small secondary" aria-label="{{ 'Turn off' if a.on else 'Turn on' }} {{ a.name }}">{{ 'Turn off' if a.on else 'Turn on' }}</button></form>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
+<script>
+document.querySelectorAll("#alerts .fold-rows").forEach((b) => b.addEventListener("click", () => {      // what needs nobody: a line for all of it, until it's opened
+  const open = b.getAttribute("aria-expanded") !== "true";
+  b.setAttribute("aria-expanded", String(open));
+  document.querySelectorAll(`#alerts tr[data-in="${b.dataset.fold}"]`).forEach((r) => { r.hidden = !open; });
+}));
+</script>
 {% else %}<div class="empty">{{ 'Nothing matches.' if ws_id or kind or state else 'Nothing watches your data yet: make an alert (+ New item), a streaming alert, or data quality checks on a table.' }}</div>{% endif %}
 {% endblock %}

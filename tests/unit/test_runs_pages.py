@@ -245,7 +245,7 @@ def test_tables_late_together_share_a_line_only_when_one_pipeline_fills_them(sho
     assert {t["late"]["table"] for t in g["tables"]} == {"orders", "lines"} and g["with"] == "Kim; nobody yet for 1"
     page = shop.get("/alerts").text
     t = text(page)
-    assert "4 firing" in t and "2 tables late · data quality" in t and "All filled by pl_shop : every 5 minutes" in t and "but brought in nothing new" in t
+    assert "Firing 4" in t and "2 tables late · data quality" in t and "All filled by pl_shop : every 5 minutes" in t and "but brought in nothing new" in t
     assert f'/w/w1/pipelines/{g["pipe"]["id"]}"' in page and all(f"/w/w1/quality/incidents/{x['incident']['id']}" in page for x in g["tables"])
     ov._needs.clear()
     assert asyncio.run(ov.needs(shop.me))[0]["n"] == 4                                    # (as many as the page has lines)

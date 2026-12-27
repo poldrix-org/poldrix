@@ -210,13 +210,13 @@ def test_ask_to_join_the_workspace_of_ones_products(app, members):
     assert "but aren't in" not in app.get("/products").text
     _stray(p)
     page = app.get("/products").text
-    assert "You own 1 product but aren't in its workspace" in words(page) and "Ask to join the workspace" in page and "Hand it over" in page
-    assert re.search(r'id="products-todo" open', page)
+    assert "you own 1 product but aren't in its workspace" in words(page) and "Ask to join" in page and "Hand over…" in page
+    assert 'id="products-todo"' in page and 'id="prod-later"' in page
     assert "Asked the admins of Sales" in _flash(app.post("/products/join", follow_redirects=False))
     assert members[P] == {"oidc~s-sam": "admin"}                               # (asked: nobody joined)
     assert "asked already" in _flash(app.post("/products/join", follow_redirects=False)) and len(wsrequests.open_joins(P)) == 1
     page = words(app.get("/products").text)
-    assert "You asked to join Sales" in page and "Ask to join the workspace" not in page
+    assert "You asked to join Sales" in page and "Ask to join" not in page
     assert run(wsrequests.waiting_for(SAM)) == [{"what": "join", "url": f"/w/{P}/settings#tab-members"}] and run(wsrequests.waiting_for(EVE)) == []
 
     rid = wsrequests.open_joins(P)[0]["id"]
@@ -268,7 +268,7 @@ def test_hand_several_products_over_each_with_its_checks(app, members, monkeypat
         return {"sub": "s-new", "name": "Noor", "username": "noor", "email": ""}
     monkeypatch.setattr(datagov, "person", person)
     page = app.get("/products").text
-    assert "You own 2 products but aren't in their workspace" in words(page) and "data-confirm" in page and "Hand them all over" in page
+    assert "you own 2 products but aren't in their workspace" in words(page) and "data-confirm" in page and page.count('name="product" value="') == 2
     both = {"product": [a["id"], b["id"]]}
     assert "Nobody uses" in _flash(app.post("/products/hand-over", data={**both, "person": "x"}, follow_redirects=False))
     app.who["u"] = MARCO                                                        # (not theirs to give)
@@ -285,7 +285,36 @@ def test_an_owner_who_isnt_the_domains_can_only_ask_to_join(app, members):
     _stray(p)
     db.x("delete from domain_people where sub=?", PRIYA.sub)
     page = words(app.get("/products").text)
-    assert "Ask to join the workspace" in page and "Hand it over" not in page and "Only the domain's owners can hand it" in page
+    assert "Ask to join" in page and "Hand over…" not in page and "Only the domain's owners can hand it" in page
+
+
+def test_the_list_puts_ones_own_first_and_says_only_the_stricter_label(app, members):
+    a, b = _published(app, "A list"), _published(app, "B list")
+    for p in (a, b):
+        db.x("update product_versions set tags=? where product_id=?", '["internal", "no-export"]' if p is a else '["internal"]', p["id"])
+    db.x("update products set owner_sub='s-marco', owner_name='Marco' where id=?", a["id"])
+    page = app.get("/products").text
+    rows = page.split('id="products"')[1].split("</table>")[0]
+    assert rows.index("B list") < rows.index("A list")                          # (Priya's own)
+    assert "Internal use only" not in rows and "No export" in rows and "inside the company unless" in page
+    db.x("update product_versions set tags='[]' where product_id=?", b["id"])
+    page = app.get("/products").text
+    assert "Internal use only" in page and "inside the company unless" not in page
+
+
+def test_a_product_shows_whats_in_it_and_who_certified_it(app, members):
+    p = _published(app)
+    url = f"/products/{p['id']}"
+    page = app.get(url).text
+    about = words(page.split('id="tab-about"')[1].split('id="tab-tables"')[0])
+    assert "orders 2 columns id, amount" in about and about.index("What's in it") < about.index("Warranty") and "Measures" not in about
+    assert re.search(r'<section[^>]* id="certification"[^>]* hidden>', page) and "Certify…" in page and "No quality checks on its 1 table" in words(page)
+    app.post(url + "/certify", data={"state": "certified", "reason": "Reconciled", "until": "2999-01-31"}, follow_redirects=False)
+    page = words(app.get(url).text)
+    assert "certified by Priya · until 2999-01-31" in page and "Change certification" in page
+    app.who["u"] = MARCO                                                        # (a reader: who and until when, no form)
+    page = app.get(url).text
+    assert "until 2999-01-31" in page and 'id="certification"' not in page
 
 
 # ── a new workspace's domain and second admin ───────────────────────────────────────────────────────────────────────

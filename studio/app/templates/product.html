@@ -4,13 +4,44 @@
 {% block crumbs %}<a href="/products">Data Products</a><span class="sep">/</span><span class="here">{{ p.name }}</span>{% endblock %}
 {% from "_quality_macros.html" import pct_text, score_class, score_trend %}
 {% block content %}
+{% set certs = v and (may_certify or (p.owner_sub == user.sub and cert.state != 'certified')) %}
 <div class="page-head">
   <div><h1>{{ icon('product') }} {{ p.name }} {% if v %}<span class="badge">{{ v.version }}</span>{% endif %}
       {% if v %}{% if cert.state %}{{ mark_badges(cert) }}{% endif %}{% if not (cert.state == 'promoted' or (cert.state == 'certified' and not cert.expired)) %} <a href="#certification">{{ uncertified_badge('This product') }}</a>{% endif %}{% endif %}
       {% if p.status != 'published' %}<span class="badge prod-{{ p.status }}">{{ 'Draft changes' if v and p.status == 'draft' else ('Changes in review' if v else o.status) }}</span>{% endif %}</h1>
-    <div class="sub">{{ o.domain or 'No domain yet' }} · owner {{ p.owner_name }}{% if ws_.owner_left %} <a href="#owner" class="prod-left">(left the workspace)</a>{% endif %}{% if pw.see_draft %} · workspace <a href="/w/{{ p.project_id }}">{{ names.get(p.project_id, p.project_id) }}</a>{% endif %}</div></div>
+    <div class="sub">{{ o.domain or 'No domain yet' }} · owner {{ p.owner_name }}{% if ws_.owner_left %} <a href="#owner" class="prod-left">(left the workspace)</a>{% endif %}{% if pw.see_draft %} · workspace <a href="/w/{{ p.project_id }}">{{ names.get(p.project_id, p.project_id) }}</a>{% endif %}{% if v and cert.state %} · {{ cert.state }} by {{ cert.who }}{% if cert.until %} · {{ 'ran out on' if cert.expired else 'until' }} {{ cert.until }}{% endif %}{% if cert.reason %}<details class="sub-more"><summary>Why</summary><span>{{ cert.reason }}</span></details>{% endif %}{% endif %}</div></div>
+  {% if certs %}<div class="actions"><button type="button" class="secondary" data-opens="#certification" aria-expanded="false" aria-controls="certification">{{ 'Change certification' if cert.state == 'certified' else 'Certify…' if may_certify else 'Change endorsement' }}</button></div>{% endif %}
 </div>
 
+{% if certs %}{% set ntab = v.tables | length ~ (' tables' if v.tables | length != 1 else ' table') %}
+<section class="panel prod-cert" id="certification" aria-labelledby="h-cert" hidden>
+  <h2 id="h-cert">Certification</h2>
+  <div class="prod-cols">
+  <form method="post" action="/products/{{ p.id }}/certify" class="prod-cert-form">
+    <label>State <select name="state">
+      <option value="" {{ 'selected' if not cert.state }}>Not endorsed</option>
+      <option value="promoted" {{ 'selected' if cert.state == 'promoted' }}>Promoted</option>
+      {% if may_certify %}<option value="certified" {{ 'selected' if cert.state == 'certified' or not cert.state }}>Certified</option>{% endif %}</select></label>
+    {% if may_certify %}<label>Until <input type="date" name="until" value="{{ cert.until or year_on }}"></label>
+    <label>Why <textarea name="reason" rows="2" maxlength="300" placeholder="Reconciled with the ledger; owner and steward named">{{ cert.reason }}</textarea></label>{% endif %}
+    <button type="submit" class="small">Save</button>
+    <small class="muted">{% if may_certify %}As one of the domain's owners or stewards you certify it.{% else %}You may promote it; its domain's owners and stewards certify it.{% endif %}{% if p.public %} Taking certification back makes it ask first again.{% endif %}</small>
+  </form>
+  <div><h3>What there is to go on</h3><ul class="prod-evidence">
+    <li>Owner: {{ p.owner_name }}{% if ws_.owner_left %}, no longer in its workspace{% endif %}</li>
+    <li>{% if v.self_published %}Published without review{% else %}Reviewed by {{ v.reviewed_by }}{% endif %}, {{ v.at | ts }}</li>
+    <li>Warranty: {{ ws_.label | lower }}</li>
+    <li>{% if quality and quality.checks %}Quality: {{ quality.passing }} of {{ quality.checks - quality.broken }} checks pass on its {{ ntab }}{% if quality.broken %}, {{ quality.broken }} can't run{% endif %}{% else %}No quality checks on its {{ ntab }}{% endif %}</li>
+    {% if ws_.changed %}<li>Data changed {{ ws_.changed | rel }}</li>{% endif %}
+  </ul></div></div>
+</section>
+<script>
+(() => {     // a link to #certification (the badge, a mail, the best practices) opens the form
+  const form = document.getElementById("certification"), open = () => { if (location.hash === "#certification") { form.hidden = false; document.querySelector('[data-opens="#certification"]').setAttribute("aria-expanded", "true"); form.scrollIntoView({block: "nearest"}); } };
+  window.addEventListener("hashchange", open); open();
+})();
+</script>
+{% endif %}
 {% if v %}
 <p class="description prod-description">{{ v.description }}</p>
 {% if v.upstream %}<p class="prod-built-on">Built on: {% for u in v.upstream %}<a href="/products/{{ u.product_id }}">{{ u.product }}</a> {{ u.version }}{{ ', ' if not loop.last }}{% endfor %}
@@ -18,13 +49,14 @@
 {% if o.version and o.version.cant_subscribe %}<p class="notice error">Other workspaces can't subscribe to this version: {{ o.version.cant_subscribe }}</p>{% endif %}
 {% if o.access_problems %}<div class="notice error prod-access"><b>Its views can't all run as the workspace</b>{% if subs | selectattr('status', 'equalto', 'active') | list %}: subscribers of these versions still read the tables underneath, shared whole (columns and rows the product leaves out included), until this is fixed{% endif %}.
   <ul>{% for x in o.access_problems %}<li>{{ x.version }} · {{ x.view }}: {{ x.problem }}</li>{% endfor %}</ul></div>{% endif %}
-<p class="muted prod-published"><small>Version {{ v.version }} published {{ v.at | ts }} by {{ v.published_by }} · {% if v.self_published %}<b>published without review</b>{% else %}reviewed by {{ v.reviewed_by }}{% endif %}{% if v.note %} · “{{ v.note }}”{% endif %}</small></p>
 {% if ws_.owner_left %}<p class="notice warning">{{ p.owner_name }} is no longer in its workspace: {% if o.domain %}the {{ o.domain }} domain's owners{% else %}its domain's owners (its workspace has none yet: Settings › Domain){% endif %} act for it (warranty mails, requests) until it has a new owner.{% if hand_over %}
   <a href="#owner">Hand it to someone</a>{% endif %}</p>{% endif %}
 {% set waiting = (subs | selectattr('status', 'equalto', 'requested') | list | length) if decide else 0 %}
 {% set show_draft = pw.see_draft and (p.status != 'published' or pw.edit) %}
 {% set settings = hand_over or user.kind == 'admin' %}
 
+{% if waiting %}{% set w1 = subs | selectattr('status', 'equalto', 'requested') | first %}<div class="notice prod-need"><div><b>{{ waiting }} access request{{ 's wait' if waiting != 1 else ' waits' }} for an answer:</b> {{ names.get(w1.to_pid, w1.to_pid) }}, asked by {{ w1.accepted_by }} {{ w1.accepted_at | rel }}{% if waiting > 1 %}, and {{ waiting - 1 }} more{% endif %}</div>
+  <a role="button" class="small secondary" href="#subscribers">Answer</a></div>{% endif %}
 <nav class="tabs page-tabs" role="tablist" aria-label="{{ p.name }}">
   <a role="tab" href="#about" aria-controls="tab-about">About{% if ws_.state == 'degraded' %} <span class="badge prod-w-degraded">{{ ws_.label }}</span>{% endif %}</a>
   <a role="tab" href="#tables" aria-controls="tab-tables">Tables <small class="muted">({{ v.tables | length }})</small></a>
@@ -37,8 +69,12 @@
 {% endif %}</nav>
 
 <section role="tabpanel" id="tab-about" aria-label="About">
+<div class="sec-head"><h2 id="h-in">What's in it</h2><a href="#subscribe">How to use it →</a></div>
+<div class="table-scroll"><table class="items panel prod-in" aria-labelledby="h-in"><tbody>
+  {% for t in v.tables %}{% set n = t.columns | length %}<tr><td class="name"><a href="#tables">{{ t.table }}</a></td><td><small>{{ n }} column{{ 's' if n != 1 }}</small></td><td><small class="muted">{% for c in t.columns[:6] %}{{ c[0] }}{{ ', ' if not loop.last }}{% endfor %}{% if n > 6 %}, and {{ n - 6 }} more{% endif %}</small></td></tr>
+  {% endfor %}{% set ms = v.model.definition.measures or [] if v.model else [] %}{% if ms %}<tr><td class="name">Measures</td><td><small>{{ ms | length }} measure{{ 's' if ms | length != 1 }}</small></td><td><small class="muted">{% for x in ms %}<span{% if x.description %} title="{{ x.description }}"{% endif %}>{{ x.name }}</span>{{ ', ' if not loop.last }}{% endfor %}</small></td></tr>{% endif %}</tbody></table></div>
 <section class="panel prod-version" aria-label="Version {{ v.version }}">
-  <div class="prod-cols">
+  <div class="prod-terms-list">
     <div id="warranty"><h3>Warranty <span class="badge{% if not (ws_.columns_only and ws_.state == 'kept') %} prod-w-{{ ws_.state }}{% endif %}">{{ ws_.label }}</span></h3>
       {% if ws_.problems %}<ul class="prod-problems">{% for x in ws_.problems %}<li>{{ x.text }}</li>{% endfor %}</ul>
         <small class="muted">Degraded since {{ ws_.since | ts }}.</small>{% endif %}
@@ -55,9 +91,8 @@
       <p class="prod-terms">{{ v.terms }}</p>
       {% if v.tags %}<div class="prod-tags">{% for t in v.tags %}<span class="badge">{{ tags[t] }}</span>{% endfor %}</div>{% endif %}</div>
   </div>
-  {% if v.model %}{% set m = v.model.definition %}
+  {% if v.model %}
   <h3>Semantic model <small class="muted">{{ v.model.name }}</small></h3>
-  <p><small>{% for x in m.measures or [] %}<b>{{ x.name }}</b>{% if x.description %} <span class="muted">({{ x.description | truncate(80) }})</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</small></p>
   <p class="muted"><small>Subscribers get it as a read-only model <code>{{ model_copy_name }}</code> in their workspace, over their views of this version.</small></p>
   {% endif %}
   {% if v.changes %}<h3>Moving from {{ v.major - 1 }}.x</h3>
@@ -66,24 +101,7 @@
       {% if x.to %}renamed to <code>{{ x.to }}</code>{% elif x.expr %}made from <code>{{ x.expr }}</code>{% else %}removed: {{ x.gone }}{% endif %}</li>{% endfor %}{% endfor %}</ul>
   <p class="muted"><small>Subscribers moving from an older version get their queries, notebooks, reports and agents repointed from this.</small></p>{% endif %}
 </section>
-<section class="panel prod-cert" id="certification" aria-labelledby="h-cert" style="margin-top:14px">
-  <h2 id="h-cert">Certification</h2>
-  {% if cert.state == 'certified' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}{% if cert.until %} · until {{ cert.until }}{% endif %}{% if cert.reason %} · “{{ cert.reason }}”{% endif %}</small></p>
-  {% elif cert.state == 'promoted' %}<p>{{ mark_badges(cert) }} <small class="muted">by {{ cert.who }}: endorsed, not certified by its domain. A public product needs certification.</small></p>
-  {% else %}<p>{{ uncertified_badge('This product') }} <small class="muted">Its domain's owners and stewards haven't certified it. Others may use it; it can't be made public until it's certified.</small></p>{% endif %}
-  {% if may_certify or (p.owner_sub == user.sub and cert.state != 'certified') %}
-  <form method="post" action="/products/{{ p.id }}/certify" class="inline prod-cert-form">
-    <label>State <select name="state">
-      <option value="" {{ 'selected' if not cert.state }}>Not endorsed</option>
-      <option value="promoted" {{ 'selected' if cert.state == 'promoted' }}>Promoted</option>
-      {% if may_certify %}<option value="certified" {{ 'selected' if cert.state == 'certified' or not cert.state }}>Certified</option>{% endif %}</select></label>
-    {% if may_certify %}<label>Why <input name="reason" value="{{ cert.reason }}" maxlength="300" placeholder="Reconciled with the ledger; owner and steward named"></label>
-    <label>Until <input type="date" name="until" value="{{ cert.until or year_on }}"></label>{% endif %}
-    <button type="submit" class="small">Save</button>
-  </form>
-  <small class="muted">{% if may_certify %}As one of the domain's owners or stewards you certify it.{% else %}You may promote it; its domain's owners and stewards certify it.{% endif %}{% if p.public %} Taking certification back makes it ask first again.{% endif %}</small>
-  {% endif %}
-</section>
+<p class="muted prod-published"><small>Version {{ v.version }} published {{ v.at | ts }} by {{ v.published_by }} · {% if v.self_published %}<b>published without review</b>{% else %}reviewed by {{ v.reviewed_by }}{% endif %}{% if v.note %} · “{{ v.note }}”{% endif %}</small></p>
 </section>
 
 <section role="tabpanel" id="tab-tables" aria-label="Tables" hidden>

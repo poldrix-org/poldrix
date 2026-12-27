@@ -10,61 +10,35 @@
   {% if can_draft %}<div class="actions"><a role="button" href="/products/new">+ New data product</a></div>{% endif %}
 </div>
 
-{% set todo_total = (to_review | length) + (warranty_todo | length) + (to_decide | length) + (strays.products | length) %}
-{% if todo_total %}
-<details class="panel products-todo-bar" id="products-todo" open>
-  <summary>
-    <span class="products-todo-title"><b>Needs you</b> <span class="badge">{{ todo_total }}</span></span>
-    <span class="products-todo-pills">
-      {% if to_review %}<span class="chip static">{{ to_review | length }} {{ 'review' if to_review | length == 1 else 'reviews' }}</span>{% endif %}
-      {% if to_decide %}<span class="chip static">{{ to_decide | length }} access {{ 'request' if to_decide | length == 1 else 'requests' }}</span>{% endif %}
-      {% if warranty_todo %}<span class="chip static">{{ warranty_todo | length }} product {{ 'issue' if warranty_todo | length == 1 else 'issues' }}</span>{% endif %}
-    </span>
-  </summary>
-  <div class="products-todo-body">
+{% macro each(xs) %}{% for x in xs[:4] %}{{ caller(x) }}{{ ', ' if not loop.last }}{% endfor %}{% if xs | length > 4 %} <details class="prod-more"><summary>and {{ xs | length - 4 }} more</summary>{% for x in xs[4:] %}{{ caller(x) }}{{ ', ' if not loop.last }}{% endfor %}</details>{% endif %}{% endmacro %}
+{% if to_review or warranty_todo or to_decide or strays.products %}
+<section class="prod-needs" id="products-todo" aria-label="Needs you">
+  {% if to_review %}<div class="notice prod-need"><div><b>Waiting for your review:</b> {% call(p) each(to_review) %}<a href="/products/{{ p.id }}">{{ p.name }}</a> <small class="muted">sent by {{ p.sent_by }} {{ p.sent_at | rel }}</small>{% endcall %}</div>
+    {% if to_review | length == 1 %}<a role="button" class="small secondary" href="/products/{{ to_review[0].id }}">Review</a>{% endif %}</div>{% endif %}
+  {% if to_decide %}<div class="notice prod-need"><div><b>Access requests for your products:</b> {% call(x) each(to_decide) %}<a href="/products/{{ x.product.id }}#subscribers">{{ x.product.name }} {{ x.version }}</a> <small class="muted">for {{ names.get(x.to_pid, x.to_pid) }}, {{ x.accepted_by }} {{ x.accepted_at | rel }}</small>{% endcall %}</div>
+    {% if to_decide | length == 1 %}<a role="button" class="small secondary" href="/products/{{ to_decide[0].product.id }}#subscribers">Answer</a>{% endif %}</div>{% endif %}
+  {% if warranty_todo %}<div class="notice prod-need"><div><b>Your products need you:</b> {% call(x) each(warranty_todo) %}<a href="/products/{{ x.product.id }}#{{ {'owner': 'owner', 'certify': 'certification'}.get(x.kind, 'warranty') }}">{{ x.product.name }}</a> <small class="muted">{{ x.why }}</small>{% endcall %}</div></div>{% endif %}
   {% if strays.products %}{% set n = strays.products | length %}{% set k = (strays.ask + strays.asked) | length %}
-  <section class="products-todo prod-strays" aria-labelledby="h-strays">
-    <h2 id="h-strays">You own {{ n }} product{{ 's' if n != 1 }} but aren't in {{ 'their workspaces' if k > 1 else 'their workspace' if n > 1 else 'its workspace' }}</h2>
-    <p><small class="muted">{% for p in strays.products %}<a href="/products/{{ p.id }}">{{ p.name }}</a>{{ ' · ' if not loop.last }}{% endfor %}. Until this is settled, the domain owners get their warranty mails.</small></p>
-    {% if strays.asked %}<p><small>You asked to join {% for x in strays.asked %}{{ names.get(x, x) }}{{ ', ' if not loop.last }}{% endfor %}: {{ 'its' if strays.asked | length == 1 else 'their' }} admins haven't answered yet.</small></p>{% endif %}
-    <div class="prod-strays-acts">
-    {% if strays.ask %}<form method="post" action="/products/join" class="inline"><button type="submit" class="small">Ask to join the {{ strays.ask | length ~ ' workspaces' if strays.ask | length > 1 else 'workspace' }}</button></form>{% endif %}
-    {% if strays.hand %}{% set h = strays.hand | length %}<details class="prod-strays-hand"><summary class="btn small secondary" role="button">Hand {{ ('them all' if h == n else h ~ ' of them') if n > 1 else 'it' }} over…</summary>
-      <form method="post" action="/products/hand-over" data-confirm="Hand over {{ strays.hand | map(attribute='name') | join(', ') }}? The new owner gets {{ 'their' if h > 1 else 'its' }} warranty mails and access requests." data-confirm-yes="Hand over" data-confirm-no="Keep {{ 'them' if h > 1 else 'it' }}">
+  <div class="notice prod-need prod-strays" data-later="{{ strays.products | map(attribute='id') | sort | join(',') }}"><div><b>Needs you:</b> <span title="Until this is settled, the domain owners get their warranty mails.">you own {{ n }} product{{ 's' if n != 1 }} but aren't in {{ 'their workspaces' if k > 1 else 'their workspace' if n > 1 else 'its workspace' }}</span>
+      <details class="prod-more"><summary>which</summary>{% for p in strays.products %}<a href="/products/{{ p.id }}">{{ p.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Until this is settled, the domain owners get their warranty mails.</details>
+      {% if strays.asked %}<small class="muted">You asked to join {% for x in strays.asked %}{{ names.get(x, x) }}{{ ', ' if not loop.last }}{% endfor %}: {{ 'its' if strays.asked | length == 1 else 'their' }} admins haven't answered yet.</small>{% endif %}
+      {% if not strays.hand %}<small class="muted">Only the domain's owners can hand {{ 'them' if n > 1 else 'it' }} to someone else.</small>{% endif %}</div>
+    <div class="prod-need-acts">{% if strays.ask %}<form method="post" action="/products/join" class="inline"><button type="submit" class="small secondary"{% if strays.ask | length > 1 %} title="The {{ strays.ask | length }} workspaces they're in"{% endif %}>Ask to join</button></form>{% endif %}
+      {% if strays.hand %}<button type="button" class="small secondary" data-opens="#prod-hand" aria-expanded="false" aria-controls="prod-hand">Hand over…</button>{% endif %}
+      <button type="button" class="as-link" id="prod-later" title="Not again today, unless it changes">Later</button></div></div>
+  {% if strays.hand %}{% set h = strays.hand | length %}<form method="post" action="/products/hand-over" class="panel prod-strays-hand" id="prod-hand" hidden data-confirm="Hand over {{ strays.hand | map(attribute='name') | join(', ') }}? The new owner gets {{ 'their' if h > 1 else 'its' }} warranty mails and access requests." data-confirm-yes="Hand over" data-confirm-no="Keep {{ 'them' if h > 1 else 'it' }}">
         {% for p in strays.hand %}<label class="check"><input type="checkbox" name="product" value="{{ p.id }}" checked> {{ p.name }}</label>{% endfor %}
         {{ people_pick("prod-hand-all", "Hand " ~ ("them" if h > 1 else "it") ~ " to", "person", required=true, only=true, placeholder="Type a name", cls="prod-hand-over") }}
-        <button type="submit" class="small">Hand over</button></form></details>
-    {% else %}<small class="muted">Only the domain's owners can hand {{ 'them' if n > 1 else 'it' }} to someone else.</small>{% endif %}</div>
-  </section>
-  {% endif %}
-  {% if to_review %}
-  <section class="products-todo" aria-labelledby="h-review">
-    <h2 id="h-review">Waiting for your review <span class="badge">{{ to_review | length }}</span></h2>
-    <ul class="plain">{% for p in to_review %}
-      <li><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a> <small class="muted">· {{ p.domain.name }} · sent by {{ p.sent_by }} {{ p.sent_at | rel }}</small></li>
-    {% endfor %}</ul>
-  </section>
-  {% endif %}
-
-  {% if warranty_todo %}
-  <section class="products-todo" aria-labelledby="h-wtodo">
-    <h2 id="h-wtodo">Your products need you <span class="badge">{{ warranty_todo | length }}</span></h2>
-    <ul class="plain">{% for x in warranty_todo %}
-      <li><a href="/products/{{ x.product.id }}#{{ {'owner': 'owner', 'certify': 'certification'}.get(x.kind, 'warranty') }}">{{ icon('product', 'sm') }} {{ x.product.name }}</a> <small class="muted">· {{ x.why }}</small></li>
-    {% endfor %}</ul>
-  </section>
-  {% endif %}
-
-  {% if to_decide %}
-  <section class="products-todo" aria-labelledby="h-decide">
-    <h2 id="h-decide">Access requests for your products <span class="badge">{{ to_decide | length }}</span></h2>
-    <ul class="plain">{% for x in to_decide %}
-      <li><a href="/products/{{ x.product.id }}#subscribers">{{ icon('product', 'sm') }} {{ x.product.name }} {{ x.version }}</a> <small class="muted">· for {{ names.get(x.to_pid, x.to_pid) }} · {{ x.accepted_by }} {{ x.accepted_at | rel }}</small></li>
-    {% endfor %}</ul>
-  </section>
-  {% endif %}
-  </div>
-</details>
+        <button type="submit" class="small">Hand over</button></form>{% endif %}
+  <script>
+  (() => {     // "Later": away for a day in this browser, sooner when it's about other products
+    const KEY = "poldrix.products.later", line = document.querySelector(".prod-strays"), form = document.getElementById("prod-hand");
+    const hide = () => { line.hidden = true; if (form) form.hidden = true; };
+    try { const was = JSON.parse(localStorage.getItem(KEY) || "{}"); if (was.ids === line.dataset.later && Date.now() - was.at < 864e5 && !location.hash) hide(); } catch (e) {}
+    document.getElementById("prod-later").addEventListener("click", () => { hide(); try { localStorage.setItem(KEY, JSON.stringify({ids: line.dataset.later, at: Date.now()})); } catch (e) {} });
+  })();
+  </script>{% endif %}
+</section>
 {% endif %}
 
 <nav class="tabs page-tabs" role="tablist" aria-label="Data products">
@@ -75,26 +49,28 @@
 </nav>
 
 <section role="tabpanel" id="tab-catalog" aria-labelledby="h-catalog">
-  <h2 id="h-catalog">Published products</h2>
-  <form class="inline" method="get" action="/products">
+  <h2 id="h-catalog" class="sr-only">Published products</h2>
+  <form class="prod-find" method="get" action="/products">
     <input type="search" name="q" value="{{ q }}" placeholder="Find a product, a table, a column, a tag" aria-label="Find a data product">
     <select name="domain" aria-label="Domain" onchange="this.form.submit()"><option value="">All domains</option>
       {% for d in domains %}<option value="{{ d.id }}" {{ 'selected' if dom_filter == d.id | string }}>{{ d.name }}</option>{% endfor %}</select>
-    <button type="submit" class="secondary">Find</button>
+    <button type="submit" class="sr-only">Find</button>
   </form>
-  <div class="table-scroll"><table class="items panel" id="products">
+  {% set usual = all_internal %}
+  {% if usual %}<p class="prod-usual"><small class="muted">All are for use inside the company unless a label says otherwise.</small></p>{% endif %}
+  <div class="table-scroll"><table class="items panel prod-list" id="products">
     <caption class="sr-only">Published data products</caption>
     <thead><tr><th>Product</th><th>Domain</th><th>Version</th><th>Warranty</th><th>Kept, 30 days</th><th>Used by</th><th>Owner</th></tr></thead>
     <tbody>{% for p in found %}
       <tr><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a>{% if p.public %} <span class="badge prod-public">Public</span>{% endif %}
           {% if certs[p.id].state %}{{ mark_badges(certs[p.id]) }}{% endif %}{% if not (certs[p.id].state == 'promoted' or (certs[p.id].state == 'certified' and not certs[p.id].expired)) %} {{ uncertified_badge('This product') }}{% endif %}
-          <div><small class="muted">{{ p.version.description | truncate(160) }}</small></div>
-          {% if p.version.tags %}<div class="prod-tags">{% for t in p.version.tags %}<span class="badge">{{ tags[t] }}</span>{% endfor %}</div>{% endif %}</td>
+{% for t in p.version.tags if not (usual and t == 'internal') %} <span class="badge">{{ tags[t] }}</span>{% endfor %}
+          <div class="prod-line"><small class="muted" title="{{ p.version.description }}">{{ p.version.description }}</small></div></td>
         <td><small>{{ p.domain.name if p.domain else '' }}</small></td>
         <td>{{ p.version.version }}</td>
         <td><small>{% set st = wstatus[p.id] %}{% if st.columns_only and st.state != 'degraded' %}<span class="badge" title="Its columns and their types are promised; freshness and quality checks aren't">columns only</span>{% else %}<span class="badge prod-w-{{ st.state }}">{{ st.label }}</span>{% endif %}{% if st.problems %}<br><span class="muted">{{ st.problems[0].text }}</span>{% elif p.version.warranty.fresh_by %}<br><span class="muted">fresh {{ p.version.warranty.fresh_by }}</span>{% endif %}</small></td>
         {% set n = numbers.get(p.id, {}) %}<td>{% if n.kept_pct is defined and n.kept_pct is not none %}<b class="dq-pct {{ score_class(n.kept_pct) }}" title="Of {{ n.measurements }} measurement{{ 's' if n.measurements != 1 }}">{{ pct_text(n.kept_pct) }}</b>{% else %}<small class="muted">not measured yet</small>{% endif %}</td>
-        <td><small>{% if n.used_by %}{{ n.used_by }} workspace{{ 's' if n.used_by != 1 }}{% else %}<span class="muted">nobody yet</span>{% endif %}</small></td>
+        <td><small>{% if n.used_by %}{{ n.used_by }} workspace{{ 's' if n.used_by != 1 }}{% else %}<span class="muted">nobody yet</span>{% endif %}{% if p.id in have %}<div class="muted">you have it</div>{% endif %}</small></td>
         <td><small>{{ p.owner_name }}</small></td></tr>
     {% else %}<tr><td colspan="7" class="muted">{{ 'Nothing matches.' if q or dom_filter else 'No data products published yet.' }}</td></tr>{% endfor %}</tbody>
   </table></div>

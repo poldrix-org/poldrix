@@ -1326,7 +1326,6 @@ td.contents small { display: block; white-space: nowrap; overflow: hidden; text-
 @media (max-width: 720px) { .sc-filters input[type=search] { min-width: 0; width: 100%; } }
 
 /* Data Products (products.html, product.html, product_new.html) */
-.products-todo { padding: 10px 16px; margin: 0 0 18px; } .products-todo h2 { margin: 0 0 4px; font-size: 15px; }
 .prod-version, #draft { padding: 12px 18px; margin: 0 0 18px; }
 .prod-version h2, #draft h2 { margin: 0 0 6px; font-size: 16px; } .prod-version h3 { font-size: 13.5px; margin: 14px 0 6px; }
 .prod-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 28px; }
@@ -1726,15 +1725,6 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .catalog-bar a.clear { color: var(--muted); font-size: 12.5px; margin-left: 4px; }
 
 /* Data Products: single collapsed Needs you bar above tabs */
-.products-todo-bar { padding: 0; margin: 0 0 16px; }
-.products-todo-bar > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; cursor: pointer; list-style: none; }
-.products-todo-bar > summary::-webkit-details-marker { display: none; }
-.products-todo-title { display: inline-flex; align-items: center; gap: 8px; }
-.products-todo-title::before { content: "▸"; font-size: 11px; color: var(--muted); }
-.products-todo-bar[open] .products-todo-title::before { content: "▾"; }
-.products-todo-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-.products-todo-body { padding: 0 14px 12px; border-top: 1px solid var(--border); }
-.products-todo-body .products-todo { padding: 10px 0 0; margin: 0; }
 
 /* Subtle inline "How it works" disclosure inside .sub headers */
 .sub-more { display: inline; margin: 0 0 0 6px; border: 0; padding: 0; background: none; }
@@ -2146,9 +2136,6 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 /* a request to use a product: what saying yes means */
 .sub-asks > td { padding-top: 8px; } .sub-asks dl.notice.kv { margin: 0 0 6px; white-space: normal; }
 /* products somebody owns without being in their workspaces */
-.content .prod-strays-hand { margin: 0; padding: 0; border: 0; background: none; } .prod-strays > p { margin: 0 0 10px; }
-.prod-strays-acts { display: flex; gap: 8px 10px; flex-wrap: wrap; align-items: center; } .prod-strays-hand[open] { flex: 1 1 100%; }
-.prod-strays-hand summary { display: inline-block; list-style: none; } .prod-strays-hand form { margin: 10px 0 0; max-width: 460px; }
 .prod-strays-hand label.check { display: flex; gap: 8px; align-items: center; margin: 5px 0; }
 /* a new workspace: whose data, and who else */
 .ws-new-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 0 14px; margin: 4px 0 8px; align-items: start; }
@@ -2223,3 +2210,16 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 /* catalog: data products in a line each, then the tables */
 .cat-product .cat-views { display: inline-block; vertical-align: middle; } .cat-product .cat-views[open] { display: block; } .cat-product td { padding-top: 7px; padding-bottom: 7px; vertical-align: middle; } .cat-table .group-row button.as-link { font-weight: 600; color: var(--accent-2); }
 .cat-table .cat-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .cat-product .cat-desc { display: block; } .cat-product .cat-desc[hidden] { display: none; }
+/* data products: what needs you in a line each, the search under the tabs, two lines per product */
+.prod-needs { margin: 0 0 14px; } .prod-need { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 0 0 8px; padding: 9px 14px; } .prod-need > div:first-child { flex: 1 1 320px; } .prod-need-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .prod-need-acts form { margin: 0; } .prod-need .as-link { color: var(--accent-2); text-decoration: underline; }
+.content details.prod-more { display: inline; border: 0; padding: 0; margin: 0; background: none; font-size: 13px; } .content details.prod-more > summary { display: inline; cursor: pointer; color: var(--accent-2); font-weight: 400; list-style: none; text-decoration: underline; } .prod-more > summary::-webkit-details-marker { display: none; }
+.prod-strays-hand { padding: 12px 16px; max-width: 520px; margin: 0 0 10px; }
+.prod-find { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; } .prod-find input { flex: 1 1 260px; margin: 0; } .prod-find select { width: auto; min-width: 220px; margin: 0; } .prod-usual { margin: 0 0 6px; }
+.prod-list td { vertical-align: middle; padding-top: 7px; padding-bottom: 7px; } .prod-line { max-width: 100%; } .prod-line small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 701px) { .prod-list td.name { width: 40%; max-width: 0; } .prod-list td:nth-child(2), .prod-list td:nth-child(6), .prod-list td:nth-child(7) { white-space: nowrap; } } @media (max-width: 700px) { .prod-find select { flex: 1 1 100%; } }
+/* a data product: what's in it first, its certification's form on request */
+.prod-in td { vertical-align: baseline; } .prod-in td.name { white-space: nowrap; } .prod-in td:nth-child(2) { white-space: nowrap; } .prod-in td:last-child { width: 75%; } .prod-in + .prod-version, .table-scroll + .prod-version { margin-top: 14px; }
+.prod-cert-form label { display: block; margin: 0 0 8px; } .prod-cert-form select, .prod-cert-form input[type=date] { width: auto; min-width: 180px; } .prod-cert-form textarea { width: 100%; } .prod-cert-form button { display: block; margin: 0 0 8px; } .prod-cert h3 { font-size: 13.5px; margin: 0 0 6px; } .prod-evidence { margin: 0; padding-left: 18px; } .prod-evidence li { margin: 3px 0; }
+@media (max-width: 700px) { .prod-in td.name, .prod-in td:nth-child(2) { white-space: normal; } }
+.prod-cert { scroll-margin-top: 150px; } .prod-cert .prod-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px 32px; }
+.prod-cert .prod-cols > form, .prod-cert .prod-cols > div { padding: 0; margin: 0; border: 0; background: none; box-shadow: none; }

@@ -11,6 +11,9 @@
   {% if models %}<label>Semantic model <small class="muted">its measures are what numbers mean here; tables are optional then</small><select name="model_id"><option value="0">none</option>{% for m in models %}<option value="{{ m.id }}" {{ 'selected' if a and a.model_id == m.id }}>{{ m.name }}</option>{% endfor %}</select></label>{% endif %}
   <fieldset class="agent-tables-box">
     <legend>Tables</legend>
+    {% set sure = (a and a.certified_only) or (not a and has_certified) %}
+    <label class="pick-sure"><input type="checkbox" name="certified_only" id="agent-tbl-sure" value="1"{{ ' checked' if sure }}>
+      <span><strong>Certified sources only</strong> <small class="muted">tables, data products and semantic models; turn it off to pick from everything</small></span></label>
     {% if tables %}
     <div class="agent-tables-bar">
       <input type="search" id="agent-tbl-q" placeholder="Filter tables or schemas…" aria-label="Filter tables" autocomplete="off">
@@ -19,24 +22,26 @@
       <button type="button" class="small secondary" id="agent-tbl-clear">Clear</button>
     </div>
     {% set selected_set = a.tables if a else [] %}
+    {% set certs = cert_map if cert_map is defined else {} %}
     {% set ns = namespace(groups=[], cur=none) %}
-    {% for t in tables | sort %}
+    {% for t in tables %}
       {% set parts = t.rsplit('.', 1) %}
       {% set grp = parts[0] if parts | length == 2 else '' %}
       {% set short = parts[1] if parts | length == 2 else t %}
       {% if ns.cur is none or ns.cur.grp != grp %}
-        {% set ns.cur = {'grp': grp, 'rows': [], 'sel': 0} %}
+        {% set ns.cur = {'grp': grp, 'rows': [], 'sel': 0, 'ok': 0} %}
         {% set _ = ns.groups.append(ns.cur) %}
       {% endif %}
       {% set is_sel = t in selected_set %}
       {% if is_sel %}{% set _ = ns.cur.update({'sel': ns.cur.sel + 1}) %}{% endif %}
+      {% if certs.get(t, {}).certified %}{% set _ = ns.cur.update({'ok': ns.cur.ok + 1}) %}{% endif %}
       {% set _ = ns.cur.rows.append({'full': t, 'short': short, 'sel': is_sel}) %}
     {% endfor %}
     <div class="agent-tables-list" id="agent-tables-list">
       {% for g in ns.groups %}
-      <details class="agent-tgroup" data-group="{{ g.grp | lower }}"{{ ' open' if g.sel > 0 or (not selected_set and ns.groups | length <= 2) }}>
+      <details class="agent-tgroup" data-group="{{ g.grp | lower }}"{{ ' open' if g.sel > 0 or (not selected_set and (g.ok > 0 or ns.groups | length <= 2)) }}{{ ' hidden' if sure and not g.ok and not g.sel }}>
         <summary>
-          <span class="agent-tgroup-name"><code>{{ g.grp | replace('.', ' · ') }}</code> <small class="muted">({{ g.rows | length }})</small>{% if g.sel %} <span class="badge agent-tgroup-sel">{{ g.sel }} selected</span>{% else %}<span class="badge agent-tgroup-sel" hidden></span>{% endif %}</span>
+          <span class="agent-tgroup-name"><code>{{ g.grp | replace('.', ' · ') }}</code> <small class="muted">({{ g.ok ~ ' of ' if g.ok }}{{ g.rows | length }}{{ ' certified' if g.ok }})</small>{% if g.sel %} <span class="badge agent-tgroup-sel">{{ g.sel }} selected</span>{% else %}<span class="badge agent-tgroup-sel" hidden></span>{% endif %}</span>
           <span class="agent-tgroup-acts">
             <button type="button" class="as-link agent-tgroup-all">All</button>
             <span class="muted">·</span>
@@ -45,8 +50,8 @@
         </summary>
         <div class="agent-tgroup-grid">
           {% for item in g.rows %}
-          {% set ci = cert_map.get(item.full, {}) if cert_map is defined else {} %}
-          <label class="agent-trow" data-text="{{ item.full | lower }}" title="{{ item.full }}{% if ci.certified %} ({{ ci.label }}){% endif %}">
+          {% set ci = certs.get(item.full, {}) %}
+          <label class="agent-trow" data-text="{{ item.full | lower }}"{{ ' data-sure' if ci.certified }}{{ ' hidden' if sure and not ci.certified and not item.sel }} title="{{ item.full }}{% if ci.certified %} ({{ ci.label }}){% endif %}">
             <input type="checkbox" name="tables" value="{{ item.full }}" {{ 'checked' if item.sel }}>
             <span class="agent-tname">{{ item.short }}</span>{% if ci.certified %} <span class="badge success" title="{{ ci.label }}">Certified</span>{% endif %}
           </label>
@@ -54,14 +59,10 @@
         </div>
       </details>
       {% endfor %}
-      <p class="muted" id="agent-tbl-none" hidden><small>No tables match.</small></p>
+      <p class="muted" id="agent-tbl-none" hidden><small>No tables match<span id="agent-tbl-none-sure" hidden>: only certified ones are offered; turn the switch off to pick from everything</span>.</small></p>
     </div>
     {% else %}<p class="muted">No tables in this workspace's lakehouses yet.</p>{% endif %}
   </fieldset>
-  <label class="inline" style="display:flex;align-items:center;gap:8px;margin:8px 0">
-    <input type="checkbox" name="certified_only" value="1" {{ 'checked' if (a and a.certified_only) or (not a and has_certified) }}>
-    <span><strong>Certified sources only</strong> <small class="muted">restrict answers to certified tables, data products, and semantic models</small></span>
-  </label>
   <label>Instructions <small class="muted">what columns mean, which rows count, how to say numbers</small><textarea name="instructions" rows="4" maxlength="6000" placeholder="Revenue is amount minus discount. Leave out canceled orders (status = 'X').">{{ a.instructions if a }}</textarea></label>
   <label>Example questions <small class="muted">one per line, shown as buttons</small><textarea name="examples" rows="3">{{ a.examples | join('\n') if a }}</textarea></label>
   <div class="agent-settings-actions">
@@ -72,7 +73,7 @@
 {% endmacro %}
 
 <div class="page-head">
-  <div style="display:flex;gap:12px;align-items:center">{{ icon('agent', 'lg') }}<div><h1 style="margin:0">{{ a.name if a else 'New data agent' }}</h1>
+  <div style="display:flex;gap:12px;align-items:center">{{ icon('agent', 'lg') }}<div><h1 style="margin:0">{{ a.name if a else 'New data agent' }} {% if a %}{% include "_data_day.html" %}{% endif %}</h1>
     <div class="sub">{% if a %}Answers questions from {% if a.model_id %}{% for m in models if m.id == a.model_id %}the semantic model <a href="/w/{{ P }}/models/{{ m.id }}">{{ m.name }}</a>{% endfor %}{{ ' and ' if a.tables }}{% endif %}{% if a.tables or not a.model_id %}{{ a.tables | length }} table{{ 's' if a.tables | length != 1 }}{% endif %}, with queries that run as you.{% if a.certified_only %} <span class="badge success">Certified sources only</span>{% endif %}{% else %}Questions in plain language about the tables you pick, answered with data.{% endif %}</div></div></div>
   {% if a %}
   <div class="actions">
@@ -146,6 +147,7 @@
   if (!list) return;
   const q = document.getElementById("agent-tbl-q"), count = document.getElementById("agent-tbl-count");
   const selBtn = document.getElementById("agent-tbl-selected"), clearBtn = document.getElementById("agent-tbl-clear");
+  const sure = document.getElementById("agent-tbl-sure");
   const noneMsg = document.getElementById("agent-tbl-none");
   let onlySelected = false;
 
@@ -158,7 +160,7 @@
         const cb = row.querySelector("input[type=checkbox]");
         if (cb.checked) gSel++;
         const matchText = !words.length || words.every((w) => row.dataset.text.includes(w));
-        const show = matchText && (!onlySelected || cb.checked);
+        const show = matchText && (!onlySelected || cb.checked) && (!sure?.checked || cb.checked || "sure" in row.dataset);
         row.hidden = !show;
         if (show) gVis++;
       });
@@ -172,11 +174,12 @@
       }
     });
     if (count) count.textContent = totalSel + " selected";
-    if (noneMsg) noneMsg.hidden = visibleGroups > 0;
+    if (noneMsg) { noneMsg.hidden = visibleGroups > 0; document.getElementById("agent-tbl-none-sure").hidden = !sure?.checked; }
   }
 
   list.addEventListener("change", (e) => { if (e.target.matches("input[type=checkbox]")) sync(); });
   q?.addEventListener("input", sync);
+  sure?.addEventListener("change", sync);
   selBtn?.addEventListener("click", () => {
     onlySelected = !onlySelected;
     selBtn.classList.toggle("active", onlySelected);

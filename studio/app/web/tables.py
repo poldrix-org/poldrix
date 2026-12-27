@@ -1,14 +1,15 @@
 """A lakehouse table's tabs: unusual values, security, quality, lineage, history, maintenance; materialized lake views, new tables."""
 import datetime as dt
+import re
 import time
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from html import escape
 from urllib.parse import quote
-from .. import readiness
+from .. import dataroles, readiness
 from .. import (
     audit, governance, groups as grp, history, jobs, anomalies, privatedata, lakeviews, mailer, maintenance, marks, dropped, db, sharing,
-    quality, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, schedules, services as svc, tablesecurity)
+    quality, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, schedules, services as svc, tablesecurity, tablestate)
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _alert_ctx, _file_new, _part, _workspace, _writer, flash_redirect, page, tpl
@@ -94,11 +95,16 @@ async def _security_tab(request, user, pid, catalog, schema, table, message="", 
                     "people": sorted(({"name": m.get("name") or m.get("email"), "here": f"oidc~{m['sub']}" in viewers} for m in g["members"]),
                                      key=lambda m: (not m["here"], (m["name"] or "").lower()))} for g in grp.listing()]
     names = {**{g["ref"]: g["name"] for g in groups_}, **{m["id"]: m["name"] for m in people_}}
+    ruled = bool(x and (x["definition"].get("rows") or x["definition"].get("columns") or x["definition"].get("model")))
+    try:                                                # (names for who sees the workspace's members on Data access too; others a count)
+        who = tablestate.readers(roles if admin else await dataroles.workspace_roles(pid), catalog, schema, table, ruled, {m["id"]: m["name"] for m in people_})
+    except ApiError:
+        who = None
     shares = sharing.of_table(catalog, schema, table)
     today = dt.date.today()
     terms = {"today": today.isoformat(), "default": (today + dt.timedelta(days=sharing.POLICY_DAYS)).isoformat(), "first": (today + dt.timedelta(days=1)).isoformat(),
              "last": (today + dt.timedelta(days=sharing.MOST_DAYS)).isoformat(), "soon": sharing.SOON_DAYS, "days": sharing.POLICY_DAYS}
-    return _part(request, "_table_security.html", user, pid=pid, catalog=catalog, schema=schema, table=table, x=x, admin=admin, limited=limited, people=people_, columns=columns, groups=groups_,
+    return _part(request, "_table_security.html", user, pid=pid, catalog=catalog, schema=schema, table=table, x=x, admin=admin, limited=limited, who=who, ruled=ruled, people=people_, columns=columns, groups=groups_,
                  private=private, can_write=(await nbstore.access(user, pid))[1], shares=[sharing.listed(s, wss, today) for s in shares],
                  ended=[sharing.listed(s, wss, today) for s in sharing.ended_of_table(catalog, schema, table)], flags=sharing.flags(catalog, schema, table, shares), terms=terms,
                  share_to=sorted(((p, n, sharing.crosses(pid, catalog, schema, table, p)) for p, n in wss.items() if p != pid), key=lambda x: x[1].lower()),
@@ -207,7 +213,7 @@ async def quality_page(request: Request, pid: str, user: User = Depends(current_
     ws = await _workspace(user, pid)
     from .. import qualityincidents, qualityscores
     return await page(request, "quality.html", user, ws=ws, tables=quality.list_for(pid), rollup=qualityscores.workspace(pid), unusual=quality.unusual(pid),
-                      incidents=qualityincidents.for_workspace(pid) if hasattr(qualityincidents, "for_workspace") else [])
+                      now=qualityincidents.open_by_table(pid), mine={pid, *await _member_of(user)}, closed=[i for i in qualityincidents.for_workspace(pid) if i["state"] == "closed"])
 
 
 @router.get("/w/{pid}/lh/{catalog}/table/quality", response_class=HTMLResponse)
@@ -374,7 +380,28 @@ async def quality_incident(request: Request, pid: str, iid: int, user: User = De
         return flash_redirect(f"/w/{pid}/quality", "That incident isn't there.", "error")
     hist = {c["check_id"]: [r["pct"] for r in reversed(db.q("select pct from quality_results where check_id=? and pct is not null order by id desc limit 30", c["check_id"]))]
             for c in i["checks"]}
-    return await page(request, "quality_incident.html", user, ws=ws, i=i, hist=hist, may=await qualityincidents.may_act(user, i))
+    return await page(request, "quality_incident.html", user, ws=ws, i=i, hist=hist, may=await qualityincidents.may_act(user, i),
+                      explains=bool(_to_explain(pid, i)) and (await nbstore.access(user, pid))[1])
+
+
+def _to_explain(pid: str, i: dict) -> list[dict]:
+    """The checks an incident is about that fail and can run, of this workspace's tables: what "Explain why it fails" looks into."""
+    if i["state"] == "closed":
+        return []
+    here = {t["id"] for t in db.q("select id from quality_tables where project_id=?", pid)}
+    return [c for c in i["checks"] if c["role"] == "cause" and c["failing"] and not c["broken"] and c["table_id"] in here][:3]
+
+
+@router.post("/w/{pid}/quality/incidents/{iid}/explain", response_class=HTMLResponse)
+async def quality_incident_explain(request: Request, pid: str, iid: int, user: User = Depends(current_user)):
+    """Why its checks fail: the explanation the table's Quality tab gives (table_quality_explain), one card per check."""
+    from .. import qualityincidents
+    await _workspace(user, pid)
+    i = qualityincidents.get(iid)
+    if not i or i["project_id"] != pid:
+        raise HTTPException(404, "That incident isn't there.")
+    cards = [(await table_quality_explain(request, pid, c["catalog"], c["schema_name"], c["table_name"], c["check_id"], user)).body.decode() for c in _to_explain(pid, i)]
+    return HTMLResponse("".join(cards) or '<p class="notice">None of its checks fails now.</p>')
 
 
 async def _affected(request, user, pid: str, iid: int, tell: bool = False, msg: str = "", bad: bool = False):
@@ -384,10 +411,12 @@ async def _affected(request, user, pid: str, iid: int, tell: bool = False, msg: 
     i = qualityincidents.get(iid)
     if not i or i["project_id"] != pid:
         raise HTTPException(404, "That incident isn't there.")
-    a = await qualityaffected.of(user, i, await _member_of(user))
+    visible = await _member_of(user)
+    a = await qualityaffected.of(user, i, visible)
+    others = await qualityaffected.named(a["items"], visible, user.sub)
     may, mail = await qualityincidents.may_act(user, i), mailer.enabled()
     who = await qualityaffected.owners(a["items"], user.sub) if tell and may and mail else None
-    return _part(request, "_quality_affected.html", user, i=i, a=a, may=may, mail=mail, who=who, kinds=qualityaffected.KINDS, msg=msg, msg_bad=bad)
+    return _part(request, "_quality_affected.html", user, i=i, a=a, may=may, mail=mail, who=who, others=others, message=qualityaffected.message(i, a["items"]) if may and not mail else "", kinds=qualityaffected.KINDS, msg=msg, msg_bad=bad)
 
 
 @router.get("/w/{pid}/quality/incidents/{iid}/affected", response_class=HTMLResponse)
@@ -522,9 +551,42 @@ async def lh_table_lineage(request: Request, pid: str, catalog: str, schema: str
             lh, _, rest = it["name"].partition(".")
             s, _, t = rest.partition(".")
             if where.get(lh) in mine:                # a link only where the person can go
-                it["url"] = f"/w/{where[lh]}/lh/{lh}?schema={quote(s)}&table={quote(t)}"
+                it["url"], it["checked"] = f"/w/{where[lh]}/lh/{lh}?schema={quote(s)}&table={quote(t)}", True
+                it["product_view"] = bool(s.startswith("product_") and re.search(r"__v\d+_\d+$", t))
+    ups = lin["upstream"]
+    stand = tablestate.checks(it["name"] for it in ups if it.get("checked"))
+    for it in ups:
+        it["checks"], it["checked"] = stand.get(it["name"]), bool(it.get("checked")) and not it.get("product_view")
+    ups.sort(key=lambda it: tablestate.WORST.get((it["checks"] or {}).get("state"), 9))          # (what fails first)
+    for n, it in enumerate(ups):
+        it["at_row"] = n
     return _part(request, "_table_lineage.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table, lin=lin, products=prods,
                  reaches=governance.reaches(lin["downstream"], prods or []))
+
+
+@router.get("/w/{pid}/lh/{catalog}/table/lineage/when", response_class=HTMLResponse)
+async def lh_table_lineage_when(request: Request, pid: str, catalog: str, schema: str, table: str, n: list[str] = Query([]), user: User = Depends(current_user)):
+    """The slow part of the Lineage tab, after it: when the tables it's built from ("row:name") changed, asked of each, and the way
+    the newest data came."""
+    await _workspace(user, pid)
+    mine, me = await _member_of(user), f"{catalog}.{schema}.{table}"
+    rows = [(i, name) for i, _, name in (x.partition(":") for x in n[:tablestate.MOST]) if i.isdigit() and name.count(".") == 2
+            and lakefiles.project_of(name.split(".")[0]) in mine]
+    times = await tablestate.changed(user, [name for _, name in rows] + [me])
+    way = await tablestate.chain(user, me, mine, dict(times)) if pid in mine else None
+    return _part(request, "_table_lineage_when.html", user, catalog=catalog, way=way, times=[(i, times[name]) for i, name in rows if name in times])
+
+
+@router.get("/w/{pid}/lh/{catalog}/table/column-uses", response_class=HTMLResponse)
+async def lh_column_uses(request: Request, pid: str, catalog: str, schema: str, table: str, column: str, user: User = Depends(current_user)):
+    """What a column is made of and what uses it (columnlineage.py): a row under it on the Columns tab."""
+    from .. import columnuses
+    await _workspace(user, pid)
+    try:
+        u, error = await columnuses.of(user, catalog, schema, table, column, await _member_of(user)), ""
+    except ApiError as e:
+        u, error = None, str(e)
+    return _part(request, "_column_uses.html", user, u=u, error=error)
 
 
 # ── table history (history.py) ──

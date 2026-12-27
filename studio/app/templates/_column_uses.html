@@ -1,0 +1,15 @@
+{# A column's origin and uses (columnuses.py), in a row under it on the Columns tab. #}
+{% macro hidden(n) %}<div class="muted">{{ n }} more in {{ 'a workspace' if n == 1 else 'workspaces' }} you aren't in</div>{% endmacro %}
+{% if error %}<p class="notice error">{{ error }}</p>{% else %}<div class="cu-grid">
+  <div><b class="muted">Made from</b>
+    {% for x in u.made %}<div><a href="{{ x.url }}">{{ x.name | breakable }}</a> <span class="muted">{{ x.how }}</span></div>{% endfor %}
+    {% if u.made_hidden %}{{ hidden(u.made_hidden) }}{% endif %}
+    {% if u.made_unknown %}<div class="muted">The query it comes from can't be read here, so there may be more.</div>
+    {% elif not u.made and not u.made_hidden %}<div class="muted">No column that Poldrix knows of.</div>{% endif %}</div>
+  <div><b class="muted">Used by</b>
+    {% for x in u.used %}<div><a href="{{ x.url }}">{{ x.name | breakable }}</a> <span class="muted">{{ x.how }}</span></div>{% endfor %}
+    {% if u.more %}<div class="muted">and {{ u.more }} more</div>{% endif %}
+    {% if u.hidden %}{{ hidden(u.hidden) }}{% endif %}
+    {% if not u.used and not u.hidden %}<div class="muted">Nothing that Poldrix knows of.</div>{% endif %}
+    {% if not u.reports %}<div class="muted">Reports couldn't be looked up just now.</div>{% endif %}</div>
+</div>{% endif %}

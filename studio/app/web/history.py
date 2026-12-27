@@ -1,15 +1,35 @@
 """The workspace's own history (localgit.py), and taking things out of it."""
+import logging
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
-from .. import audit, gitsync, jobs, branch, gitserve, localgit, definitions, db, nbstore, recycle, services as svc
+from .. import audit, gitsync, historywords, jobs, branch, gitcmd, gitserve, localgit, definitions, db, nbstore, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
-from .common import _part, _workspace, _writer, flash_redirect, page
+from .common import _part, _workspace, _writer, flash_redirect, page, tpl
 
 router = APIRouter()
+log = logging.getLogger("studio.history")
 
 
 # ── the workspace's own history (localgit.py) ──
+async def _in_words(pid, ws, rows):
+    try:
+        await historywords.words(pid, rows)
+    except gitcmd.GitError as e:                              # (the list still shows, with the messages as they were written)
+        log.warning("history words of %s: %s", pid, e)
+    await historywords.people(pid, rows, {pid: ws["project-name"]})
+
+
+def _between(a: float, b: float) -> str:
+    """When changes were made, from the last to the first: "4 to 7 days ago"."""
+    x, y = tpl.env.filters["rel"](a), tpl.env.filters["rel"](b)
+    if x == y:
+        return x
+    (n, unit), (m, unit2) = (v.replace("\u00a0", " ").removesuffix(" ago").partition(" ")[::2] for v in (x, y))
+    return f"{n} to {m} {unit2} ago" if unit.rstrip("s") == unit2.rstrip("s") else f"{n} {unit} to {m} {unit2} ago"
+
+
 async def _history_page(request, user, pid, path="", skip=0, sha="", **extra):
     ws = await _workspace(user, pid)
     can_write = (await nbstore.access(user, pid))[1]
@@ -19,19 +39,25 @@ async def _history_page(request, user, pid, path="", skip=0, sha="", **extra):
             await localgit.settle(pid)                      # (what changed a moment ago is in it)
         if sha:
             _, full = await localgit.resolve(pid, sha)
-            ctx["c"] = await localgit.one(pid, full)
+            ctx["c"] = await localgit.one(pid, full, ids=True)
+            await _in_words(pid, ws, [ctx["c"]])
             ctx["rows"] = await localgit.changed(pid, full)
             ctx["since"] = await localgit.since(pid, full) if can_write else []
             ctx["touched"] = {r["path"] for r in ctx["rows"]}
         else:
-            rows = await localgit.commits(pid, path, 51, skip)
-            ctx["rows"], ctx["more"] = rows[:50], len(rows) > 50
+            rows = await localgit.commits(pid, path, 51, skip, ids=True)
+            await _in_words(pid, ws, rows[:50])
+            ctx["rows"], ctx["more"] = historywords.fold(rows[:50]), len(rows) > 50
+            try:
+                await historywords.now(pid, ctx["rows"])
+            except gitcmd.GitError as e:
+                log.warning("history words of %s: %s", pid, e)
             ctx["versions"] = (await localgit.versions(pid))[:20] if not path else []
         ctx["held"] = localgit.held(pid)
     except (ApiError, localgit.GitError, OSError) as e:
         ctx["error"] = ctx["error"] or str(e)
         ctx.setdefault("rows", [])
-    return await page(request, "history.html", user, ws=ws, **ctx)
+    return await page(request, "history.html", user, ws=ws, between=_between, **ctx)
 
 
 @router.get("/w/{pid}/history", response_class=HTMLResponse)

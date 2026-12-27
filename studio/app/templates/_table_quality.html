@@ -48,7 +48,10 @@
     <textarea name="text" rows="6" required placeholder="apiVersion: v3.0.2&#10;kind: DataContract&#10;schema:&#10;  - name: {{ table }}&#10;    properties:&#10;      - name: id&#10;        quality:&#10;          - metric: nullValues&#10;            mustBe: 0" style="width:100%;font-family:var(--mono, monospace)"></textarea>
     <button type="submit" class="small">Import</button> <small class="muted">Library metrics (nullValues, duplicateValues, invalidValues, rowCount), SQL counts that must be 0 and Poldrix's own come in; the rest is listed.</small></form>
 </details>
-<form class="card dq-add" hx-post="{{ base }}/add" hx-target="#tab-quality" style="padding:12px 14px" id="quality-add">{{ names() }}
+{% if q %}<div class="sec-acts"><button type="button" class="small secondary" data-opens="#quality-add" aria-expanded="false">Add a check…</button>
+  <button type="button" class="small secondary" data-opens="#quality-settings" aria-expanded="false">Schedule and alerts…</button>
+  <small class="muted">{% if q.schedule %}Checked {% set w = q.schedule | schedule %}{{ w[:1] | lower }}{{ w[1:] }}{% else %}No schedule: checked when somebody or a pipeline does it{% endif %}</small></div>{% endif %}
+<form class="card dq-add" hx-post="{{ base }}/add" hx-target="#tab-quality" style="padding:12px 14px" id="quality-add"{{ ' hidden' if q }}>{{ names() }}
   <b>Add a check</b>
   <h4>1. What to check</h4>
   <div class="grid">
@@ -120,7 +123,7 @@ function dqKind(sel) {
 dqKind(document.querySelector('#quality-add [name=kind]'));
 </script>
 {% if q %}
-<form class="card" hx-post="{{ base }}/settings" hx-target="#tab-quality" style="padding:12px 14px" id="quality-settings">{{ names() }}
+<form class="card" hx-post="{{ base }}/settings" hx-target="#tab-quality" style="padding:12px 14px" id="quality-settings" hidden>{{ names() }}
   <b>When, and who hears of it</b>
   {{ schedule_picker(q.schedule, allow_none=true, label="Check") }}
   <div class="grid">

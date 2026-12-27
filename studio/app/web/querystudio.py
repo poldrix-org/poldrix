@@ -3,7 +3,7 @@ import contextlib
 import re
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse
-from .. import datagov, marks, db, results, semantic, services as svc, tablesecurity
+from .. import datagov, marks, db, productviews, results, semantic, services as svc, tablesecurity
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _download, _file_new, _part, _sql_target, _workspace, _writer, tpl
@@ -141,6 +141,17 @@ async def sql_explorer(request: Request, pid: str, target: str, user: User = Dep
                     "state": "" if m.get("expired") else (m.get("state") or ""), "rows_limited": bool(lim and lim.get("rows")),
                     "columns": [{"name": n, "type": ty, "masked": bool(lim and n in (lim.get("masked") or {})),
                                  "description": ((ci.get(n) or {}).get("description") or "")[:200]} for n, ty in split]})
+    schemas: dict[str, list] = {}
+    for t in out:
+        schemas.setdefault(t["name"].rpartition(".")[0], []).append(t)
+    out = []
+    for schema, ts in schemas.items():                                        # (a product's earlier versions after its newest, folded)
+        top, old = productviews.newest(schema if lh else "", [t["name"].rpartition(".")[2] for t in ts])
+        for t in ts:
+            name = t["name"].rpartition(".")[2]
+            t["shown"], t["version"] = top.get(name) or (name, "")
+            t["older"], t["schema"] = name in old, schema
+        out += sorted(ts, key=lambda t: t["older"])
     measures = []
     if lh:
         for mdl in semantic.list_for(pid):

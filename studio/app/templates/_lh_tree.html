@@ -1,12 +1,15 @@
 {% from "_macros.html" import icon %}{% set base = "/w/" ~ P ~ "/lh/" ~ catalog %}
+{% macro one(s, t) %}<li><a href="#" hx-get="{{ base }}/table?schema={{ s.schema | urlencode }}&table={{ t.name | urlencode }}" hx-target="#pane" title="{{ t.name }}">{{ icon(t.kind, 'sm') }} <span class="tree-label">{{ t.shown | default(t.name) }}</span>{% if t.version %} <span class="badge" title="The newest version of this product view">{{ t.version }}</span>{% endif %}{% if t.mlv %} <span class="badge" title="Materialized lake view">MLV</span>{% endif %}{% if t.shortcut %} <span class="badge" title="Shortcut to {{ t.shortcut }}">↗ shortcut</span>{% endif %}</a></li>{% endmacro %}
 <ul class="tree" id="lh-tree" data-base="{{ base }}">
       <li><a href="{{ base }}" hx-get="{{ base }}/overview" hx-target="#pane">{{ icon('lakehouse', 'sm') }} <span class="tree-label">Overview</span></a></li>
       <li><details open data-k="tables"><summary>Tables</summary>
         {% for s in tree %}
         <details open data-k="s:{{ s.schema }}"><summary title="{{ s.schema }}">{{ icon('folder', 'sm') }} <span class="tree-label">{{ s.schema }}</span></summary>
-          <ul>{% for t in s.tables %}
-            <li><a href="#" hx-get="{{ base }}/table?schema={{ s.schema | urlencode }}&table={{ t.name | urlencode }}" hx-target="#pane" title="{{ t.name }}">{{ icon(t.kind, 'sm') }} <span class="tree-label">{{ t.name }}</span>{% if t.mlv %} <span class="badge" title="Materialized lake view">MLV</span>{% endif %}{% if t.shortcut %} <span class="badge" title="Shortcut to {{ t.shortcut }}">↗ shortcut</span>{% endif %}</a></li>
-          {% else %}<li class="row muted"><small>{{ 'no access' if s.denied else 'empty' }}</small></li>{% endfor %}</ul>
+          {% set older = s.older | default([]) %}
+          <ul>{% for t in s.tables %}{% if t not in older %}{{ one(s, t) }}
+          {% endif %}{% else %}<li class="row muted"><small>{{ 'no access' if s.denied else 'empty' }}</small></li>{% endfor %}
+          {% if older %}<li><details class="tree-older" data-k="old:{{ s.schema }}"{{ ' open' if open_table and open_schema == s.schema and open_table in (older | map(attribute='name')) }}><summary>{{ older | length }} older version{{ 's' if older | length != 1 }}</summary>
+            <ul>{% for t in older %}{{ one(s, t) }}{% endfor %}</ul></details></li>{% endif %}</ul>
         </details>
         {% else %}<div class="row muted"><small>No tables yet</small></div>{% endfor %}
       </details></li>

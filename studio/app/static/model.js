@@ -246,10 +246,13 @@ const badge = () => {
 
 // ── 1: tables ──
 function tableList(chosen, upd, skip = []) {
+  const sure = new Set(X.certified || []);                     // (certified ones only, until the switch is off)
+  if (V.sure === undefined) V.sure = sure.size > 0;
+  let q = "";
   const box = h("div", {class: "mb-list", tabindex: "0", role: "region", "aria-label": "Tables"}),
-    fill = (q) => {
+    fill = () => {
       const groups = {};
-      for (const t of X.tables) if (!skip.includes(t) && t.toLowerCase().includes(q)) (groups[t.split(".").slice(0, 2).join(".")] ||= []).push(
+      for (const t of X.tables) if (!skip.includes(t) && t.toLowerCase().includes(q) && (!V.sure || sure.has(t) || chosen.has(t))) (groups[t.split(".").slice(0, 2).join(".")] ||= []).push(
         t
       );
       box.replaceChildren(
@@ -270,7 +273,8 @@ function tableList(chosen, upd, skip = []) {
                     onchange: (e) => { e.target.checked ? chosen.add(t) : chosen.delete(t); upd(); }
                   }
                 ),
-                t.split(".")[2]
+                t.split(".")[2],
+                sure.has(t) ? h("span", {class: "badge success"}, "Certified") : null
               )
             )
           ]
@@ -280,12 +284,18 @@ function tableList(chosen, upd, skip = []) {
         h(
           "p",
           {class: "muted", style: "padding:10px;margin:0"},
-          X.tables.length ? "No table like that." : "This workspace has no tables yet: load or make some in a lakehouse first."
+          X.tables.length ? (V.sure ? "No certified table like that: turn the switch off to pick from everything." : "No table like that.") : "This workspace has no tables yet: load or make some in a lakehouse first."
         )
       );
     };
-  fill("");
+  fill();
   return [
+    sure.size ? h(
+      "label",
+      {class: "pick-sure"},
+      h("input", {type: "checkbox", id: "pk-sure", checked: V.sure, onchange: (e) => { V.sure = e.target.checked; fill(); }}),
+      h("span", {}, h("strong", {}, "Certified tables only"), " ", h("small", {class: "muted"}, "turn it off to pick from everything"))
+    ) : null,
     X.tables.length > 8 ? h(
       "input",
       {
@@ -293,7 +303,7 @@ function tableList(chosen, upd, skip = []) {
         id: "pk-q",
         "aria-label": "Find a table",
         placeholder: "Find a table",
-        oninput: (e) => fill(e.target.value.trim().toLowerCase())
+        oninput: (e) => { q = e.target.value.trim().toLowerCase(); fill(); }
       }
     ) : null,
     box

@@ -28,4 +28,4 @@ def test_accepting_drafts_draws_the_description_and_columns_again():
     form = re.search(r'<form [^>]*hx-post="\{\{ base \}\}/drafts"[^>]*>', src).group(0)
     also = re.search(r"hx\('drafts', '([^']*)'\)", form).group(1)
     assert "#gov-about" in also and "#gov-columns" in also
-    assert re.search(r'hx-select-oob="#gov-facts,#gov-said-sr:innerHTML\{\{ also \}\}"', src)
+    assert re.search(r'hx-select-oob="#gov-facts,#gov-said-sr:innerHTML\{\{ also \}\}[^"]*"', src)

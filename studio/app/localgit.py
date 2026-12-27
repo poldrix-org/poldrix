@@ -24,6 +24,7 @@ SCHEMA = """
 create table if not exists git_held (project_id text, path text, blob text, what text, line integer, at real, allowed_by text default '', primary key (project_id, path));
 create table if not exists git_allowed (project_id text, path text, blob text, by text, primary key (project_id, path, blob));
 create table if not exists git_dirty (project_id text, sub text, who text, at real, primary key (project_id, sub));
+create table if not exists git_words (project_id text, sha text, words text, primary key (project_id, sha));
 create table if not exists git_purge (project_id text, path text, at real, primary key (project_id, path));
 """
 _dirty: dict[str, dict] = {}
@@ -54,7 +55,7 @@ def lock(pid: str) -> asyncio.Lock:
 def forget_workspace(pid: str):
     gc.remove(pid)
     gc.remove(f"ext/{pid}")
-    for t in ("git_held", "git_purge", "git_allowed", "git_dirty"):
+    for t in ("git_held", "git_purge", "git_allowed", "git_dirty", "git_words"):
         db.x(f"delete from {t} where project_id=?", pid)
     _dirty.pop(pid, None)
 
@@ -331,7 +332,7 @@ async def loop():
 
 
 # ── looking back ──────────────────────────────────────────────────────────
-FORMAT = "--format=%H%x1f%an%x1f%at%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x2C)"
+FORMAT = "--format=%H%x1f%an%x1f%at%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x2C)%x1f%ae"
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
 
@@ -362,31 +363,34 @@ async def versions(pid: str) -> list[dict]:
     return [{"tag": r[0], "sha": r[1], "who": r[2], "at": float(r[3] or 0), "name": r[4]} for r in rows if len(r) == 5 and r[1]]
 
 
-async def commits(pid: str, path: str = "", n: int = 50, skip: int = 0) -> list[dict]:
-    """The newest commits (of one item: that changed it): {sha, who, at, subject, people, version}."""
+async def commits(pid: str, path: str = "", n: int = 50, skip: int = 0, ids: bool = False) -> list[dict]:
+    """The newest commits (of one item: that changed it): {sha, who, at, subject, people, version}; ids: with "subs", who and
+    people as their ids."""
     repo = await gc.make(pid)
     if await head(repo) is None:
         return []
     named = {v["sha"]: v["name"] for v in await versions(pid)}
     out = (await gc.git(repo, "log", "-z", FORMAT, f"-n{int(n)}", f"--skip={int(skip)}", MAIN, *(["--", path] if path else []))).decode(errors="replace")
-    return _rows(out, named)
+    return _rows(out, named, ids)
 
 
-async def one(pid: str, sha: str) -> dict:
+async def one(pid: str, sha: str, ids: bool = False) -> dict:
     repo, full = await resolve(pid, sha)
     named = {v["sha"]: v["name"] for v in await versions(pid)}
-    return _rows((await gc.git(repo, "log", "-z", FORMAT, "-n1", full)).decode(errors="replace"), named)[0]
+    return _rows((await gc.git(repo, "log", "-z", FORMAT, "-n1", full)).decode(errors="replace"), named, ids)[0]
 
 
 _ABOUT = re.compile(r"^(.+) \(((?:lakehouse|pipeline|table) [^()]+)\)$")
 
 
-def _rows(out: str, named: dict) -> list[dict]:
+def _rows(out: str, named: dict, ids: bool = False) -> list[dict]:
     rows = []
     for x in out.split("\0"):
         f = x.split("\x1f")
-        if len(f) == 5:
+        if len(f) == 6:
             rows.append({"sha": f[0], "who": f[1], "at": float(f[2]), "subject": f[3], "people": [p.split("<")[0].strip() for p in f[4].split(",") if p.strip()], "version": named.get(f[0], "")})
+            if ids:                                          # (who, as email() wrote them down: their sign-in's id)
+                rows[-1]["subs"] = ["" if m == gc.ROBOT[1] else m.partition("@")[0] for m in [f[5], *(p.partition("<")[2].strip(" >") for p in f[4].split(",") if p.strip())]]
             m = _ABOUT.match(f[3])                           # (message_of: what changed, and in what)
             rows[-1]["title"], rows[-1]["about"] = (m[1], _cap(m[2])) if m else (f[3], "")
     return rows
@@ -516,7 +520,9 @@ async def _purge(pid: str, path: str) -> int:
     live = set((await _items(pid))[0])
     if path in live:
         return 0
-    return await _rewrite(repo, path, live)
+    n = await _rewrite(repo, path, live)
+    db.x("delete from git_words where project_id=?", pid)    # (what historywords.py kept of it goes as well)
+    return n
 
 
 async def _texts(repo: str) -> dict[str, set[str]]:
@@ -720,6 +726,7 @@ async def remove_item(user, pid: str, path: str, reason: str, text: str = "") ->
         n = await count(pid, path)
         try:
             names = await _rewrite(repo, path, set((await _items(pid))[0]))
+            db.x("delete from git_words where project_id=?", pid)
             for t in ("git_held", "git_allowed"):
                 db.x(f"delete from {t} where project_id=? and path=?", pid, path)      # (looked at anew)
             await snapshot(pid, [person(user)], f"Past of {df.split(path)[1]} removed by {person(user)[0]}: {reason}", always=True)
@@ -757,7 +764,7 @@ async def wipe(user, pid: str, reason: str, text: str = "") -> dict:
             if isinstance(e, GitError):
                 raise ApiError(f"Nothing was wiped: {str(e)[:200]}") from None
             raise
-        for x in ("git_held", "git_purge", "git_allowed"):
+        for x in ("git_held", "git_purge", "git_allowed", "git_words"):
             db.x(f"delete from {x} where project_id=?", pid)
         db.x("delete from git_dirty where project_id=? and at<=?", pid, t0)
         for p, x in files.items():                           # (kept this once; pushing one still needs somebody's word)

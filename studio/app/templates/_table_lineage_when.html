@@ -1,0 +1,6 @@
+{# After the Lineage tab: the way the table's newest data came (tablestate.chain), and when each table it's built from changed. #}
+{% if way %}<section class="card ln-way" aria-labelledby="ln-way-h"><b id="ln-way-h">Where its newest data comes from</b>
+  <ol>{% for x in way %}<li>{% if x.source %}<b>{{ x.source.name | breakable }}</b><small class="muted">{{ x.source.kind }}{% if x.source.by %}{{ ', read by ' if x.source.kind else 'read by ' }}{% if x.source.url %}<a href="{{ x.source.url }}">{{ x.source.by | breakable }}</a>{% else %}{{ x.source.by | breakable }}{% endif %}{% endif %}</small>
+    {%- else %}{% set short = x.name.split('.', 1)[1] if x.name.startswith(catalog ~ '.') else x.name %}{% if loop.last %}<b>{{ short | breakable }}</b>{% else %}<a href="{{ x.url }}">{{ short | breakable }}</a>{% endif %}<small class="muted">{% if x.at %}changed <span title="{{ x.at | ts }}">{{ x.at | rel }}</span>{% endif %}</small>{% endif %}</li>{% endfor %}</ol>
+</section>{% endif %}
+{% for i, at in times %}<span id="ln-w-{{ i }}" class="ln-when" hx-swap-oob="true">changed <span title="{{ at | ts }}">{{ at | rel }}</span></span>{% endfor %}

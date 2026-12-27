@@ -3,7 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
 from html import escape
-from .. import audit, datagov, lakeviews, maintenance, marks, quality, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, reports as rpt, results, services as svc
+from .. import audit, datagov, lakeviews, maintenance, marks, quality, shortcuts, dropped, filesql, lakefiles, nbstore, pipelines as pl, productviews, reports as rpt, results, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _part, _sql_target, _workspace, _writer, page, tpl
@@ -86,6 +86,10 @@ async def _lh_tree(user, catalog: str):
         for t in s_["tables"]:
             t["mlv"] = (s_["schema"], t["name"]) in mlv
             t["shortcut"] = sc.get(f"{s_['schema']}.{t['name']}")
+        top, old = productviews.newest(s_["schema"], [t["name"] for t in s_["tables"]])
+        for t in s_["tables"]:
+            t["shown"], t["version"] = top.get(t["name"]) or (t["name"], "")
+        s_["older"] = [t for t in s_["tables"] if t["name"] in set(old)]          # (a product's earlier versions: folded, still there)
     return tree, mlv, bin_ or []
 
 

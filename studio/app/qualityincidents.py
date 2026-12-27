@@ -49,7 +49,7 @@ def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
         have = {r[1] for r in c.execute("pragma table_info(quality_incidents)")}
-        for name, typ in (("told_at", "real"), ("told_by", "text")):       # (when the owners of what it touches were told: qualityaffected.py)
+        for name, typ in (("told_at", "real"), ("told_by", "text"), ("owner_at", "real")):       # (when the owners of what it touches were told: qualityaffected.py; since when it is with its owner)
             if name not in have:
                 c.execute(f"alter table quality_incidents add column {name} {typ}")
 
@@ -204,8 +204,8 @@ def after_run(pid: str, t: dict, checks: list[dict], found: list[dict], now: flo
                     else:
                         failing_defs = [x for x in checks if x["id"] in fails]
                         sub, name = _owner(pid, t, failing_defs)
-                        cur = c.execute("insert into quality_incidents (project_id, table_id, catalog, schema_name, table_name, state, opened_at, updated_at, owner_sub, owner_name) "
-                                        "values (?,?,?,?,?,'open',?,?,?,?)", (pid, t["id"], t["catalog"], t["schema_name"], t["table_name"], now, now, sub, name))
+                        cur = c.execute("insert into quality_incidents (project_id, table_id, catalog, schema_name, table_name, state, opened_at, updated_at, owner_sub, owner_name, owner_at) "
+                                        "values (?,?,?,?,?,'open',?,?,?,?,?)", (pid, t["id"], t["catalog"], t["schema_name"], t["table_name"], now, now, sub, name, now))
                         iid = cur.lastrowid
                         events.append(("opened", iid))
             for cid, f in fails.items():
@@ -279,7 +279,7 @@ def reopen(user, iid: int) -> dict:
 
 
 def assign(iid: int, sub: str, name: str) -> dict:
-    db.x("update quality_incidents set owner_sub=?, owner_name=?, updated_at=? where id=?", sub, name, time.time(), iid)
+    db.x("update quality_incidents set owner_sub=?, owner_name=?, owner_at=?, updated_at=? where id=?", sub, name, time.time(), time.time(), iid)
     return get(iid)
 
 

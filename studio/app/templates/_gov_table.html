@@ -7,7 +7,7 @@
 {% from "_macros.html" import people_pick, uncertified_badge %}
 {% set base = '/governance/t/' ~ pid ~ '/' ~ catalog ~ '/' ~ schema ~ '/' ~ table %}
 {% set certifiers = (facts.certifiers | join(', ')) if facts.certifiers else '' %}
-{% macro hx(part, also='') %}hx-target="#gov-{{ part }}" hx-select="#gov-{{ part }}" hx-swap="outerHTML" hx-select-oob="#gov-facts,#gov-said-sr:innerHTML{{ also }}"{% endmacro %}
+{% macro hx(part, also='') %}hx-target="#gov-{{ part }}" hx-select="#gov-{{ part }}" hx-swap="outerHTML" hx-select-oob="#gov-facts,#gov-said-sr:innerHTML{{ also }}{{ ',#gov-evidence' if evidence and part != 'endorse' }}"{% endmacro %}
 {% macro said(part) %}<span class="gov-said{{ ' error' if saved == part and error }}">{% if saved == part %}{% if error %}{{ error }}{% elif message %}{{ message }}{% if note %} <small class="muted">({{ note }})</small>{% endif %}{% endif %}{% endif %}</span>{% endmacro %}
 {% macro draft_button(label, where) %}{% if may_draft and not drafts %}<button type="button" class="ai small gov-draft-btn" hx-post="{{ base }}/draft" {{ hx('drafts') }}
   hx-indicator="#gov-draft-busy-{{ where }}" hx-disabled-elt=".gov-draft-btn" data-tour="gov-draft-{{ where }}"
@@ -126,6 +126,9 @@
     <div class="gov-request" id="gov-request" data-tour="gov-request">
       <p><b>{{ req.by_name }}</b> asked for certification {{ req.at | rel }}{% if req.note %}: “{{ req.note }}”{% endif %}</p>
       {% if may_assign %}
+      {% if evidence %}<div id="gov-evidence"><b>Before you certify</b><ul class="plain">
+        {% for e in evidence %}{% set to = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "?schema=" ~ (schema | urlencode) ~ "&table=" ~ (table | urlencode) ~ "#" ~ e.to if e.to in ('quality', 'security') else "#gov-" ~ e.to %}<li>{% if e.ok %}<span class="badge mark-certified" role="img" aria-label="In order">✓</span>{% else %}<span class="badge gov-issue bad">{{ e.label }}</span>{% endif %} {{ e.text }}{% if e.fix and (p.member or not to.startswith('/')) %} <a href="{{ to }}"{% if to.startswith('/') %} data-table-tab="{{ e.to }}"{% endif %}>{{ e.fix }}</a>{% endif %}</li>
+        {% endfor %}</ul></div>{% endif %}
       <form hx-post="{{ base }}/answer" {{ hx('endorse') }} class="gov-row">
         <label class="grow">Why <small class="muted">(they read this)</small><input name="reason" required maxlength="300" placeholder="Checked against the ledger; columns described" onkeydown="if (event.key === 'Enter') event.preventDefault()"></label>
         <label>Certified until <input type="date" name="until" value="{{ facts.year_on }}"></label>
@@ -179,7 +182,7 @@
       <caption class="sr-only">Columns of {{ schema }}.{{ table }}</caption>
       <thead><tr><th>Column</th><th title="A header for people: in Excel (the add-in, Open in Excel) where they choose friendly names">Display name</th><th>Description</th><th>Glossary term</th><th title="How the numbers are shown in Excel (the feed, the add-in, Open in Excel)">Shown as</th></tr></thead>
       <tbody>{% for name, typ in cols %}{% set c = cinfo.get(name, {}) %}
-        <tr><td><code>{{ name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}<div><small class="muted">{{ typ }}</small></div></td>
+        <tr><td><code>{{ name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}<div><small class="muted">{{ typ }}</small>{% if p.member %} <a class="col-uses" href="#" aria-expanded="false" aria-label="What uses {{ name }}" data-col-uses="/w/{{ pid }}/lh/{{ catalog }}/table/column-uses?schema={{ schema | urlencode }}&table={{ table | urlencode }}&column={{ name | urlencode }}">Used by</a>{% endif %}</div></td>
           {% if may_describe %}
           <td><input name="l:{{ name }}" value="{{ c.label or '' }}" maxlength="80" aria-label="Display name of {{ name }}" placeholder="{{ name | replace('_', ' ') | capitalize }}"></td>
           <td><textarea name="d:{{ name }}" rows="{{ (c.description or '') | length // 36 + 1 }}" maxlength="2000" aria-label="Description of {{ name }}" placeholder="What it holds">{{ c.description or '' }}</textarea></td>

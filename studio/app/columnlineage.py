@@ -17,6 +17,7 @@ import json
 import logging
 import re
 from collections import deque
+from functools import lru_cache
 
 import sqlglot
 from sqlglot import exp
@@ -191,12 +192,15 @@ def _safe_q(sql: str, *args) -> list[dict]:
         return []
 
 
+_edges_kept = lru_cache(maxsize=2000)(_edges)             # (a view's SQL reads the same until it changes; what it gives is only read)
+
+
 def _lake_view_edges() -> tuple[list[dict], list[dict]]:
     """(the lake views' column edges, [{view, words}] of the views whose SQL can't be read)."""
     edges, unread = [], []
     for r in _safe_q("select catalog, schema_name, name, select_sql, dialect from lake_views"):
         dst = f"{r['catalog']}.{r['schema_name']}.{r['name']}".lower()
-        got = _edges(r.get("select_sql") or "", dst, r["catalog"], r["schema_name"], r.get("dialect") or "trino")
+        got = _edges_kept(r.get("select_sql") or "", dst, r["catalog"], r["schema_name"], r.get("dialect") or "trino")
         if got is None:
             unread.append({"view": dst, "words": set(re.findall(r"\w+", (r["select_sql"] or "").lower()))})
         edges += [{**e, "via": f"lake_view:{dst}"} for e in got or []]
@@ -289,7 +293,9 @@ def _semantic_impacts(impacted_cols: dict[str, set[str]], whole_tables: set[str]
             dname = str(dim.get("name") or "")
             dtbl = str(dim.get("table") or "").lower()
             dcol = str(dim.get("column") or "").lower()
-            if dtbl and dcol and _matches(dtbl, dcol):
+            named = [dcol] if dcol else sorted(_expr_columns(str(dim.get("expression") or "")))
+            dcol = next((c for c in named if dtbl and _matches(dtbl, c.rpartition(".")[2])), "")
+            if dcol:
                 hits.append({"model_id": r["id"], "name": r["name"], "project_id": r["project_id"],
                              "certified": certified, "item_kind": "dimension", "item_name": dname,
                              "source_column": f"{aliases[dtbl]}.{dcol}"})
@@ -551,8 +557,9 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
     return rep
 
 
-def lineage_of(target: str, *, max_depth: int = 10, allowed_projects: set[str] | None = None) -> dict:
-    """Return both upstream origins and downstream impact for a table or table.column."""
+def lineage_of(target: str, *, max_depth: int = 10, allowed_projects: set[str] | None = None, needs: bool = True) -> dict:
+    """Return both upstream origins and downstream impact for a table or table.column. needs=False: upstream only what it's made
+    of, not the columns its rows are filtered, joined or sorted by."""
     table, col = parse_target(target)
     edges, unread = _lake_view_edges()
     by_dst: dict[str, list[dict]] = {}
@@ -568,6 +575,8 @@ def lineage_of(target: str, *, max_depth: int = 10, allowed_projects: set[str] |
         if depth >= max_depth:
             continue
         for e in by_dst.get(cur_t) or []:
+            if not needs and e["kind"] == "filter":
+                continue
             matches = (cur_c == "*") or (e["dst_col"] == "*") or (e["dst_col"] == cur_c)
             if not matches:
                 continue

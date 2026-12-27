@@ -17,7 +17,7 @@ async def _scorecard_page(request, user, pid, x, message="", error="", again=Fal
     goals, failed, own = await scorecards.for_person(user, pid, x, again) if x else ([], [], False)
     if failed and again:
         error = "; ".join(failed[:5])
-    line = dataline.of(pid, dataline.of_models(pid, {g["model_id"] for g in x["goals"] if g["model_id"]}), await _member_of(user)) if x else None
+    line = dataline.for_person(dataline.of(pid, dataline.of_models(pid, {g["model_id"] for g in x["goals"] if g["model_id"]}), await _member_of(user)), user.sub, f"scorecard:{pid}:{x['id']}") if x else None
     return await page(request, "scorecard.html", user, ws=ws, x=x, line=line, no_identity=pl.identity(pid) is None, goals=goals, own=own, can_write=can_write, states=scorecards.STATES, show=scorecards.show,
                       models=[{"id": m["id"], "name": m["name"], "measures": list(semantic.model(m).measures)} for m in semantic.list_for(pid)] if can_write else [],
                       message=message, error=error)

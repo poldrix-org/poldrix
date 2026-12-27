@@ -1,9 +1,12 @@
-{# The line above a report, app, data agent or scorecard (dataline.py): the day its data runs to and what fails. `reads`: "this report". #}
-{% if line %}<p class="data-line{{ ' notice warning' if line.bad }}" role="status">
-  {%- if line.day %}<b>Data to {{ line.day }}{% if line.behind %} on {{ line.behind }}{% endif %}.</b> {% endif %}
-  {%- if line.bad %}
-  {%- if line.fail %}{{ line.fail }} of {{ line.ran }} checks fail{{ 's' if line.fail == 1 and line.ran == 1 }}{% else %}{{ line.cant }} of {{ line.ran }} checks can't run{% endif %} on
-  {% for t in line.bad %}{% if t.url and line.bad | length > 1 %}<a href="{{ t.url }}">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}{{ ', ' if not loop.last }}{% endfor %}{% if line.more %} and {{ line.more }} more{% endif %}, which {{ reads }} reads.
-  {% for x in line.lines %}{{ x }}{{ '.' if not x.endswith('.') }} {% endfor %}
-  {%- if line.bad | length == 1 and line.bad[0].url %}<a href="{{ line.bad[0].url }}">See the checks</a>{% endif %}
-  {%- else %}<span class="muted">{{ 'The check on its data passes' if line.ran == 1 else 'All ' ~ line.ran ~ ' checks on its data pass' }}{% if line.at %}, last run {{ line.at | rel }}{% endif %}.{% if line.unchecked %} {{ line.unchecked }} of its tables {{ 'has' if line.unchecked == 1 else 'have' }} no checks.{% endif %}</span>{% endif %}</p>{% endif %}
+{# The line above a report, app, data agent or scorecard (dataline.py): the day its data runs to and what's wrong with it, for who
+   reads its numbers. They can close it; the badge beside the name (_data_day.html) stays, and opens it again. `reads`: "this report". #}
+{% if line %}{% if line.bad %}<div class="data-line notice warning" id="data-line" role="status"{{ ' hidden' if line.closed }}><p>
+  {%- if line.day %}<b>{{ 'The data of ' ~ line.behind if line.behind else 'Data' }} is in up to {{ line.day }}.</b> {% endif %}
+  {%- for x in line.plain %}{{ x }}. {% endfor %}
+  {%- if line.with %}{{ line.with }} {% endif %}
+  {%- set linked = line.bad | selectattr('url') | list %}{% if linked | length == 1 %}<a href="{{ linked[0].url }}">See the details</a>
+  {%- elif linked %}See {% for t in linked %}<a href="{{ t.url }}">{{ t.name }}</a>{{ ', ' if not loop.last }}{% endfor %}{% endif %}</p>
+  {% if line.item %}<button type="button" class="small secondary dl-close" aria-label="Close this warning" title="Close it until something changes" hx-post="/data-line" hx-swap="none"
+    hx-vals="{{ {'item': line.item, 'problems': line.problems | tojson} | tojson | forceescape }}" onclick="document.getElementById('data-line').hidden = true">×</button>{% endif %}</div>
+{% else %}<p class="data-line" role="status">{% if line.day %}<b>Data to {{ line.day }}{% if line.behind %} on {{ line.behind }}{% endif %}.</b> {% endif %}
+  <span class="muted">{{ 'The check on its data passes' if line.ran == 1 else 'All ' ~ line.ran ~ ' checks on its data pass' }}{% if line.at %}, last run {{ line.at | rel }}{% endif %}.{% if line.unchecked %} {{ line.unchecked }} of its tables {{ 'has' if line.unchecked == 1 else 'have' }} no checks.{% endif %}</span></p>{% endif %}{% endif %}

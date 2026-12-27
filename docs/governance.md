@@ -104,7 +104,9 @@ an outside address or a channel (#sales-data). Over MCP they're still named by e
 
 - Certifying takes a reason and an optional "certified until" date. Expired certifications show as such and are listed.
 - **Requests**: owners, stewards and contributors ask (the table's About tab); the domain's owners and stewards or the
-  workspace's admins certify or decline with a reason, and the person who asked gets a mail.
+  workspace's admins certify or decline with a reason, and the person who asked gets a mail. **Before you certify** lists what's missing
+  first (owner, steward, descriptions, quality checks, contract, private data without a mask), then what's in order
+  (`readiness.evidence`). It advises; certifying stays possible.
 - **Reminders**: each hour, a certification that runs out within 30 days, or ran out, is mailed once to the table's
   owner and steward and the domain's stewards. "Certify again for a year" renews it in one click.
 - **Uncertified**: a table others rely on (shared with another workspace, or in a data product) without certification

@@ -106,7 +106,7 @@ window.poldrixQs = (function () {
 {# The query on a schedule (queryschedule.py): the workspace's pipeline runs it; saved with the query. #}
 <section class="card q-sched" aria-label="Schedule">
   <h3>Schedule</h3>
-  {{ schedule_picker(sched.schedule, allow_none=true, label="Run", form="qf") }}
+  {{ schedule_picker(sched.schedule, allow_none=true, label="Run", form="qf", off=sched.entry and not schedule_on(sched.entry)) }}
   {% if sched.entry %}{{ schedule_switch(P, sched.pipeline_id, 1, sched.entry, back='/w/' ~ P ~ '/queries/' ~ q.id) }}{% endif %}
   <div class="q-sched-how" {{ 'hidden' if not sched.schedule }}>
     <span>Each run</span>

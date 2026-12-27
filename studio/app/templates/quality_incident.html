@@ -12,6 +12,24 @@
 
 {% if i.state == 'accepted' %}<p class="notice warning">Accepted until {{ i.accepted_until }} by {{ i.by }}: “{{ i.note }}”. It comes back if a check gets worse than {{ pct_text(i.accepted_pct) }} or the date passes.</p>{% endif %}
 
+{% if i.state != 'closed' %}<section class="card" id="inc-next">
+  {% if explains or may %}<div class="sec-acts">
+    {% if explains %}<button type="button" class="small" hx-post="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}/explain" hx-target="#quality-detail" hx-disabled-elt="this" hx-indicator="#inc-busy">Explain why it fails</button>{% endif %}
+    {% if may and i.owner_sub != user.sub %}<form method="post"><input type="hidden" name="action" value="take"><button type="submit" class="small secondary">Make it mine</button></form>{% endif %}
+    {% if may and i.state == 'open' %}<button type="button" class="small secondary" data-opens="#inc-accept" aria-expanded="false">Accept it until…</button>
+    {% elif may %}<form method="post"><input type="hidden" name="action" value="reopen"><button type="submit" class="small secondary">Open it again</button></form>{% endif %}
+  </div>{% endif %}
+  <small class="muted">{% if i.owner_name %}With {{ i.owner_name }}{% if i.owner_at %} for {{ (i.owner_at | rel).removesuffix('ago') | trim }}{% endif %}{% else %}With nobody yet{% endif %}
+    · {% if i.told_at %}{{ i.told_by }} told who it affects <span title="{{ i.told_at | ts }}">{{ i.told_at | rel }}</span>{% elif i.mailed %}mailed <span title="{{ i.mailed | ts }}">{{ i.mailed | rel }}</span>{% else %}nobody was told yet{% endif %}
+    · closes by itself after two passing runs</small>
+  {% if may and i.state == 'open' %}<form method="post" class="gov-row" id="inc-accept" hidden><input type="hidden" name="action" value="accept">
+    <label>Known: accept it until <input type="date" name="until" required></label>
+    <label class="grow">Why <input name="note" required maxlength="1000" placeholder="The supplier feed is fixed in the next release"></label>
+    <button type="submit" class="secondary">Accept</button></form>{% endif %}
+</section>
+<div id="inc-busy" class="htmx-indicator muted"><small>Looking where the failures are…</small></div>
+<div id="quality-detail" aria-live="polite"></div>{% endif %}
+
 <table class="items panel"><thead><tr><th>Check</th><th>Role</th><th class="n">When it started</th><th class="n">Now</th><th class="n">Worst</th><th>Trend</th><th>Found</th></tr></thead><tbody>
 {% for c in i.checks %}<tr><td>{% if c.table %}<small class="muted">{{ c.table }}</small><br>{% endif %}{{ c.title }}{% if c.sql %}<details class="dq-sql"><summary><small>Details</small></summary>{% for v in c.sql %}<pre><code>{{ v }}</code></pre>{% endfor %}</details>{% endif %}</td>
   <td><small>{{ 'the cause' if c.role == 'cause' else 'affected (written from it)' }}{% if not c.failing %}, passing {{ c.ok_runs }}×{% endif %}</small></td>
@@ -20,16 +38,4 @@
 </tbody></table>
 
 <section class="card" id="dq-affected" hx-get="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}/affected" hx-trigger="load" hx-swap="outerHTML"><h2>Who is affected</h2><small class="muted">Looking up what reads this table…</small></section>
-
-{% if may and i.state != 'closed' %}
-<section class="card" style="margin-top:16px"><h2 style="margin-top:0">Act on it</h2>
-  {% if i.state == 'open' %}
-  <form method="post" class="gov-row"><input type="hidden" name="action" value="accept">
-    <label>Known: accept it until <input type="date" name="until" required></label>
-    <label class="grow">Why <input name="note" required maxlength="1000" placeholder="The supplier feed is fixed in the next release"></label>
-    <button type="submit" class="secondary">Accept</button></form>
-  {% else %}<form method="post"><input type="hidden" name="action" value="reopen"><button type="submit" class="secondary">Open it again</button></form>{% endif %}
-  {% if i.owner_sub != user.sub %}<form method="post" style="margin-top:.5rem"><input type="hidden" name="action" value="take"><button type="submit" class="small secondary">Make it mine</button></form>{% endif %}
-  <p class="muted" style="margin-bottom:0"><small>It closes by itself when its checks pass two runs in a row. Open the table's Quality tab and press <b>Explain why it fails</b> on a check to see where the failures are.</small></p>
-</section>{% endif %}
 {% endblock %}

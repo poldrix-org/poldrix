@@ -53,7 +53,7 @@ see what no longer works.
 
 ## Tables shared from other workspaces
 
-A workspace admin can share a table, read-only, with other workspaces: the table's **Security** tab › *Shared with other workspaces*.
+A workspace admin can share a table, read-only, with other workspaces: the table's **Security** tab › *Share with a workspace…*.
 Everyone in those workspaces, and their pipelines, may then read that one table (nothing else of the workspace), and **New shortcut**
 offers it under *Shared with this workspace*. The table's row and column rules hold for them as for its own viewers. People who join
 or leave the other workspace get or lose access with it (right away when done in Studio, within 10 minutes otherwise). *Stop sharing*

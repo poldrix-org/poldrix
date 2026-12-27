@@ -6,11 +6,52 @@
 {% set n_choices = viewers | length + (groups | length if groups else 0) %}
 {% if error %}<p class="notice error">{{ error }}</p>{% elif message %}<p class="notice">{{ message }}</p>{% endif %}
 {% if limited %}<p class="notice">You see part of this table: some rows or columns are limited for viewers of this workspace. With Spark you can't read it; use SQL.</p>{% endif %}
-{% if not x %}<p class="muted">Everyone who can see this workspace can read all of this table.</p>{% elif not admin %}{% if not limited %}<p class="muted">Viewers of this workspace see part of this table; you see all of it.</p>{% endif %}{% endif %}
-<h3>Shared with other workspaces</h3>
+{% macro count_(n, one, many=none) %}{{ n }} {{ one if n == 1 else (many or one ~ 's') }}{% endmacro %}
+{% macro all_(l) %}{{ l[:-1] | join(', ') ~ ' and ' ~ l[-1] if l | length > 1 else l | join }}{% endmacro %}
 {% set share_url = "/w/" ~ pid ~ "/lh/" ~ catalog ~ "/table/share" %}
+{% set reading = shares | selectattr('table_id') | list %}
+<div class="card" id="sec-who">
+  {% if who %}<b>{% if who.part %}{{ count_(who.all, 'person', 'people') }} in this workspace can read all of it, {{ who.part }} within its rules{% else %}{{ count_(who.all, 'person', 'people') }} in this workspace can read all of it{% endif %}</b>
+  {% if who.read or who.change %}<p>{% if who.read %}{{ all_(who.read) }} as {{ 'a viewer' if who.read | length == 1 else 'viewers' }}{{ ', within its rules' if who.part }}. {% endif %}
+    {%- if who.change %}{{ all_(who.change) }} can {{ 'also ' if who.read }}{{ 'read and ' if not who.read }}change it.{% endif %}</p>{% endif %}
+  {% else %}<b>The people of this workspace can read it{{ ', viewers within its rules' if ruled }}</b>{% endif %}
+  <p class="muted">{% if not ruled %}No rows are limited and no columns are masked.{% elif admin %}{% set d = x.definition %}{% if d.rows %}Which rows viewers see is limited by {{ count_(d.rows | length, 'rule') }}. {% endif %}{% if d.columns %}{{ count_(d.columns | length, 'column is', 'columns are') }} masked for viewers.{% endif %}{% if d.model %} A data product's rules hold here too.{% endif %}{% else %}Some rows or columns are limited for viewers.{% endif %}
+    {% if reading %}{{ count_(reading | length, 'other workspace reads', 'other workspaces read') }} it directly.{% else %}No other workspace reads it directly.{% endif %}
+    <a href="/w/{{ pid }}/lh/{{ catalog }}?pane=access">Who can read the lakehouse</a></p>
+</div>
+{% if admin or can_write %}<div class="sec-acts">
+  {% if admin and share_to %}<button type="button" class="small secondary" data-opens="#table-share" aria-expanded="false">Share with a workspace…</button>{% endif %}
+  {% if admin %}<button type="button" class="small secondary" data-opens="#security-row" aria-expanded="false">Add a row rule…</button>
+  <button type="button" class="small secondary" data-opens="#security-column" aria-expanded="false">Mask a column…</button>{% endif %}
+  {% if can_write %}<button type="button" class="small secondary" hx-post="/w/{{ pid }}/lh/{{ catalog }}/table/private" hx-vals='{{ {"schema": schema, "table": table, "what": "scan"} | tojson }}' hx-target="#tab-security" hx-disabled-elt="this">Look for private data now</button>{% endif %}
+</div>{% endif %}
+{% if admin and share_to %}<form class="card" hx-post="{{ share_url }}" hx-target="#tab-security" style="padding:12px 14px;margin:8px 0 16px" id="table-share" hidden>{{ names_() }}
+  <b>Share it, read-only</b>
+  <label>With <select name="to" required onchange="const x = !!(this.selectedOptions[0] && this.selectedOptions[0].dataset.across), f = this.form.querySelector('[data-share-terms]'); f.hidden = !x; f.querySelectorAll('input').forEach(i => { i.disabled = !x; })">{% for p, n, across in share_to %}{% if p not in (shares | selectattr('table_id') | map(attribute='to_pid') | list) %}<option value="{{ p }}"{% if across %} data-across="1"{% endif %}>{{ n }}{% if across %} (another domain){% endif %}</option>{% endif %}{% endfor %}</select></label>
+  <div data-share-terms hidden><small class="muted" style="display:block;margin:4px 0">That workspace is in another domain: sharing across domains needs a reason and an end date ({{ terms.days }} days unless you choose; renewable). For lasting use, make it a data product they subscribe to.</small>
+    {% if not_ready %}<p class="notice warning" style="margin:4px 0"><small>Not ready to share outside its team: it lacks {{ not_ready | join(', ') }}. You may still share it; the About tab (description, owner, steward) and the rules here fix it.</small></p>{% endif %}
+    <label>Reason <input name="reason" maxlength="500" required disabled placeholder="Why they need it"></label>
+    <label>Until <input type="date" name="until" value="{{ terms.default }}" min="{{ terms.first }}" max="{{ terms.last }}" required disabled></label></div>
+  <small class="muted" style="display:block;margin-bottom:8px">Everyone there, and that workspace's pipelines, may then read this table (only this one) and use it through a shortcut. The rules on this tab hold for them as for this workspace's viewers.</small>
+  <button type="submit" class="small">Share</button></form>
+<script>document.querySelectorAll("#table-share select[name=to]").forEach(s => s.dispatchEvent(new Event("change")));</script>{% endif %}
+{% if admin %}<form class="card" hx-post="{{ base }}" hx-target="#tab-security" style="padding:12px 14px" id="security-row" hidden>{{ names_() }}<input type="hidden" name="what" value="row"><b>Add a row rule</b>
+  <label>Who <select name="people" multiple size="{{ [n_choices + 1 + (2 if groups and viewers else 1 if groups else 0), 8] | min if n_choices else 2 }}" required><option value="*">every viewer</option>{{ choices_() }}</select></label>
+  <label>Sees rows where <input name="filter" required placeholder="region = 'north'" spellcheck="false"></label>
+  {% if groups %}<details class="sec-groups"><summary><small>Who is in the groups</small></summary><ul class="plain">{% for g in groups %}<li><span><b>{{ g.name }}:</b> {% for m in g.people %}{{ m.name }}{% if not m.here %} <small class="muted">(doesn't view this workspace)</small>{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="muted">nobody yet</span>{% endfor %}</span></li>{% endfor %}</ul></details>{% endif %}
+  <small class="muted" style="display:block;margin-bottom:8px">{% if groups %}A group means those of its people who view this workspace; platform admins keep who's in it, and the rule follows. {% endif %}An expression on this table's columns. <code>{{ '{{ email }}' }}</code> and <code>{{ '{{ username }}' }}</code> are the viewer's own (lowercase), e.g. <code>lower(owner) = {{ '{{ email }}' }}</code>.</small>
+  <button type="submit" class="small">Add</button></form>
+<form class="card" hx-post="{{ base }}" hx-target="#tab-security" style="padding:12px 14px" id="security-column" hidden>{{ names_() }}<input type="hidden" name="what" value="column"><b>Mask a column</b>
+  <label>Column <select name="column">{% for c in columns %}<option value="{{ c.name }}">{{ c.name }} ({{ c.type }})</option>{% endfor %}</select></label>
+  <label>Viewers see <select name="mask">{% for k, v in masks.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+  {% if n_choices %}<label>Except <select name="except" multiple size="{{ [n_choices + (2 if groups and viewers else 1 if groups else 0), 7] | min if n_choices > 1 else 2 }}">{{ choices_() }}</select></label>{% endif %}
+  <button type="submit" class="small">Mask</button></form>{% endif %}
+{% if can_write %}<small class="muted sec-note">Columns that look like email addresses, phone numbers, bank accounts, names and the like. Looked for every night in tables that changed; only the kind is kept, never a value.</small>{% endif %}
+{% if admin %}<small class="muted sec-note">For this workspace's viewers, in SQL, reports, data agents, semantic models and downloads. Contributors and admins see everything, and so does what they make of it: views, lake views, copies, scorecards and data quality counts.
+  Spark and PyIceberg read whole files, so viewers can't read a limited table there.</small>{% endif %}
 {% if flags %}<p class="notice" id="share-product-hint"><b>Make this a data product?</b> {{ flags.why | join(', ') | capitalize }}. {% if flags.product %}It's in <a href="/products/{{ flags.product.id }}">{{ flags.product.name }}</a> already: its readers could subscribe to it instead.{% else %}A data product gives its readers a warranty, versions and subscriptions. <a href="/products/new?ws={{ pid }}&lakehouse={{ catalog | urlencode }}&table={{ (schema ~ '.' ~ table) | urlencode }}">Draft a data product from it</a>{% endif %} <small class="muted">(only a hint: nothing changes by itself)</small></p>{% endif %}
-{% if shares %}<table class="items panel" id="table-shares"><tbody>{% for s in shares %}<tr><td>{{ s.with }}{% if not s.table_id %} <span class="status started">suspended</span> <small class="muted">the table was dropped or made anew since: Share again to share this one</small>{% endif %}
+{% if shares %}<h3>Shared with other workspaces</h3>
+<table class="items panel" id="table-shares"><tbody>{% for s in shares %}<tr><td>{{ s.with }}{% if not s.table_id %} <span class="status started">suspended</span> <small class="muted">the table was dropped or made anew since: Share again to share this one</small>{% endif %}
     {% if s.policy == 'across' %} <span class="badge" title="Shared across domains: with a reason and an end date">across domains</span>{% elif s.policy == 'before' %} <small class="muted" title="Shared before the share policy: kept as it is">from before the policy{% if s.across %}, across domains{% endif %}</small>{% elif s.policy == 'exempt' %} <small class="muted">{{ 'for a data product subscription' if s.by == 'data product' else 'kept by a hand-over' }}</small>{% endif %}
     {% if s.until %}<br><small{% if s.ending_soon %} class="share-ending"{% endif %}>until {{ s.until }}{% if s.ending_soon %} <span class="badge gov-issue bad">{{ 'ends today' if s.days_left == 0 else 'ends in ' ~ s.days_left ~ ' day' ~ ('s' if s.days_left != 1) }}</span>{% endif %}</small>{% endif %}
     {% if s.reason %}<br><small class="muted share-reason">{{ s.reason }}</small>{% endif %}</td>
@@ -21,18 +62,8 @@
         <label>Reason <input name="reason" value="{{ s.reason or '' }}" maxlength="500" {{ 'required' if s.across }} placeholder="Why they need it"></label>
         <button type="submit" class="small">Renew</button></form></details>{% endif %}
     <form class="inline" hx-post="{{ share_url }}" hx-target="#tab-security" data-confirm="Stop sharing {{ schema }}.{{ table }} with {{ s.with }}? Its shortcuts there stop working." data-confirm-yes="Stop sharing" data-confirm-no="Keep sharing">{{ names_() }}<input type="hidden" name="stop" value="{{ s.id }}"><button class="small secondary">Stop sharing</button></form></div>{% endif %}</td></tr>{% endfor %}</tbody></table>
-{% else %}<p class="muted">Only this workspace can read it.</p>{% endif %}
-{% if ended %}<details class="share-ended" id="table-shares-ended"><summary><small>Ended lately ({{ ended | length }})</small></summary><table class="items panel"><tbody>{% for s in ended %}<tr class="muted"><td>{{ s.with }}{% if s.reason %} <small>{{ s.reason }}</small>{% endif %}</td><td><small>ended after {{ s.until }}, {{ s.ended_at | rel }}</small></td><td style="text-align:right"><small>{{ 'Share it again below (with a new reason and end date)' if admin else '' }}</small></td></tr>{% endfor %}</tbody></table></details>{% endif %}
-{% if admin and share_to %}<form class="card" hx-post="{{ share_url }}" hx-target="#tab-security" style="padding:12px 14px;margin:8px 0 16px" id="table-share">{{ names_() }}
-  <b>Share it, read-only</b>
-  <label>With <select name="to" required onchange="const x = !!(this.selectedOptions[0] && this.selectedOptions[0].dataset.across), f = this.form.querySelector('[data-share-terms]'); f.hidden = !x; f.querySelectorAll('input').forEach(i => { i.disabled = !x; })">{% for p, n, across in share_to %}{% if p not in (shares | selectattr('table_id') | map(attribute='to_pid') | list) %}<option value="{{ p }}"{% if across %} data-across="1"{% endif %}>{{ n }}{% if across %} (another domain){% endif %}</option>{% endif %}{% endfor %}</select></label>
-  <div data-share-terms hidden><small class="muted" style="display:block;margin:4px 0">That workspace is in another domain: sharing across domains needs a reason and an end date ({{ terms.days }} days unless you choose; renewable). For lasting use, make it a data product they subscribe to.</small>
-    {% if not_ready %}<p class="notice warning" style="margin:4px 0"><small>Not ready to share outside its team: it lacks {{ not_ready | join(', ') }}. You may still share it; the About tab (description, owner, steward) and the rules below fix it.</small></p>{% endif %}
-    <label>Reason <input name="reason" maxlength="500" required disabled placeholder="Why they need it"></label>
-    <label>Until <input type="date" name="until" value="{{ terms.default }}" min="{{ terms.first }}" max="{{ terms.last }}" required disabled></label></div>
-  <small class="muted" style="display:block;margin-bottom:8px">Everyone there, and that workspace's pipelines, may then read this table (only this one) and use it through a shortcut. The rules below hold for them as for this workspace's viewers.</small>
-  <button type="submit" class="small">Share</button></form>
-<script>document.querySelectorAll("#table-share select[name=to]").forEach(s => s.dispatchEvent(new Event("change")));</script>{% endif %}
+{% endif %}
+{% if ended %}<details class="share-ended" id="table-shares-ended"><summary><small>Ended lately ({{ ended | length }})</small></summary><table class="items panel"><tbody>{% for s in ended %}<tr class="muted"><td>{{ s.with }}{% if s.reason %} <small>{{ s.reason }}</small>{% endif %}</td><td><small>ended after {{ s.until }}, {{ s.ended_at | rel }}</small></td><td style="text-align:right"><small>{{ 'Share it again (with a new reason and end date)' if admin else '' }}</small></td></tr>{% endfor %}</tbody></table></details>{% endif %}
 {% if private %}<h3>Looks like private data</h3>
 <table class="items panel sec-cols" id="private-columns"><colgroup><col style="width:21%"><col style="width:23%"><col style="width:16%"><col style="width:40%"></colgroup><tbody>{% for c in private %}<tr{% if c.dismissed_by %} class="muted"{% endif %}><td><code title="{{ c.column_name }}">{{ c.column_name }}</code></td><td>{{ c.label }}{% if c.share %} <small class="muted">({{ '%.0f' % (c.share * 100) }}% of a sample)</small>{% else %} <small class="muted">(by its name)</small>{% endif %}{% if c.dismissed_by %} <small>{{ c.dismissed_by }} says it isn't</small>{% endif %}</td>
   <td>{% set masked = x and c.column_name in (x.definition.columns | map(attribute='column') | list) %}{% if masked %}<span class="status success">masked for viewers</span>{% elif not c.dismissed_by %}<span class="status started">viewers see it</span>{% endif %}</td>
@@ -41,7 +72,6 @@
       <button type="submit" class="small">Mask</button></form>{% endif %}
     {% if can_write %}{% set priv = not c.dismissed_by %}<div class="seg" role="group" aria-label="Is {{ c.column_name }} private data?">
       <button type="button" class="small{{ ' on' if priv }}" aria-pressed="{{ 'true' if priv else 'false' }}"{% if priv %} disabled{% else %} hx-post="/w/{{ pid }}/lh/{{ catalog }}/table/private" hx-vals='{{ {"schema": schema, "table": table, "column": c.column_name, "what": "keep"} | tojson }}' hx-target="#tab-security"{% endif %}>{{ '✓ ' if priv }}Private</button><button type="button" class="small{{ ' on' if not priv }}" aria-pressed="{{ 'false' if priv else 'true' }}"{% if not priv %} disabled{% else %} hx-post="/w/{{ pid }}/lh/{{ catalog }}/table/private" hx-vals='{{ {"schema": schema, "table": table, "column": c.column_name, "what": "dismiss"} | tojson }}' hx-target="#tab-security"{% endif %}>{{ '✓ ' if not priv }}Not private</button></div>{% endif %}</div></td></tr>{% endfor %}</tbody></table>{% endif %}
-{% if can_write %}<p><button type="button" class="small secondary" hx-post="/w/{{ pid }}/lh/{{ catalog }}/table/private" hx-vals='{{ {"schema": schema, "table": table, "what": "scan"} | tojson }}' hx-target="#tab-security" hx-disabled-elt="this">Look for private data now</button> <small class="muted" style="display:block;margin-top:6px">Columns that look like email addresses, phone numbers, bank accounts, names and the like. Looked for every night in tables that changed; only the kind is kept, never a value.</small></p>{% endif %}
 {% if x and x.definition.model %}{% set mo = x.definition.model %}
 <div class="card"><b>Rules of the data product {{ mo.product }}</b>{% if mo.owner %} <small>(owner: {{ mo.owner }})</small>{% endif %}
 <p><small>Set on the product's model, they hold here as well as the rules below (both must let a row through); change them on the product.</small></p>
@@ -58,18 +88,4 @@
 {% if x.definition.columns %}<table class="items panel sec-cols"><colgroup><col style="width:21%"><col style="width:23%"><col style="width:16%"><col style="width:40%"></colgroup><tbody>{% for c in x.definition.columns %}<tr><td><code title="{{ c.column }}">{{ c.column }}</code></td><td>{{ masks[c.mask] }}</td><td>{% if c.except %}<small>not for {% for p in c.except %}{{ who_(p) }}{{ ', ' if not loop.last }}{% endfor %}</small>{% endif %}</td>
   <td><div class="row-actions"><button type="button" class="small secondary" hx-post="{{ base }}" hx-vals='{{ {"schema": schema, "table": table, "what": "uncolumn", "column": c.column} | tojson }}' hx-target="#tab-security" hx-confirm="Show {{ c.column }} to viewers?">Remove</button></div></td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">None.</p>{% endif %}
 {% endif %}
-<div class="grid" style="margin-top:12px">
-<form class="card" hx-post="{{ base }}" hx-target="#tab-security" style="padding:12px 14px" id="security-row">{{ names_() }}<input type="hidden" name="what" value="row"><b>Add a row rule</b>
-  <label>Who <select name="people" multiple size="{{ [n_choices + 1 + (2 if groups and viewers else 1 if groups else 0), 8] | min if n_choices else 2 }}" required><option value="*">every viewer</option>{{ choices_() }}</select></label>
-  <label>Sees rows where <input name="filter" required placeholder="region = 'north'" spellcheck="false"></label>
-  {% if groups %}<details class="sec-groups"><summary><small>Who is in the groups</small></summary><ul class="plain">{% for g in groups %}<li><span><b>{{ g.name }}:</b> {% for m in g.people %}{{ m.name }}{% if not m.here %} <small class="muted">(doesn't view this workspace)</small>{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="muted">nobody yet</span>{% endfor %}</span></li>{% endfor %}</ul></details>{% endif %}
-  <small class="muted" style="display:block;margin-bottom:8px">{% if groups %}A group means those of its people who view this workspace; platform admins keep who's in it, and the rule follows. {% endif %}An expression on this table's columns. <code>{{ '{{ email }}' }}</code> and <code>{{ '{{ username }}' }}</code> are the viewer's own (lowercase), e.g. <code>lower(owner) = {{ '{{ email }}' }}</code>.</small>
-  <button type="submit" class="small">Add</button></form>
-<form class="card" hx-post="{{ base }}" hx-target="#tab-security" style="padding:12px 14px" id="security-column">{{ names_() }}<input type="hidden" name="what" value="column"><b>Mask a column</b>
-  <label>Column <select name="column">{% for c in columns %}<option value="{{ c.name }}">{{ c.name }} ({{ c.type }})</option>{% endfor %}</select></label>
-  <label>Viewers see <select name="mask">{% for k, v in masks.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
-  {% if n_choices %}<label>Except <select name="except" multiple size="{{ [n_choices + (2 if groups and viewers else 1 if groups else 0), 7] | min if n_choices > 1 else 2 }}">{{ choices_() }}</select></label>{% endif %}
-  <button type="submit" class="small">Mask</button></form></div>
-<small class="muted" style="display:block;margin-top:8px">For this workspace's viewers, in SQL, reports, data agents, semantic models and downloads. Contributors and admins see everything, and so does what they make of it: views, lake views, copies, scorecards and data quality counts.
-  Spark and PyIceberg read whole files, so viewers can't read a limited table there.</small>
 {% endif %}

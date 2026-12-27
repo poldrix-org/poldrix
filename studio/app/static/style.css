@@ -540,7 +540,7 @@ pre.run-error { white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; 
 .rate { font-weight: 650; }
 .rate.good { color: var(--ok, #12805c); } .rate.warn { color: #b26b00; } .rate.bad { color: var(--danger, #b42318); }
 code.sql-snippet { font-size: 12px; white-space: normal; word-break: break-word; }
-.nav-badge { margin-left: auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; background: var(--danger, #b42318); color: #fff; font-size: 11px; font-weight: 700; text-align: center; }
+.nav-badge { margin-left: auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; background: #b42318; color: #fff; font-size: 11px; font-weight: 700; text-align: center; }
 .status.idle { background: var(--panel-2); color: var(--muted); border-color: var(--border); }
 .rate.warn { color: var(--warn); }
 .monitor-runs td:nth-child(n+4):nth-child(-n+8) { white-space: nowrap; }
@@ -1867,7 +1867,7 @@ form fieldset + div.grid { margin-top: 14px; }
 }
 
 /* A phone: a list's rows as cards, the name and state on the first line, the rest under it (table-cards.js picks the tables and
-   says which cell is which). A table with fields to fill in keeps scrolling sideways. */
+   says which cell is which). A field to fill in takes a line of its own; the row's menu stands at the top right. */
 @media (max-width: 700px) {
   .content table.items.cards-phone { display: block; overflow: visible; min-width: 0; }
   .cards-phone > thead { display: none; }
@@ -1883,6 +1883,19 @@ form fieldset + div.grid { margin-top: 14px; }
   .content .cards-phone > tbody > tr > td.tc-state { order: -1; }
   .content .cards-phone > tbody > tr > td.tc-none { display: none; }
   .cards-phone > tbody > tr > td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: 12.5px; }
+  .content .cards-phone > tbody > tr > td.tc-field { flex: 1 0 100%; }
+  .cards-phone > tbody > tr > td.tc-field[data-label]::before { display: block; }
+  .cards-phone td.tc-field :is(input:not([type=checkbox], [type=radio]), select, textarea) { width: 100%; max-width: 100%; margin: 2px 0 4px; box-sizing: border-box; }
+  .content .cards-phone > tbody > tr > td.tc-tick { order: -3; }
+  .content .cards-phone > tbody > tr:has(> .tc-tick) > td.tc-name { flex: 1 1 calc(100% - 60px); }
+  .cards-phone > tbody > tr.tc-menued { position: relative; padding-right: 60px; }
+  .content .cards-phone > tbody > tr > td.tc-menu { position: absolute; right: 8px; top: 6px; }
+  /* what somebody taps in a list is 40 px high */
+  .cards-phone > tbody > tr > td > :is(a, details:not(.item-menu)) { min-height: 40px; }
+  .cards-phone > tbody > tr > td > a { display: inline-flex; align-items: center; }
+  .cards-phone > tbody > tr > td summary { min-height: 40px; display: inline-flex; align-items: center; }
+  .cards-phone > tbody > tr > td.tc-menu summary { min-width: 40px; justify-content: center; }
+  .content .cards-phone button.star { min-width: 40px; min-height: 40px; margin: -6px 0; }
 }
 
 /* ── admin ── */
@@ -2189,3 +2202,18 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 @media (min-width: 641px) { table.items.peek td, table.items.peek td small { overflow-wrap: break-word; word-break: normal; } }
 fieldset.agent-tables-box { min-width: 0; }
 @media (max-width: 640px) { main button.chip, .content button.chip, button[data-example] { max-width: 100%; white-space: normal; text-align: left; } }
+
+/* ── round 3: admin ── */
+/* everywhere: a page's icon stands beside its title, whatever the description's length (the pages' own style centres it) */
+.page-head > div:has(> .ico.lg), .page-head + div:has(> .ico.lg) { align-items: flex-start !important; }
+/* blocks that follow each other keep the same distance (a rule of their own wins) */
+:where(.content:not(.full), .explorer > section, #pane, [role=tabpanel], [data-part-panel]) > :where(.card, .panel, article, details:not(.menu)) + :where(.card, .panel, article, details:not(.menu)) { margin-top: 14px; }
+@media (max-width: 860px) {      /* tabs that go on past the edge */
+  .ws-tabs.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent); }
+  .ws-tabs.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 44px), transparent); }
+  .ws-tabs.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
+}
+@media (max-width: 700px) {      /* a long path drops its first parts: the parent and this page stay */
+  .crumbs > *:has(~ .sep ~ .sep), .crumbs > .sep:has(~ .sep) { display: none; }
+  .crumbs > a { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .crumbs > .here { flex: 0 1 auto; min-width: 45%; } .crumbs > :is(.sep, .ico) { flex: none; }
+}

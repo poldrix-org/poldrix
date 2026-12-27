@@ -206,6 +206,16 @@ class Superset:
         return [{"id": c["id"], "name": c.get("slice_name"), "viz_type": (c.get("form_data") or {}).get("viz_type")}
                 for c in (r or {}).get("result", [])]
 
+    async def datasets(self, dash_id: int) -> dict[int, str]:
+        """{dataset id: lakehouse.schema.table} of the lakehouse tables a dashboard's charts read."""
+        r = await self.call("GET", f"/api/v1/dashboard/{dash_id}/datasets")
+        return {d.get("id"): d["table_name"] for d in (r or {}).get("result", []) if str(d.get("table_name", "")).count(".") == 2}
+
+    async def forms(self, dash_id: int) -> list[dict]:
+        """A dashboard's charts with what each asks (Superset's form_data: its dataset, metrics, columns, filters)."""
+        r = await self.call("GET", f"/api/v1/dashboard/{dash_id}/charts")
+        return [{"id": c["id"], "name": c.get("slice_name"), "form": c.get("form_data") or {}} for c in (r or {}).get("result", [])]
+
     async def chart_data(self, chart_id: int) -> dict:
         """Run a chart's query (checks it works) and return a small sample."""
         r = await self.call("GET", f"/api/v1/chart/{chart_id}/data/", params={"format": "json", "type": "full"})
@@ -353,10 +363,9 @@ async def tables_of(user: User, dash_id: int) -> list[str]:
     """The lakehouse tables a dashboard's charts read (its datasets are named <lakehouse>.<schema>.<table>)."""
     try:
         async with Superset(user) as sc:
-            r = await sc.call("GET", f"/api/v1/dashboard/{dash_id}/datasets")
+            return sorted(set((await sc.datasets(dash_id)).values()))
     except Exception:                                    # noqa: BLE001 — Superset away: no list
         return []
-    return sorted({d.get("table_name", "") for d in (r or {}).get("result", []) if str(d.get("table_name", "")).count(".") == 2})
 
 
 def linked(pid) -> list[dict]:

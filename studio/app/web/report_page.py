@@ -1,7 +1,7 @@
 """A report's page: in other sites (embed.py), alerts from charts, subscriptions, charts added."""
 import json
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from html import escape
 from .. import (
     apps, datagov, itemshares, auth, chartalerts, mailer, subs, config, items as itm, lakefiles, nbstore, pipelines as pl,
@@ -94,12 +94,43 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
     rpt_tables = await rpt.tables_of(user, dash_id)
     return await page(request, "report.html", user, ws=ws, title=d["dashboard_title"],
                       src=rpt.go(path + "?edit=true" if edit else path + "?standalone=1"), edit=edit, open_url=rpt.go(path),
-                      dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables, line=dataline.of(pid, rpt_tables, await _member_of(user)),
+                      dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables, line=dataline.for_person(dataline.of(pid, rpt_tables, await _member_of(user)), user.sub, f"report:{pid}:{dash_id}"),
                       chart_of=request.query_params.get("chart") if request.query_params.get("chart") in tables else "", added=request.query_params.get("added"),
                       member=await svc.is_member(user, pid),
                       sharing=None if shared else await _share_box(user, pid, "report", dash_id, rpt_tables),
                       public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
                       shared_from=(await datagov.workspace_names(shared["project_id"])).get(shared["project_id"], "another workspace") if shared else "")
+
+
+@router.get("/w/{pid}/report/{dash_id}/numbers", response_class=HTMLResponse)
+async def report_numbers(request: Request, pid: str, dash_id: int, user: User = Depends(current_user)):
+    """"About these numbers": what each number of the report means, its table and who answers for it (reportnumbers.py)."""
+    from .. import dataline, reportnumbers
+    await _workspace(user, pid)
+    await _no_reader(user, pid)
+    if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) and not itemshares.is_shared("report", dash_id, pid):
+        raise ApiError("This dashboard isn't part of the workspace.")
+    visible, got, line, error = await _member_of(user), None, None, ""
+    editor = (await nbstore.access(user, pid))[1]
+    try:
+        async with rpt.Superset(user) as sc:
+            charts, tables = await sc.forms(dash_id), await sc.datasets(dash_id)
+        got = reportnumbers.of(pid, charts, tables, visible, editor)
+        line = dataline.of(pid, sorted(set(tables.values())), visible)
+    except Exception as e:                                       # noqa: BLE001 — (Superset away, or not theirs to see)
+        error = str(e) if isinstance(e, ApiError) else "The report's charts couldn't be read just now: try again in a moment."
+    return _part(request, "_report_numbers.html", user, got=got, line=line, editor=editor, error=error)
+
+
+@router.post("/data-line")
+async def data_line(item: str = Form(...), problems: str = Form(""), open: str = Form(""), user: User = Depends(current_user)):
+    """Close the warning about the data above a report, app, agent or scorecard, for this person (dataline.py); or open it again."""
+    from .. import dataline
+    if open:
+        dataline.reopen(user.sub, item)
+    else:
+        dataline.close(user.sub, item, problems)
+    return Response(status_code=204)
 
 
 # ── an alert from a chart (chartalerts.py) ──

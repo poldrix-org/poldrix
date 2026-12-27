@@ -1,0 +1,124 @@
+"""A table's page: the pipeline that fills it, how the tables it's built from stand and where its newest data comes from, and what
+a column is made of and used by, each only as far as it's known and as the person may see it."""
+import html
+import json
+import re
+import time
+
+import pytest
+
+from app import datagov, db, openlineage, tablestate
+
+from tablepages import FINANCE, SALES, lake_view, pipeline, run, table_checks, web  # noqa: F401
+
+LH = f"/w/{SALES}/lh/sales"
+FACT = "schema=gold&table=fact_sales"
+FRESH = ("fresh", ["day"], {"hours": 72}, 1, "fail", {"upto": "2026-12-26", "value": time.time() - 3600})
+COPY = {"kind": "copy", "name": "t_sales", "connection": "shop_erp", "lakehouse": "sales", "target": "bronze_erp.sales"}
+
+
+def said(text):
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", text.replace("<wbr>", ""))).split())
+
+
+@pytest.fixture
+def lake(web):  # noqa: F811
+    """gold.fact_sales <- silver.sales <- bronze_erp.sales <- the connection shop_erp; and silver.customers beside it."""
+    now = time.time()
+    lake_view("sales.silver.sales", ["sales.bronze_erp.sales"], "select id as sale_id, saleday as day, amt as amount from sales.bronze_erp.sales", now)
+    lake_view("sales.silver.customers", ["sales.bronze_erp.customers"], "select id, name from sales.bronze_erp.customers", now)
+    lake_view("sales.gold.fact_sales", ["sales.silver.sales", "sales.silver.customers"],
+              "select s.sale_id, s.day, s.amount, s.amount / 2 as margin_pct from sales.silver.sales s join sales.silver.customers c on c.id = s.sale_id", now)
+    lake_view("sales.gold.monthly", ["sales.gold.fact_sales"], "select month(day) as month, sum(amount) as total from sales.gold.fact_sales group by 1", now)
+    db.x("insert into connections (project_id, name, kind, host, port) values (?,'shop_erp','mssql','erp.example.org',1433)", SALES)
+    web.changed.update({"sales.gold.fact_sales": now - 420, "sales.silver.sales": now - 430, "sales.silver.customers": now - 18 * 86400, "sales.bronze_erp.sales": now - 440})
+    web.pipe = pipeline("pl_bronze_erp_sales", [COPY, {"kind": "refresh", "name": "r", "lakehouse": "sales"}], [{"cron": "30 3 * * *"}])
+    return web
+
+
+MOVED = {"step": 1, "lakehouse": "sales", "into": "bronze_erp.sales", "rows": 12, "changed": 12, "connection": "shop_erp"}
+
+
+def filled(web):  # noqa: F811
+    got = re.search(r'<div class="table-fill">(.*?)</div>', web.get(f"{LH}/table?{FACT}").text, re.S)
+    return said(got[1]) if got else None
+
+
+def test_the_header_names_the_pipeline_its_last_run_and_the_next(lake):
+    assert re.fullmatch(r"Filled by pl_bronze_erp_sales · hasn't run yet · next run (today|tomorrow) 03:30", filled(lake))
+    run("r1", lake.pipe, moved=[MOVED])
+    page = lake.get(f"{LH}/table?{FACT}").text
+    assert f'href="/w/{SALES}/pipelines/{lake.pipe}"' in page and f'href="/w/{SALES}/pipelines/{lake.pipe}/runs/r1"' in page
+    assert re.match(r"Filled by pl_bronze_erp_sales · last run 6 min ago succeeded and brought in new rows · next run", filled(lake))
+
+
+def test_new_rows_are_only_said_when_the_run_recorded_them(lake):
+    for rid, ended, status, moved, words in (("a", 400, "SUCCESS", None, ""), ("b", 300, "SUCCESS", [{**MOVED, "changed": 0}], ""), ("c", 200, "SUCCESS", [{**MOVED, "changed": None}], ""),
+                                             ("d", 100, "FAILURE", [MOVED], "")):
+        run(rid, lake.pipe, status, time.time() - ended, moved)
+        assert tablestate.brought(rid, "sales", "gold", "fact_sales") == words and "brought" not in filled(lake)
+    assert "failed" in filled(lake)
+    assert tablestate.brought("b", "sales", "bronze_erp", "sales") == "found nothing new"
+
+
+def test_no_pipeline_no_line(lake):
+    db.x("delete from pipelines")
+    assert filled(lake) is None
+
+
+def test_lineage_shows_the_failing_table_first_and_when_each_changed(lake):
+    table_checks("sales.silver.sales", ("not_null", ["sale_id"], {}, 0, "fail", {"in_scope": 10, "passed": 9}), ("unique", ["sale_id"], {}, 1, "fail", {}))
+    table_checks("sales.gold.fact_sales", FRESH)
+    tab = lake.get(f"{LH}/table/lineage?{FACT}").text
+    rows = re.findall(r'<div class="lineage-row">(.*?)</div>', tab, re.S)
+    assert "silver.sales" in said(rows[0]) and "1 of 2 checks fail" in said(rows[0]) and "silver.customers" in said(rows[1])
+    late = lake.get(f"{LH}/table/lineage/when?{FACT}&" + "&".join(f"n={n}" for n in re.findall(r'name="n" value="([^"]+)"', tab))).text
+    assert "changed 7 min ago" in said(re.search(r'id="ln-w-0".*', late)[0]) and "changed 18 days ago" in said(re.search(r'id="ln-w-1".*', late)[0])
+    way = [said(x) for x in re.findall(r"<li>(.*?)</li>", late, re.S)]
+    assert way == ["shop_erp SQL Server, read by pl_bronze_erp_sales", "bronze_erp.sales changed 7 min ago", "silver.sales changed 7 min ago", "gold.fact_sales changed 7 min ago"]
+
+
+def test_the_way_back_follows_the_freshness_column_else_the_newest_input(lake):
+    lake.changed["sales.silver.customers"] = time.time()                          # (changed last, but the dates don't come from it)
+    table_checks("sales.gold.fact_sales", FRESH)
+    ask = f"{LH}/table/lineage/when?{FACT}"
+    assert "silver.sales" in said(lake.get(ask).text)
+    db.x("delete from quality_checks")
+    assert "Where its newest data" not in lake.get(ask).text                      # (customers' own source isn't known: no strip)
+    lake.changed["sales.silver.customers"] = time.time() - 86400
+    assert "silver.sales" in said(lake.get(ask).text)
+
+
+def test_no_way_back_through_what_the_person_may_not_see(lake):
+    db.x("update lake_views set deps=? where name='sales'", json.dumps([["finance", "core", "ledger"]]))
+    page = lake.get(f"{LH}/table/lineage/when?{FACT}&n=0:finance.core.ledger").text
+    assert "Where its newest data" not in page and "ledger" not in page and "ln-w-0" not in page
+
+
+def uses(web, column="amount"):  # noqa: F811
+    return said(web.get(f"{LH}/table/column-uses?{FACT}&column={column}").text)
+
+
+def test_a_columns_origin_and_uses(lake):
+    datagov.save_info(SALES, "table:sales.gold.fact_sales", "x", description="Sales")
+    table_checks("sales.gold.fact_sales", ("range", ["amount"], {"min": 0}, 1, "fail", {}), FRESH)
+    model = {"tables": [{"name": "f", "table": "sales.gold.fact_sales"}], "measures": [{"name": "revenue", "table": "f", "expression": "sum(amount)"}],
+             "dimensions": [{"name": "month", "table": "f", "expression": "date_trunc('month', day)"}], "relationships": []}
+    for pid, name in ((SALES, "sales_model"), (FINANCE, "secret_model")):
+        db.x("insert into semantic_models (project_id, name, definition) values (?,?,?)", pid, name, json.dumps(model))
+    got = uses(lake)
+    assert "Made from silver.sales.amount lake view bronze_erp.sales.amt landed from shop_erp Used by gold.monthly lake view" in got
+    assert "sales_model semantic model: revenue" in got and "amount" in got.split("semantic model: revenue")[1]
+    assert "secret_model" not in got and "1 more in a workspace you aren't in" in got
+    day = uses(lake, "day")
+    assert "semantic model: month" in day and "at most 72 hours old check" in day
+    assert "customers" not in got                                                 # (only joined on: not what the column is made of)
+    page = lake.get(f"{LH}/table/about?{FACT}").text
+    assert page.count("data-col-uses=") == 4
+
+
+def test_nothing_known_is_said_and_only_members_ask(lake):
+    openlineage.forget_table("sales", "gold", "fact_sales")
+    db.x("delete from lake_views")
+    assert uses(lake) == "Made from No column that Poldrix knows of. Used by Nothing that Poldrix knows of."
+    assert lake.as_("dan").get(f"{LH}/table/column-uses?{FACT}&column=amount").status_code in (403, 404)

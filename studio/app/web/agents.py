@@ -3,7 +3,7 @@ import asyncio
 import re
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
-from .. import agents, aiconfig, datagov, dataline, maintenance, quality, sharing, items as itm, lakefiles, nbstore, semantic, services as svc
+from .. import agents, aiconfig, datagov, dataline, maintenance, quality, sharing, items as itm, lakefiles, nbstore, semantic, services as svc, tablefill, tablestate
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _file_new, _part, _workspace, _writer, flash_redirect, page, tpl
@@ -26,7 +26,7 @@ async def _agent_page(request, user, pid, a):
     models = semantic.list_for(pid, shared=True)
     cert_map = agents.certification_status(pid, tables or (a["tables"] if a else []))
     has_certified = any(v.get("certified") for v in cert_map.values())
-    line = dataline.of(pid, [*a["tables"], *dataline.of_models(pid, [a["model_id"]])], await _member_of(user)) if a else None
+    line = dataline.for_person(dataline.of(pid, [*a["tables"], *dataline.of_models(pid, [a["model_id"]])], await _member_of(user)), user.sub, f"agent:{pid}:{a['id']}") if a else None
     return await page(request, "agent.html", user, ws=ws, a=a, line=line, can_write=can_write, tables=tables, models=models,
                       cert_map=cert_map, has_certified=has_certified, model=tpl.env.globals["ai_for"](user, "agents"))
 
@@ -119,23 +119,16 @@ async def lh_table(request: Request, pid: str, catalog: str, schema: str, table:
         datagov.remember_columns(catalog, schema, table, [(c["name"], c["type"]) for c in columns])
     kind = kinds.get(table, "table")
 
-    async def changed():                                    # (from the table itself: maintenance's measure is last night's)
-        if kind != "table":
-            return None
-        try:
-            _, r = await asyncio.wait_for(svc.run_sql(user, "SELECT to_unixtime(max(committed_at) FILTER (WHERE operation <> 'replace')) "
-                                                            f"FROM {svc._q(catalog, schema, table + '$snapshots')}", limit=1), 5)
-            return float(r[0][0]) if r and r[0][0] else None
-        except (ApiError, asyncio.TimeoutError, ValueError, TypeError):      # (not theirs to read, or slow: the measure stands)
-            return None
-
     async def preview():
         try:
             return (*await svc.run_sql(user, f"SELECT * FROM {svc._q(catalog, schema, table)} LIMIT 100"), None)
         except ApiError as e:
             return [], [], str(e)
-    (cols, rows, error), newest = await asyncio.gather(preview(), changed())
+    # (when it changed comes from the table itself: maintenance's measure is last night's)
+    (cols, rows, error), newest = await asyncio.gather(preview(), tablestate.newest(user, catalog, schema, table) if kind == "table" else asyncio.sleep(0))
+    fill = tablefill.of(catalog, schema, table)
     return _part(request, "_table.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table,
+                 fill=fill and {**fill, "brought": tablestate.brought(fill["run"], catalog, schema, table), "next": tablestate.soon(fill["next"])},
                  facts=maintenance.facts([catalog]).get((catalog, schema, table)),
                  changed=newest, checks=quality.briefs(pid, catalog, schema, table).get((schema, table)),
                  kind=kind, columns=columns, cols=cols, rows=rows, error=error,

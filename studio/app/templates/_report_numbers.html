@@ -1,0 +1,13 @@
+{# What a report's numbers mean (reportnumbers.py): people's own words, never made up. #}
+<div class="rn-head"><b>About these numbers</b><button type="button" class="small secondary" onclick="this.closest('details').open = false">Close</button></div>
+{% if error %}<p class="notice error">{{ error }}</p>
+{% elif got.numbers %}<div class="table-scroll"><table class="items">
+  <thead><tr><th>Number</th><th>What it means</th><th>From</th></tr></thead>
+  <tbody>{% for n in got.numbers %}<tr><td><b>{{ n.name }}</b></td>
+    <td>{% if n.means %}{{ n.means }}{% else %}<span class="muted">not described yet</span>{% endif %}</td>
+    <td>{% if n.url %}<a href="{{ n.url }}{{ '#columns' if not n.means }}">{{ n.table | breakable }}</a>{% elif n.table %}{{ n.table | breakable }}{% else %}<span class="muted">a table of another workspace</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% elif got.untold %}<p class="muted">Nobody has described this report's numbers yet.</p>
+{% else %}<p class="muted">No chart of this report shows a number from a lakehouse table.</p>{% endif %}
+{% if got and got.numbers %}<p class="muted rn-foot">{% for who, tables in got.people %}{{ who }} answers for {{ 'this data' if got.people | length == 1 else tables | join(', ') }}. {% endfor %}
+  {%- if line and line.day %}Data to {{ line.day }}{% if line.behind %} on {{ line.behind }}{% endif %}. {% endif %}
+  {%- if editor and got.numbers | rejectattr('means') | list %}A number gets its words from its semantic model's measure, a glossary term, or its column's description.{% endif %}</p>{% endif %}

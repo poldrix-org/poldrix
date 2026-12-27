@@ -5,7 +5,7 @@ from .. import (
     agents, apps, dataroles, datagov, endpoints, sqldb, gateway, itemshares, monitoring, observatory, observatory_demo,
     wsevents, alerts, audit, eventkeys, kafkakeys, capacity, folders, gitsync, governance, history, insights, jobs, finder,
     nbcomplete, localgit, monitor as mon, openlineage as ol, privatedata, retention, storageuse, lakeviews, mailer, maintenance,
-    marks, needs, shortcuts, subs, tours, triggers, variables, config, connections as cn, crypto, deployments, people, db, approvals,
+    dataline, marks, needs, shortcuts, subs, tours, triggers, variables, config, connections as cn, crypto, deployments, people, db, approvals,
     mcp_server, modeling, sharing, quality, qualitytemplates, qualityincidents, ml, samples, scorecards, items as itm, pipelines as pl, realtime as rt, recycle,
     reports as rpt, results, semantic, streamrules, services as svc, sparkadvice, streamjobs, tablesecurity, testtraces, tokens,
     udf, livy)
@@ -228,6 +228,7 @@ async def lifespan(app):
     _background(_approvals.loop())          # (paused runs go on once answered or their time is up)
     from .. import platformalerts
     platformalerts.init()
+    dataline.init()
     needs.init()
     _background(platformalerts.loop())     # (platform problems mailed to the platform admins)
     from .. import contracts as _contracts

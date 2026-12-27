@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Small things of the table, report and incident pages.
+// - "Used by" under a column (_gov_table.html): opens a row under it with where it comes from and what uses it, and closes it again.
+// - data-copy-from="#id": copies that field's text (a message to paste in a chat); without a clipboard the text is selected.
+(() => {
+  const flip = (a, open) => { a.setAttribute("aria-expanded", open); a.textContent = open ? "Hide uses" : "Used by"; };
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-col-uses]");
+    if (a) {
+      e.preventDefault();
+      const row = a.closest("tr"), under = row.nextElementSibling;
+      if (under && under.matches(".cu-row")) { under.remove(); return flip(a, false); }
+      const tr = document.createElement("tr"), td = document.createElement("td");
+      tr.className = "cu-row"; td.colSpan = row.cells.length; td.setAttribute("aria-live", "polite"); td.innerHTML = '<span class="muted">Looking it up…</span>';
+      tr.append(td); row.after(tr); flip(a, true);
+      htmx.ajax("GET", a.dataset.colUses, {target: td, swap: "innerHTML"});
+      return;
+    }
+    const b = e.target.closest("[data-copy-from]"), from = b && document.querySelector(b.dataset.copyFrom);
+    if (!from) return;
+    const done = () => { const was = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = was; }, 1600); };
+    const pick = () => { from.hidden = false; from.focus(); from.select(); };
+    if (navigator.clipboard) navigator.clipboard.writeText(from.value).then(done, pick); else pick();
+  });
+})();

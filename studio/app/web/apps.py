@@ -34,7 +34,7 @@ async def _app_page(request, user, pid, x, edit: bool = False):
                           versions=apps.versions(pid, x["id"]), ai_on=aiconfig.allowed(user) and aiconfig.default_model() is not None,
                           ai_model=aiconfig.describe(aiconfig.model_for("apps")), example=apps.EXAMPLE)
     can_edit = (await nbstore.access(user, pid))[1]
-    line = dataline.of(pid, dataline.in_code(x["code"]), await _member_of(user)) if x["code"] else None
+    line = dataline.for_person(dataline.of(pid, dataline.in_code(x["code"]), await _member_of(user)), user.sub, f"app:{pid}:{x['id']}") if x["code"] else None
     return await page(request, "app_view.html", user, ws=ws, x=x, line=line, can_edit=can_edit,
                       writebacks=writeback.actions(x["id"]), to_answer=writeback.to_answer(user, await apps._role(user, pid), pid),
                       use=apps.usage(pid, x["id"]).get(x["id"]) if can_edit else None)

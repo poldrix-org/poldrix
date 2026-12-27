@@ -1,0 +1,3 @@
+{# Beside the name of a report, app, agent or scorecard with a warning about its data (_data_line.html): the day it runs to; opens the warning. #}
+{% if line and line.bad and line.item %}<button type="button" class="badge gov-issue dl-day" title="Show what's wrong with the data" hx-post="/data-line" hx-swap="none"
+  hx-vals="{{ {'item': line.item, 'open': '1'} | tojson | forceescape }}" onclick="document.getElementById('data-line').hidden = false">{{ 'Data to ' ~ line.short if line.short else 'About the data' }}</button>{% endif %}

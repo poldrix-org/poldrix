@@ -1,14 +1,15 @@
 """A lakehouse table's tabs: unusual values, security, quality, lineage, history, maintenance; materialized lake views, new tables."""
 import datetime as dt
+import re
 import time
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from html import escape
 from urllib.parse import quote
 from .. import readiness
 from .. import (
     audit, governance, groups as grp, history, jobs, anomalies, privatedata, lakeviews, mailer, maintenance, marks, dropped, db, sharing,
-    quality, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, schedules, services as svc, tablesecurity)
+    quality, items as itm, lakefiles, nbstore, pipelines as pl, realtime as rt, schedules, services as svc, tablesecurity, tablestate)
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _alert_ctx, _file_new, _part, _workspace, _writer, flash_redirect, page, tpl
@@ -522,9 +523,42 @@ async def lh_table_lineage(request: Request, pid: str, catalog: str, schema: str
             lh, _, rest = it["name"].partition(".")
             s, _, t = rest.partition(".")
             if where.get(lh) in mine:                # a link only where the person can go
-                it["url"] = f"/w/{where[lh]}/lh/{lh}?schema={quote(s)}&table={quote(t)}"
+                it["url"], it["checked"] = f"/w/{where[lh]}/lh/{lh}?schema={quote(s)}&table={quote(t)}", True
+                it["product_view"] = bool(s.startswith("product_") and re.search(r"__v\d+_\d+$", t))
+    ups = lin["upstream"]
+    stand = tablestate.checks(it["name"] for it in ups if it.get("checked"))
+    for it in ups:
+        it["checks"], it["checked"] = stand.get(it["name"]), bool(it.get("checked")) and not it.get("product_view")
+    ups.sort(key=lambda it: tablestate.WORST.get((it["checks"] or {}).get("state"), 9))          # (what fails first)
+    for n, it in enumerate(ups):
+        it["at_row"] = n
     return _part(request, "_table_lineage.html", user=user, pid=pid, catalog=catalog, schema=schema, table=table, lin=lin, products=prods,
                  reaches=governance.reaches(lin["downstream"], prods or []))
+
+
+@router.get("/w/{pid}/lh/{catalog}/table/lineage/when", response_class=HTMLResponse)
+async def lh_table_lineage_when(request: Request, pid: str, catalog: str, schema: str, table: str, n: list[str] = Query([]), user: User = Depends(current_user)):
+    """The slow part of the Lineage tab, after it: when the tables it's built from ("row:name") changed, asked of each, and the way
+    the newest data came."""
+    await _workspace(user, pid)
+    mine, me = await _member_of(user), f"{catalog}.{schema}.{table}"
+    rows = [(i, name) for i, _, name in (x.partition(":") for x in n[:tablestate.MOST]) if i.isdigit() and name.count(".") == 2
+            and lakefiles.project_of(name.split(".")[0]) in mine]
+    times = await tablestate.changed(user, [name for _, name in rows] + [me])
+    way = await tablestate.chain(user, me, mine, dict(times)) if pid in mine else None
+    return _part(request, "_table_lineage_when.html", user, catalog=catalog, way=way, times=[(i, times[name]) for i, name in rows if name in times])
+
+
+@router.get("/w/{pid}/lh/{catalog}/table/column-uses", response_class=HTMLResponse)
+async def lh_column_uses(request: Request, pid: str, catalog: str, schema: str, table: str, column: str, user: User = Depends(current_user)):
+    """What a column is made of and what uses it (columnlineage.py): a row under it on the Columns tab."""
+    from .. import columnuses
+    await _workspace(user, pid)
+    try:
+        u, error = await columnuses.of(user, catalog, schema, table, column, await _member_of(user)), ""
+    except ApiError as e:
+        u, error = None, str(e)
+    return _part(request, "_column_uses.html", user, u=u, error=error)
 
 
 # ── table history (history.py) ──

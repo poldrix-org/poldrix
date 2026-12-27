@@ -179,7 +179,7 @@
       <caption class="sr-only">Columns of {{ schema }}.{{ table }}</caption>
       <thead><tr><th>Column</th><th title="A header for people: in Excel (the add-in, Open in Excel) where they choose friendly names">Display name</th><th>Description</th><th>Glossary term</th><th title="How the numbers are shown in Excel (the feed, the add-in, Open in Excel)">Shown as</th></tr></thead>
       <tbody>{% for name, typ in cols %}{% set c = cinfo.get(name, {}) %}
-        <tr><td><code>{{ name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}<div><small class="muted">{{ typ }}</small></div></td>
+        <tr><td><code>{{ name }}</code>{% if private.get(name) %} <span class="badge gov-issue{{ ' bad' if facts.private }}" title="Holds {{ private[name] }}{{ ': not masked' if facts.private else '' }}">private</span>{% endif %}<div><small class="muted">{{ typ }}</small>{% if p.member %} <a class="col-uses" href="#" aria-expanded="false" aria-label="What uses {{ name }}" data-col-uses="/w/{{ pid }}/lh/{{ catalog }}/table/column-uses?schema={{ schema | urlencode }}&table={{ table | urlencode }}&column={{ name | urlencode }}">Used by</a>{% endif %}</div></td>
           {% if may_describe %}
           <td><input name="l:{{ name }}" value="{{ c.label or '' }}" maxlength="80" aria-label="Display name of {{ name }}" placeholder="{{ name | replace('_', ' ') | capitalize }}"></td>
           <td><textarea name="d:{{ name }}" rows="{{ (c.description or '') | length // 36 + 1 }}" maxlength="2000" aria-label="Description of {{ name }}" placeholder="What it holds">{{ c.description or '' }}</textarea></td>

@@ -6,7 +6,7 @@
 {% block contentclass %}full{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(P, 'app:' ~ x.id) }}{{ icon('app', 'sm') }}<span class="here">{{ x.name }}</span>{% endblock %}
 {% block content %}
-<div class="app-view-head">{{ icon('app', 'sm') }}<b>{{ x.name }}</b>
+<div class="app-view-head">{{ icon('app', 'sm') }}<b>{{ x.name }}</b>{% include "_data_day.html" %}
   {% if x.published_at %}<small class="muted">You see only the data you may read · updated {{ x.published_at | ts }} by {{ x.published_by }}</small>{% endif %}
   <span style="flex:1"></span>
   {% if can_edit %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/edit" title="The builder: chat, code, preview, publish">Edit</a>{% endif %}

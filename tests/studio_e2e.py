@@ -19,7 +19,7 @@ Two modes:
 
 Sections: notebooks, tokens, isolation, reports, pipelines, realtime, sharing (base always runs).
 Options: E2E_REFRESH_WAIT=70 (with fast hub refresh settings) checks token renewal;
-E2E_KEEP=1 keeps a full run's workspace and users for debugging.
+E2E_KEEP=1 keeps a full run's workspace and users for debugging; E2E_GO_ON=1 goes on after a check that fails.
 """
 import argparse
 import html
@@ -66,10 +66,19 @@ def results_only(page: str, *, strip_to_report: bool = True) -> str:
     return page
 
 
+WRONG = []                                  # what failed so far (E2E_GO_ON=1: a run shows everything that fails, not the first only)
+
+
 def check(label, ok, detail=""):
     print(f"{'✓' if ok else '✗'} {label}" + (f"  [{detail}]" if detail and not ok else ""), flush=True)
     if not ok:
-        raise SystemExit(1)
+        WRONG.append(label)
+        if not os.environ.get("E2E_GO_ON"):
+            raise SystemExit(1)
+
+
+_text = requests.Response.text.fget
+requests.Response.text = property(lambda r: _text(r).replace("<wbr>", ""))      # (where a long name may break: not part of the name)
 
 
 def text(r):
@@ -305,7 +314,7 @@ class Ctx:
         return self.s.request(method, f"{rep}{path}", headers={"X-CSRFToken": csrf, "Referer": rep}, **kw)
 
     def count(self, table):
-        m = re.search(r"<td>(\d+)</td>", self.sql(f"SELECT count(*) FROM {table}"))
+        m = re.search(r"<td[^>]*>(\d+)</td>", self.sql(f"SELECT count(*) FROM {table}"))
         return int(m.group(1)) if m else None
 
 
@@ -2595,7 +2604,7 @@ def streaming_alerts(c: Ctx):
         c.ensure_user(c.user2, False)
         c.login(s, f"{STUDIO}/login", c.user2)
         r = s.get(f"{W}/rules/{made['hot']}/events")
-        check("someone outside the workspace can't see it", "<td>" not in r.text, r.text[:200])
+        check("someone outside the workspace can't see it", "<td" not in r.text, r.text[:200])
         c.s.post(f"{W}/pipelines/{pid_}/delete", headers=O)
     finally:
         for i in made.values():
@@ -3595,7 +3604,7 @@ def branch_out(c: Ctx):
         check("the items as they were then", f"Bq {c.run}" in t and f"Bp {c.run}" in t and f"Later {c.run}" not in t, t[:500])
         check("a lakehouse of its own", f"{c.lh}_br" in t)
         r = c.s.post(f"{N}/lh/{c.lh}_br/sql", data={"query": f"SELECT sum(x) FROM {c.lh}_br.bronze.bo"}, headers={"HX-Request": "true"}).text
-        check("with the tables, read-only", re.search(r"<td>6</td>", r), strip(r)[:300])
+        check("with the tables, read-only", re.search(r"<td[^>]*>6</td>", r), strip(r)[:300])
         r = c.s.post(f"{N}/lh/{c.lh}_br/sql", data={"query": f"DELETE FROM {c.lh}_br.bronze.bo"}, headers={"HX-Request": "true"}).text
         check("the first one's data can't be changed through it", c.count("bronze.bo") == 3, strip(r)[:300])
         i = re.search(r'/pipelines/(\d+)"[^>]*>(?:(?!</a>).)*Bp ' + c.run, c.s.get(N).text, re.S)[1]
@@ -7893,7 +7902,7 @@ def realtime(c: Ctx):
     check("the old password is refused", any(e is not None for e in errs), str(errs)[:200])
     # the stream that was running before goes on (RisingWave was told the new password: its sources keep reading)
     def n_after(html):                      # (--dev reuses the workspace and topic: count what this run adds)
-        m = re.search(r"<td>\s*(\d+)\s*</td>", html)
+        m = re.search(r"<td[^>]*>\s*(\d+)\s*</td>", html)
         return int(m.group(1)) if m else -1
     q_after = "SELECT count(*) AS n FROM orders_stream WHERE item = 'after-retire'"
     before_n = n_after(c.rsql(q_after))
@@ -7915,7 +7924,7 @@ def realtime(c: Ctx):
     out = ""
 
     def at_least_4(html):                   # (the count in the result cell: 4 or more; "[4-9]\d*" missed 10 to 39)
-        m = re.search(r"<td>\s*(\d+)\s*</td>", html)
+        m = re.search(r"<td[^>]*>\s*(\d+)\s*</td>", html)
         return bool(m) and int(m.group(1)) >= 4
     for _ in range(20):
         out = c.rsql("SELECT count(*) AS n FROM orders_again")
@@ -8505,8 +8514,13 @@ def main():
         for name in SECTIONS + EXTRA:
             if name in only:
                 print(f"── {name}", flush=True)
-                globals()[name](c)
-        ok = True
+                try:
+                    globals()[name](c)
+                except Exception as e:                       # noqa: BLE001
+                    if not os.environ.get("E2E_GO_ON"):
+                        raise
+                    check(f"{name} runs to its end", False, f"{type(e).__name__}: {e}"[:400])
+        ok = not WRONG
     finally:
         if a.dev:
             for undo in reversed(c.cleanups):
@@ -8518,6 +8532,8 @@ def main():
             teardown(c, ok)
         elif os.environ.get("E2E_KEEP"):
             print(f"(E2E_KEEP: leaving {c.user}, the workspace and the server in place)")
+    if WRONG:
+        raise SystemExit(f"{len(WRONG)} failed:\n  " + "\n  ".join(WRONG))
     print(f"OK ({time.time() - t0:.0f}s)")
 
 

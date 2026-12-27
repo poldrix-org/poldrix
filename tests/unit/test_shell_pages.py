@@ -22,7 +22,8 @@ def words(page):
 
 
 def check(label, passed, total, findings):
-    return {"check": label, "label": label, "passed": passed, "total": total, "pct": round(100 * passed / total) if total else None, "findings": findings}
+    return {"check": label, "label": label, "passed": passed, "total": total, "pct": round(100 * passed / total) if total else None, "findings": findings, "says": "",
+            "items": [{"kind": "table", "id": f, "name": f, "url": None, "rest": "", "members": False} for f in findings]}
 
 
 def practices(*checks):

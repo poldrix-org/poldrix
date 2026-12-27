@@ -17,6 +17,7 @@ Each check is a share of what passes; the score is their mean (checks with nothi
 import json
 import re
 import time
+from urllib.parse import quote
 
 from . import db
 
@@ -155,9 +156,30 @@ def advise(tool: str, args: dict, answer) -> list[str]:
 
 
 # ── the score ───────────────────────────────────────────────────────────────────────────────────────────────────────
-def _check(key: str, label: str, passed: int, total: int, findings: list[str]) -> dict:
+def _check(key: str, label: str, passed: int, total: int, findings: list[str], items: list[dict], says: str = "") -> dict:
+    """findings: finished sentences (MCP best_practice_score). items: beside them, what each is about (_item). says: what every
+    finding of this check says, for a page that names it once."""
     return {"check": key, "label": label, "passed": passed, "total": total, "pct": round(100 * passed / total) if total else None,
-            "findings": findings[:20]}
+            "findings": findings[:20], "items": items[:20], "says": says}
+
+
+def _item(kind: str, id_, name: str, url: str | None = None, rest: str = "", members: bool = False) -> dict:
+    """What a finding is about: {"kind": table | product | pipeline | lakehouse | schema | an item's type, "id", "name", "url":
+    where it's fixed, "rest": what is said of this one alone, "members": only the workspace's members open that page}."""
+    return {"kind": kind, "id": id_, "name": name, "url": url, "rest": rest, "members": members}
+
+
+def _table_item(pid: str, name: str, part: str, rest: str = "") -> dict:
+    return _item("table", name, name, f"/governance/t/{pid}/{'/'.join(quote(x, safe='') for x in name.split('.', 2))}#{part}", rest)
+
+
+def _ready_item(pid: str, x: dict) -> dict:
+    """A table that lacks something, on the part of its page that gives it: its description, its people, or its masks."""
+    from .readiness import WHAT
+    if x["missing"] == [WHAT["private"]]:
+        c, s, t = x["table"].split(".", 2)
+        return _item("table", x["table"], x["table"], f"/w/{pid}/lh/{c}?schema={quote(s)}&table={quote(t)}#security", f"lacks {x['missing'][0]}", True)
+    return _table_item(pid, x["table"], "gov-about" if WHAT["description"] in x["missing"] else "gov-people", f"lacks {', '.join(x['missing'])}")
 
 
 async def score(pid: str, items: list[dict] | None = None) -> dict:
@@ -170,35 +192,44 @@ async def score(pid: str, items: list[dict] | None = None) -> dict:
     tables = [tuple(r[len("table:"):].split(".", 2)) for r in relied]
     nr = readiness.of_tables(pid, tables)
     checks.append(_check("readiness", "Shared tables ready (description, owner, steward, private data handled)", len(tables) - len(nr), len(tables),
-                         [f"{x['table']} lacks {', '.join(x['missing'])}" for x in nr]))
+                         [f"{x['table']} lacks {', '.join(x['missing'])}" for x in nr], [_ready_item(pid, x) for x in nr]))
     flags = copyflags.open_for(pid)
     checks.append(_check("copies", "Tables not copied without a reason (another team's data, or rules lost)", len(inv) - len(flags), len(inv),
-                         [f"{t}: {copyflags.text(fs[0])}" for t, fs in flags.items()]))
+                         [f"{t}: {copyflags.text(fs[0])}" for t, fs in flags.items()],
+                         [_table_item(pid, t, "gov-copies", copyflags.text(fs[0])) for t, fs in flags.items()]))
     from . import productlife
     prods = [p for p in pr.all_products() if p["project_id"] == pid and pr.latest(p["id"])
              and not ((ls := productlife.lines(p["id"])) and all(x["state"] == "retired" for x in ls))]   # (a retired one: nothing to certify)
-    unc = [p["name"] for p in prods if not pr.certified(p)]
-    checks.append(_check("certified", "Data products certified", len(prods) - len(unc), len(prods), [f"{n} isn't certified" for n in unc]))
+    unc = [p for p in prods if not pr.certified(p)]
+    checks.append(_check("certified", "Data products certified", len(prods) - len(unc), len(prods), [f"{p['name']} isn't certified" for p in unc],
+                         [_item("product", p["id"], p["name"], f"/products/{p['id']}#certification") for p in unc], "Not certified"))
     fw = [n for r in db.q("select catalog from lakehouses where project_id=?", pid) for n in forwarding.names(r["catalog"], switched=False)]
     old = [n for n in fw if time.time() - (n["at"] or 0) > FORWARDING_DAYS * 86400]
     checks.append(_check("forwarding", f"Forwarding names retired within {FORWARDING_DAYS} days", len(fw) - len(old), len(fw),
-                         [f"{n['old']} (forwarding to {n['moved_to']}): plan_retire_forwarding" for n in old]))
+                         [f"{n['old']} (forwarding to {n['moved_to']}): plan_retire_forwarding" for n in old],
+                         [_item("table", n["old"], n["old"], f"/w/{pid}/lh/{n['old'].split('.', 1)[0]}", f"forwards to {n['moved_to']}", True) for n in old]))
     landing = [p for p in pl.list_for(pid) if '"kind": "copy"' in json.dumps(p["steps"])]
-    noq = [p["name"] for p in landing if '"kind": "quality"' not in json.dumps(p["steps"])]
+    noq = [p for p in landing if '"kind": "quality"' not in json.dumps(p["steps"])]
     checks.append(_check("landing_quality", "Landing pipelines end with a quality step", len(landing) - len(noq), len(landing),
-                         [f"{n} has no quality step" for n in noq]))
+                         [f"{p['name']} has no quality step" for p in noq],
+                         [_item("pipeline", p.get("id"), p["name"], f"/w/{pid}/pipelines/{p['id']}" if p.get("id") else None, members=True) for p in noq],
+                         "No quality step"))
     ptabs = sorted({(p["catalog"], t["schema"], t["table"]) for p in prods for t in pr.latest(p["id"])["tables"]})
     noc = [".".join(t) for t in ptabs if not contracts.state(*t)["contract"]]
-    checks.append(_check("contracts", "Product tables with a data contract", len(ptabs) - len(noc), len(ptabs), [f"{t} has no contract" for t in noc]))
+    checks.append(_check("contracts", "Product tables with a data contract", len(ptabs) - len(noc), len(ptabs), [f"{t} has no contract" for t in noc],
+                         [_table_item(pid, t, "gov-contract") for t in noc], "No contract"))
     # layout
     lhs = [r["catalog"] for r in db.q("select catalog from lakehouses where project_id=?", pid)]
     bad_lh = [c for c in lhs if LAYER_LAKEHOUSE.search(c)]
     checks.append(_check("lakehouses", "Lakehouses named after the team, not a layer", len(lhs) - len(bad_lh), len(lhs),
-                         [f"{c}: layers are schemas" for c in bad_lh]))
+                         [f"{c}: layers are schemas" for c in bad_lh],
+                         [_item("lakehouse", c, c, f"/w/{pid}/lh/{c}", members=True) for c in bad_lh], "Layers are schemas"))
     schemas = sorted({(c, s) for c, s, _ in inv})
     bad_s = [f"{c}.{s}" for c, s in schemas if not schema_ok(s)]
     checks.append(_check("schemas", "Schemas named by layer (bronze_, silver_, gold_, product_)", len(schemas) - len(bad_s), len(schemas),
-                         [f"{x}: rename to bronze_/silver_/gold_<…>" for x in bad_s]))
+                         [f"{x}: rename to bronze_/silver_/gold_<…>" for x in bad_s],
+                         [_item("schema", x, x, f"/w/{pid}/lh/{x.split('.', 1)[0]}?schema={quote(x.split('.', 1)[1])}", members=True) for x in bad_s],
+                         "Rename to bronze_/silver_/gold_<…>"))
     # item names
     if items is None:
         from . import items as itm
@@ -210,10 +241,11 @@ async def score(pid: str, items: list[dict] | None = None) -> dict:
               for mj, mn in {(v["major"], v["minor"]) for v in pr.versions(p["id"])}}
     named = [i for i in items if (i.get("type") in PREFIXES or i.get("type") in FRIENDLY) and not i.get("hidden")
              and not (i["type"] == "semantic" and i.get("name") in copies)]
-    bad_i = [f"{i['type']} {i['name']}" for i in named if not name_ok(i["type"], i["name"])]
+    bad_i = [i for i in named if not name_ok(i["type"], i["name"])]
     checks.append(_check("item_names", "Items named for their readers: engineering items with their type's prefix (pl_, nb_, df_, q_, sm_, "
                          "fn_, es_), reports, apps and data agents in Title Case words",
-                         len(named) - len(bad_i), len(named), bad_i))
+                         len(named) - len(bad_i), len(named), [f"{i['type']} {i['name']}" for i in bad_i],
+                         [_item(i["type"], i.get("ref"), f"{i['type']} {i['name']}", i.get("url"), members=True) for i in bad_i]))
     counted = [c["pct"] for c in checks if c["pct"] is not None]
     return {"score": round(sum(counted) / len(counted)) if counted else None, "checks": checks}
 

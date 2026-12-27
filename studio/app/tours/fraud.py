@@ -192,7 +192,7 @@ TOUR = Tour(
         Step("env", "Libraries: the Environment",
              "Fabric's notebook starts with <code>%pip install imblearn</code>. Here libraries live in the workspace "
              "<b>Environment</b>, installed for every run: add <code>lightgbm</code> and <code>imbalanced-learn</code>.",
-             where="/w/{pid}/environment", highlight='form[action$="/environment"]', snippet=fc.REQUIREMENTS,
+             where="/w/{pid}/environment", highlight='[data-form="env-own"], form[action$="/environment"]', snippet=fc.REQUIREMENTS,
              snippet_label="requirements.txt", check=env_check, do=env_do, fabric="%pip install imblearn"),
         Step("notebook", "The notebook",
              "Create a notebook called <code>Fraud detection</code> on <code>{lh}</code>. The tutorial is one long "

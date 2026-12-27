@@ -4,37 +4,56 @@
 {% block title %}Environment · {{ ws['project-name'] }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'environment:') }}{{ icon('environment', 'sm') }}<span class="here">Environment</span>{% endblock %}
 {% block content %}
+{% set P = ws['project-id'] %}
+{% macro some(names, empty) %}{% if names %}{% for n in names[:4] %}<code>{{ n }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if names | length > 4 %} <small class="muted">and {{ names | length - 4 }} more</small>{% endif %}{% else %}{{ empty }}{% endif %}{% endmacro %}
 <div class="page-head"><div style="display:flex;gap:12px;align-items:center">{{ icon('environment', 'lg') }}
-  <div><h1>Environment</h1><div class="sub">Python libraries and Spark settings for this workspace. Pipelines install the libraries
-  before their notebook and script steps; in a notebook run <code>poldrix.environment("{{ ws['project-name'] }}")</code>. Every Spark
-  session (<code>lh.spark()</code>, Spark job definitions) starts with the Spark settings.</div><div id="env-used"></div></div></div></div>
-<div hx-get="/w/{{ ws['project-id'] }}/used-by/environment" hx-trigger="load" hidden hx-on::after-settle="for (const d of this.querySelectorAll('[data-used]')) { const at = document.getElementById(d.dataset.used ? 'used-' + d.dataset.used : 'env-used'); if (at) at.append(...d.childNodes); } const n = this.querySelector('[data-used-note]'); if (n) document.getElementById('env-used').append(n)"></div>
+  <div><h1>Environment</h1><div class="sub">Python libraries and Spark settings that notebooks and pipelines of this workspace run with.
+    <details class="sub-more"><summary>More</summary><span>Pipelines install the libraries before their notebook and script steps; in a notebook run
+    <code>poldrix.environment("{{ ws['project-name'] }}")</code>. Every Spark session (<code>lh.spark()</code>, Spark job definitions) starts with the Spark settings.
+    A named environment is for work that needs its own versions, so one model's packages don't move another's: pick one on a pipeline's notebook or script step, or in the
+    notebook itself. Its first use locks the exact versions; everybody gets those until its packages change.</span></details></div></div></div>
+  {% if can_write %}<div class="actions"><button type="button" data-form="env-new" aria-controls="env-new" aria-expanded="false">+ New environment</button></div>{% endif %}</div>
+<div hx-get="/w/{{ P }}/used-by/environment" hx-trigger="load" hidden hx-on::after-settle="for (const d of this.querySelectorAll('[data-used]')) { const at = document.getElementById('used-' + d.dataset.used); if (at) at.replaceChildren(...d.childNodes); } const n = this.querySelector('[data-used-note]'); if (n) document.getElementById('env-note').append(n)"></div>
 {% if saved %}<p class="notice">Saved. New pipeline runs use it; restart notebook kernels to pick it up.</p>{% endif %}
-<form method="post" action="/w/{{ ws['project-id'] }}/environment" class="editor">
-  <label>Python libraries <small class="muted">(pip requirements, one per line)</small>
-  <textarea name="text" rows="10" spellcheck="false" placeholder="scikit-learn==1.7.2&#10;great-expectations" {{ 'readonly' if not can_write }}>{{ text }}</textarea></label>
-  <label>Spark settings <small class="muted">(<code>key value</code> per line: shuffle partitions, driver memory up to 3g, Maven packages in <code>spark.jars.packages</code>, …;
-    the lakehouses' catalogs and files are the platform's)</small>
-  <textarea name="spark" rows="6" spellcheck="false" placeholder="spark.sql.shuffle.partitions 8&#10;spark.driver.memory 2g&#10;spark.jars.packages org.apache.spark:spark-avro_2.13:4.0.1" {{ 'readonly' if not can_write }}>{{ spark }}</textarea></label>
-  {% if can_write %}<div class="toolbar"><button type="submit">Save</button></div>{% endif %}
-</form>
-<h2>Named environments</h2>
-<p class="muted">For work that needs its own versions, so one model's packages don't move another's. Pick one on a pipeline's notebook or script
-  step, or in the notebook itself. The first use locks the exact versions; everybody gets those until the packages below change.</p>
-{% for e in envs %}<details class="card" id="env-{{ e.name }}" style="margin:0 0 10px;padding:10px 14px"><summary><b>{{ e.name }}</b>
-  <small class="muted">{% if e.locked %}{{ e.packages | length }} package{{ '' if e.packages | length == 1 else 's' }}, locked{% else %}locked at its first use{% endif %}</small></summary>
-  <p><small>In a notebook, first: <code>poldrix.environment(name="{{ e.name }}")</code></small></p>
-  <div id="used-{{ e.name }}"></div>
-  <form method="post" action="/w/{{ ws['project-id'] }}/environment/named" class="editor"><input type="hidden" name="name" value="{{ e.name }}">
-    <label>Packages <textarea name="text" rows="5" spellcheck="false" {{ 'readonly' if not can_write }}>{{ e.requirements }}</textarea></label>
-    {% if can_write %}<div class="toolbar"><button type="submit" name="do" value="save">Save</button>
-      {% if e.locked %}<button type="submit" name="do" value="relock" class="secondary">Look for newer versions</button>{% endif %}
-      <button type="submit" name="do" value="delete" class="danger" formnovalidate>Delete</button></div>{% endif %}</form>
-  {% if e.locked %}<details><summary><small>The exact versions</small></summary><pre class="code"><code>{{ e.packages | join('\n') }}</code></pre></details>{% endif %}
-</details>{% else %}<p class="muted">None yet.</p>{% endfor %}
-{% if can_write %}<form method="post" action="/w/{{ ws['project-id'] }}/environment/named" class="editor">
-  <label>New environment <input name="name" required pattern="[a-z][a-z0-9\-]{0,39}" placeholder="churn-lgbm"></label>
+{% if can_write %}<form method="post" action="/w/{{ P }}/environment/named" class="editor card" id="env-new" hidden>
+  <h2>New environment</h2>
+  <label>Name <input name="name" required pattern="[a-z][a-z0-9\-]{0,39}" placeholder="churn-lgbm"></label>
   <label>Packages <small class="muted">(one per line; everything it needs, as the workspace's own list isn't added)</small>
     <textarea name="text" rows="4" required spellcheck="false" placeholder="lightgbm&#10;pandas>=2.2"></textarea></label>
-  <div class="toolbar"><button type="submit">Add</button></div></form>{% endif %}
+  <div class="toolbar"><button type="submit">Create</button></div></form>{% endif %}
+<div class="table-scroll"><table class="items panel env-list">
+  <thead><tr><th>Environment</th><th>Python libraries</th><th>Spark settings</th><th>Used by</th><th><span class="sr-only">Change</span></th></tr></thead>
+  <tbody>
+  <tr><td class="name"><b>The workspace's own</b><small class="muted">everything here starts with it</small></td>
+    <td>{{ some(libraries, 'No extra libraries yet') }}</td><td data-h="Spark settings">{{ some(settings, "The platform's own") }}</td><td id="used-"><small class="muted">…</small></td>
+    <td class="item-actions"><button type="button" class="small secondary" data-form="env-own" aria-controls="env-own" aria-expanded="false" aria-label="{{ 'Edit' if can_write else 'Show' }} the workspace's own environment">{{ 'Edit' if can_write else 'Show' }}</button></td></tr>
+  <tr id="env-own" class="env-form" hidden><td colspan="5"><form method="post" action="/w/{{ P }}/environment" class="editor">
+    <label>Python libraries <small class="muted">(pip requirements, one per line{% if not text %}, e.g. <code>scikit-learn==1.7.2</code>{% endif %})</small>
+      <textarea name="text" rows="8" spellcheck="false" {{ 'readonly' if not can_write }}>{{ text }}</textarea></label>
+    <label>Spark settings <small class="muted">(<code>key value</code> per line, e.g. <code>spark.sql.shuffle.partitions 8</code>: shuffle partitions, driver memory up to 3g, Maven packages in <code>spark.jars.packages</code>, …;
+      the lakehouses' catalogs and files are the platform's)</small>
+      <textarea name="spark" rows="5" spellcheck="false" {{ 'readonly' if not can_write }}>{{ spark }}</textarea></label>
+    {% if can_write %}<div class="toolbar"><button type="submit">Save</button></div>{% endif %}</form></td></tr>
+  {% for e in envs %}<tr id="env-{{ e.name }}"><td class="name"><b>{{ e.name }}</b><small class="muted">{{ e.packages | length ~ ' package' ~ ('s' if e.packages | length != 1) ~ ', locked' if e.locked else 'locked at its first use' }}</small></td>
+    <td>{{ some(e.names, '') }}</td><td data-h="Spark settings"><small class="muted">the workspace's own</small></td><td id="used-{{ e.name }}"><small class="muted">…</small></td>
+    <td class="item-actions"><button type="button" class="small secondary" data-form="edit-{{ e.name }}" aria-controls="edit-{{ e.name }}" aria-expanded="false" aria-label="{{ 'Edit' if can_write else 'Show' }} {{ e.name }}">{{ 'Edit' if can_write else 'Show' }}</button></td></tr>
+  <tr id="edit-{{ e.name }}" class="env-form" hidden><td colspan="5">
+    <p><small>In a notebook, first: <code>poldrix.environment(name="{{ e.name }}")</code></small></p>
+    <form method="post" action="/w/{{ P }}/environment/named" class="editor"><input type="hidden" name="name" value="{{ e.name }}">
+      <label>Packages <textarea name="text" rows="5" spellcheck="false" {{ 'readonly' if not can_write }}>{{ e.requirements }}</textarea></label>
+      {% if can_write %}<div class="toolbar"><button type="submit" name="do" value="save">Save</button>
+        {% if e.locked %}<button type="submit" name="do" value="relock" class="secondary">Look for newer versions</button>{% endif %}
+        <button type="submit" name="do" value="delete" class="danger" formnovalidate>Delete</button></div>{% endif %}</form>
+    {% if e.locked %}<details><summary><small>The exact versions ({{ e.packages | length }} packages)</small></summary><pre class="code"><code>{{ e.packages | join('\n') }}</code></pre></details>{% endif %}</td></tr>
+  {% endfor %}</tbody></table></div>
+<div id="env-note"></div>
+{% if not envs %}<p class="muted">No named environments yet. Make one when a model or a pipeline needs its own versions: pick it on the notebook, or on the pipeline's step.</p>{% endif %}
+<script>
+(() => {
+  const show = (id, on) => { const f = document.getElementById(id), b = document.querySelector(`[data-form="${CSS.escape(id)}"]`); f.hidden = !on; b.setAttribute("aria-expanded", String(on)); if (on) f.querySelector("input:not([type=hidden]), textarea").focus(); };
+  document.querySelectorAll("[data-form]").forEach((b) => b.addEventListener("click", () => show(b.dataset.form, document.getElementById(b.dataset.form).hidden)));
+  const at = location.hash.slice(1), row = at && document.getElementById(at);          // (a link to one of them opens its form)
+  if (row) { const id = at.replace(/^env-(?!own$|new$)/, "edit-"); if (document.querySelector(`[data-form="${CSS.escape(id)}"]`)) show(id, true); }
+})();
+</script>
 {% endblock %}

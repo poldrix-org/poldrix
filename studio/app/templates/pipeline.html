@@ -2,14 +2,17 @@
 {% from "_macros.html" import item_menu, icon, folder_crumbs, run_marks, run_status, schedule_switch %}
 {% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'copyjob' if copy_tables else 'sparkjob' if (p.settings or {}).get('spark_job') else 'alert' if p.steps|length == 1 and p.steps[0].kind == 'alert' else 'mirror' if p.steps|length == 1 and p.steps[0].kind == 'mirror' else 'pipeline', "title": p.name, "ws": ws["project-name"], "url": '/w/' ~ ws['project-id'] ~ '/pipelines/' ~ p.id} | tojson | forceescape }}'>{% endblock %}
 {% block title %}{{ p.name }}{% endblock %}
-{% block contentclass %}wide{% endblock %}
+{% block contentclass %}{{ '' if copy_tables or (p.settings or {}).get('spark_job') else 'wide' }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'pipeline:' ~ p.id) }}{{ icon('copyjob' if copy_tables else 'sparkjob' if (p.settings or {}).get('spark_job') else 'pipeline', 'sm') }}<span class="here">{{ p.name }}</span>{% endblock %}
 {% block content %}
 {% if request.query_params.get('scheduled') %}<p class="notice">Scheduled. Studio runs scheduled notebooks as a <b>pipeline</b> (this one, listed in the workspace): change the schedule or add steps here.</p>{% endif %}
 {% set P = ws['project-id'] %}
+{% macro next_words(e) %}{% if schedule_on(e) %}{% set nx = schedule_next(e) %}{{ 'next run ' ~ (nx | ts) if nx else 'no next run' }}{% else %}no next run: switched off{% endif %}{% endmacro %}
 <div class="page-head">
   <div style="display:flex;gap:12px;align-items:center">{% set is_spark = (p.settings or {}).get('spark_job') %}{{ icon('copyjob' if copy_tables else 'sparkjob' if is_spark else 'pipeline', 'lg') }}
-    <div><h1>{{ p.name }}</h1><div class="sub">{% if copy_tables %}{% set j = p.settings.copy_job %}Copy job: {{ j.tables | length }} table{{ 's' if j.tables | length != 1 }} of {{ j.connection }} into {{ j.lakehouse }}.{{ j.schema }} · {% elif is_spark %}{% set st = p.steps[0] %}Spark job definition: {{ st.script }} on {{ st.lakehouse }} · {% endif %}{{ trigger_lines(p) | join(' · ') or 'on demand' }} · runs as the workspace identity</div></div></div>
+    <div><h1>{{ p.name }}</h1><div class="sub">{% if copy_tables %}{% set j = p.settings.copy_job %}Copy job: {{ j.tables | length }} table{{ 's' if j.tables | length != 1 }} of {{ j.connection }} into {{ j.lakehouse }}.{{ j.schema }} · {% elif is_spark %}{% set st = p.steps[0] %}Spark job definition: {{ st.script }} on {{ st.lakehouse }} · {% endif %}{% set es = pl_schedules(p) %}{% set tl = trigger_lines(p) %}{% if es | length > 1 %}{% for t in tl[es | length:] %}{{ t }} · {% endfor %}{{ es | length }} schedules · runs as the workspace identity</div>
+      <ul class="pl-scheds" id="schedules" aria-label="Schedules">{% for e in es %}<li><span>{{ schedule_words(e) }}</span> <small class="muted">{{ next_words(e) }}</small> {{ schedule_switch(P, p.id, loop.index, e, can_write=can_write) }}</li>{% endfor %}</ul>
+      {% else %}{{ tl | join(' · ') or 'on demand' }} · runs as the workspace identity{% if es %} · {{ next_words(es[0]) }} <span id="schedules">{{ schedule_switch(P, p.id, 1, es[0], can_write=can_write) }}</span>{% endif %}</div>{% endif %}</div></div>
   {% if can_write %}<div class="actions">
     {% set params = (p.get('settings') or {}).get('parameters') or [] %}
     {% if stream %}{% if stream.running %}<form method="post" action="/w/{{ P }}/sparkjobs/{{ p.id }}/stop"><button type="submit" class="secondary">Stop</button></form>
@@ -39,18 +42,11 @@
     <div>{% if failure.n %}<b>Step {{ failure.n }}, {{ failure.title }}{{ ':' if w or failure.text else ' failed.' }}</b>{% elif w or failure.text %}<b>Error:</b>{% else %}<b>The run failed.</b>{% endif %}
       {% if w %}{% if w.type %}{{ w.type }}{{ ': ' ~ w.message if w.message }}{% else %}{{ w.message }}{% endif %}{% elif failure.text %}{{ failure.text }}{% elif can_write %}Open the run for its log.{% else %}The workspace's contributors, members and admins see why in the run's log.{% endif %}</div>
     {% if w and (w.cell or w.tries > 1) %}<div>{% if w.cell %}Cell {{ w.cell }}{% if w.line %}, line {{ w.line }}{% endif %}.{% endif %}{% if w.tries > 1 %} {{ 'The same on ' ~ ('both' if w.tries == 2 else 'all ' ~ w.tries) ~ ' tries' if w.same else 'After ' ~ w.tries ~ ' tries' }}.{% endif %}</div>{% endif %}</div>
+  <div class="last-late" id="last-late" hidden></div>
   {% if failure.resume or failure.others %}<div class="last-next">{% if failure.resume %}<form method="post" action="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ runs[0].id }}/resume">
       <button type="submit" class="small secondary" title="Keeps the steps that finished, with their outputs; uses the pipeline as it is now">{{ 'Rerun the failed items' if failure['items'] else 'Rerun from the failed step' }}</button></form>{% endif %}
     {% if failure.others %}<small class="muted">{{ failure.others }}</small>{% endif %}</div>{% endif %}{% endif %}</div>{% endif %}
-{% set es = pl_schedules(p) %}{% if es %}{% set n_off = es | reject('switched_on') | list | length %}
-{% if n_off == es | length %}<p class="notice">Schedule off: {{ 'its schedules are' if es | length > 1 else 'its schedule is' }} switched off, so it runs only when someone or something starts it.</p>{% endif %}
-<table class="items" id="schedules"><caption class="sr-only">Schedules</caption>
-  <thead><tr><th>Schedule</th><th>Next run</th><th></th></tr></thead><tbody>
-  {% for e in es %}<tr><td>{{ schedule_words(e) }}</td>
-    <td><small>{% if schedule_on(e) %}{% set nx = schedule_next(e) %}{{ nx | ts if nx else 'none' }}{% else %}none: switched off{% endif %}</small></td>
-    <td>{{ schedule_switch(P, p.id, loop.index, e, can_write=can_write) }}</td></tr>{% endfor %}
-</tbody></table>
-{% endif %}
+{% if es and es | reject('switched_on') | list | length == es | length %}<p class="notice">Schedule off: {{ 'its schedules are' if es | length > 1 else 'its schedule is' }} switched off, so it runs only when someone or something starts it.</p>{% endif %}
 {% if stream %}
 <h2 id="streaming">Streaming</h2>
 <div class="card stream-status">
@@ -91,7 +87,6 @@
 {% from "_canvas.html" import canvas %}
 {{ canvas(p, P, stopped=failure.here if failure else none) }}
 {% endif %}
-<div hx-get="/w/{{ P }}/pipelines/{{ p.id }}/uses" hx-trigger="load"></div>
 {% if p.steps | selectattr('kind', 'equalto', 'alert') | list %}{% set fired = alert_events(p.id) %}
 <h2>Fired</h2>
 <table class="items panel"><thead><tr><th>When</th><th class="num">Rows</th><th>What happened</th><th>Run</th></tr></thead><tbody>{% for e in fired %}
@@ -115,7 +110,7 @@
 <div class="table-scroll"><table class="items panel" id="pipeline-runs">
   <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th>{% if stops %}<th>Stopped at</th>{% endif %}{% set any_moved = can_write and runs | selectattr('moved') | list %}{% if any_moved %}<th>Brought in</th>{% endif %}<th>Started by</th></tr></thead>
   <tbody>{% for r in runs %}
-    <tr><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
+    <tr{{ ' hidden' if loop.index > 5 }}><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
         <td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
         <td><small>{{ r.start | ts if r.start else '' }}</small></td>
         <td><small>{{ (r.end - r.start) | dur if r.start and r.end else '' }}</small></td>
@@ -124,6 +119,9 @@
         <td><small>{% if r.trigger in by_person %}{{ names.get(r.by, r.by) or 'by hand' }}{{ ' · after an approval' if r.trigger == 'approval' }}{% elif r.trigger == 'pipeline' %}after {{ r.by }}{% elif r.trigger == 'alert' %}alert {{ r.by }}{% elif r.trigger == 'schedule' or not r.by %}{{ r.trigger or '' }}{% else %}{{ r.by }}{% endif %}</small></td></tr>
   {% else %}<tr><td colspan="7" class="muted">No runs yet.</td></tr>{% endfor %}</tbody>
 </table></div>
+{% if runs | length > 5 %}<p class="runs-all"><button type="button" class="as-link" id="runs-all" aria-controls="pipeline-runs">{{ 'Show the last ' if runs | length >= 20 else 'Show all ' }}{{ runs | length }} runs</button></p>
+<script>document.getElementById("runs-all").addEventListener("click", (e) => { const more = document.querySelectorAll("#pipeline-runs tr[hidden]"); more.forEach((r) => { r.hidden = false; }); if (more[0]) more[0].querySelector("a").focus(); e.target.parentElement.remove(); });</script>{% endif %}
+<div id="pipe-uses" hx-get="/w/{{ P }}/pipelines/{{ p.id }}/uses{{ '?late=1' if failure }}" hx-trigger="load"></div>
 {% if grants %}
 {% set stale = grants.grants | selectattr('changed') | list %}
 <details class="card fold-card" id="grants"{{ ' open' if stale and grants.admin }}><summary>Other workspaces that may start it: {{ grants.grants | map(attribute='name') | join(', ') or 'none' }}{% if stale %} <small class="status failure">{{ stale | length }} wait{{ 's' if stale | length == 1 }} for an admin</small>{% endif %}</summary>

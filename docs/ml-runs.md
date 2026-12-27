@@ -34,7 +34,7 @@ MCP: `list_ml_runs` returns all this as `record`.
 
 `requirements.txt` belongs to the whole workspace. Pipeline runs install it afresh, and keep one copy of what they installed: they use that when the package
 index can't be reached. When a model needs its own versions, give it a named environment (Environment
-page, or MCP `set_environment` with a `name`) and pick it in the notebook's first cell:
+page, **+ New environment**, or MCP `set_environment` with a `name`) and pick it in the notebook's first cell:
 
 ```python
 import poldrix

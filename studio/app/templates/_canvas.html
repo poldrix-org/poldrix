@@ -47,12 +47,23 @@
 {% endif %}
 {% endmacro %}
 {# Pipeline canvas (Fabric-style): trigger + one box per step, arrows in run order, and a details
-   pane for the selected box. With `states` (a run), boxes show each step's state and the pane its
-   log, error and outputs. `stopped`: the step the last run failed at, on the pipeline's own page: red, and opened. #}
-{% macro canvas(p, P, states=None, run_id=None, setup=None, status=None, stopped=None) %}
+   pane for the selected box, opened by a click. With `states` (a run) the steps are a list, with the diagram one click away, and
+   beside it the chosen step's log, error and outputs; `moved`: the rows its copy steps brought in (pipelines.moved).
+   `stopped`: the step the last run failed at, on the pipeline's own page: red, and in view. #}
+{% macro canvas(p, P, states=None, run_id=None, setup=None, status=None, stopped=None, moved=None) %}
 {% set kind_icon = {'quality': 'query', 'notebook': 'notebook', 'sql': 'query', 'script': 'file', 'copy': 'lakehouse', 'alert': 'alert', 'mirror': 'mirror', 'web': 'connection', 'lookup': 'query', 'set': 'environment', 'if': 'pipeline', 'foreach': 'pipeline', 'fail': 'alert', 'wait': 'trigger', 'refresh': 'view', 'email': 'alert', 'report': 'report', 'pipeline': 'pipeline', 'until': 'trigger', 'switch': 'pipeline', 'function': 'function', 'dataflow': 'dataflow', 'semantic': 'semantic'} %}
-<div class="pl pl-run" data-pl>
-  <div class="pl-canvas pl-graph" role="group" aria-label="Steps">
+<div class="pl pl-run{{ ' pl-listed' if states }}" data-pl>
+  {% if states %}<section class="pl-steps card" aria-label="Steps">
+  <header class="pl-steps-head"><h2>Steps</h2><span class="pe-seg" role="group" aria-label="Show the steps as"><button type="button" data-view="list" aria-pressed="true" class="on">List</button><button type="button" data-view="diagram" aria-pressed="false">Diagram</button></span></header>
+  <ol class="pl-rows">{% for s in p.steps %}{% set st = states[loop.index0] %}{% set got = (moved or []) | selectattr('step', 'equalto', loop.index) | list %}{% set title = step_summary(s)[0] or pl_step_name(s, loop.index) %}
+    <li><button type="button" class="pl-row {{ st.state }}" data-step="{{ loop.index }}" aria-pressed="false">
+      <span class="pl-n">{{ loop.index }}</span>{{ icon(kind_icon.get(s.kind, 'pipeline'), 'sm') }}
+      <span class="pl-text"><span class="pl-title" title="{{ title }}">{{ title }}</span><span class="pl-detail">
+        {%- if got %}{% if got | length > 1 %}{{ got | length }} tables: {% endif %}{% set counted = got | rejectattr('changed', 'none') | list %}{{ '{:,}'.format(got | sum(attribute='rows')) }} {{ 'read' if counted else 'copied whole' }}{% if counted %}, {{ '{:,}'.format(counted | sum(attribute='changed')) }} new or changed{% if counted | length < got | length %}, {{ got | length - counted | length }} copied whole{% endif %}{% endif %}
+        {%- else %}{{ kind_labels.get(s.kind, s.kind) }}{% if s.get('name') and s.kind in ('if', 'switch', 'sql', 'lookup', 'web', 'wait', 'fail', 'foreach', 'until') %} · {{ s.name }}{% endif %}{% endif %}</span></span>
+      <span class="pl-state {{ st.state }}">{{ st.state | run_word }}</span></button></li>
+  {% endfor %}</ol>{% endif %}
+  <div class="pl-canvas pl-graph" role="group" aria-label="{{ 'Steps, as a diagram' if states else 'Steps: pick one for its settings' }}">
     <div class="pl-col">
     <button type="button" class="pl-node trigger" data-step="0" aria-pressed="false">
       <span class="pl-ico">{{ icon('trigger', 'sm') }}</span>
@@ -77,8 +88,10 @@
       </button>
     {% endfor %}</div>{% endfor %}
   </div>
+  {% if states %}</section>{% endif %}
 
-  <section class="pl-pane card" aria-label="Selected step">
+  <section class="pl-pane card" aria-label="Selected step"{{ ' hidden' if not states }}>
+    {% if not states %}<button type="button" class="pe-x pl-close" aria-label="Close" title="Close">✕</button>{% endif %}
     <section data-for="0">
       <header class="pe-head">{{ icon('trigger', 'sm') }} <b>Pipeline</b></header>
       {% set pst = p.get('settings') or {} %}{% set ntf = pst.get('notify') or {} %}
@@ -106,6 +119,8 @@
               {% else %}<b>Error:</b> {{ st.error }}{% if w and w.tries > 1 %}<div class="run-where">{{ 'The same on ' ~ ('both' if w.tries == 2 else 'all ' ~ w.tries) ~ ' tries' if w.same else 'After ' ~ w.tries ~ ' tries' }}</div>{% endif %}{% endif %}</div>{% endif %}
             {% if st.outputs %}<div class="pl-outs-row">{% for o in st.outputs %}
               <a class="btn small secondary" href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ run_id }}/outputs/{{ o | urlencode }}" target="_blank">{{ icon('notebook', 'sm') }} {{ o[3:] }} with outputs ↗</a>{% endfor %}</div>{% endif %}
+            {% set got = (moved or []) | selectattr('step', 'equalto', loop.index) | list %}{% if got | length > 1 %}<div class="table-scroll"><table class="items"><thead><tr><th>Into</th><th class="num">Rows read</th><th class="num">New or changed</th></tr></thead><tbody>
+              {% for t in got %}<tr><td><code>{{ t.into }}</code></td><td class="num">{{ '{:,}'.format(t.rows) }}</td><td class="num">{% if t.changed is none %}<span class="muted" title="The table was copied whole: what was new in it isn't counted">copied whole</span>{% else %}{{ '{:,}'.format(t.changed) }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
             {% set shown = st.lines | rejectattr('internal') | list %}
             {% if shown %}<pre class="runlog" tabindex="0" aria-label="Log of this step">{% for l in shown %}{{ l.level }}  {{ l.message }}
 {% endfor %}</pre>{% if shown | length < st.lines | length %}<p class="pe-note">The engine's own lines are in the full log below.</p>{% endif %}{% else %}<p class="pe-note">{{ 'Skipped: what it runs after didn’t end as required.' if st.state == 'skipped' else 'Canceled while it ran.' if st.state == 'canceled' else 'Waiting for the earlier steps.' if st.state == 'pending' else 'No log lines.' }}</p>{% endif %}
@@ -128,16 +143,35 @@
 </div>
 <script>
 (function () {
-  const root = document.currentScript.previousElementSibling;
-  const pick = (i) => {
-    root.querySelectorAll('.pl-node').forEach(n => { const on = n.dataset.step == i; n.classList.toggle('selected', on); n.setAttribute('aria-pressed', String(on)); });
-    root.querySelectorAll('.pl-pane > section').forEach(s => s.hidden = s.dataset.for != i);
+  const root = document.currentScript.previousElementSibling, pane = root.querySelector('.pl-pane'), listed = root.classList.contains('pl-listed');
+  const steps = root.querySelectorAll('.pl-node, .pl-row');
+  const pick = (i) => {                                                   // (null: none, the pane closes)
+    steps.forEach(n => { const on = i !== null && n.dataset.step == i; n.classList.toggle('selected', on); n.setAttribute('aria-pressed', String(on)); });
+    pane.querySelectorAll(':scope > section').forEach(s => s.hidden = s.dataset.for != i);
+    pane.hidden = i === null;
   };
   // a box the person clicked stays chosen across live refreshes; until then the step that matters is shown (running, then failed)
-  root.querySelectorAll('.pl-node').forEach(n => n.addEventListener('click', () => { window.__plSel = n.dataset.step; pick(n.dataset.step); }));
-  const busy = root.querySelector('.pl-node.running') || root.querySelector('.pl-node.failed, .pl-node.canceled');
-  pick(window.__plSel ?? (busy ? busy.dataset.step : ({{ 1 if p.steps else 0 }})));
-  if (window.poldrixPipelineGraph) window.poldrixPipelineGraph(root.querySelector('.pl-graph'));
+  steps.forEach(n => n.addEventListener('click', () => {
+    const again = !listed && n.classList.contains('selected');
+    window.__plSel = n.dataset.step; pick(again ? null : n.dataset.step);
+    if (!pane.hidden && pane.getBoundingClientRect().top > innerHeight - 120) pane.scrollIntoView({block: 'start', behavior: 'smooth'});     // (a phone: the log is under the list)
+  }));
+  if (!listed) {
+    pane.querySelector('.pl-close').addEventListener('click', () => { const at = root.querySelector('.pl-node.selected'); pick(null); if (at) at.focus({preventScroll: true}); });
+  } else {
+    const busy = root.querySelector('.pl-row.running') || root.querySelector('.pl-row.failed, .pl-row.canceled');
+    pick(window.__plSel ?? (busy ? busy.dataset.step : ({{ 1 if p.steps else 0 }})));
+    const tabs = root.querySelectorAll('[data-view]'), show = (v) => {
+      root.classList.toggle('as-diagram', v === 'diagram');
+      tabs.forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      if (v === 'diagram' && window.poldrixPipelineGraph) window.poldrixPipelineGraph(root.querySelector('.pl-graph'));
+    };
+    let view = '';
+    try { view = localStorage.getItem('poldrix-run-steps') || ''; } catch (e) {}
+    show(view === 'diagram' ? 'diagram' : 'list');
+    tabs.forEach(b => b.addEventListener('click', () => { show(b.dataset.view); try { localStorage.setItem('poldrix-run-steps', b.dataset.view); } catch (e) {} }));
+  }
+  if (!listed && window.poldrixPipelineGraph) window.poldrixPipelineGraph(root.querySelector('.pl-graph'));
 })();
 </script>
 {% endmacro %}

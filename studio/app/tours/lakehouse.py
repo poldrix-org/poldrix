@@ -283,7 +283,7 @@ TOUR = Tour(
              where="/w/{pid}/pipelines/new", highlight="#pe-canvas, #pe-save",
              check=pipeline_check, do=pipeline_do, fabric="Data pipeline: Copy data (Azure Blob) + Notebook activities"),
         Step("run", "Run the pipeline",
-             "Open the pipeline and <b>Run now</b>. Each step's state shows live on the canvas; click a step for its "
+             "Open the pipeline and <b>Run now</b>. Each step's state shows live in the list of steps; click one for its "
              "log. The copy brings ~50 million sales rows (about 5 minutes), then the notebooks build the tables.",
              where=lambda ctx: f"/w/{{pid}}/pipelines/{ctx.state['pipeline']}" if ctx.state.get("pipeline") else "/w/{pid}",
              highlight='form[action$="/run"] button', check=run_check, do=run_do, fabric="Run, Monitor"),

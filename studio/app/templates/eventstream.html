@@ -12,11 +12,13 @@
     {% if can_write %}{{ item_menu(P, 'eventstream:' ~ short, short, 'eventstream', can_rename=false, move=true, return_to=request.url.path) }}{% endif %}</div>
 </div>
 
-<div class="card" hx-get="/w/{{ P }}/eventstreams/{{ short }}/numbers" hx-trigger="load, every 30s" id="stream-numbers"><small class="muted">Counting…</small></div>
-<div class="card" hx-get="/w/{{ P }}/eventstreams/{{ short }}/flow" hx-trigger="load" id="stream-flow"><small class="muted">Counting…</small></div>
+<div class="card stream-top">
+  <div class="stream-facts"><div hx-get="/w/{{ P }}/eventstreams/{{ short }}/numbers" hx-trigger="load, every 30s" id="stream-numbers"><small class="muted">Counting…</small></div>
+    <p id="feeds">{% if tables_from_topic %}Feeds {% for t in tables_from_topic %}<a href="/w/{{ P }}/eventhouse"><code>{{ t }}</code></a>{{ ', ' if not loop.last }}{% endfor %} in the eventhouse.{% else %}No eventhouse table keeps its events yet.{% endif %}</p></div>
+  <div hx-get="/w/{{ P }}/eventstreams/{{ short }}/flow" hx-trigger="load" id="stream-flow"><small class="muted">Counting…</small></div>
+</div>
 <h2>Latest events {% if can_write %}<a href="#" hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-target="#peek" class="small" style="font-size:13px;font-weight:400">refresh</a>{% endif %}</h2>
 <div id="peek" {% if can_write %}hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-trigger="load"{% endif %}>{% if not can_write %}<p class="muted">Viewers query streams through the eventhouse.</p>{% endif %}</div>
-<p id="feeds">{% if tables_from_topic %}<b>Feeds</b> {% for t in tables_from_topic %}<a href="/w/{{ P }}/eventhouse"><code>{{ t }}</code></a>{{ ', ' if not loop.last }}{% endfor %} in the eventhouse.{% else %}<span class="muted">No eventhouse table keeps its events yet.</span>{% endif %}{% if not rules %} <span class="muted">No streaming alert listens yet.</span>{% endif %}</p>
 {% if fed_by %}<p class="notice">Fed by the eventhouse: {% for n, src in fed_by %}<code>{{ src }}</code> (sink <code>{{ n }}</code>){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
 {% if can_write %}
 {% set n_keys = kafka_keys | length + event_keys | length %}

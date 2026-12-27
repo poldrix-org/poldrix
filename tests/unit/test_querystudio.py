@@ -292,3 +292,17 @@ def test_a_scheduled_query_runs_by_name_or_writes_a_table():
                        ({**q, "name": 'a"b'}, {"mode": "run"})):
         with pytest.raises(ApiError):
             qsch.steps_for("w1", bad_q, how)
+
+
+def test_a_new_visual_query_starts_from_gold_and_certified_tables_and_each_product_view_once():
+    from app.web.querystudio import _start_groups
+    names = ["bronze_erp.orders", "gold_core.fact_sales", "silver.orders_clean", "silver.scratch", "dataflow_staging.x",
+             "product_sales.revenue__v1_0", "product_sales.revenue__v1_1", "product_sales.revenue__v2_0"]
+    g = _start_groups(names, {"silver.orders_clean"})
+    tables = lambda part: [(t["name"], t["shown"], t["version"]) for s in g[part] for t in s["tables"]]   # noqa: E731
+    assert tables("main") == [("gold_core.fact_sales", "fact_sales", ""), ("silver.orders_clean", "orders_clean", "")]
+    assert [t["certified"] for s in g["main"] for t in s["tables"]] == [False, True]
+    assert tables("products") == [("product_sales.revenue__v2_0", "revenue", "v2.0")]        # (its older versions are still found by name)
+    assert tables("other") == [("bronze_erp.orders", "orders", ""), ("silver.scratch", "scratch", "")]
+    small = _start_groups(["dbo.a", "dbo.b"])                                                # no gold, nothing certified: all of them, at once
+    assert [t["shown"] for s in small["main"] for t in s["tables"]] == ["a", "b"] and small["other"] == []

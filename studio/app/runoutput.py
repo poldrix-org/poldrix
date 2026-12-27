@@ -1,0 +1,72 @@
+"""A run's executed notebook as a page: which run it is and how it ended on one line on top, the results first, each cell's code
+folded to one line (or everything, with_code). No scripts: the page is sandboxed (web/pipelines.py), so folding is plain HTML."""
+import re
+from html import escape
+
+EXIT = "NotebookExit"                                    # (images/notebook/notebookutils/notebook.py: notebook.exit() stops a notebook with it)
+_ADDED = {"papermill-error-cell-tag"}                    # (the red lines the runner puts in after any exception, an exit's too)
+
+_TEMPLATE = """{% extends 'lab/index.html.j2' %}
+{% block input_group %}{% if resources.poldrix.with_code %}{% if cell.metadata.poldrix_error %}<span id="error"></span>{% endif %}{{ super() }}{% else %}
+<details class="px-code"{% if cell.metadata.poldrix_error %} id="error" open{% endif %}><summary>{{ cell.metadata.poldrix_lines }} line{{ 's' if cell.metadata.poldrix_lines != 1 }} of code</summary>{{ super() }}</details>{% endif %}{% endblock input_group %}
+{% block body_header %}{{ super() }}{{ resources.poldrix.head }}{% endblock body_header %}
+{% block html_head_css %}{{ super() }}<style>""" + """
+.px-head { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 9px 24px; margin: 0 0 18px; background: #fff; border-bottom: 1px solid #dfe3e8;
+  font: 14px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #56606c; }
+.px-head a { color: #0f766e; text-decoration: none; } .px-head a:hover { text-decoration: underline; } .px-head b { color: #1b232c; overflow-wrap: anywhere; } .px-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.px-head .ok, .px-head .bad { padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; } .px-head .ok { background: #e6f4ea; color: #1a6b33; border: 1px solid #b5dcc0; } .px-head .bad { background: #fdeceb; color: #b42318; border: 1px solid #f3c1bc; }
+.px-seg { display: inline-flex; border: 1px solid #c3cad2; border-radius: 6px; overflow: hidden; } .px-seg a { padding: 4px 11px; color: #1b232c; } .px-seg a[aria-current] { background: #0f766e; color: #fff; }
+.px-code { margin: 0 0 4px; scroll-margin-top: 70px; } #error { scroll-margin-top: 70px; } .px-code > summary { cursor: pointer; padding: 4px 0 4px 76px; font: 13px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #56606c; }
+.px-code > summary:focus-visible, .px-head a:focus-visible { outline: 2px solid #0f766e; }
+body.jp-Notebook { padding-top: 0; }
+.jp-InputPrompt.jp-InputArea-prompt, .jp-OutputPrompt.jp-OutputArea-prompt { color: #5b6470 !important; opacity: 1 !important; }
+.highlight :is(.c, .c1, .ch, .cm, .cpf, .cs) { color: #2f6666; }
+@media (max-width: 640px) { .px-head { padding: 9px 12px; } .px-right { margin-left: 0; } .px-code > summary { padding-left: 0; } }
+@media print { .px-head { position: static; } }
+</style>{% endblock html_head_css %}
+"""
+
+
+def ending(nb) -> dict:
+    """How an executed notebook ended: {"failed", "error": the cell it stopped at or None, "exit": the value notebook.exit() gave, or None}."""
+    last = None
+    for c in nb.cells:
+        if c.cell_type != "code":
+            continue
+        status = ((c.metadata or {}).get("papermill") or {}).get("status")
+        if status in ("failed", "running"):
+            last = (c, next((o for o in reversed(c.get("outputs") or []) if o.get("output_type") == "error"), None))
+    if last is None:
+        return {"failed": False, "error": None, "exit": None}
+    cell, error = last
+    if error is not None and str(error.get("ename") or "").rsplit(".", 1)[-1] == EXIT:
+        return {"failed": False, "error": cell, "exit": str(error.get("evalue") or "")}
+    return {"failed": True, "error": cell, "exit": None}
+
+
+def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here: str, notebook: str = "", with_code: bool = False) -> str:
+    """The page. back: the run's page; here: this page's own address; notebook: where the notebook itself opens ("" when it's gone)."""
+    import nbformat
+    from nbconvert import HTMLExporter
+    nb = nbformat.reads(raw.decode(), as_version=4)
+    end = ending(nb)
+    if end["exit"] is not None:                          # (an exit isn't a failure: without its traceback and the red lines)
+        end["error"]["outputs"] = [o for o in end["error"]["outputs"] if o.get("output_type") != "error"]
+        nb.cells = [c for c in nb.cells if not _ADDED & set((c.metadata or {}).get("tags") or [])]
+    for c in nb.cells:
+        for k in [k for k in c.metadata if k.startswith("poldrix_")]:
+            del c.metadata[k]
+        if c.cell_type == "code":
+            c.metadata["poldrix_lines"] = len(c.source.splitlines())
+            c.metadata["poldrix_error"] = end["failed"] and c is end["error"]
+    value = re.sub(r"\s+", " ", end["exit"] or "").strip()
+    e, seg = escape, lambda label, url, on: f'<a href="{escape(url)}"{" aria-current=true" if on else ""}>{label}</a>'         # noqa: E731
+    head = (f'<div class="px-head" role="navigation" aria-label="This run"><a href="{e(back)}">← Back to the run</a><b>{e(name)}</b>'
+            f'<span class="{"bad" if end["failed"] else "ok"}">{"failed" if end["failed"] else "succeeded"}</span>'
+            f'<span>run {e(run_id[:8])}{", " + e(started) if started else ""}{", ended with the value " + e(value[:80] + ("…" if len(value) > 80 else "")) if value else ""}</span>'
+            + ('<a href="#error">Go to the error</a>' if end["failed"] else "") + '<span class="px-right">'
+            + (f'<a href="{e(notebook)}">Open the notebook</a>' if notebook else "")
+            + f'<span class="px-seg">{seg("Results", here, not with_code)}{seg("With code", here + "?code=1", with_code)}</span></span></div>')
+    nb.metadata["title"] = f"{name}, run {run_id[:8]}"
+    body, _ = HTMLExporter(raw_template=_TEMPLATE).from_notebook_node(nb, resources={"poldrix": {"head": head, "with_code": with_code}})
+    return body

@@ -9,7 +9,7 @@
 {% set base = "/w/" ~ ws['project-id'] ~ "/nb/" ~ (name | urlencode) %}
 <div class="embed-bar nb-bar">
   <span class="ib-title"><button type="button" class="small secondary nb-side-toggle" id="nb-toggle-side" aria-controls="nb-body"
-      title="Show or hide the lakehouse pane">{{ icon('lakehouse', 'sm flat') }}</button>{{ icon('notebook', 'sm') }}<b>{{ nb_title }}</b>
+      title="Show or hide the lakehouse pane">{{ icon('lakehouse', 'sm flat') }}</button>{{ icon('notebook', 'sm') }}<h1>{{ nb_title }}</h1>
     <details class="menu nb-kernel-menu"><summary class="nb-chip" id="nb-chip" title="Your kernel: it runs in your own notebook server, as you. Click to change it"><i class="dot"></i><span id="nb-chip-text">Starting…</span> ▾</summary>
       <div class="menu-list" style="padding:8px 10px;min-width:280px">
         <small class="muted">Kernel (saved with the notebook; variables start over)</small>
@@ -25,6 +25,9 @@
     <span class="nb-dirty" id="nb-dirty" hidden title="Changes not saved yet">● unsaved</span></span>
   <span class="nb-meta">
     {% if can_write %}
+    <form method="post" action="{{ base }}/run" style="margin:0" id="nb-run-now"
+          title="Run the saved notebook on the platform, as the workspace identity: it goes on when you leave, and its run and outputs are kept">
+      <button type="submit" class="small secondary">Run as a job</button></form>
     <details class="menu"><summary role="button" class="btn small secondary">Schedule…</summary>
       <div class="menu-list" style="padding:12px">
         <form method="post" action="{{ base }}/schedule">
@@ -41,15 +44,15 @@
     {% if can_write %}<button type="button" class="small secondary" data-nb="save" disabled title="Save to the workspace (Ctrl+S)">Save</button>{% endif %}
     {% if ai_enabled %}<button type="button" class="small secondary" id="nb-ai-open" disabled title="Ask AI about this notebook: explain, fix an error, write code (it sees the cells and can look up your lakehouses)">✦ AI</button><button type="button" class="small secondary" id="nb-inline" aria-pressed="{{ 'true' if ai_inline else 'false' }}" title="Suggestions while you type, by {{ ai_model }}: Tab takes one. The cell and the ones before it go to the model. Only for you.">Suggestions {{ 'on' if ai_inline else 'off' }}</button>{% endif %}
     <span class="nb-sep"></span>
-    {% if can_write %}
-    <form method="post" action="{{ base }}/run" style="margin:0" id="nb-run-now"
-          title="Run the saved notebook now, headless, as the workspace identity">
-      <button type="submit" class="small secondary">Run now</button></form>
-    {% endif %}
     <details class="menu nb-more" id="nb-more"><summary role="button" class="btn small secondary">More</summary>
       <div class="menu-list">
+        <div class="nb-cell-acts" role="group" aria-label="The selected cell"><small class="muted">Selected cell</small>
+          {% for what, label, tip in [('run-cell', 'Run', 'Run it and go to the next (Shift+Enter)'), ('add-cell', 'Add below', 'A new cell under it'), ('cut-cell', 'Cut', ''), ('copy-cell', 'Copy', ''), ('paste-cell', 'Paste', 'Under it')] %}<button type="button" class="small secondary" data-nb="{{ what }}" disabled{% if tip %} title="{{ tip }}"{% endif %}>{{ label }}</button>
+          {% endfor %}<label>Kind <select id="nb-cell-kind" disabled><option value="code">Code</option><option value="markdown">Markdown</option><option value="raw">Raw</option></select></label></div>
+        <button type="button" class="nb-more-b" data-nb="restart-run-all" disabled title="A new kernel, then every cell from the top">Restart and run all</button>
+        <button type="button" class="nb-more-b" data-nb="debugger" disabled title="Breakpoints and variables, beside the notebook">Debugger</button>
         <button type="button" class="nb-more-b" id="nb-wrangler-open" disabled title="Clean a DataFrame of this notebook step by step (preview on a sample), then add the code">Data Wrangler</button>
-        {% if can_write %}<button type="button" class="nb-more-b" data-nb="toggle-params" disabled title="Make the selected cell this notebook's parameters cell (or stop it being one): Run now, schedules and pipelines can set its values per run">Parameters cell</button>
+        {% if can_write %}<button type="button" class="nb-more-b" data-nb="toggle-params" disabled title="Make the selected cell this notebook's parameters cell (or stop it being one): Run as a job, schedules and pipelines can set its values per run">Parameters cell</button>
         <details class="nb-more-d" hx-get="{{ base }}/parameters" hx-trigger="toggle" hx-target="find .nb-params-body"><summary>Run with parameters…</summary><div class="nb-params-body"><p class="muted" style="margin:0">Loading…</p></div></details>{% endif %}
         <details class="nb-more-d" hx-get="{{ base }}/versions" hx-trigger="toggle" hx-target="find .nb-versions-body"><summary title="Every save is kept">Versions</summary><div class="nb-versions-body"><p class="muted" style="margin:0">Loading…</p></div></details>
         <details class="nb-more-d" hx-get="{{ base }}/runs" hx-trigger="toggle once" hx-target="find .nb-runs-body"><summary>Runs</summary><div class="nb-runs-body"><p class="muted" style="margin:0">Loading runs…</p></div></details>
@@ -64,7 +67,7 @@
   <button type="button" class="small" data-nb="restart">↻ Restart kernel</button>
   <button type="button" class="small secondary" id="nb-restart-hint-close" aria-label="Dismiss">✕</button>
 </div>
-<div class="nb-body" id="nb-body">
+<div class="nb-body{{ ' side-hidden' if side_empty }}" id="nb-body">
   <aside class="nb-side" aria-label="Lakehouses, snippets and comments">
     <div class="nb-side-tabs" role="tablist">
       <button type="button" role="tab" class="nb-tab" data-side-tab="lakehouses" aria-selected="true">Lakehouses</button>
@@ -106,7 +109,10 @@
   const dirtyEl = document.getElementById('nb-dirty');
   const explorerUrl = {{ (base ~ "/explorer") | tojson }};
   let ready = false, dirty = false, lakehouse = null, attached = '', helloTimer = null, waitSaved = null;
-  try { if (localStorage.getItem('poldrix.nb.side') === 'hidden') body.classList.add('side-hidden'); } catch (e) {}
+  try {                            // (what the person chose; else closed when there's no lakehouse and no comment in it)
+    const side = localStorage.getItem('poldrix.nb.side');
+    if (side) body.classList.toggle('side-hidden', side === 'hidden');
+  } catch (e) {}
 
   const frame = () => document.querySelector('#frame iframe.lab');
   const origin = (f) => { try { return new URL(f.src).origin; } catch (e) { return null; } };
@@ -180,7 +186,7 @@
   }
   try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (ready) setTimeout(sendStyle, 50); }); } catch (e) {}
   function enable(on) {
-    document.querySelectorAll('.nb-actions [data-nb], #nb-wrangler-open, #nb-ai-open').forEach(b => b.disabled = !on);
+    document.querySelectorAll('.nb-actions [data-nb], #nb-wrangler-open, #nb-ai-open, #nb-cell-kind').forEach(b => b.disabled = !on);
   }
 
   // requests the Data Wrangler and the AI pane make through the bridge (answered by id)
@@ -259,8 +265,8 @@
     else if (d.type === 'params') toast(d.has ? 'The selected cell is now the parameters cell (save to keep it).'
                                                  : 'This notebook has no parameters cell now (save to keep it).');
     else if (d.type === 'error') toast(d.message, 'error');
-    else if (d.type === 'cell') { cell = {id: d.id || '', excerpt: d.excerpt || ''}; if (sidePane() === 'comments') loadComments(); }
-    else if (d.type === 'comment-open') { cell = {id: d.id || '', excerpt: d.excerpt || ''}; sideTab('comments'); loadComments(); }
+    else if (d.type === 'cell') { cell = {id: d.id || '', excerpt: d.excerpt || ''}; if (d.kind) kind_.value = d.kind; if (sidePane() === 'comments') loadComments(); }
+    else if (d.type === 'comment-open') { cell = {id: d.id || '', excerpt: d.excerpt || ''}; sideTab('comments'); showSide(true); loadComments(); }
   });
   // comments on cells (nbcomments.py): the selected cell's form, badges on the cells with comments, "go to the cell"
   const commentsUrl = {{ (base ~ "/comments") | tojson }};
@@ -293,7 +299,7 @@
   });
   {
     const want = new URLSearchParams(location.search).get('comment');    // (a link from a mention's mail)
-    if (want && /^\d+$/.test(want)) { showResolved = 1; setTimeout(() => { sideTab('comments'); loadComments(want); }, 0); }
+    if (want && /^\d+$/.test(want)) { showResolved = 1; setTimeout(() => { sideTab('comments'); showSide(true); loadComments(want); }, 0); }
   }
   document.body.addEventListener('htmx:afterSwap', (ev) => { if (frame() && !ready) hello(); });
   // a version was restored: reload the editor (it reads the notebook afresh)
@@ -326,9 +332,11 @@
       el.closest('details.menu')?.removeAttribute('open');
       send({poldrix: kind, lakehouse: el.dataset.lakehouse, workspace: el.dataset.workspace || ''});
     }
-    else send({poldrix: kind});
+    else { if (kind === 'debugger' || kind === 'restart-run-all') el.closest('details.menu')?.removeAttribute('open'); send({poldrix: kind}); }
   });
-  // Run now (with or without parameters) runs the saved copy: save first, then submit
+  const kind_ = document.getElementById('nb-cell-kind');       // (the selected cell's: code, text or raw)
+  kind_.addEventListener('change', () => send({poldrix: 'cell-kind', kind: kind_.value}));
+  // Run as a job (with or without parameters) runs the saved copy: save first, then submit
   document.addEventListener('submit', (ev) => {
     const form = ev.target;
     if (!(form.id === 'nb-run-now' || form.classList.contains('nb-params')) || !ready || !dirty) return;
@@ -361,12 +369,15 @@
   });
   document.getElementById('nb-restart-hint-close').addEventListener('click', () => { document.getElementById('nb-restart-hint').hidden = true; });
   const toggle = document.getElementById('nb-toggle-side');
-  toggle.setAttribute('aria-pressed', String(!body.classList.contains('side-hidden')));
+  function showSide(on) {
+    body.classList.toggle('side-hidden', !on);
+    toggle.setAttribute('aria-pressed', String(on));
+  }
+  showSide(!body.classList.contains('side-hidden'));
   toggle.addEventListener('click', (ev) => {
     ev.preventDefault();
-    const hidden = body.classList.toggle('side-hidden');
-    toggle.setAttribute('aria-pressed', String(!hidden));
-    try { localStorage.setItem('poldrix.nb.side', hidden ? 'hidden' : 'shown'); } catch (e) {}
+    showSide(body.classList.contains('side-hidden'));
+    try { localStorage.setItem('poldrix.nb.side', body.classList.contains('side-hidden') ? 'hidden' : 'shown'); } catch (e) {}
   });
 })();
 </script>

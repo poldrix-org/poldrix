@@ -2465,7 +2465,9 @@ def step_summary(s: dict) -> tuple[str, str]:
     if k == "mirror":
         return f"Mirror {s.get('connection')}", f"{s.get('source_url') or 'default schema'} → {s.get('lakehouse')}.{s.get('target')}"
     if k == "copy" and s.get("connection"):
-        return f"Copy from {s.get('connection')}", f"→ {s.get('lakehouse')}.{s.get('target')} ({s.get('mode')})"
+        if not s.get("target"):
+            return f"Copy from {s['connection']}", f"in {s.get('lakehouse', '')}"
+        return s["target"], f"copied from {s['connection']}" + (f" ({s['mode']})" if s.get("mode") else "")
     if k == "copy":
         src = s.get("source_url", "")
         host = re.sub(r"^https?://([^/]+).*$", r"\1", src)

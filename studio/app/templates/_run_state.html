@@ -6,7 +6,7 @@
       {% if info.start and info.end %} · took {{ (info.end - info.start) | dur }}{% endif %}
       {% for k, v in info.params.items() %} · <code>{{ k }}={{ v }}</code>{% endfor %}
       {% if info.continues %} · continues run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ info.continues }}"><code>{{ info.continues[:8] }}</code></a>{% endif %}
-      {% if not hidden %}· click a step for its log{% endif %}{% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %} · updates live{% endif %}</div>
+      {% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %} · updates live{% endif %}</div>
       {% if status == 'WAITING' %}<p class="muted"><small>It waits for an answer to its Approval step (below) without holding a place in the queue: once somebody answers, or the time is up, it goes on from that step as a new run.</small></p>{% endif %}
       {% if status == 'CONTINUED' and went_on %}<p class="muted"><small>It paused at its Approval step; after the answer it went on as run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ went_on }}"><code>{{ went_on[:8] }}</code></a>.</small></p>{% endif %}</div>
     {% if status in ('FAILURE', 'CANCELED') and can_write and can_resume %}<div class="actions">
@@ -22,10 +22,8 @@
   {% if hidden %}<div class="card" id="run-hidden">{% if summary %}<div class="notice error"><b>Error:</b> {{ summary }}</div>{% endif %}
     <p class="muted" style="margin:0"><small>{{ hidden }}</small></p></div>{% endif %}
   {% if status == 'FAILURE' and ai_model %}{% from "_macros.html" import ai_explain %}<div class="card ai-card">{{ ai_explain(ws['project-id'], p.id, run_id, ai_model) }}</div>{% endif %}
-  {% if moved %}<div class="card run-moved"><p><b>{{ moved_words.what }}</b> {{ moved_words.where }}.</p>
-    <div class="table-scroll"><table class="items"><thead><tr><th>Step</th><th>Into</th><th class="num">Rows read</th><th class="num">New or changed</th></tr></thead><tbody>
-    {% for t in moved %}<tr><td>{{ t.step }}</td><td><code>{{ t.into }}</code></td><td class="num">{{ '{:,}'.format(t.rows) }}</td><td class="num">{% if t.changed is none %}<span class="muted" title="The table was copied whole: what was new in it isn't counted">copied whole</span>{% else %}{{ '{:,}'.format(t.changed) }}{% endif %}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
-  {{ canvas(p, ws['project-id'], states=states, run_id=run_id, setup=setup, status=status) }}
+  {% if moved %}<p class="card run-moved"><span><b>{{ moved_words.what }}</b> {{ moved_words.where }}.</span></p>{% endif %}
+  {{ canvas(p, ws['project-id'], states=states, run_id=run_id, setup=setup, status=status, moved=moved) }}
   {% if advice %}{% set t = advice.totals %}<section class="card spark-advice" style="padding:10px 14px;margin:12px 0">
     <h3 style="margin:0 0 6px">{{ 'Spark advisor' if t.jobs else 'Memory' }}</h3>
     <p class="muted" style="margin:0 0 6px"><small>{% if t.jobs %}{{ '{:,}'.format(t.jobs or 0) }} Spark job{{ 's' if t.jobs != 1 }} · read {{ '{:,}'.format(t.read_rows or 0) }} rows ({{ (t.read_bytes or 0) | filesizeformat }})
@@ -46,8 +44,8 @@
   if (!window.__runFocus) {
     window.__runFocus = true;
     document.body.addEventListener('htmx:beforeSwap', (e) => { if (e.detail.target && e.detail.target.id === 'run') { const a = document.activeElement;
-      window.__runAt = a && e.detail.target.contains(a) ? (a.dataset.step !== undefined ? '[data-step="' + a.dataset.step + '"]' : a.matches('summary') ? 'details.pl-full-log > summary' : a.matches('pre.runlog') ? null : null) : null; } });
-    document.body.addEventListener('htmx:afterSettle', () => { if (window.__runAt) { const n = document.querySelector('#run ' + window.__runAt); if (n) n.focus({preventScroll: true}); window.__runAt = null; } });
+      window.__runAt = a && e.detail.target.contains(a) ? (a.dataset.step !== undefined ? '[data-step="' + a.dataset.step + '"]' : a.dataset.view ? '[data-view="' + a.dataset.view + '"]' : a.matches('summary') ? 'details.pl-full-log > summary' : a.matches('pre.runlog') ? null : null) : null; } });
+    document.body.addEventListener('htmx:afterSettle', () => { if (window.__runAt) { const n = [...document.querySelectorAll('#run ' + window.__runAt)].find((x) => x.offsetParent); if (n) n.focus({preventScroll: true}); window.__runAt = null; } });
   }
   const full = run.querySelector('details.pl-full-log');
   if (full) { full.open = ui.open; full.addEventListener('toggle', () => { ui.open = full.open; }); }

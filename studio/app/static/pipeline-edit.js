@@ -98,6 +98,7 @@
       case "copy": {
         if (s.connection && srcOf(s) === "api") return [`Copy from ${s.connection} ${(s.source_url || "").split("?")[0] || "/?"}`, `→ ${s.lakehouse || "?"}.${s.target || "?"}`];
         if (s.connection && srcOf(s) === "sftp") return [`Copy ${s.source_url || "?"} from ${s.connection}`, `→ ${(s.target || "").startsWith("Files/") ? s.target : (s.lakehouse || "?") + "." + (s.target || "?")}`];
+        if (s.connection && s.target) return [s.target, "copied from " + s.connection];
         if (s.connection) return ["Copy from " + s.connection, `→ ${s.lakehouse || "?"}.${s.target || "?"}`];
         if (srcOf(s) !== "url") return [`Copy from ${{db: "a database", api: "an API", sftp: "SFTP"}[srcOf(s)]}`, "add a connection"];
         const parts = u.replace(/^https?:\/\/[^/]+/, "").split("/").filter(Boolean), t = s.target || "?";
@@ -1141,7 +1142,7 @@
     };
     tell();
     memIn.addEventListener("change", tell);
-    const more = el("details", {class: "pe-card pe-more"}, el("summary", {}, el("b", {}, "More settings "), brief),
+    const more = el("details", {class: "pe-card pe-more pe-wide"}, el("summary", {}, el("b", {}, "More settings "), brief),
       el("div", {class: "pe-f"}, el("span", {}, "Steps at the same time"), segmented(String(settings.parallel), [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], (v) => { settings.parallel = +v; renderPane(); }, "Steps at the same time")),
       note(`Steps that don't run after one another start together. They share the run's ${settings.memory_gb || D.memory.default} GB of memory; notebooks and scripts run one at a time.`),
       el("div", {class: "pe-f"}, el("span", {}, "When a run is still going"), segmented(settings.overlap || "skip", [["skip", "Skip"], ["queue", "Wait"], ["allow", "Run anyway"]],
@@ -1155,11 +1156,11 @@
     more.open = moreOpen;
     more.addEventListener("toggle", () => { moreOpen = more.open; });
     pane.append(el("header", {class: "pe-head"}, icon("trigger"), el("b", {}, "Pipeline")),
-      el("div", {class: "pe-start"}, el("div", {class: "pe-stack"}, card("Pipeline", field("Name", n), note("Runs as the workspace identity. You can always run it by hand.")),
+      el("div", {class: "pe-start"}, el("div", {class: "pe-wide pe-named"}, card("Pipeline", field("Name", n), note("Runs as the workspace identity. You can always run it by hand."))), starts,
         card("Notify", field("Webhook", url, "ntfy, Slack, Discord, Teams or any URL"),
           D.mail ? field("Email", people(mails), "members of this workspace") : note("This platform has no email set up (an admin sets it), so there are no emails: use a webhook."),
           el("div", {class: "pe-f"}, el("span", {}, "Send"), segmented(note_.on === "always" ? "always" : "failure", [["failure", "When a run fails"], ["always", "After every run"]],
-            (v) => { note_.on = v; renderPane(); }, "When")), el("div", {class: "pe-row-btns"}, test, out), note("Webhooks: public addresses only.")), more), starts));
+            (v) => { note_.on = v; renderPane(); }, "When")), el("div", {class: "pe-row-btns"}, test, out), note("Webhooks: public addresses only.")), more));
     if (window.poldrixSchedule) window.poldrixSchedule.init(pane);     // else schedule.js does it on load
   }
   const GROUPS = [

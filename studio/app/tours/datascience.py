@@ -184,7 +184,7 @@ TOUR = Tour(
              "Training needs <code>lightgbm</code> and <code>imbalanced-learn</code>. Put them in the workspace's "
              "<b>Environment</b> (+ New item → Environment): every pipeline run installs them, and "
              "<code>poldrix.environment()</code> does it in an interactive notebook.",
-             where="/w/{pid}/environment", highlight='form[action$="/environment"]', snippet=REQ, snippet_label="requirements.txt",
+             where="/w/{pid}/environment", highlight='[data-form="env-own"], form[action$="/environment"]', snippet=REQ, snippet_label="requirements.txt",
              check=env_check, do=env_do, fabric="Environment → Public libraries"),
         Step("experiment", "An ML experiment",
              "Create the ML experiment <code>" + EXP + "</code> (+ New item → ML experiment). Each training run "

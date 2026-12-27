@@ -2547,7 +2547,7 @@ def streaming_alerts(c: Ctx):
         send(m="a", temp=91)
         send(m="b", temp=70)
         send(m="b", temp=85)
-        check("per key, once while it lasts", until(lambda: fired(made["hot"]).count("answered 200") == 2) is not None and fired(made["hot"]).count(' met a ') == 1, fired(made["hot"]))
+        check("per key, once while it lasts", until(lambda: fired(made["hot"]).count("answered 200") == 2) is not None and c.s.get(f"{W}/rules/{made['hot']}/events").text.count("<b>a</b>") == 1, fired(made["hot"]))
         check("lasting: both, after 6 s", until(lambda: fired(made["stays"]).count("for ") >= 2) is not None, fired(made["stays"]))
         for k in range(3):
             send(m="c", temp=95)
@@ -2599,7 +2599,7 @@ def streaming_alerts(c: Ctx):
         time.sleep(6)
         send(m="z", temp=99)
         time.sleep(4)
-        check("turned off", " met z " not in fired(made["hot"]), fired(made["hot"])[:300])
+        check("turned off", "<b>z</b>" not in c.s.get(f"{W}/rules/{made['hot']}/events").text, fired(made["hot"])[:300])
         s = requests.Session()
         c.ensure_user(c.user2, False)
         c.login(s, f"{STUDIO}/login", c.user2)

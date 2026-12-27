@@ -4,10 +4,11 @@
 {% block content %}
 <div class="page-head"><div><h1>Real-time hub</h1><div class="sub">Every eventstream in your workspaces, what comes in and what listens.</div></div></div>
 <form class="inline" method="get" action="/hub"><input name="q" value="{{ q }}" placeholder="Filter by stream or workspace" aria-label="Filter"> <button type="submit" class="secondary">Filter</button></form>
-{% if streams %}<div class="table-scroll"><table class="items panel" id="hub"><thead><tr><th>Eventstream</th><th class="num">Last minute</th><th class="num">Last hour</th><th class="num">Last day</th><th>Newest</th><th class="num">Readers behind</th><th>Alerts</th><th>Starts</th><th>Workspace</th></tr></thead><tbody>
+{% set starts = streams | selectattr("pipelines") | list %}
+{% if streams %}<div class="table-scroll"><table class="items panel" id="hub"><thead><tr><th>Eventstream</th><th class="num">Last minute</th><th class="num">Last hour</th><th class="num">Last day</th><th>Newest</th><th class="num">Readers behind</th><th>Alerts</th>{% if starts %}<th>Starts</th>{% endif %}<th>Workspace</th></tr></thead><tbody>
 {% for s in streams %}<tr><td class="name"><a href="{{ s.url }}">{{ icon('eventstream', 'sm') }} {{ s.name }}</a></td>
   <td class="num hub-n" colspan="5" hx-get="{{ s.url }}/numbers?row=1" hx-trigger="{{ 'load' if loop.index <= 40 else 'revealed' }}, every 60s" hx-target="closest tr" hx-swap="none" data-hub><small class="muted">counting…</small></td>
-  <td>{% for n in s.alerts %}<div><small>{{ n }}</small></div>{% endfor %}</td><td>{% for n in s.pipelines %}<div><small>{{ n }}</small></div>{% endfor %}</td><td><a href="/w/{{ s.pid }}">{{ s.workspace }}</a></td></tr>{% endfor %}
+  <td>{% for n in s.alerts %}<div><small>{{ n }}</small></div>{% endfor %}</td>{% if starts %}<td>{% for n in s.pipelines %}<div><small>{{ n }}</small></div>{% endfor %}</td>{% endif %}<td><a href="/w/{{ s.pid }}">{{ s.workspace }}</a></td></tr>{% endfor %}
 </tbody></table></div>
 <script>
 // a row's five numbers come as JSON in one answer

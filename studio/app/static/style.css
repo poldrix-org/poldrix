@@ -466,7 +466,7 @@ details.item-menu .menu-list { white-space: normal; }
 
 /* item pages that embed another tool: a title bar like the other item pages, the tool fills the rest */
 .embed-bar .ib-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.embed-bar .ib-title b { font-size: 15px; }
+.embed-bar .ib-title :is(b, h1) { font-size: 15px; font-weight: 700; margin: 0; line-height: inherit; }
 .embed-bar { padding: 8px 18px; min-height: 48px; flex-wrap: wrap; }
 .main { min-height: 100vh; }
 .content.full { flex: 1 1 auto; display: flex; flex-direction: column; }
@@ -612,7 +612,7 @@ table.st-vols td { padding: 2px 0; border: 0; } table.st-vols td:last-child { te
 .nb-chip[data-state="dead"] .dot, .nb-chip[data-state="disconnected"] .dot { background: var(--danger); }
 .nb-dirty { font-size: 12px; color: var(--warn); margin-left: 6px; }
 .content.full > .nb-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr); }
-.nb-body.side-hidden { grid-template-columns: 0 minmax(0, 1fr); }
+.content.full > .nb-body.side-hidden { grid-template-columns: minmax(0, 1fr); }
 .nb-body.side-hidden .nb-side { display: none; }
 .nb-side { border-right: 1px solid var(--border); overflow: auto; background: var(--panel); min-width: 0; }
 .nb-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -905,18 +905,17 @@ button.pe-link { cursor: pointer; border-radius: 0 6px 6px 0; } button.pe-link:h
 .ai-explain { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; } .ai-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .ai-state.error { color: var(--danger); }
 .ai-answer { border-left: 3px solid var(--accent); padding: 2px 0 2px 14px; max-width: 900px; } .ai-answer p { margin: 0 0 8px; } .ai-answer pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-card { margin-bottom: 14px; } .ai-card .ai-explain { margin-top: 0; }
-.pe-start { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 24px; padding: 16px 18px; }
+.pe-start { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; align-items: start; padding: 16px 18px; }
 @media (max-width: 900px) { .pe-start { grid-template-columns: minmax(0, 1fr); } }
 .pe-trig .pe-nums > * { flex: 1 1 180px; min-width: 160px; } .pe-trig .pe-f > input, .pe-trig .pe-f > select { max-width: 360px; } .pe-trig .pe-unit input { max-width: 110px; }
 .pe-start .pe-pair input { min-width: 0; }
 .sql-ai { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 10px 12px; margin: 10px 0 14px; display: flex; flex-direction: column; gap: 6px; }
 .sql-ai-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .sql-ai-row input { flex: 1 1 260px; margin: 0; } .sql-ai-row button { margin: 0; } .sql-ai-row b { color: var(--accent); }
 .sql-ai .attention { border-color: var(--danger); color: var(--danger); } .sql-ai-state.error { color: var(--danger); } .sql-ai-state:empty { display: none; }
-.sql-ai-log { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow: auto; border-top: 1px solid var(--border); padding-top: 10px; }
+.sql-ai-log { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow: auto; border-top: 1px solid var(--border); padding-top: 10px; }
 .sql-ai-q { margin: 0; font-weight: 600; } .sql-ai-a { border-left: 3px solid var(--accent); padding-left: 12px; min-width: 0; } .sql-ai-a p { margin: 0 0 6px; }
 .sql-ai-code { margin: 4px 0 10px; } .sql-ai-code pre { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; } .sql-ai-act { display: flex; gap: 6px; }
 .sql-ai [hidden] { display: none; }
-.qh-box { margin: 0 0 12px; } .qh-box > summary { cursor: pointer; font-size: 13px; color: var(--muted); } .qh-body { max-height: 320px; overflow: auto; margin-top: 8px; }
 .dl-form { display: flex; gap: 6px; align-items: center; margin: 8px 0 4px; } .dl-form button { margin: 0; }
 .stream-numbers { display: flex; gap: 28px; flex-wrap: wrap; } .stream-numbers > div { display: flex; flex-direction: column; } .stream-numbers b { font-size: 20px; }
 .pe-branch.on-case { border-left: 3px solid var(--accent); } .pe-branch.on-default { border-left: 3px solid var(--border-strong); }
@@ -1534,17 +1533,11 @@ form.inline .people-pick > input:not([type="checkbox"]) { flex: none; }   /* (an
   .qs-explorer { position: static; max-height: 260px; }
   .qs-row { grid-template-columns: 1fr; gap: 2px; }
 }
-.qs-promote { position: relative; margin: 0 0 0 auto; }
-.qs-promote-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: min(380px, 90vw); display: grid; gap: 8px; padding: 12px; }
+.qs-promote { position: relative; margin: 0; }
+.qs-promote-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; width: min(380px, 90vw); display: grid; gap: 8px; padding: 12px; }
 .qs-promote-menu label { margin: 0; display: grid; gap: 3px; font-size: 13px; }
 .qs-promote-menu label.check { display: flex; }
 .qs-promote-code { max-height: 300px; overflow: auto; font-size: 12px; margin: 0; }
-.df-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
-.df-main { min-width: 0; }               /* (a wide result scrolls inside its box, under the card, never over it) */
-.df-dest { display: grid; gap: 8px; position: sticky; top: 8px; }
-.df-dest h3 { margin: 4px 0 0; }
-.df-dest label { margin: 0; display: grid; gap: 3px; font-size: 13px; }
-@media (max-width: 1000px) { .df-layout { grid-template-columns: minmax(0, 1fr); } .df-dest { position: static; } }
 .qstudio details, .qs-explain details { border: 0; padding: 0; margin: 0; background: none; }
 .qstudio details[open] > summary, .qs-explain details[open] > summary { margin-bottom: 0; }
 .qs-x-t { padding: 1px 0; }
@@ -1620,9 +1613,9 @@ table.sec-cols td:first-child code { display: inline-block; max-width: 100%; ove
 /* An item's name in a list: long names wrap inside it, next to its star, instead of dropping under it. */
 table.items td.name > a { max-width: calc(100% - 40px); vertical-align: middle; }
 /* Variable library: the type fits ("boolean", not "boole"), and the row's controls share one middle line. */
-#vl-table select { width: auto; min-width: 104px; }
+#vl-table select { width: auto; min-width: 92px; } #vl-table .vl-type { width: 1%; } #vl-table .vl-notes { width: 22%; }
 #vl-table td { vertical-align: middle; }
-#vl-table input { min-width: 120px; }
+#vl-table input { min-width: 160px; }
 /* A page's head: the title side gives way first, so its action buttons stay on one line (wrapping only past 60%). */
 .page-head > :first-child { flex: 1 1 0; min-width: 0; }
 .page-head > .actions { flex: 0 1 auto; max-width: 60%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
@@ -1982,7 +1975,7 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 /* a pipeline's diagram: zoom buttons when it's wider than its box */
 .pl-view { position: relative; min-width: 0; }
 .pl-zoom { display: none; position: absolute; right: 10px; top: 10px; z-index: 3; gap: 4px; } .pl-view.zooms .pl-zoom { display: flex; }
-.pl-view.zooms .pl-graph { padding-top: 48px; }
+.pl-view.zooms .pl-canvas.pl-graph { padding-top: calc(54px / var(--z, 1)); }
 /* a pipeline's last runs, a run's error and what it brought in */
 .last-runs { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 10px 14px; margin: 0 0 10px; }
 .last-runs .run-marks { margin-left: auto; } .last-runs .run-marks i { width: 9px; height: 22px; }
@@ -2030,7 +2023,7 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 .pipe-uses h3 { margin: 0 0 3px; font-size: 12px; font-weight: 600; color: var(--muted); } .pipe-uses small.muted { display: block; font-size: 12.5px; } .pipe-uses div > div + div, .pipe-uses details { margin-top: 5px; }
 @media (max-width: 640px) { .pipe-uses { grid-template-columns: minmax(0, 1fr); } }
 .used-by { margin-top: 4px; font-size: 12.5px; font-weight: 400; } .used-by > summary, .rule-what summary, .pipe-uses summary { font-weight: 400; } .used-by > summary { cursor: pointer; color: var(--accent-2); } .used-by ul { margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.6; } .mb-used { padding: 0 14px 6px; }
-#vl-table td { vertical-align: top; } #vl-table .vl-note { min-width: 270px; min-height: 0; font-size: 13px; }
+#vl-table td { vertical-align: top; } #vl-table .vl-note { min-width: 180px; min-height: 0; font-size: 13px; }
 dialog.confirm p { white-space: pre-line; }
 .pe-more { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); display: block; } .pe-more > summary { cursor: pointer; } .pe-more > summary small { color: var(--muted); font-weight: 400; } .pe-more > * + * { margin-top: 10px; }
 
@@ -2385,3 +2378,81 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 .api-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 14px; } .api-top input.list-filter { flex: 1 1 320px; max-width: 560px; margin: 0; } .api-group { margin: 6px 0; } .api-group > summary h3 { display: inline; margin: 0; } .api-steps code, .content p code { overflow-wrap: anywhere; }
 @media (max-width: 700px) { .api-steps pre.code, #rest ~ pre.code { white-space: pre-wrap; overflow-wrap: anywhere; } }
 .acct { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 14px; align-items: stretch; } .acct > div { display: flex; flex-direction: column; gap: 14px; } .acct .card { margin: 0; } .acct .card:last-child { flex: 1; }
+
+/* ── round 3: work ── */
+/* a pipeline's page: its schedules in the head, the tables that may be late, a step's settings on a click */
+.page-head .sub .sched-switch { display: inline-flex; vertical-align: middle; margin-left: 6px; }
+.pl-scheds { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 14px; } .pl-scheds li { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.last-late { flex: 1 1 100%; } .last-late[hidden] { display: none; }
+.runs-all { margin: 8px 0 18px; } #pipeline-runs tr[hidden] { display: none; } #pipe-uses { margin-top: 14px; }
+.pl-node .pl-title { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.pl-close { position: absolute; right: 10px; top: 10px; z-index: 1; } .pl[data-pl]:not(.pl-listed) .pl-pane { position: relative; top: 0; } .pl[data-pl]:not(.pl-listed) .pe-head { padding-right: 46px; }
+.pl-pane[hidden] { display: none; }
+.pl-node .pl-state { top: auto; bottom: 9px; right: 9px; } .pl-node:has(.pl-state) .pl-detail { padding-right: 86px; }
+/* a run: its steps as a list, the log of the chosen one beside it */
+.pl.pl-listed { grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 14px; } .pl.pl-listed.as-diagram { grid-template-columns: minmax(0, 1fr); }
+.pl-steps { padding: 0; overflow: hidden; min-width: 0; }
+.pl-steps-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); } .pl-steps-head h2 { margin: 0; font-size: 14px; }
+.pl-steps-head .pe-seg { align-self: center; }
+.pl-rows { list-style: none; margin: 0; padding: 0; } .pl-rows li + li { border-top: 1px solid var(--border); }
+.pl-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 51px; padding: 6px 12px; cursor: pointer; border-left: 3px solid transparent; color: var(--text); }
+.pl-row:hover { background: var(--panel-2); color: var(--text); } .pl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pl-row.failed { border-left-color: var(--danger); background: var(--danger-soft); } .pl-row.selected { background: var(--accent-soft); border-left-color: var(--accent); } .pl-row.failed.selected { border-left-color: var(--danger); }
+.pl-row .pl-n { flex: none; width: 18px; text-align: right; font-size: 12px; color: var(--muted); } .pl-row .pl-state { position: static; flex: none; background: var(--panel); } .pl-row .pl-title { font-size: 13px; }
+.pl-listed .pl-canvas { display: none; border: 0; border-radius: 0; } .pl-listed.as-diagram .pl-canvas { display: flex; } .pl-listed.as-diagram .pl-rows { display: none; }
+.pl-listed .pl-view { min-width: 0; } .pl-listed:not(.as-diagram) .pl-zoom { display: none; }
+.pl.pl-listed .pl-pane { position: sticky; top: 14px; scroll-margin-top: 60px; } .pl.pl-listed:not(.as-diagram) .pe-body { grid-template-columns: minmax(0, 1fr) 230px; }
+.pl.pl-listed .pl-pane pre.runlog { max-height: 62vh; } .run-moved { display: block; font-size: 14px; }
+@media (max-width: 1250px) { .pl.pl-listed:not(.as-diagram) .pe-body { grid-template-columns: minmax(0, 1fr); } .pl.pl-listed:not(.as-diagram) .pe-side { border-left: 0; border-top: 1px solid var(--border); } }
+@media (max-width: 860px) { .pl.pl-listed { grid-template-columns: minmax(0, 1fr); } .pl.pl-listed .pl-pane { position: static; } }
+.pe-side code { white-space: normal; overflow-wrap: anywhere; }
+.pe-start > .pe-wide { grid-column: 1 / -1; } .pe-named .pe-f > input { max-width: 520px; }
+/* a notebook: what Jupyter's own toolbar had, under More */
+.nb-cell-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); } .nb-cell-acts > small { flex: 1 1 100%; }
+.nb-cell-acts label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 400; } .nb-cell-acts select { width: auto; margin: 0; padding: 4px 8px; font-size: 13px; }
+/* SQL editors: Run's line, the rows right under it, Ask above the query, the rest behind buttons */
+.run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 12px; } .run-line button { margin: 0; }
+.qs-bar-end { display: inline-flex; flex-wrap: wrap; gap: 8px; margin-left: auto; } .qs-bar .attention, .run-line .attention { border-color: var(--danger); color: var(--danger); }
+.qs-hint { display: grid; place-items: center; min-height: max(180px, calc(100vh - 520px)); margin: 0; padding: 16px; text-align: center; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
+.qs-sqlask .sql-ai, #eh-ask .sql-ai, #qs-ask .sql-ai { margin: 0 0 4px; }
+details.item-menu.qh-box .menu-list.qh-body { width: min(820px, calc(100vw - 16px)); max-height: min(420px, 60vh); overflow: auto; } .qh-body form { display: block; }
+.q-head { align-items: center; margin-bottom: 4px; } .q-head > h1 { flex: 1 1 320px; margin: 0; min-width: 0; } .q-head h1 input { font-size: 18px; font-weight: 650; margin: 0; width: 100%; } .q-head .actions { align-items: center; } .q-head .actions select { width: auto; margin: 0; max-width: 100%; }
+.q-line { font-size: 13px; margin: 0 0 12px; }
+button.link-btn, .qstudio button.link-btn { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-size: inherit; } button.link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.q-vals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 10px; } .q-vals label { display: inline-flex; align-items: center; gap: 6px; margin: 0; } .q-vals input { width: 150px; margin: 0; padding: 4px 8px; font-size: 13px; }
+#q-params { margin: 0 0 12px; } #q-params h3 { margin: 0 0 6px; } .q-sched[hidden], #q-params[hidden] { display: none; } .q-copy > summary { cursor: pointer; margin: 0; } .q-copy[open] > summary { margin-bottom: 8px; }
+.qs-start { grid-template-columns: minmax(0, 1fr); } .qs-start h3 small { font-weight: 400; } .qs-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.qs-pick-g { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .qs-pick-g > .qs-x-schema { flex: 1 1 100%; } .qs-pick-g button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; } .qs-pick-g .badge { margin-left: 6px; } .qs-mores { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; }
+.fsql { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 14px; align-items: stretch; } .fsql-files { padding: 10px 12px; min-width: 0; } .fsql-files > input { margin: 8px 0; } .fsql-main textarea { margin-top: 0; } .fsql-main { min-width: 0; }
+.fsql-list { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; max-height: 60vh; overflow: auto; } .fsql-list .fsql-list { margin: 0 0 4px 14px; max-height: none; } .fsql-list details { border: 0; padding: 0; margin: 0; background: none; } .fsql-list summary { cursor: pointer; padding: 3px 0; overflow-wrap: anywhere; }
+.fsql-list button { all: unset; cursor: pointer; display: block; box-sizing: border-box; width: 100%; padding: 3px 0; overflow-wrap: anywhere; } .fsql-list button:hover { color: var(--accent); text-decoration: underline; } .fsql-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+details.item-menu.fsql-how .menu-list { width: min(760px, calc(100vw - 16px)); } .fsql-how pre { margin: 0; max-height: 300px; overflow: auto; font-size: 12px; }
+@media (max-width: 860px) { .fsql { grid-template-columns: minmax(0, 1fr); } .fsql-list { max-height: 200px; } }
+#eh-tree a { display: flex; align-items: center; gap: 6px; min-width: 0; } #eh-tree .tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .eh-keep { margin-left: auto; }
+.eh-dialog table.items { margin-bottom: 14px; }
+details.item-menu.pop > summary.btn { border: 1px solid var(--border-strong); font-size: 14px; line-height: 1.5; font-weight: 600; letter-spacing: 0; padding: 7px 14px; } details.item-menu.pop > summary.btn.small { font-size: 13px; padding: 4px 10px; min-height: 0; }
+details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
+/* a dataflow: where it writes and when it runs on one line, its steps wrapping, their buttons under them, the rows over the full width */
+.df-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 10px 14px; margin: 0 0 12px; font-size: 14px; } .df-line b { overflow-wrap: anywhere; } .df-line .sched-switch { display: inline-flex; vertical-align: middle; margin: 0 6px; }
+.df-runs { border-left: 1px solid var(--border); padding-left: 28px; } @media (max-width: 700px) { .df-runs { border: 0; padding: 0; } }
+#df-save > .card { margin: 0 0 12px; } #df-save > .card[hidden] { display: none; } .df-part { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; } .df-part label { margin: 0; } .df-main { min-width: 0; }
+.qs-flow { flex-wrap: wrap; overflow: visible; row-gap: 32px; padding-bottom: 34px; } .qs-step { flex: 1 1 124px; min-width: 124px; max-width: 220px; padding: 7px 9px; }
+.qs-tools { top: calc(100% + 3px); right: auto; left: 0; } .qs-k { white-space: normal; overflow: visible; }
+/* user data functions: the code left, running it right */
+.fx-cols { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(280px, 1fr); gap: 14px; align-items: start; margin-bottom: 16px; } .fx-name { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; } .fx-name label { margin: 0; } .fx-name input { flex: 1; min-width: 0; margin: 0; }
+.fx-run h2, #fx-calls h2 { margin: 0 0 8px; } .fx-run #fx-args label { margin-top: 10px; } .fx-run form > button { margin-top: 12px; } #fx-none { margin: 12px 0 0; } #fx-calls { margin: 0 0 14px; } #fx-calls tr[hidden] { display: none; }
+@media (max-width: 900px) { .fx-cols { grid-template-columns: minmax(0, 1fr); } }
+/* used by: words in the line, no box */
+.used-by { border: 0; padding: 0; background: none; } .used-in .used-by { display: inline-block; margin: 0; vertical-align: top; font-size: inherit; } .used-in::before { content: "· "; }
+.env-list td.name small { display: block; font-weight: 400; } .env-list td .used-by { margin: 0; } .env-form[hidden] { display: none; } #env-new { margin: 0 0 14px; } #env-new h2 { margin: 0 0 8px; } #env-new[hidden] { display: none; }
+/* a Spark job: the basics on one line */
+.sj-basics { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); align-items: end; } .sj-basics > *, .sj-basics :is(input, select) { margin-bottom: 0; } .sj-file { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; } .sj-file label { margin: 0; } .sj-more { margin: 14px 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); } .sj-more > summary { cursor: pointer; } .sj-more > summary small { font-weight: 400; }
+.sj-mode { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 10px 0 14px; }
+@media (max-width: 700px) { .env-list thead { display: none; } .env-list tr:not([hidden]), .env-list td { display: block; } .env-list td[data-h]::before { content: attr(data-h) " "; color: var(--muted); font-size: 12.5px; } .env-list tr:not([hidden]) { padding: 8px 0; border-bottom: 1px solid var(--border); } .content .env-list td { border: 0; padding: 3px 12px; text-align: left; overflow-wrap: anywhere; } }
+/* a stream: what it holds left, the chart right; its latest events and an alert's firings one line each */
+.stream-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; align-items: center; } .stream-facts { display: flex; flex-wrap: wrap; gap: 0 6px; } .stream-facts p { margin: 12px 0 0; order: 1; color: var(--muted); } .stream-facts > #stream-numbers { display: contents; } .stream-numbers { flex: 1 0 100%; } .stream-facts .stream-readers { order: 2; } .stream-facts table { margin-top: 12px; }
+@media (max-width: 900px) { .stream-top { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 701px) { .peek:not(.rule-events) tbody tr:not(.peek-full) td small { display: block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .peek:not(.rule-events) tbody tr:not(.peek-full) td:nth-last-child(2) { width: 100%; max-width: 0; } .peek:not(.rule-events) tbody tr:not(.peek-full) td:nth-last-child(2) small { max-width: none; } .peek td.peek-open { white-space: nowrap; } }
+.peek-full[hidden] { display: none !important; }
+.rule-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; } .rule-events tr.st-failed > td:first-child { box-shadow: inset 3px 0 0 var(--danger); } #rule-edit { margin: 0 0 14px; } #rule-edit[hidden] { display: none; }

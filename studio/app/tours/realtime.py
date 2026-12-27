@@ -213,7 +213,7 @@ TOUR = Tour(
              where="/w/{pid}/eventhouse", highlight="form.editor", snippet=MV, snippet_label="Streaming SQL",
              check=mv_check, do=mv_do, fabric="Materialized view arg_max(Timestamp, *) by BikepointID"),
         Step("sink", "Stream it into the lakehouse",
-             "In the eventhouse, open <b>Stream into a lakehouse table</b> and <b>Create sink</b>: source <code>bikes_latest</code> → lakehouse <code>{lh}</code>, "
+             "In the eventhouse, choose <b>+ New → Stream into a table</b> and <b>Create sink</b>: source <code>bikes_latest</code> → lakehouse <code>{lh}</code>, "
              "table <code>rt.bikes</code>, mode <b>upsert</b> on <code>bikepointid</code>. Now the lakehouse holds the "
              "current state of every dock, readable by reports and SQL.",
              where="/w/{pid}/eventhouse", highlight='form[action$="/realtime/sink"]',

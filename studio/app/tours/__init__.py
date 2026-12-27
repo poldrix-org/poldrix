@@ -60,7 +60,7 @@ Result = tuple[bool, str]          # (done?, what the check saw)
 
 # The lakehouse's SQL editor (Query Studio, opened in its SQL view by ?pane=sql&lens=sql) and its Run button; _SAVE adds Save as query….
 LH_SQL = '.qs-lens[data-for="sql"], [data-qs="run"]'
-LH_SQL_SAVE = LH_SQL + ', #pane .page-head .actions summary'
+LH_SQL_SAVE = LH_SQL + ', #pane .page-head .actions .pop > summary'
 
 
 @dataclass

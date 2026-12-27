@@ -132,6 +132,40 @@ def test_a_pipeline_that_goes_well_says_nothing_of_failures(web):
     assert "last-why" not in page and "Stopped at" not in page and "pl-node failed" not in page and "Took" in page
 
 
+def test_five_runs_first_and_a_steps_settings_wait_for_a_click(web):
+    p = pipeline("pl_ok", STEPS, schedules=[{"cron": "0 6 * * *"}, {"cron": "0 12 * * *", "on": False}])
+    for i in range(7):
+        add(f"r{i}", p, "SUCCESS", 60 + i * 60)
+    page = web.get(f"/w/w1/pipelines/{p}").text
+    assert page.count("<tr hidden>") == 2 and "Show all 7 runs" in page and 'aria-label="Selected step" hidden' in page
+    assert page.index('class="page-head"') < page.index('id="schedules"') < page.index("pl-graph") < page.index('id="pipeline-runs"') < page.index('id="pipe-uses"')
+    assert "2 schedules" in text(page) and "no next run: switched off" in page and page.count('/switch"') == 2
+
+
+def test_a_failure_says_how_many_tables_may_be_late(web, monkeypatch):
+    p = pipeline("pl_load", [{"kind": "copy", "name": f"c{i}", "connection": "erp", "lakehouse": "sales", "target": f"bronze.t{i}", "sql": "select 1", "mode": "append"} for i in range(4)])
+    add("bad1", p, "FAILURE", DAY, error="x")
+    page = web.get(f"/w/w1/pipelines/{p}").text
+    assert f'/pipelines/{p}/uses?late=1"' in page and 'id="last-late" hidden' in page
+    got = web.get(f"/w/w1/pipelines/{p}/uses?late=1").text
+    assert "4 tables may be out of date" in text(got) and 'hx-swap-oob="true"' in got and "last-late" not in web.get(f"/w/w1/pipelines/{p}/uses").text
+
+
+def test_a_runs_steps_are_a_list_by_table_with_what_each_brought(web):
+    steps = [{"kind": "copy", "name": "a", "connection": "erp", "lakehouse": "sales", "target": "bronze.orders", "sql": "select 1", "mode": "upsert", "keys": "id"},
+             {"kind": "foreach", "name": "each", "items": "[1, 2]", "steps": json.dumps([{"kind": "copy", "name": "c", "connection": "erp", "lakehouse": "sales", "target": "bronze.x", "sql": "select 1"}])},
+             {"kind": "pipeline", "name": "child", "target": "99"}]
+    p = pipeline("pl_erp", steps)
+    add("run1", p, "STARTED", 60, steps=steps, log=[("INFO", "step 1/3 (copy): 1200 rows -> sales.bronze.orders (upsert on id: 3 changed or new, 1197 already up to date)"), ("INFO", "step 1/3 (copy): state success"),
+                                                    ("INFO", "step 2/3 (foreach) item 1/2: 5 rows -> sales.bronze.x (append)"), ("INFO", "step 2/3 (foreach) item 2/2: 7 rows -> sales.bronze.y (overwrite)")])
+    page = web.get(f"/w/w1/pipelines/{p}/runs/run1").text
+    rows = text(page[page.index('class="pl-rows"'):page.index("</ol>")])
+    assert "1 bronze.orders 1,200 read, 3 new or changed succeeded" in rows and "2 tables: 12 read, 5 new or changed, 1 copied whole running" in rows and "3 Run a deleted pipeline Run pipeline waiting" in rows
+    assert 'hx-trigger="every 4s"' in page and "/runs/run1/cancel" in page and 'data-view="diagram"' in page and "bronze.y" in page
+    web.who["write"] = False
+    assert "1,200" not in web.get(f"/w/w1/pipelines/{p}/runs/run1").text
+
+
 # ── what still fails ────────────────────────────────────────────────────────────────────────────────────────────────
 def job(title, status, ago, pid="w1"):
     at = time.time() - ago
@@ -307,13 +341,43 @@ def test_a_streaming_alerts_events_read_as_text_with_the_run_they_started(web):
                              {"action": "email", "ok": False, "text": "<b>refused</b>"}])
     page = web.get(f"/w/w1/rules/{rid}/events").text
     t = text(page)
-    assert "K-7 · max_c 9.4" in t and "kind cold" in t and "<img" not in page and "<b>refused" not in page
+    assert "unit K-7 · max_c 9.4" in t and "kind cold" not in t and "<img" not in page and "<b>refused" not in page
     assert f'href="/w/w1/pipelines/{p}/runs/abcdef12-1"' in page and "pl_route failed" in t
+    assert "1 time in the last day, 1 failed" in t and 'class=st-failed' in page and " met" not in t
     assert "/w/w2/" not in page and "pl_far in Ops: run 99999999" in t               # (another workspace's run: as it was said, no link)
     assert "The whole event" in t and '"deep": {' in t
     web.who["write"] = False                                                         # viewers see which one, not what the event held
     t = text(web.get(f"/w/w1/rules/{rid}/events").text)
     assert "K-7" in t and "9.4" not in t and "whole event" not in t
+
+
+def test_how_often_an_alert_fired_counts_all_that_is_kept(web):
+    rid = streamrule({"unit": "K-7", "max_c": 9.4}, [{"action": "email", "ok": True, "text": "sent"}])
+    for i in range(34):
+        db.x("insert into stream_rule_events (rule_id, key, ident, at, event, what, status, results) values (?,?,?,?,?,?,?,?)", rid, "K", f"o{i}", time.time() - 86400 * 3.5, "null",
+             "nothing for 10 s", "done", json.dumps([{"action": "email", "ok": i != 33, "text": "x"}]))
+    t = text(web.get(f"/w/w1/rules/{rid}/events").text)
+    assert "35 times in 4 days, 1 of the last 30 failed" in t and "K · nothing for 10 s" in t      # (the list has 30: failures are only known of those)
+    db.x("delete from stream_rule_events")
+    t = text(web.get(f"/w/w1/rules/{rid}/events").text)
+    assert "times" not in t and "It hasn't fired yet." in t
+
+
+def test_an_environments_line_holds_what_it_adds():
+    from app.web.settings import _entries
+    assert _entries("# ours\nscikit-learn==1.7.2  # pinned\n\n--extra-index-url https://x\npandas>=2.2\n") == ["scikit-learn==1.7.2", "pandas>=2.2"]
+    assert _entries("") == []
+
+
+def test_a_functions_failed_calls_come_first(web):
+    from app import udf
+    fid = udf.save("w1", None, "prices", udf.EXAMPLE, User(sid="", sub="s1", username="ann@example.com", name="Ann", token=""))
+    for i in range(33):
+        db.x("insert into udf_runs (project_id, udf_id, function, who, sub, via, ok, ms, error, at) values ('w1',?,?,'ann','s','app',?,200,?,?)", fid, f"f{i}", int(i not in (0, 10, 20)), "" if i not in (0, 10, 20) else "<b>boom", 1000.0 + i)
+    page = web.get(f"/w/w1/functions/{fid}").text
+    order = re.findall(r"<code>(f\d+)</code>", page)
+    assert order[:4] == ["f20", "f10", "f32", "f31"] and len(order) == 30 and "f0" not in order      # (the last 30, the failed ones first)
+    assert "Show the last 30 calls" in page and "<b>boom" not in page and page.count("<tr hidden>") == 25
 
 
 def test_a_streams_latest_events_are_a_table_whatever_they_hold():

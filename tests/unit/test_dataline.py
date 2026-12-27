@@ -159,3 +159,50 @@ def test_the_day_a_freshness_column_runs_to():
     midnight = 1797292800                                                                 # (2026-12-15 00:00 UTC)
     assert quality._day(midnight + 86400, "date") == "2026-12-15"                          # (a date counts till its end)
     assert quality._day(midnight, "timestamp(6)") == "2026-12-15"
+
+
+# ── a table read through a product or a shortcut ──────────────────────────
+@pytest.fixture
+def product(lake, monkeypatch):
+    """Product Sales (p2's other.gold.margins, version 1.0 publishes id and margin_pct); p1 has it in its lakehouse lh."""
+    from app import datagov, lakefiles, products, productsubs
+    p = {"id": 5, "slug": "sales", "name": "Sales & orders", "catalog": "other"}
+    monkeypatch.setattr(products, "all_products", lambda: [p])
+    monkeypatch.setattr(datagov, "_subscribes", lambda i, catalog: catalog == "lh")
+    monkeypatch.setattr(datagov, "column_display", lambda *a: {})
+    monkeypatch.setattr(lakefiles, "project_of", lambda c: {"lh": "p1", "other": "p2", "third": "p3"}.get(c))
+    monkeypatch.setattr(productsubs, "version_of", lambda p, a, b: {"tables": [{"schema": "gold", "table": "margins", "columns": [["id", "int"], ["margin_pct", "double"]]}]})
+    return lake
+
+
+ROWS = {"in_scope": 100, "passed": 90}
+VIEW = "lh.product_sales.margins__v1_0"
+
+
+def test_a_product_is_followed_to_the_table_behind_it(product):
+    product("p2", "other.gold.margins", ("range", ["margin_pct"], {"min": 0, "max": 60}, 0, ROWS))
+    got = dataline.of("p1", [VIEW, "lh.gold.plain"], {"p1", "p2"})
+    assert got["plain"] == ["Margin pct looks wrong in 10 of 100 rows of Sales & orders"] and got["unchecked"] == 1
+    assert got["bad"] == [{"name": "margins", "url": "/w/p2/lh/other?schema=gold&table=margins#quality"}]
+    assert dataline.of("p1", [VIEW, "other.gold.margins"], {"p1", "p2"})["fail"] == 1                      # (read both ways: told once)
+
+
+def test_who_may_not_open_the_table_hears_only_what_the_product_publishes(product):
+    product("p2", "other.gold.margins", ("range", ["margin_pct"], {"min": 0, "max": 60}, 0, ROWS), ("range", ["secret_cost"], {"min": 0, "max": 60}, 0, ROWS), ("rule", [], {"condition": "secret_cost > 0"}, 0, {}))
+    db.x("update quality_checks set name='Secret cost is right' where kind='rule'")
+    got = dataline.of("p1", [VIEW], {"p1"})
+    assert got["plain"][0] == "Margin pct looks wrong in 10 of 100 rows of Sales & orders" and got["bad"] == [{"name": "Sales & orders", "url": ""}] and got["fail"] == 3
+    said = json.dumps({k: v for k, v in got.items() if k != "problems"}).lower()
+    assert "secret" not in said and "gold.margins" not in said and "margins" not in said
+
+
+def test_a_product_none_of_their_workspaces_has_isnt_told_about(product):
+    product("p2", "other.gold.margins", ("range", ["margin_pct"], {"min": 0, "max": 60}, 0, ROWS))
+    assert dataline.of("p1", [VIEW], {"p9"}) is None
+    assert dataline.of("p3", ["third.product_sales.margins__v1_0"], {"p3"}) is None                         # (it doesn't subscribe)
+
+
+def test_checks_on_the_view_itself_come_first(product):
+    product("p2", "other.gold.margins", ("range", ["margin_pct"], {"min": 0, "max": 60}, 0, ROWS))
+    product("p1", VIEW, (*EMPTY, 1, {}))
+    assert dataline.of("p1", [VIEW], {"p1", "p2"})["bad"] == []

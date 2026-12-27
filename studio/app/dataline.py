@@ -6,16 +6,19 @@ tables it reads.
 - What fails is said for people who read the numbers: columns by their display name, how many rows, and who has it.
 - Everybody can close a warning, for themselves and that report or app. It's back when it's about something else: another check,
   a new incident, one that passed and fails again, or a clearly worse one.
-- Only of tables in a workspace the person is in, or shared with the workspace the item is in. A table without checks is counted."""
+- A data product's view and a table shortcut are followed to the table behind them (behind): its checks count, whichever way it's read.
+- Only of tables in a workspace the person is in, or shared with the workspace the item is in; and of a table behind a product one of
+  their workspaces has, in the product's name, with nothing of the table the product doesn't publish. A table without checks is counted."""
 import ast
 import datetime as dt
 import json
 import re
 import time
 
-from . import datagov, db, overview, quality, qualityincidents, qualityrules as qr, semantic, sharing
+from . import datagov, db, lakefiles, overview, quality, qualityincidents, qualityrules as qr, semantic, sharing
 
 NAME = re.compile(r'(?<![\w."])"?(\w+)"?\."?(\w+)"?\."?(\w+)"?(?![\w"]|\.\w)')
+VERSIONED = re.compile(r"^(.+)__v(\d+)_(\d+)$")
 MOST = 200
 ITEM = re.compile(r"^(report|app|agent|scorecard):[\w-]{1,40}:\d+$")
 SCHEMA = """
@@ -28,6 +31,46 @@ def init():
         c.executescript(SCHEMA)
 
 
+def _checked(ref: str) -> bool:
+    return bool(db.q("select 1 from quality_tables where lower(catalog || '.' || schema_name || '.' || table_name)=?", ref))
+
+
+def behind(ref: str) -> tuple[str, dict | None]:
+    """(the table whose checks tell about this one, the product it's read through or None): itself when it has checks, else what a table
+    shortcut or a data product's view shows. The product: {name, columns (what that version publishes), lakehouse (the view's)}."""
+    from . import productsubs, products as pr
+    via, seen = None, set()
+    while ref not in seen and len(seen) < 8 and not _checked(ref):
+        seen.add(ref)
+        parts = ref.split(".")
+        r = db.q("select source from shortcuts where kind='table' and lower(catalog)=? and lower(path)=?", parts[0], f"{parts[1]}.{parts[2]}")
+        src = (json.loads(r[0]["source"] or "{}").get("table") or "").lower() if r else ""
+        if src.count(".") == 2:
+            ref = src
+            continue
+        m = VERSIONED.match(parts[2]) if parts[1].startswith("product_") else None
+        p = next((p for p in pr.all_products() if pr.view_schema(p).lower() == parts[1]), None) if m else None
+        if not p or (p["catalog"].lower() != parts[0] and not datagov._subscribes(p["id"], parts[0])):
+            break
+        try:
+            v = productsubs.version_of(p, int(m[2]), int(m[3]))
+        except Exception:                                 # noqa: BLE001 — (no such version)
+            break
+        t = next((t for t in v["tables"] if t["table"].lower() == m[1]), None)
+        if not t:
+            break
+        cols = {str(c[0]).lower() for c in t.get("columns") or []}
+        via = {"name": p["name"], "columns": cols if not via else cols & via["columns"], "lakehouse": via["lakehouse"] if via else parts[0]}
+        ref = f"{p['catalog']}.{t['schema']}.{t['table']}".lower()
+    return ref, via
+
+
+def _published(c: dict, via: dict) -> dict:
+    """A check as somebody who may not open the table hears of it: by the columns the product publishes, else only that a rule is broken."""
+    ok = c["columns"] and all(str(x).lower() in via["columns"] for x in c["columns"])
+    return {**c, "name": ""} if ok else {**c, "name": "", "columns": [], "kind": "rule"}
+
+
 def of(pid: str, tables, visible: set[str]) -> dict | None:
     """{"day", "behind" (the table that day is of, when others run further), "fail", "cant", "ran", "bad": [{name, url}], "more", "lines",
     "unchecked", "at", "plain" (what's wrong, for a reader), "with" (who has it), "short" (the day, for a badge), "problems" (what closing
@@ -36,12 +79,22 @@ def of(pid: str, tables, visible: set[str]) -> dict | None:
     if not names:
         return None
     shared = {r.lower() for r in sharing.refs_shared_with(pid)}
+    read: dict[str, list[dict | None]] = {}                # {table with the checks: [the product it's read through, or None]}
+    for n in names:
+        t, via = behind(n)
+        if via and lakefiles.project_of(via["lakehouse"]) not in visible and n not in shared:
+            t, via = n, None                              # (a product none of their workspaces has: not told about)
+        read.setdefault(t, []).append(via)
+    names = list(read)
     rows = db.q(f"select * from quality_tables where lower(catalog || '.' || schema_name || '.' || table_name) in ({','.join('?' * len(names))})", *names)
     days, bad, found, ran, checked, at = {}, [], [], 0, 0, None
     plain, holders, problems, incidents = [], [], {}, {}
     for t in sorted(rows, key=lambda r: names.index(f"{r['catalog']}.{r['schema_name']}.{r['table_name']}".lower())):
-        if t["project_id"] not in visible and f"{t['catalog']}.{t['schema_name']}.{t['table_name']}".lower() not in shared:
+        ref = f"{t['catalog']}.{t['schema_name']}.{t['table_name']}".lower()
+        via, opens = next((x for x in read[ref] if x), None), t["project_id"] in visible or (ref in shared and None in read[ref])
+        if not opens and not via:
             continue
+        name = t["table_name"] if opens else via["name"]
         checks = [c for c in quality.with_results(t["id"], 1) if c["last"]]
         if not checks:
             continue
@@ -49,17 +102,18 @@ def of(pid: str, tables, visible: set[str]) -> dict | None:
         at = min(at or t["checked"] or 0, t["checked"] or 0) or None
         upto = [c["last"]["upto"] for c in checks if c["last"].get("upto")]
         if upto:
-            days[t["table_name"]] = min(upto)
+            days[name] = min(min(upto), days.get(name, "9999"))
         wrong = [c for c in checks if not c["last"]["ok"]]
         if wrong:
-            found += wrong
-            i = incidents.setdefault(t["project_id"], qualityincidents.open_by_table(t["project_id"])).get(t["id"]) if t["project_id"] in visible else None
+            told = wrong if opens else [_published(c, via) for c in wrong]
+            found += told
+            i = incidents.setdefault(t["project_id"], qualityincidents.open_by_table(t["project_id"])).get(t["id"]) if t["project_id"] in visible or not opens else None
             labels = datagov.column_display(t["catalog"], t["schema_name"], t["table_name"])
-            plain += [(t["table_name"], in_words(c, c["last"], labels)) for c in quality.worst_first(wrong)]
+            plain += [(via["name"] if via else name, in_words(c, c["last"], labels), bool(via)) for c in quality.worst_first(told)]
             problems |= {str(c["id"]): _problem(c, i) for c in wrong}
-            if i and i["project_id"] in visible:
+            if i:
                 holders.append(_holder(i))
-            bad.append({"name": t["table_name"], "url": f"/w/{t['project_id']}/lh/{t['catalog']}?schema={t['schema_name']}&table={t['table_name']}#quality" if t["project_id"] in visible else ""})
+            bad.append({"name": name, "url": f"/w/{t['project_id']}/lh/{t['catalog']}?schema={t['schema_name']}&table={t['table_name']}#quality" if t["project_id"] in visible else ""})
     if not checked:
         return None
     first = min(days, key=days.get) if days else ""
@@ -104,10 +158,10 @@ def in_words(c: dict, last: dict, labels: dict[str, dict]) -> str:
     return "A rule the data should keep to is broken" + (f" for {some}" if some else "")
 
 
-def _together(plain: list[tuple[str, str]], most: int = 2) -> list[str]:
-    """The first sentences, with the table's name when they are about several, and how many more there are."""
-    several = len({t for t, _ in plain}) > 1
-    out = list(dict.fromkeys(f"{x} ({t})" if several else x for t, x in plain))
+def _together(plain: list[tuple[str, str, bool]], most: int = 2) -> list[str]:
+    """The first sentences, with the table's name when they are about several (a product's always), and how many more there are."""
+    several = len({t for t, *_ in plain}) > 1
+    out = list(dict.fromkeys((f"{x} of {t}" if x.endswith(" rows") else f"{x} ({t})") if product else f"{x} ({t})" if several else x for t, x, product in plain))
     return out[:most] + ([f"{len(out) - most} more check{'' if len(out) == most + 1 else 's'} found something"] if len(out) > most else [])
 
 

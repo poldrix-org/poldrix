@@ -8,13 +8,12 @@
 {% if member is defined and not member %}<div class="notice error">You can see this workspace as a platform admin, but you're not a member,
   so its data is closed to you (charts and queries will say "Access Denied").
   <a href="/w/{{ ws['project-id'] }}/settings">Add yourself under Settings → Members</a> (viewer to read, contributor to change things).</div>{% endif %}
-<div class="embed-bar"><span class="ib-title">{{ icon('report', 'sm') }}<b>{{ title }}</b>{% include "_data_day.html" %}
-  <span class="muted">People only see data they may read</span></span>
+<div class="embed-bar"><span class="ib-title">{% if logo %}<img class="bar-logo" src="{{ logo }}" alt="{{ brand }}">{% else %}{{ icon('report', 'sm') }}{% endif %}<h1>{{ title }}</h1>{% include "_data_day.html" %}</span>
   <span class="bar-buttons">
   {% if dash_id is defined %}<details class="menu right" id="report-numbers"><summary role="button" class="btn small secondary">About these numbers</summary>
     <div class="menu-list rn-box" hx-get="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/numbers" hx-trigger="toggle from:#report-numbers once"><small class="muted">Loading…</small></div></details>{% endif %}
   {% if dash_id is defined and can_write %}
-  <details class="menu" id="add-chart"{{ " open" if chart_of }}><summary role="button" class="btn small">+ Add chart</summary>
+  <details class="menu" id="add-chart"{{ " open" if chart_of }}><summary role="button" class="btn small{{ ' secondary' if edit }}">+ Add chart</summary>
     <div class="menu-list" style="padding:14px;width:min(420px, 92vw)">
       {% if tables %}
       <form method="post" action="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/charts">
@@ -168,5 +167,5 @@ document.getElementById("ac-name")?.addEventListener("input", (e) => {
 });
 document.getElementById("ac-name")?.form.addEventListener("change", (e) => { if (e.target.id !== "ac-name") acName(); });
 </script>
-<iframe class="lab" src="{{ src }}"></iframe>
+<iframe class="lab report-frame" title="{{ title }}" src="{{ src }}"></iframe>
 {% endblock %}

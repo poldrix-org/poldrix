@@ -7,13 +7,16 @@
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(P, 'app:' ~ x.id) }}{{ icon('app', 'sm') }}<span class="here">{{ x.name }}</span>{% endblock %}
 {% block content %}
 <div class="ide" id="ide" data-base="/w/{{ P }}/apps/{{ x.id }}">
+  <h1 class="sr-only">{{ x.name }}</h1>
   <header class="ide-head">
     {{ icon('app', 'sm') }}
     <input id="ide-name" class="ide-name" value="{{ x.name }}" maxlength="60" size="{{ [x.name | length, 8] | max }}" aria-label="App name" title="Rename: type a new name, then Enter">
     <button type="button" class="ide-state" id="ide-state" aria-describedby="ide-state-help" aria-expanded="false"></button>
     <div class="ide-pop ide-help" id="ide-state-help" role="note" hidden><b>Draft</b>: what you see here, saved as you go. <b>Published</b>: what everyone who opens the app gets. <b>Publish</b> copies the draft to them; earlier versions stay under Versions.</div>
-    <input id="ide-desc" class="ide-desc" value="{{ x.description or '' }}" maxlength="500" placeholder="Add a description: what it's for (the Apps list shows it)"
-           aria-label="Description" title="What the app is for, in a sentence: the Apps list shows it. Saved as you type.">
+    <span style="flex:1"></span>
+    <details class="ide-menu" id="ide-about"><summary class="btn secondary small" role="button">Description</summary>
+      <div class="ide-pop"><label for="ide-desc">What the app is for, in a sentence <small class="muted">(the Apps list shows it; saved as you type)</small></label>
+        <textarea id="ide-desc" class="ide-desc" maxlength="500" rows="3" placeholder="For the sales director: territories and customers, against last year">{{ x.description or '' }}</textarea></div></details>
     <details class="ide-menu" id="ide-versions"><summary class="btn secondary small" role="button">Versions</summary>
       <div class="ide-pop" id="ide-versions-list"></div></details>
     <a class="btn secondary small" id="ide-open" href="/w/{{ P }}/apps/{{ x.id }}/open" target="_blank" rel="noopener" title="What everyone who opens the app gets" {{ 'hidden' if not x.code }}>Open published ↗</a>

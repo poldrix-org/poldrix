@@ -75,7 +75,7 @@ def test_tables_the_person_cant_see_stay_unnamed(report):
     datagov.save_column(FINANCE, "table:finance.core.ledger", "amount", "Secret amounts.", None, "x")
     got = numbers(report)
     assert "a table of another workspace" in got and not any(x in got for x in ("ledger", "Secret", "Dan Vos"))
-    assert numbers(report.as_("cleo")) == "About these numbers Close Nobody has described this report's numbers yet."
+    assert numbers(report.as_("cleo")) == "About these numbers Close Nobody has described this report's numbers yet. Each person sees only the data they may read, so two people can see different numbers here."
 
 
 def test_nothing_from_a_lakehouse_and_superset_away(report, monkeypatch):

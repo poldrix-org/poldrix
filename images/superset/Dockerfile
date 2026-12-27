@@ -31,6 +31,8 @@ COPY superset_config.py poldrix_bootstrap.py /app/pythonpath/
 COPY start.sh /app/poldrix-start.sh
 # Poldrix's mark: the logo in the top left and the favicon (superset_config.py)
 COPY poldrix.svg /app/superset/static/assets/images/poldrix.svg
+# a report on a phone: its charts under each other (phone.js, in every page's head through Superset's own hook)
+COPY phone.js head_custom_extra.html /app/superset/templates/
 RUN chmod +x /app/poldrix-start.sh
 USER superset
 

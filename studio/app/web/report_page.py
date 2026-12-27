@@ -90,15 +90,16 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
             tables += [f"{rpt.LIVE}.public.{n}" for n in await rt.relations(pid)]
         except ApiError:
             pass
-    from .. import dataline
+    from .. import brands, dataline
+    brand = brands.of_workspace(shared["project_id"] if shared else pid) or {}
     rpt_tables = await rpt.tables_of(user, dash_id)
     return await page(request, "report.html", user, ws=ws, title=d["dashboard_title"],
-                      src=rpt.go(path + "?edit=true" if edit else path + "?standalone=1"), edit=edit, open_url=rpt.go(path),
+                      src=rpt.go(path + "?edit=true" if edit else path + "?standalone=2"), edit=edit, open_url=rpt.go(path),
                       dash_id=dash_id, refresh=refresh, can_write=can_write, tables=tables, line=dataline.for_person(dataline.of(pid, rpt_tables, await _member_of(user)), user.sub, f"report:{pid}:{dash_id}"),
                       chart_of=request.query_params.get("chart") if request.query_params.get("chart") in tables else "", added=request.query_params.get("added"),
                       member=await svc.is_member(user, pid),
                       sharing=None if shared else await _share_box(user, pid, "report", dash_id, rpt_tables),
-                      public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
+                      logo=brands.data_uri(brand["logo"]) if brand.get("logo") else "", brand=brand.get("name") or "", public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
                       shared_from=(await datagov.workspace_names(shared["project_id"])).get(shared["project_id"], "another workspace") if shared else "")
 
 

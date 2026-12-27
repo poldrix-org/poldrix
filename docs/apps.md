@@ -109,7 +109,8 @@ colour = alt.Color("region:N", scale=alt.Scale(range=b["palette"])) if b else al
 The app builder's prompt and `app_guidelines(workspace)` carry the brand (name, colours, palette, rules). A changed brand
 is a new app process, like a new theme. Reports of the workspace get the palette as the dashboards' colour scheme (a
 scheme per brand, which Superset reads from Studio), a Superset theme of the brand (primary colour, font, colours) and
-the logo in the dashboard's title area (a marked part of its CSS; the report's own CSS stays). That happens when a brand
+the logo beside its name: in Studio's bar on the report's page, in the dashboard's title area when it's opened in
+Superset (a marked part of its CSS; the report's own CSS stays). That happens when a brand
 is saved or given to a domain, when a workspace changes domain, to new reports, and on request with `apply_brand(workspace)`
 for reports made before. Report definitions (Git, deployments) leave the brand out: it's the workspace's, not the report's.
 
@@ -124,7 +125,7 @@ for reports made before. Report definitions (Git, deployments) leave the brand o
 - **The Apps gallery** (`/apps`, MCP `app_gallery`): every published app a person may open across their workspaces, with
   what it's for (`describe_app`, or on the app's page) and how many people opened it in 30 days, most used first.
 - **Use**: each opening is counted per app, person and day (previews of drafts don't); builders see it on the app's page.
-- **Snapshots by email** (the app's page › Subscribe, MCP `save_app_subscription`): a picture or PDF of the app as each
+- **Snapshots by email** (the app's page › ⋯ › Subscribe, MCP `save_app_subscription`): a picture or PDF of the app as each
   recipient sees it, on a schedule, to members of the workspace, like report subscriptions (and on the same permission:
   each recipient allows Studio once to open reports and apps as them; one who hasn't, or a reader, gets nothing, and the
   run and the subscriber's copy say so). Underneath, a pipeline of one step: for each recipient in turn, the run's browser

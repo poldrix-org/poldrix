@@ -56,8 +56,6 @@
   .ide-pane { min-height: 70vh; }
 }
 
-.app-view-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
-.app-view-head .btn { margin: 0; }
 .content.full > .app-frame { flex: 1 1 auto; height: auto; }
 
 .btn.ghost, button.ghost { background: none; border-color: transparent; color: var(--muted); }
@@ -93,8 +91,7 @@
 .ide-step details { display: inline; } .ide-step.bad details > summary { color: var(--danger); }
 .ide-run-sum { margin-top: 6px; }
 /* the description, next to the name: plain text until hovered or edited (templates/app_ide.html) */
-.ide-desc { flex: 1; min-width: 12ch; margin: 0 8px; padding: 3px 8px; font-size: 13px; color: var(--muted); border: 1px solid transparent; background: transparent; }
-.ide-desc:hover { border-color: var(--border); background: var(--panel-2); } .ide-desc:focus { border-color: var(--accent); background: var(--bg); color: var(--text); }
+textarea.ide-desc { width: 100%; margin: 6px 0 0; font-size: 13.5px; }
 .ide-desc.saved { border-color: var(--ok, #2f9e44); }
 /* its ⋯ menu: as wide as the workspace's, opening down and left */
 .ide-head details.item-menu .menu-list { width: min(360px, calc(100vw - 16px)); }

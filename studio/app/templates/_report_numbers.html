@@ -11,3 +11,4 @@
 {% if got and got.numbers %}<p class="muted rn-foot">{% for who, tables in got.people %}{{ who }} answers for {{ 'this data' if got.people | length == 1 else tables | join(', ') }}. {% endfor %}
   {%- if line and line.day %}Data to {{ line.day }}{% if line.behind %} on {{ line.behind }}{% endif %}. {% endif %}
   {%- if editor and got.numbers | rejectattr('means') | list %}A number gets its words from its semantic model's measure, a glossary term, or its column's description.{% endif %}</p>{% endif %}
+<p class="muted rn-foot">Each person sees only the data they may read, so two people can see different numbers here.</p>

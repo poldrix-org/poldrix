@@ -6,26 +6,25 @@
 {% block contentclass %}full{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(P, 'app:' ~ x.id) }}{{ icon('app', 'sm') }}<span class="here">{{ x.name }}</span>{% endblock %}
 {% block content %}
-<div class="app-view-head">{{ icon('app', 'sm') }}<b>{{ x.name }}</b>{% include "_data_day.html" %}
-  {% if x.published_at %}<small class="muted">You see only the data you may read · updated {{ x.published_at | ts }} by {{ x.published_by }}</small>{% endif %}
-  <span style="flex:1"></span>
+<div class="embed-bar app-bar"><span class="ib-title">{{ icon('app', 'sm') }}<h1>{{ x.name }}</h1>{% include "_data_day.html" %}
+  <details class="menu item-menu wide app-about" id="about-app"><summary role="button" class="btn small secondary">About this app</summary><div class="menu-list">
+    <p>{% if x.description %}{{ x.description }}{% else %}<span class="muted">No description yet.</span>{% endif %}</p>
+    {% if can_edit %}<form method="post" action="/w/{{ P }}/apps/{{ x.id }}/describe">
+      <label>{{ 'Change the description' if x.description else 'Add a description' }}
+      <input id="av-desc" name="description" maxlength="500" value="{{ x.description or '' }}" placeholder="What it's for, in a sentence (the Apps gallery shows it)"></label>
+      <button type="submit" class="small secondary">Save</button></form>{% endif %}
+    <p class="muted">You see only the data you may read.{% if x.published_at %} Updated {{ x.published_at | ts }} by {{ x.published_by }}.{% endif %}
+    {% if use %}<br><span title="Previews in the builder don't count">Opened by {{ use.people }} {{ 'person' if use.people == 1 else 'people' }}, {{ use.opens }} time{{ 's' if use.opens != 1 }} in 30 days; last {{ use.last | rel }}.</span>
+    {% elif can_edit and x.code %}<br>Nobody opened it in the last 30 days.{% endif %}</p></div></details></span>
+  <span class="bar-buttons">
+  {% if writebacks and to_answer %}<a class="btn secondary small" href="/w/{{ P }}/writebacks?app={{ x.id }}" title="What this app asked to write back, and what waits for an answer">Write-backs ({{ to_answer }})</a>{% endif %}
   {% if can_edit %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/edit" title="The builder: chat, code, preview, publish">Edit</a>{% endif %}
-  {% if writebacks %}<a class="btn secondary small" href="/w/{{ P }}/writebacks?app={{ x.id }}" title="What this app asked to write back, and what waits for an answer">Write-backs{% if to_answer %} ({{ to_answer }}){% endif %}</a>{% endif %}
-  {% if x.code %}<button type="button" class="small secondary" id="av-reload" title="Start the app again">↻ Reload</button>
-  <button type="button" class="small secondary" id="av-copy">Copy link</button>
-  {% if tenant_on('subscriptions') %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/subscriptions" title="A snapshot of the app by email, on a schedule">Subscribe</a>{% endif %}
-  <a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/open" target="_blank" rel="noopener">Open in its own tab ↗</a>{% endif %}</div>
-{% if x.description or can_edit %}<div class="app-view-about">
-  <div class="app-about">{% if x.description %}{{ x.description }}{% else %}<span class="muted">No description yet.</span>{% endif %}
-  {% if can_edit %}<details class="app-describe"><summary>{{ 'Edit' if x.description else 'Add one' }}</summary>
-    <form method="post" action="/w/{{ P }}/apps/{{ x.id }}/describe">
-    <label class="sr-only" for="av-desc">What this app is for</label>
-    <input id="av-desc" name="description" maxlength="500" value="{{ x.description or '' }}" placeholder="What it's for, in a sentence (the Apps gallery shows it)">
-    <button type="submit" class="small">Save</button></form></details>{% endif %}</div>
-  {% if use %}<small class="muted" title="Last 30 days; previews in the builder don't count">Opened by {{ use.people }} {{ 'person' if use.people == 1 else 'people' }},
-    {{ use.opens }} time{{ 's' if use.opens != 1 }} in 30 days · last {{ use.last | rel }}</small>
-  {% elif can_edit and x.code %}<small class="muted">Nobody opened it in the last 30 days.</small>{% endif %}
-</div>{% endif %}
+  {% if x.code %}<a class="btn secondary small" href="/w/{{ P }}/apps/{{ x.id }}/open" target="_blank" rel="noopener">Open in its own tab ↗</a>{% endif %}
+  {% if x.code or writebacks %}<details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="More actions for {{ x.name }}" title="More actions">⋯</summary><div class="menu-list bar-list" style="width:auto;min-width:190px">
+    {% if x.code %}<button type="button" id="av-reload" title="Start the app again">Reload</button>
+    <button type="button" id="av-copy">Copy link</button>
+    {% if tenant_on('subscriptions') %}<a href="/w/{{ P }}/apps/{{ x.id }}/subscriptions" title="A snapshot of the app by email, on a schedule">Subscribe</a>{% endif %}{% endif %}
+    {% if writebacks %}<a href="/w/{{ P }}/writebacks?app={{ x.id }}">Write-backs</a>{% endif %}</div></details>{% endif %}</span></div>
 {% set reads = 'this app' %}{% include "_data_line.html" %}
 {% if x.code %}
 <div class="ide-pane loading" id="av-pane"><iframe class="app-frame" id="av-frame" title="{{ x.name }}" src="/w/{{ P }}/apps/{{ x.id }}/open"
@@ -34,7 +33,7 @@
 (() => {
   const f = document.getElementById("av-frame"), pane = document.getElementById("av-pane");
   f.addEventListener("load", () => pane.classList.remove("loading"));
-  document.getElementById("av-reload").onclick = () => { pane.classList.add("loading"); f.src = f.src.split("?")[0] + "?_=" + Date.now(); };
+  document.getElementById("av-reload").onclick = (e) => { e.target.closest("details").open = false; pane.classList.add("loading"); f.src = f.src.split("?")[0] + "?_=" + Date.now(); };
   document.getElementById("av-copy").onclick = (e) => navigator.clipboard.writeText(location.origin + location.pathname).then(() => { e.target.textContent = "Copied"; });
 })();
 </script>

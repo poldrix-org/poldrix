@@ -57,7 +57,7 @@ tpl.env.globals["marks_for"] = marks.all_for
 from .. import tenant as _tenant
 tpl.env.globals["tenant_on"] = _tenant.on
 tpl.env.globals["mark_of"] = marks.get
-tpl.env.globals["gov_issues"] = datagov.ISSUES
+tpl.env.globals["gov_shown"] = datagov.shown
 from .. import privatedata as _private                                # noqa: E402
 tpl.env.filters["private_words"] = _private.in_words
 tpl.env.globals["alert_actions"] = alerts.step_actions

@@ -231,16 +231,29 @@
 {% for f in folder_path(pid, ref) %}<a href="/w/{{ pid }}?folder={{ f.id }}" class="crumb-folder">{{ icon('folder', 'sm flat') }}{{ f.name }}</a><span class="sep">/</span>{% endfor %}
 {%- endmacro %}
 
-{# What a table needs (datagov.health), each badge a link to where it's fixed; serious ones red #}
-{% macro gov_badges(pid, x, member=true) -%}
-{% set short = {'copied': 'copied data', 'uncertified': 'relied on, not certified'} %}{% set said = namespace(kinds=[], why=[]) %}
-{% for text in x.issues %}{% set k = x.kinds[loop.index0] %}{% if k in short %}{% set said.why = said.why + [text[:1] | upper ~ text[1:]] %}{% endif %}{% if k not in short or k not in said.kinds %}{% set said.kinds = said.kinds + [k] %}{% set spec = gov_issues[k] %}
-{%- if spec[2] in ('quality', 'security') and not member -%}{% set href = '/governance/t/' ~ pid ~ '/' ~ x.catalog ~ '/' ~ x.schema ~ '/' ~ x.table ~ '#gov-facts' %}
-{%- elif spec[2] in ('quality', 'security') -%}{% set href = '/w/' ~ pid ~ '/lh/' ~ x.catalog ~ '?schema=' ~ (x.schema | urlencode) ~ '&table=' ~ (x.table | urlencode) ~ '#' ~ spec[2] %}
-{%- else -%}{% set href = '/governance/t/' ~ pid ~ '/' ~ x.catalog ~ '/' ~ x.schema ~ '/' ~ x.table ~ '#' ~ spec[2] %}{%- endif -%}
-<a class="badge gov-issue{{ ' bad' if spec[1] }}" href="{{ href }}">{{ short.get(k, text) }}</a> {% endif %}{% endfor %}
-{%- if 'private' in x.kinds and x.private %}<small class="gov-why">Holds {{ x.private | private_words }}.{% if member %} <a href="/w/{{ pid }}/lh/{{ x.catalog }}?schema={{ x.schema | urlencode }}&table={{ x.table | urlencode }}#security">Mask it</a>{% endif %}</small>{% endif %}
-{%- for w in said.why %}<small class="muted gov-why">{{ w }}</small>{% endfor %}
+{# Tables that need something, a row each (datagov.shown): the table, its workspace, what it needs, what exactly, one button.
+   With t.group: tables of one schema that miss the same (datagov.grouped). visible: the workspaces this person may open. #}
+{% macro gov_rows(rows, visible, waiting=(), may_ai=false, pre='gg') -%}
+{% for t in rows %}{% if t.group %}{% set url = '/governance/several/' ~ t.pid ~ '/' ~ t.catalog ~ '/' ~ t.schema %}{% set gid = pre ~ '-' ~ loop.index %}
+    {% set all_tables %}{% for x in t.group %}<input type="hidden" name="table" value="{{ x.table }}">{% endfor %}{% endset %}
+    {% set names = 'owner' in t.kinds and t.may_assign %}{% set drafts = 'undescribed' in t.kinds and may_ai %}
+    {% set draft_form %}<form hx-post="{{ url }}/draft" hx-swap="outerHTML" hx-disabled-elt="find button">{{ all_tables }}<button type="submit" class="small secondary" title="The AI model drafts what isn't described yet. Nothing changes until each table's owner or steward accepts its draft.">✦ Draft descriptions</button></form>{% endset %}
+    <tr class="gov-group"><td class="name"><details><summary><b>{{ t.schema }}</b> <small class="muted">{{ t.catalog }} · {{ t.group | length }} tables</small></summary>
+        <ul class="plain">{% for x in t.group %}<li><a href="/governance/t/{{ x.pid }}/{{ x.catalog }}/{{ x.schema }}/{{ x.table }}">{{ x.table }}</a>{% if (x.pid, 'table:' ~ x.catalog ~ '.' ~ x.schema ~ '.' ~ x.table) in waiting %} <small class="muted">✦ a draft waits</small>{% endif %}</li>{% endfor %}</ul>{% if names and drafts %}{{ draft_form }}{% endif %}</details></td>
+      <td class="gov-ws">{{ t.workspace }}</td>
+      <td>{% if 'undescribed' in t.kinds %}<span class="badge gov-issue">{{ t.group | length }} without a description</span> {% endif %}{% if 'owner' in t.kinds %}<span class="badge gov-issue">{{ t.group | length }} without an owner</span>{% endif %}</td>
+      <td class="gov-what"></td>
+      <td class="gov-act">{% if names %}<button type="button" class="small secondary" aria-expanded="false" aria-controls="{{ gid }}" onclick="const r = document.getElementById('{{ gid }}'); r.hidden = !r.hidden; this.setAttribute('aria-expanded', !r.hidden); if (!r.hidden) r.querySelector('input[type=text]').focus()">Name an owner</button>{% elif drafts %}{{ draft_form }}{% endif %}</td></tr>
+    {% if names %}<tr id="{{ gid }}" class="gov-name" hidden><td colspan="5"><form method="post" action="{{ url }}/people" class="gov-row">{{ all_tables }}
+        {{ people_pick(gid ~ "-owner", "Owner", "owner", only=true, placeholder="Type a name") }}
+        {{ people_pick(gid ~ "-steward", "Steward", "steward", hint="(optional)", only=true, placeholder="Type a name") }}
+        <button type="submit">Save for {{ t.group | length }} tables</button></form></td></tr>{% endif %}
+  {% else %}{% set g = gov_shown(t, t.pid in visible) %}<tr><td class="name"><a href="/governance/t/{{ t.pid }}/{{ t.catalog }}/{{ t.schema }}/{{ t.table }}">{{ icon('table', 'sm') }} {{ t.schema }}.{{ t.table }}</a> <small class="muted">{{ t.catalog }}</small></td>
+      <td class="gov-ws">{{ t.workspace }}</td>
+      <td>{% for label, bad, href in g.needs %}<a class="badge gov-issue{{ ' bad' if bad }}" href="{{ href }}">{{ label }}</a> {% endfor %}</td>
+      <td class="gov-what">{{ g.what | breakable }}</td>
+      <td class="gov-act"><a role="button" class="small secondary" href="{{ g.act[1] }}" aria-label="{{ g.act[0] }}: {{ t.schema }}.{{ t.table }}">{{ g.act[0] }}</a></td></tr>{% endif %}
+{% endfor %}
 {%- endmacro %}
 
 {# Filter chips over a list of tables that need attention (?issue=) #}
@@ -250,3 +263,6 @@
   {% for k, label, n in counts %}<a class="chip {{ 'active' if current == k }}" href="{{ base }}{{ '&' if '?' in base else '?' }}issue={{ k }}{{ '#' ~ anchor if anchor }}" {{ 'aria-current=true' if current == k }}>{{ label }} ({{ n }})</a>{% endfor %}{{ caller() if caller }}
 </div>{% endif %}
 {%- endmacro %}
+
+{# What copied data means, said once above a list of tables (the rows name only the source) #}
+{% macro gov_copy_note(counts) -%}{% if counts | selectattr(0, 'equalto', 'copied') | list %}<p class="muted gov-copy-note"><small>Copied data: rules, checks and freshness don't follow a copy; use a view of the source instead.</small></p>{% endif %}{%- endmacro %}

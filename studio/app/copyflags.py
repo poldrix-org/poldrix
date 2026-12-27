@@ -49,11 +49,11 @@ def source_of(ref: str) -> dict | None:
         except ApiError:
             p = None
         if p and pr.view_schema(p) == s:
-            return {"pid": p["project_id"], "domain": datagov.domain_of(p["project_id"]), "what": f"the data product {p['name']} ({ref})"}
+            return {"pid": p["project_id"], "domain": datagov.domain_of(p["project_id"]), "what": f"the data product {p['name']} ({ref})", "short": p["name"]}
     if src := datagov.shortcut_source(c, s, t):
         return {"pid": src[0], "domain": datagov.table_domain(src[0], datagov.table_ref(*src[1])),
-                "what": f"{ref}, a shortcut to {'.'.join(src[1])}", "table": tuple(src[1])}
-    return {"pid": pid, "domain": datagov.table_domain(pid, datagov.table_ref(c, s, t)), "what": ref, "table": (c, s, t)}
+                "what": f"{ref}, a shortcut to {'.'.join(src[1])}", "short": ".".join(src[1]), "table": tuple(src[1])}
+    return {"pid": pid, "domain": datagov.table_domain(pid, datagov.table_ref(c, s, t)), "what": ref, "short": ref, "table": (c, s, t)}
 
 
 def _rules(pid: str, table: tuple) -> tuple[bool, set[str]]:
@@ -125,7 +125,7 @@ def found(pids=None) -> list[dict]:
             continue                                                  # (within one domain, rules kept: free)
         d = dismissed.get(key)
         seen[key] = {"pid": pid, "catalog": r["out_catalog"], "schema": r["out_schema"], "table": r["out_table"], "source": r["src"],
-                     "what": src["what"], "domain": mine["name"] if mine else None,
+                     "what": src["what"], "short": src.get("short") or src["what"], "domain": mine["name"] if mine else None,
                      "source_domain": src["domain"]["name"] if src["domain"] else None, "across": across, "lost": gone,
                      "via": [f"{r['via_kind']} {r['via']}"],
                      "dismissed": {"by": d["dismissed_by"], "reason": d["reason"], "at": d["at"]} if d else None}
@@ -155,6 +155,12 @@ def of_table(catalog: str, schema: str, table: str) -> list[dict]:
 def _lost_text(gone: dict) -> str:
     parts = (["its row rules"] if gone.get("rows") else []) + ([f"the mask on {', '.join(gone['masks'])}"] if gone.get("masks") else [])
     return " and ".join(parts)
+
+
+def brief(f: dict) -> str:
+    """The same for a list's line: of what, and the rules it lost."""
+    gone = _lost_text(f.get("lost") or {})
+    return f"copy of {f.get('short') or f['what']}" + (f" without {gone}" if gone else "")
 
 
 def text(f: dict) -> str:

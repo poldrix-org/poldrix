@@ -1127,11 +1127,8 @@ ul.plain { list-style: none; padding: 0; margin: 6px 0; } ul.plain li { padding:
 .badge.gov-issue { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
 .badge.uncertified { background: var(--warn-soft, transparent); color: var(--warn, var(--muted)); border-color: var(--warn-line, var(--line)); border-style: dashed; }
 .badge.mark-certified.expired { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-line); }
-.gov-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 6px 0 18px; }
-.gov-summary .stat { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); display: flex; flex-direction: column; }
-.gov-summary .stat b { font-size: 24px; } .gov-summary .stat span { color: var(--muted); font-size: 13px; }
 .gov-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; margin-bottom: 14px; }
-.gov-people section { padding: 12px 14px; } .gov-people h3 { margin: 0 0 4px; font-size: 15px; }
+.gov-people section { padding: 12px 14px; } .gov-people h2 { margin: 0 0 4px; font-size: 15px; }
 .members-table { margin: 6px 0 0; } .members-table td { vertical-align: middle; }
 .members-table tr.via-group td { padding-top: 2px; padding-bottom: 2px; color: var(--muted); } .members-table .indent { display: inline-block; width: 1.2em; padding-left: .4em; }
 .members-add { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
@@ -1946,7 +1943,7 @@ details.dq-sql textarea { width: 100%; font-family: var(--mono, ui-monospace, mo
 table.dq-affected { width: 100%; border-collapse: collapse; } table.dq-affected td { padding: 9px 12px; border-bottom: 1px solid var(--border); } table.dq-affected td:nth-child(2) { width: 14%; } table.dq-affected td:nth-child(3) { width: 30%; }
 table.dq-affected a { color: var(--text); } #dq-affected { margin-top: 16px; } #dq-affected h2 { margin-top: 0; } #dq-affected > button { margin-top: 12px; } .dq-tell { margin-top: 12px; max-width: 640px; } .dq-tell label.check { display: block; font-weight: 500; margin: 4px 0; } .dq-tell p { margin: 6px 0; }
 /* the governance to-do: the why under its label, a schema's tables that miss the same on one line */
-#gov-todo td { vertical-align: top; } #gov-todo td:nth-child(3) { width: 38%; } .gov-why { display: block; margin-top: 4px; line-height: 1.5; overflow-wrap: anywhere; } .badge.gov-issue { white-space: nowrap; }
+.badge.gov-issue { white-space: nowrap; }
 .gov-early { display: inline-flex; align-items: center; margin: 0 0 0 6px; } .gov-early label.check { margin: 0; font-size: 13px; }
 .gov-group details { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .gov-group details > summary { padding: 0; cursor: pointer; font-weight: 400; } .gov-group ul.plain { margin: 8px 0 2px 18px; } .gov-group ul.plain li { padding: 2px 0; }
 .gov-group .gov-act { text-align: right; white-space: nowrap; } .gov-act form { display: inline; margin: 0; } .gov-name td { background: var(--panel-2); } .gov-name form { margin: 4px 0; align-items: flex-end; }
@@ -2153,7 +2150,6 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 /* ── govern ── */
 /* the governance to-do: who waits for an answer, before the tables */
 .gov-waiting.card { margin: 10px 0 18px; } .gov-waiting li { grid-template-columns: 96px minmax(0, 1fr) auto; } .st-needs.gov-waiting li small.gov-where { display: inline; }
-#tab-todo > .dlp-note { margin: 0 0 10px; } #look-after { margin: 0 0 8px; }
 @media (max-width: 700px) { .gov-waiting li { grid-template-columns: 74px minmax(0, 1fr); } .gov-waiting li > a { justify-self: start; } }
 /* a domain's lowest table, under its name */
 .dq-lowest { display: block; margin-top: 4px; overflow-wrap: anywhere; }
@@ -2189,3 +2185,16 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 @media (min-width: 641px) { table.items.peek td, table.items.peek td small { overflow-wrap: break-word; word-break: normal; } }
 fieldset.agent-tables-box { min-width: 0; }
 @media (max-width: 640px) { main button.chip, .content button.chip, button[data-example] { max-width: 100%; white-space: normal; text-align: left; } }
+
+/* ── round 3: govern ── */
+/* a table's grey heading rows: a group of rows, with its count */
+table.items tr.group-row > th { background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 12.5px; text-align: left; text-transform: none; letter-spacing: 0; padding: 7px 12px; }
+/* tables that need something: one line each, one button (Data Governance, a domain) */
+.gov-after { margin: 18px 0 8px; } .gov-after h2 { margin: 0 auto 0 0; font-size: 15px; }
+.gov-domains { margin-bottom: 8px; } .gov-domains .chip { text-decoration: none; } .gov-copy-note { margin: 0 0 10px; }
+.gov-todo td { vertical-align: middle; padding-top: 8px; padding-bottom: 8px; } .gov-todo .gov-ws { white-space: nowrap; }
+.gov-todo .gov-what { color: var(--muted); font-size: 12.5px; max-width: 300px; overflow-wrap: anywhere; } .gov-todo .gov-act { text-align: right; white-space: nowrap; }
+.gov-todo td .badge.gov-issue { margin: 1px 0; } .gov-numbers { margin: 0 0 6px; }
+.gov-fold { margin: 12px 0; } .gov-fold > summary { cursor: pointer; font-weight: 600; } .gov-fold .table-scroll { margin-top: 10px; }
+.page-tabs small.error { color: var(--danger); }
+.content .gov-todo td.gov-what[data-label]::before { content: none; }

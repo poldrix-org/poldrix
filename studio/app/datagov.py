@@ -20,6 +20,7 @@ import json
 import re
 import sqlite3
 import time
+import urllib.parse
 
 from . import db
 from .services import ApiError, Forbidden
@@ -1001,10 +1002,40 @@ def _cert(mark: dict | None, today: dt.date) -> str:
 # what can need attention: key -> (short label, serious?, the part of a table's governance page that fixes it), most serious first
 ISSUES = {"private": ("Private data not masked", True, "security"), "quality": ("Quality checks fail", True, "quality"),
           "expired": ("Certification ran out", True, "gov-endorse"), "asked": ("Certification asked for", False, "gov-endorse"),
-          "copied": ("Copied data (another team's, or without its rules)", False, "gov-copies"), "left": ("Owner left", False, "gov-people"),
+          "copied": ("Copied data", False, "gov-copies"), "left": ("Owner left", False, "gov-people"),
           "soon": ("Certification runs out soon", False, "gov-endorse"),
           "uncertified": ("Relied on across domains, not certified", False, "gov-endorse"), "undescribed": ("No description", False, "gov-about"),
           "owner": ("No owner", False, "gov-people"), "columns": ("Columns without a description", False, "gov-columns")}
+
+
+# in a list, one line per table: what a badge says, and the one button (most pressing first; the anchor is ISSUES')
+NEEDS = {"private": "private data not masked", "quality": "quality checks fail", "expired": "certification ran out", "asked": "certification asked",
+         "copied": "copied data", "left": "owner left", "soon": "certification runs out soon", "uncertified": "relied on, not certified",
+         "undescribed": "no description", "owner": "no owner", "columns": "columns not described"}
+STEPS = {"private": "Mask it", "quality": "See the checks", "asked": "Decide", "expired": "Certify again", "left": "Name an owner", "undescribed": "Describe it",
+         "copied": "Look at the copy", "soon": "Certify again", "uncertified": "Certify it", "owner": "Name an owner", "columns": "Describe them"}
+
+
+def shown(x: dict, member: bool = True) -> dict:
+    """A table that needs something, for a list's line: {"needs": [(label, serious?, href)], "what": what exactly, "act": (label, href)}.
+    member: may open the workspace; others get to what they can see, the table's governance page."""
+    from . import privatedata
+    page = f"/governance/t/{x['pid']}/{x['catalog']}/{x['schema']}/{x['table']}"
+    own = f"/w/{x['pid']}/lh/{x['catalog']}?schema={urllib.parse.quote(x['schema'])}&table={urllib.parse.quote(x['table'])}"
+
+    def href(k):
+        part = ISSUES[k][2]
+        return (f"{own}#{part}" if member else f"{page}#gov-facts") if part in ("quality", "security") else f"{page}#{part}"
+    kinds = list(dict.fromkeys(x["kinds"]))
+    what = [f"Holds {privatedata.in_words(x['private'])}"] if "private" in kinds and x.get("private") else []
+    what += x.get("copies") or [] if "copied" in kinds else []
+    said = dict(zip(x["kinds"], x["issues"]))
+    what += [said[k] for k in kinds if k in ("asked", "expired", "soon", "left", "columns", "uncertified")]
+    if said.get("quality") == "quality checks can't run":
+        what.append(said["quality"])
+    step = next((k for k in STEPS if k in kinds and (member or ISSUES[k][2] not in ("quality", "security"))), None)
+    return {"needs": [(NEEDS[k], ISSUES[k][1], href(k)) for k in kinds],
+            "what": " · ".join(w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(what)), "act": (STEPS[step], href(step)) if step else ("Open", page)}
 
 
 ADMIN_KINDS = ("asked", "copied")                       # (a workspace's admins see these of its tables too, in any domain)
@@ -1090,7 +1121,7 @@ async def health(pid: str, today: dt.date | None = None) -> dict:
             add("copied", copyflags.text(f))
         if issues:
             out["problems"].append({"catalog": c, "schema": s, "table": t, "issues": issues, "kinds": kinds, "owner_sub": i["owner_sub"],
-                                    "steward_sub": i["steward_sub"], "domain_id": did,
+                                    "steward_sub": i["steward_sub"], "domain_id": did, "copies": [copyflags.brief(f) for f in copied.get(name, [])],
                                     "private": private.get(name, []) if "private" in kinds else []})
     out["problems"] = by_severity(out["problems"])
     return out
@@ -1195,6 +1226,39 @@ async def todo(user, names: dict[str, str], known: dict[str, dict] | None = None
                         "role": role_of.get(p["domain_id"], "") if in_mine else ("admin" if ws_admin else "")})
     order = list(ISSUES)
     return sorted(out, key=lambda r: (r["why"] != "yours", min(order.index(k) for k in r["kinds"]), privatedata.worst(r.get("private") or []), r["workspace"].lower(), r["catalog"], r["schema"], r["table"]))
+
+
+def todo_domains(rows: list[dict], ds: list[dict], mine: dict) -> list[tuple[int, str, int]]:
+    """The to-do per domain, for its chips: [(id, name, tables)] of the domains this person looks after, and any other with tables on it;
+    0: tables of no domain."""
+    n: dict[int, int] = {}
+    for r in rows:
+        n[r["domain_id"] or 0] = n.get(r["domain_id"] or 0, 0) + 1
+    known = {d["id"] for d in ds}
+    out = [(d["id"], d["name"], n.get(d["id"], 0)) for d in ds if d["id"] in mine or n.get(d["id"])]
+    left = sum(v for k, v in n.items() if k not in known)
+    return out + ([(0, "No domain", left)] if left else [])
+
+
+def todo_parts(rows: list[dict], sub: str, ds: list[dict], fold: bool = True) -> list[dict]:
+    """The to-do for the page, in the order somebody works through it: tables they own or steward, those of the domains they look
+    after, those of workspaces they only administer: [{key, title, n, rows (grouped), fold}]. fold: who does it instead, for an owner
+    whose domains all have a steward (somebody else); then the part starts closed."""
+    own = [r for r in rows if r["why"] == "yours"]
+    dom = [r for r in rows if r["why"] != "yours" and r["role"] != "admin"]
+    adm = [r for r in rows if r["why"] != "yours" and r["role"] == "admin"]
+    by = {d["id"]: d for d in ds}
+    others: list[str] = []
+    for did in dict.fromkeys(r["domain_id"] for r in dom) if fold else []:
+        ss = by.get(did, {}).get("stewards") or []
+        if not ss or sub in {p["sub"] for p in ss}:              # (nobody else does it, or it's this person's own work)
+            others = []
+            break
+        others += [p["name"] for p in ss if p["name"] not in others]
+    who = "" if not others else others[0] if len(others) == 1 else f"{', '.join(others[:-1])} and {others[-1]}"
+    return [{"key": k, "title": t, "n": len(rs), "rows": grouped(rs), "fold": f, "one": len(others) == 1}
+            for k, t, rs, f in (("own", "where you are owner or steward", own, ""), ("domain", "in the domains you look after", dom, who),
+                                ("admin", "in workspaces you administer", adm, "")) if rs]
 
 
 _counts: dict[str, tuple[float, int]] = {}

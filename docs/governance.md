@@ -124,7 +124,9 @@ an outside address or a channel (#sales-data). Over MCP they're still named by e
   expired), unmasked private data, failing quality, owners who left.
 - **Your to-do** on the Data Governance page: what needs you as owner or steward, sorted by how serious each item is
   (unmasked private data by what it holds, the most sensitive kinds first), with
-  filter chips per issue. Each issue links to where it's fixed; the menu item shows a count. Above the tables,
+  chips per domain and per issue. One line per table: what it needs, what exactly, and one button for the most pressing thing;
+  the tables you own or steward come first, then those of the domains you look after. For an owner whose domains all have a
+  steward, the domains' part starts folded. The menu item shows a count. Above the tables,
   **Waiting for your answer** lists what other people asked and you can decide, the longest waiting first: certifications,
   access to your products, products to review, changes to groups. The rest of a product's chores stays in Data Products. Failing quality is a table whose checks fail, unless its quality
   incident was accepted until a date. Copies of another team's data (below) are on it too.
@@ -162,7 +164,7 @@ by the people exempt from rules are caught: contributors, admins and the workspa
 build, and what they write must carry the masks. Carry the rules over (the table's Security tab, `save_table_security`)
 and the flag goes by itself.
 
-A flagged table is a to-do item, **Copied data (another team's, or without its rules)**, naming the source and what was
+A flagged table is a to-do item, **Copied data**, naming the source and what was
 lost, for the table's domain owners and stewards, its owner and steward, and its workspace's admins (also outside the
 domain; MCP `governance_todo`'s `copied_from` and `rules_lost`). Its governance page shows the sources under **Copied
 data**, each with what wrote it and the rules it lost. The workspace's admins, the table's owner or

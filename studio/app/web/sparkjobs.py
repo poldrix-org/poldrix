@@ -112,12 +112,16 @@ async def sparkjob_save(request: Request, pid: str, pipeline_id: int = 0, user: 
 
 
 # ── copy jobs (copyjobs.py): many tables of one database, each copied its own way ──
-async def _copyjob_form(request, user, pid, p=None, error="", job=None, schedule=None, parallel=None):
+async def _copyjob_form(request, user, pid, p=None, error="", job=None, schedule=None, parallel=None, checks=None, taken=()):
     ws = await _writer(user, pid)
     conns = await cn.owner_names([c for c in cn.usable(pid) if c["kind"] in copyjobs.KINDS])     # (shared ones too: "shared by …")
-    job = job or (p["settings"]["copy_job"] if p else {"connection": conns[0]["name"] if conns else "", "lakehouse": "", "schema": "copy", "tables": []})
+    names = {} if p else {c["name"]: copyjobs.named(pid, c["name"]) for c in conns}
+    if not job:
+        first = conns[0]["name"] if conns else ""
+        job = p["settings"]["copy_job"] if p else {"connection": first, "lakehouse": "", "tables": [], **names.get(first, {"name": "", "schema": ""})}
     return await page(request, "copyjob_edit.html", user, ws=ws, p=p, job=job, connections=conns, endpoints=await _endpoints(user, pid),
-                      error=error, modes=copyjobs.MODES, deleted_opts=copyjobs.DELETED, identity=pl.identity(pid),
+                      error=error, modes=copyjobs.MODES, deleted_opts=copyjobs.DELETED, identity=pl.identity(pid), names=names, taken=taken,
+                      checks=checks if checks is not None else bool(job.get("checks")) if p else True,
                       schedule=schedule if schedule is not None else ((p["schedule"] if p else "0 * * * *") or ""),
                       parallel=parallel or (p["settings"]["parallel"] if p else pl.PARALLEL),
                       max_parallel=pl.MAX_PARALLEL)
@@ -184,13 +188,25 @@ async def copyjob_save(request: Request, pid: str, pipeline_id: int = 0, user: U
     raw = _copyjob_from_form(form)
     name = str(form.get("name") or "").strip()
     schedule = str(form.get("schedule") or "").strip()
+    checks, taken = bool(form.get("checks")), []
     try:
         if not name:
             raise ApiError("Give the copy job a name.")
         if raw["lakehouse"] not in await _endpoints(user, pid):
             raise ApiError("Choose one of this workspace's lakehouses.")
         job = copyjobs.clean(pid, raw)
-        kind = cn.get(pid, job["connection"])["kind"]
+        kind = cn.get_usable(pid, job["connection"])["kind"]
+        by_default = not p and job["schema"] == copyjobs.named(pid, job["connection"])["schema"]
+        if checks or by_default:
+            there = await copyjobs.there(user, job["lakehouse"], job["schema"])
+            taken = [t["target"] for t in job["tables"] if t["target"] in there] if by_default and not form.get("into_existing") else []
+            if taken:                                 # (the schema was filled in for them: what's there isn't overwritten unasked)
+                raise ApiError(f"{job['schema']} has {', '.join(taken[:5])}{f' and {len(taken) - 5} more' if len(taken) > 5 else ''} already. "
+                               "Choose another schema or table name, or say below that the copies go into the tables that are there.")
+            if checks:
+                old = p["settings"]["copy_job"] if p else None
+                keys = {t["source"]: str(form.get(f"t.{t['source']}.pk") or "") for t in job["tables"]}
+                job = copyjobs.clean(pid, {**job, "checks": copyjobs.to_check(job, old, there, keys)})
         try:
             parallel = int(form.get("parallel") or pl.PARALLEL)
         except ValueError:
@@ -208,6 +224,6 @@ async def copyjob_save(request: Request, pid: str, pipeline_id: int = 0, user: U
             _file_new(request, pid, f"pipeline:{pipeline_id}")
     except ApiError as e:
         audit.failed(str(e))
-        return await _copyjob_form(request, user, pid, p, error=str(e), job={**raw, "name": name}, schedule=schedule,
+        return await _copyjob_form(request, user, pid, p, error=str(e), job={**raw, "name": name}, schedule=schedule, checks=checks, taken=taken,
                                    parallel=str(form.get("parallel") or ""))
     return RedirectResponse(f"/w/{pid}/pipelines/{pipeline_id}", status_code=303)

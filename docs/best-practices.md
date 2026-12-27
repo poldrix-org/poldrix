@@ -72,7 +72,8 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
   step through the shared connection. *guidance*
 - **A landing carries the rules of what it copies** (masks of the source's columns). *enforced for landings from another
   lakehouse*
-- **Every landing pipeline ends with a quality step** in warn mode: freshness, row counts, keys present. *guidance*
+- **Every landing pipeline ends with a quality step** in warn mode: freshness, row counts, keys present.
+  A new copy job starts that way: named `pl_bronze_<source>`, landing in `bronze_<source>`, its tables checked after each copy. *guidance*
 - **Keep what a source sent, as it sent it,** in `Files/raw/<source>/` before parsing it into tables: sources change and
   disappear (a public archive can be the only copy left), and a kept file can be parsed again when the code was wrong.
   Raw files follow the same retention and access rules as the data parsed from them: what holds private data is kept no

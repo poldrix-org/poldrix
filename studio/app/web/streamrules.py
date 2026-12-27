@@ -81,7 +81,9 @@ async def rule_page(request: Request, pid: str, rid: int, user: User = Depends(c
 async def rule_events(request: Request, pid: str, rid: int, user: User = Depends(current_user)):
     await _workspace(user, pid)
     x = streamrules.get(pid, rid)
-    return _part(request, "_streamrule_events.html", user, pid=pid, x=x, events=streamrules.events(rid), can_write=(await nbstore.access(user, pid))[1])
+    can_write, evs = (await nbstore.access(user, pid))[1], streamrules.with_runs(pid, streamrules.events(rid))
+    return _part(request, "_streamrule_events.html", user, pid=pid, x=x, can_write=can_write,
+                 events=[{**e, "shown": streamrules.shown(x["definition"], e) if can_write else {"key": streamrules.said(e["key"])}} for e in evs])     # (an event's values: for writers)
 
 
 @router.post("/w/{pid}/rules/{rid}/switch")

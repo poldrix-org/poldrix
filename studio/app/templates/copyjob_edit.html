@@ -18,14 +18,14 @@
 {% else %}
 <form method="post" action="/w/{{ P }}/copyjobs{{ '/' ~ p.id if p }}" class="copyjob-form" id="copyjob-form">
   <div class="grid">
-    <label>Name <input name="name" required maxlength="120" value="{{ job.name or (p.name if p else '') }}" placeholder="CRM tables" {{ 'autofocus' if not p }}></label>
+    <label>Name <input name="name" required maxlength="120" value="{{ job.name or (p.name if p else '') }}" placeholder="pl_bronze_crm" {{ 'autofocus' if not p }}></label>
     <label>From connection <select name="connection" hx-post="/w/{{ P }}/copyjobs/tables" hx-target="#copyjob-tables" hx-include="#copyjob-tables" hx-trigger="change"
       hx-on::before-request="cjLoading(this.value)">
-      {% for c in connections %}<option value="{{ c.name }}" {{ 'selected' if c.name == job.connection }}>{{ c.name }} ({{ {'postgres': 'Postgres', 'mysql': 'MySQL', 'mssql': 'SQL Server'}[c.kind] }}{% if c.shared_by %} · shared by {{ c.shared_by_name }}{% endif %})</option>{% endfor %}</select></label>
+      {% for c in connections %}<option value="{{ c.name }}"{% if c.name in names %} data-name="{{ names[c.name].name }}" data-schema="{{ names[c.name].schema }}"{% endif %} {{ 'selected' if c.name == job.connection }}>{{ c.name }} ({{ {'postgres': 'Postgres', 'mysql': 'MySQL', 'mssql': 'SQL Server'}[c.kind] }}{% if c.shared_by %} · shared by {{ c.shared_by_name }}{% endif %})</option>{% endfor %}</select></label>
   </div>
   <div class="grid">
     <label>Into lakehouse <select name="lakehouse">{% for e in endpoints %}<option {{ 'selected' if e == job.lakehouse }}>{{ e }}</option>{% endfor %}</select></label>
-    <label>Schema there <input name="schema" required pattern="[a-z][a-z0-9_]{0,62}" value="{{ job.schema or 'copy' }}" title="lowercase letters, digits and _"></label>
+    <label>Schema there <small class="muted">(bronze_ and the name of the source)</small> <input name="schema" required pattern="[a-z][a-z0-9_]{0,62}" value="{{ job.schema }}" title="lowercase letters, digits and _"></label>
   </div>
 
   <h2 id="tables">Tables</h2>
@@ -36,6 +36,11 @@
     <input type="hidden" name="for_connection" value="{{ job.connection }}">
     {% for t in job.tables %}<input type="hidden" name="table" value="{{ t.source }}">{% for k in ('target', 'mode', 'watermark', 'keys', 'deleted', 'columns', 'where', 'sql') %}<input type="hidden" name="t.{{ t.source }}.{{ k }}" value="{{ t[k] or '' }}">{% endfor %}{% endfor %}
   </div>
+
+  {% if taken %}<label class="check"><input type="checkbox" name="into_existing" value="1"> Copy into the tables that are there <small class="muted">{{ taken | join(', ') }}. A table copied whole is replaced. No checks are added to them</small></label>{% endif %}
+
+  <h2>Checks</h2>
+  <label class="check"><input type="checkbox" name="checks" value="1" {{ 'checked' if checks }}> Check the tables after each copy <small class="muted">rows arrive as usual, keys are filled and unique; a check that fails is a warning and stops nothing</small></label>
 
   <h2>When</h2>
   {{ schedule_picker(schedule, allow_none=true, label="Copy") }}
@@ -50,6 +55,15 @@
 document.getElementById("copyjob-form").addEventListener("invalid", () => {       // a field the filter hid: show every row again
   document.querySelectorAll("#copyjob-tables input.list-filter").forEach((f) => { if (f.value) { f.value = ""; f.dispatchEvent(new Event("input")); } });
 }, true);
+(() => {                                         // name and schema follow the connection until they're changed by hand
+  const form = document.getElementById("copyjob-form"), pick = form.elements.connection;
+  let was = pick.selectedOptions[0];
+  pick.addEventListener("change", () => {
+    const now = pick.selectedOptions[0];
+    for (const k of ["name", "schema"]) if (was && now.dataset[k] && form.elements[k].value === was.dataset[k]) form.elements[k].value = now.dataset[k];
+    was = now;
+  });
+})();
 function cjLoading(name) {
   const box = document.getElementById("copyjob-tables");
   box.setAttribute("aria-busy", "true");

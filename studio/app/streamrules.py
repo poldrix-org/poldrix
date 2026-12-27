@@ -432,6 +432,46 @@ async def test(pid: str, stream: str, definition: dict, n: int = 1000) -> dict:
     return {"events": len(got), "met": sum(1 for t, _ in got if holds(d["conditions"], _json(t))), "keys": len(rule.keys), "fired": fired}
 
 
+def said(v, most: int = 80) -> str:
+    """A value of an event as text, short; "" when there is none."""
+    t = "" if v is None else v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+    return t if len(t) <= most else t[:most - 1] + "…"
+
+
+def tested(d: dict) -> list[str]:
+    """The fields a rule looks at: its key, the one it adds up, then those of its conditions."""
+    return list(dict.fromkeys(f for f in (d.get("key"), d.get("field"), *(c["field"] for c in d["conditions"])) if f))
+
+
+def shown(d: dict, e: dict) -> dict:
+    """What fired, to read: {"key": which one, "values": [(field, value)] of what the rule tests, "same": those a condition fixes to one
+    value, "full": the whole event ("" when nothing came with it)}. Fields go by what the rule tests, never by their names."""
+    event = _json(e["event"])
+    fixed = {c["field"] for c in d["conditions"] if c["op"] == "="}
+    got = [(f, said(field(event, f))) for f in tested(d) if f != d["key"] and field(event, f) is not None]
+    return {"key": said(e["key"]), "values": [x for x in got if x[0] not in fixed], "same": [x for x in got if x[0] in fixed],
+            "full": json.dumps(event, indent=2, ensure_ascii=False) if event is not None else "" if e["event"] in (None, "", "null") else str(e["event"])}
+
+
+_RUN = re.compile(r"^(.*): run ([0-9a-f]{8})$", re.S)
+
+
+def with_runs(pid: str, evs: list[dict]) -> list[dict]:
+    """Events (events()) whose results name the run they started, as {name, url, status}, when it's one of this workspace's and still
+    known; a run in another workspace, or one that's gone, stays as the text says."""
+    found = {m[2] for e in evs for r in e["results"] if r.get("ok") and (m := _RUN.match(str(r.get("text") or "")))}
+    runs = {r["id"][:8]: r for r in db.q("select r.id, r.pipeline_id, r.status from runs r join pipelines p on p.id=r.pipeline_id and p.project_id=r.workspace_id "
+                                         "where r.workspace_id=? and substr(r.id, 1, 8) in (select value from json_each(?))", pid, json.dumps(sorted(found)))} if found else {}
+    from . import approvals
+    paused = approvals.paused_runs([r["id"] for r in runs.values() if r["status"] == "FAILURE"]) if runs else {}
+
+    def one(r):
+        m = _RUN.match(str(r.get("text") or "")) if r.get("ok") else None
+        x = runs.get(m[2]) if m else None
+        return {**r, "run": {"name": m[1], "url": f"/w/{pid}/pipelines/{x['pipeline_id']}/runs/{x['id']}", "status": paused.get(x["id"], x["status"])}} if x else r
+    return [{**e, "results": [one(r) for r in e["results"]]} for e in evs]
+
+
 def _json(text):
     try:
         return json.loads(text)

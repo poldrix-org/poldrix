@@ -1,2 +1,5 @@
-{% if msgs %}<pre class="runlog">{% for m in msgs %}{{ m }}
-{% endfor %}</pre>{% else %}<small>no messages</small>{% endif %}
+{% if t.rows %}<div class="table-scroll"><table class="items panel peek"><thead><tr><th>When</th>{% for c in t.cols %}<th>{{ c }}</th>{% else %}<th>Event</th>{% endfor %}<th></th></tr></thead><tbody>
+{% for r in t.rows %}<tr><td><small>{{ r.at | ts if r.at else '' }}</small></td>{% if r.cells %}{% for v in r.cells %}<td><small>{{ v }}</small></td>{% endfor %}{% else %}<td colspan="{{ [t.cols | length, 1] | max }}"><small>{{ r.text or 'no plain values' }}</small></td>{% endif %}
+  <td class="peek-open"><button type="button" data-peek aria-expanded="false" aria-label="Open the event{% if r.at %} of {{ r.at | ts }}{% endif %}">Open</button></td></tr>
+<tr class="peek-full" hidden><td colspan="{{ [t.cols | length, 1] | max + 2 }}"><pre class="code">{{ r.full }}</pre></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">No events yet. Send some below.</p>{% endif %}

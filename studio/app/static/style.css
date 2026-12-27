@@ -2055,3 +2055,8 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 #alerts .alert-where a { font-size: 13px; font-weight: 400; color: var(--accent-2); display: inline; } #alerts .alert-who { min-width: 190px; font-size: 13px; }
 .nobody { color: var(--danger); }
 #alerts .alert-tables { font-size: 13px; font-weight: 400; margin-top: 4px; } #alerts .alert-tables ul { margin: 6px 0 0; padding-left: 18px; } #alerts .alert-tables li + li { margin-top: 6px; }
+/* events: what fired, and a stream's latest */
+.rule-events .rule-what { min-width: 220px; overflow-wrap: anywhere; } .rule-events .rule-did + .rule-did { margin-top: 4px; }
+.rule-events pre.code, .peek pre.code { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; margin: 6px 0; }
+.peek td { overflow-wrap: anywhere; } .peek td:first-child { white-space: nowrap; } .peek .peek-open { text-align: right; }
+.peek-open button { padding: 0; border: 0; background: none; color: var(--accent-2); font-weight: 400; cursor: pointer; } .peek-open button:hover { text-decoration: underline; background: none; }

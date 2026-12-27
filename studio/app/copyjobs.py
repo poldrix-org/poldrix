@@ -9,13 +9,21 @@ filter), or with a query of its own. It is kept as a pipeline (pipelines.py) who
 so tables are copied side by side (the pipeline's "at the same time", 1 to 4) and one that fails doesn't
 stop the others. Schedules, triggers, runs, Monitor, retries, lineage and the recycle bin are the
 pipeline's. The copy job's page shows each table's last result.
+
+A job can check its tables (job["checks"]: {table: its source's key columns}): each of them gets a quality step after its
+copy, in warn mode, and its first checks are made once it's there (make_checks): rows arrive as usual, keys are filled and
+unique, as warnings. From then on they're the table's own checks, changed on its Quality tab like any other.
 """
 import asyncio
+import json
+import logging
 import re
+import time
 
-from . import connections as cn
+from . import connections as cn, db
 from .services import ApiError
 
+log = logging.getLogger("studio.copyjobs")
 KINDS = ("postgres", "mysql", "mssql")
 MODES = {"overwrite": "Everything, each time", "append": "Only new rows", "upsert": "New and changed rows"}
 DELETED = {"": "Keep them", "delete": "Delete them too", "mark": "Keep them, set deleted_at"}
@@ -38,6 +46,21 @@ def is_copy_job(p: dict) -> bool:
 def target_name(source_table: str) -> str:
     t = re.sub(r"[^a-z0-9_]+", "_", source_table.lower()).strip("_") or "t"
     return ("t_" + t if not t[0].isalpha() else t)[:60]
+
+
+def source_name(connection: str) -> str:
+    """A connection's name as a source's in names: "WWI ERP" -> wwi_erp."""
+    return re.sub(r"[^a-z0-9]+", "_", connection.lower()).strip("_")[:50] or "source"
+
+
+def named(pid: str, connection: str) -> dict:
+    """What a new copy job from this connection is called and where it lands (docs/best-practices.md: pl_bronze_<source>,
+    bronze_<source>), with a number when there's a pipeline of that name."""
+    from . import pipelines as pl
+    src = source_name(connection)
+    taken = {p["name"].strip().lower() for p in pl.list_for(pid)}
+    name = next(n for i in range(1, len(taken) + 2) if (n := f"pl_bronze_{src}" + (f"_{i}" if i > 1 else "")) not in taken)
+    return {"name": name, "schema": f"bronze_{src}"}
 
 
 def _q(kind: str, name: str) -> str:
@@ -91,7 +114,18 @@ def clean(pid: str, raw: dict) -> dict:
         raise ApiError("Choose at least one table.")
     if len(tables) > MAX_TABLES:
         raise ApiError(f"At most {MAX_TABLES} tables in one copy job.")
-    return {"connection": connection, "lakehouse": lakehouse, "schema": schema, "tables": tables}
+    out = {"connection": connection, "lakehouse": lakehouse, "schema": schema, "tables": tables}
+    if isinstance(raw.get("checks"), dict):           # (kept only when set, so jobs saved before it existed stay as they were)
+        checks = {}
+        for t in tables:
+            if t["target"] in raw["checks"]:
+                keys = [k.strip() for k in str(raw["checks"][t["target"]] or "").split(",") if k.strip()]
+                if any(not SRC.match(k) for k in keys) or len(keys) > 10:
+                    raise ApiError(f"{t['source']}: a key column's name looks wrong.")
+                checks[t["target"]] = ",".join(keys)
+        if checks:
+            out["checks"] = checks
+    return out
 
 
 def _what(src: str, t: dict, watermark: list[str], keys: list[str]) -> dict:
@@ -157,7 +191,8 @@ def select_of(t: dict, kind: str) -> str:
 
 
 def steps_of(job: dict, kind: str, retries: int = 1) -> list[dict]:
-    """The pipeline's steps: one Copy step per table, each starting at once (after: none)."""
+    """The pipeline's steps: one Copy step per table, each starting at once (after: none), and a quality step after each
+    table that's checked (warn: it never fails the run)."""
     out = []
     for t in job["tables"]:
         step = {"kind": "copy", "name": ("t_" + t["target"])[:63], "connection": job["connection"], "lakehouse": job["lakehouse"],
@@ -167,7 +202,66 @@ def steps_of(job: dict, kind: str, retries: int = 1) -> list[dict]:
             if t.get(k):
                 step[k] = t[k]
         out.append(step)
+    for t in job["tables"]:
+        if t["target"] in (job.get("checks") or {}):
+            out.append({"kind": "quality", "name": ("c_" + t["target"])[:63], "lakehouse": job["lakehouse"], "target": f"{job['schema']}.{t['target']}", "mode": "warn",
+                        "after": json.dumps([{"step": ("t_" + t["target"])[:63], "on": "success"}]), "retries": 0, "retry_wait": 60})
     return out
+
+
+# ── its tables' checks ────────────────────────────────────────────────────
+
+async def there(user, lakehouse: str, schema: str) -> set[str]:
+    """The tables and views a schema of the lakehouse has now (none: no such schema)."""
+    from . import services as svc
+    _, rows = await svc.run_sql(user, f"SELECT table_name FROM {svc._q(lakehouse)}.information_schema.tables WHERE table_schema = '{schema}'", catalog=lakehouse, limit=100_000)     # (schema: TGT)
+    return {r[0] for r in rows}
+
+
+def to_check(job: dict, old: dict | None, there: set[str], keys: dict[str, str]) -> dict[str, str]:
+    """Which of a job's tables are checked when its box is ticked: {table: key columns}. A table that was in the lakehouse
+    before the job is left as it is; ticking the box on a job that had none takes the tables it copies already.
+    keys: {source table: its primary key}."""
+    same = old and (old["lakehouse"], old["schema"]) == (job["lakehouse"], job["schema"])
+    had = (old.get("checks") or {}) if same else {}
+    own = {t["target"] for t in old["tables"]} if same and not had else set()
+    return {t["target"]: t["keys"] or keys.get(t["source"]) or had.get(t["target"], "") for t in job["tables"]
+            if t["target"] in had or t["target"] in own or t["target"] not in there}
+
+
+def first_checks(t: dict, keys: list[str], columns: dict[str, str]) -> list[dict]:
+    """A copied table's first checks, all warnings: rows arrive as usual (learned from its own runs), its keys are filled and
+    unique. columns: the table's own, {lowercase: name}; a key that wasn't copied can't be checked."""
+    keys = [columns[k.lower()] for k in keys] if keys and all(k.lower() in columns for k in keys) else []
+    out = [{"kind": "volume", "params": {"what": "rows" if t["mode"] == "overwrite" else "added", "learned": True}}]
+    out += [{"kind": "not_null", "columns": [k]} for k in keys]
+    if keys:
+        out.append({"kind": "unique", "columns": keys})
+    return [{**c, "severity": "warn"} for c in out]
+
+
+async def make_checks(user, pid: str, catalog: str, target: str) -> str:
+    """The first checks of a table a copy job just copied, when the job checks its tables: once (whoever removes them doesn't get
+    them back), and never beside checks the table has. What went wrong as a sentence, or "": a copy that worked doesn't fail on it."""
+    from . import pipelines as pl, quality, services as svc
+    schema, _, table = target.partition(".")
+    for p in pl.list_for(pid):
+        job = (p.get("settings") or {}).get("copy_job") or {}
+        if job.get("lakehouse") != catalog or job.get("schema") != schema or table not in (job.get("checks") or {}):
+            continue
+        if db.q("select 1 from copy_checks where pipeline_id=? and target=?", p["id"], target):
+            return ""
+        try:
+            if not quality.find(pid, catalog, schema, table):
+                t = next(x for x in job["tables"] if x["target"] == table)
+                columns = {c["name"].lower(): c["name"] for c in await svc.describe(user, catalog, schema, table)}
+                await quality.save(user, pid, catalog, schema, table, first_checks(t, [k for k in job["checks"][table].split(",") if k], columns))
+        except ApiError as e:
+            log.warning("checks of %s.%s: %s", catalog, target, e)
+            return f"The checks of {target} couldn't be made: {str(e)[:300]}"
+        db.x("insert or ignore into copy_checks values (?,?,?)", p["id"], target, time.time())
+        return ""
+    return ""
 
 
 FIELDS = ("kind", "name", "connection", "lakehouse", "sql", "target", "mode", "watermark", "keys", "deleted", "after")

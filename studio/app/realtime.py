@@ -12,6 +12,7 @@ Per workspace (tag = last 12 hex digits of the project id):
   credentials), so lakehouse permissions apply as everywhere else.
 """
 import asyncio
+import json
 import re
 import secrets
 import time
@@ -626,6 +627,11 @@ async def read_from(pid, short: str, offsets: dict | None, limit: int, max_bytes
 
 async def peek(pid, topic, n=10) -> list[str]:
     """Last n messages of a topic, read as the workspace's Kafka user."""
+    return [text for text, _ in await peek_at(pid, topic, n)]
+
+
+async def peek_at(pid, topic, n=10) -> list[tuple[str, float | None]]:
+    """peek, each with when the broker got it (None: it doesn't say), oldest first."""
     r = info(pid)
     if not topic.startswith(r["prefix"]):
         raise ApiError("not a topic of this workspace")
@@ -645,16 +651,39 @@ async def peek(pid, topic, n=10) -> list[str]:
             for _ in range(max(50, min(expected, 2 * n) + 20)):        # (one message a poll; quiet polls: the end)
                 m = c.poll(0.2)
                 if m is not None and not m.error():
-                    out.append(m.value().decode(errors="replace"))
+                    out.append(((m.value() or b"").decode(errors="replace"), m.timestamp()[1] / 1000 if m.timestamp()[1] > 0 else None))
                     empty = 0
                 else:
                     empty += 1
                 if len(out) >= min(expected, n * len(parts)) or (out and empty >= 10):
                     break
-            return out[-n:]
+            return sorted(out, key=lambda x: x[1] or 0)[-n:]      # (partitions come one after the other)
         finally:
             c.close()
     return await asyncio.to_thread(go)
+
+
+_MOMENT = re.compile(r"^\d{4}-\d\d-\d\d([T ]\d\d:\d\d.*)?$")
+
+
+def event_table(msgs: list[tuple[str, float | None]], first: list[str] = (), most: int = 4) -> dict:
+    """Events as a table, newest first: {"cols": up to `most` fields, "rows": [{"at", "cells", "full": the whole event}]}. Nothing is assumed of
+    what they hold: the fields in `first` (what the stream's alerts test) come before others, plain values that most events have
+    before long codes and moments; an event that isn't a JSON object is shown as its text."""
+    from . import streamrules
+    events, seen = [streamrules._json(text) for text, _ in msgs], {}
+    objects = [e for e in events if isinstance(e, dict)]
+    for e in objects:
+        for k, v in e.items():
+            if v not in (None, "") and not isinstance(v, (dict, list)):
+                seen.setdefault(str(k), []).append(str(v))
+    code = lambda vs: all((len(v) > 20 and not re.search(r"\s", v)) or _MOMENT.match(v) for v in vs)               # noqa: E731
+    named = [f for f in dict.fromkeys(first) if any(streamrules.field(e, f) is not None for e in objects)]
+    rest = sorted((k for k, vs in seen.items() if k not in named and len(vs) * 2 >= len(objects)), key=lambda k: code(seen[k]))
+    cols = (named + rest)[:most]
+    rows = [{"at": at, "text": "" if isinstance(e, dict) else text[:300], "full": json.dumps(e, indent=2, ensure_ascii=False) if e is not None else text,
+             "cells": [streamrules.said(e[c] if c in e else streamrules.field(e, c)) for c in cols] if isinstance(e, dict) else []} for (text, at), e in zip(msgs, events)]
+    return {"cols": cols, "rows": rows[::-1]}
 
 
 # ── eventhouse ──────────────────────────────────────────────────────────

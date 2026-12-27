@@ -37,6 +37,7 @@ create table if not exists pipelines (
   schedule text, created_by text, created_at real);
 create table if not exists copy_seen (pipeline_id integer, step text, scope text, path text, stamp text, primary key (pipeline_id, step, scope, path));
 create table if not exists run_records (run_id text primary key, record text, at real);
+create table if not exists copy_checks (pipeline_id integer, target text, at real, primary key (pipeline_id, target));
 create table if not exists table_loads (catalog text, schema_name text, name text, at real, run_id text, primary key (catalog, schema_name, name));
 create table if not exists run_nonces (
   nonce text primary key, pipeline_id integer, created_at real, used_at real, run_id text,
@@ -1643,6 +1644,7 @@ def delete(pid, pipeline_id):
     from . import writeback
     writeback.forget_target("pipeline", pipeline_id)
     db.x("delete from report_subs where pipeline_id=?", pipeline_id)
+    db.x("delete from copy_checks where pipeline_id=?", pipeline_id)
     from . import streamjobs
     streamjobs.forget(pipeline_id)                    # (a streaming job's run is stopped and its Kafka key revoked by the keeper)
 

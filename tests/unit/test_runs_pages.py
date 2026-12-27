@@ -258,3 +258,51 @@ def test_since_and_who_has_it_are_one_column(shop):
     t = text(page)
     assert "5 days , with Kim <i> incident #" in t and "<i>" not in page.split('id="alerts"')[1].split("</table>")[0]
     assert '<b class="nobody">nobody yet</b>' in page and "<th>With</th>" not in page and '<a href="/w/w1">Sales</a>' in page
+
+
+# ── what a streaming alert did, a stream's latest events ────────────────────────────────────────────────────────────
+def streamrule(event, results, key="K-7", **d):
+    from app import streamrules as sr
+    d = sr.clean({"webhook": "https://hooks.example.com/x", "kind": "event", "key": "unit", "conditions": [{"field": "max_c", "op": ">", "value": "8"}, {"field": "kind", "op": "=", "value": "cold"}], **d})
+    rid = db.x("insert into stream_rules (project_id, stream, name, definition) values ('w1','cold','Breach',?)", json.dumps(d))
+    db.x("insert into stream_rule_events (rule_id, key, ident, at, event, what, status, results) values (?,?,?,?,?,?,?,?)", rid, key, "i1", time.time() - 60, json.dumps(event), "met", "done", json.dumps(results))
+    return rid
+
+
+def test_a_streaming_alerts_events_read_as_text_with_the_run_they_started(web):
+    p, other = pipeline("pl_route", STEPS), pipeline("pl_far", STEPS, pid="w2")
+    add("abcdef12-1", p, "FAILURE", 50)
+    add("99999999-1", other, "SUCCESS", 50, pid="w2")
+    event = {"unit": "K-7", "max_c": 9.4, "kind": "cold", "note": "<img src=x>", "deep": {"a": [1]}}
+    rid = streamrule(event, [{"action": "pipeline", "ok": True, "text": "pl_route: run abcdef12"}, {"action": "pipeline", "ok": True, "text": "pl_far in Ops: run 99999999"},
+                             {"action": "email", "ok": False, "text": "<b>refused</b>"}])
+    page = web.get(f"/w/w1/rules/{rid}/events").text
+    t = text(page)
+    assert "K-7 · max_c 9.4" in t and "kind cold" in t and "<img" not in page and "<b>refused" not in page
+    assert f'href="/w/w1/pipelines/{p}/runs/abcdef12-1"' in page and "pl_route failed" in t
+    assert "/w/w2/" not in page and "pl_far in Ops: run 99999999" in t               # (another workspace's run: as it was said, no link)
+    assert "The whole event" in t and '"deep": {' in t
+    web.who["write"] = False                                                         # viewers see which one, not what the event held
+    t = text(web.get(f"/w/w1/rules/{rid}/events").text)
+    assert "K-7" in t and "9.4" not in t and "whole event" not in t
+
+
+def test_a_streams_latest_events_are_a_table_whatever_they_hold():
+    from app import realtime as rt
+    code = "3f0c2a1e-9b7d-4c55-8a51-0d7f1a2b3c4d"
+    msgs = [(json.dumps({"id": code, "at": "2026-12-26T08:00:00Z", "unit": f"K-{i}", "c": i, "place": {"lat": 1}, "rare": 1 if not i else None, "ok": False}), 100.0 + i) for i in range(4)]
+    t = rt.event_table(msgs + [("not json <b>", 200.0), ("[1, 2]", None), ("", 201.0)], ["place.lat", "nowhere"])
+    assert t["cols"] == ["place.lat", "unit", "c", "ok"]                              # what alerts test first, codes and moments last, what's rare not at all
+    assert [r["text"] for r in t["rows"][:3]] == ["", "[1, 2]", "not json <b>"] and t["rows"][3]["cells"] == ["1", "K-3", "3", "false"]
+    assert json.loads(t["rows"][3]["full"])["id"] == code and rt.event_table([]) == {"cols": [], "rows": []}
+
+
+def test_the_peek_shows_them_escaped(web, monkeypatch):
+    from app import realtime as rt
+
+    async def peek(pid, topic, n=10):
+        return [('{"unit": "<script>x</script>", "<i>f</i>": 2}', 5.0)]
+    monkeypatch.setattr(rt, "peek_at", peek)
+    monkeypatch.setattr(rt, "info", lambda pid: {"prefix": "ws.x."})
+    page = web.get("/w/w1/realtime/peek?topic=ws.x.cold").text
+    assert "<script>x" not in page and "<i>f" not in page and "<script>x</script>" in h.unescape(page)

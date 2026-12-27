@@ -304,7 +304,8 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
 - **The pipelines image** has no long-running service: a one-shot compose service (`pipelines-image`) pulls it at
   deploy, and Studio pulls it through docker-guard if it's missing.
 - **Built on pipelines:** copy jobs (`studio/app/copyjobs.py`: chosen tables of a Postgres, MySQL/MariaDB or SQL
-  Server database, copied whole, only new rows, or new and changed rows merged on a key), Spark job definitions (a
+  Server database, copied whole, only new rows, or new and changed rows merged on a key; each new table checked after its
+  copy, as warnings, when the job says so), Spark job definitions (a
   `.py` file run with Spark on a lakehouse), dataflows (`studio/app/dataflow.py`: steps without code compiled into one
   SQL query; files and connections are staged in `dataflow_staging` first) and mirrored databases.
 - **Sources outside:** a Copy step reads a REST API (paged; at most 500,000 records a run) or an SFTP server

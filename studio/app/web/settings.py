@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Form, Request, File, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from .. import (
     datagov, environments, monitoring, wsevents, eventkeys, kafkakeys, bundle, folders, jobs, marks, people, db, items as itm, nbstore,
-    pipelines as pl, realtime as rt, recycle, services as svc, directory, groups)
+    pipelines as pl, realtime as rt, recycle, services as svc, directory, groups, wsrequests)
 from ..directory import manage as dir_manage
 from ..auth import User, current_user
 from ..services import ApiError
@@ -80,7 +80,7 @@ async def settings_page(request: Request, pid: str, user: User = Depends(current
     if made:                                             # (by name: a member's, else as the sign-in knows them)
         known = next((m["name"] for m in members or [] if m["id"] == f"oidc~{made[0]['sub']}"), None) or (await people.label(made[0]["sub"]) or ("",))[0]
         made = {"by": known or "a person who left", "at": made[0]["created_at"]}
-    return await page(request, "settings.html", user, made=made or None, ws=ws, members=members, can_manage=can_manage, invites_open=people.pending_for(pid) if can_manage else [], events_on=wsevents.enabled(pid), realtime_on=rt.info(pid) is not None, monitored=monitoring.get(pid), lakehouses_here=await _endpoints(user, pid), left_keys=left_keys, left_kafka=left_kafka, all_keys=all_keys, all_kafka=all_kafka,
+    return await page(request, "settings.html", user, made=made or None, ws=ws, members=members, can_manage=can_manage, joins=wsrequests.open_joins(pid) if can_manage else [], proposal=wsrequests.proposal(pid), invites_open=people.pending_for(pid) if can_manage else [], events_on=wsevents.enabled(pid), realtime_on=rt.info(pid) is not None, monitored=monitoring.get(pid), lakehouses_here=await _endpoints(user, pid), left_keys=left_keys, left_kafka=left_kafka, all_keys=all_keys, all_kafka=all_kafka,
                       aliases=svc.aliases(pid), renamed=request.query_params.get("renamed"),
                       can_write=can_write, roles=list(svc.ROLE_GRANTS),
                       invite=people.take(user.sub, request.query_params.get("notice")), identity=pl.identity(pid), realtime=rt.info(pid),
@@ -172,8 +172,8 @@ async def rename_workspace(pid: str, name: str = Form(...), user: User = Depends
         msg = str(e)
         if "403" in msg or "Forbidden" in msg:
             msg = "Only workspace admins can rename it."
-        return flash_redirect(f"/w/{pid}/settings", msg[:300], "error")
-    return RedirectResponse(f"/w/{pid}/settings?renamed={quote(old)}", status_code=303)
+        return flash_redirect(f"/w/{pid}/settings#tab-general", msg[:300], "error")
+    return RedirectResponse(f"/w/{pid}/settings?renamed={quote(old)}#tab-general", status_code=303)
 
 
 @router.post("/w/{pid}/group-roles")

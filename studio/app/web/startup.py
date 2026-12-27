@@ -136,6 +136,8 @@ async def lifespan(app):
     results.init()
     marks.init()
     datagov.init()
+    from .. import wsrequests
+    wsrequests.init()
     gateway.init()
     itemshares.init()
     wsevents.init()

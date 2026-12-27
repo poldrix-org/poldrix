@@ -48,6 +48,9 @@
 </section>
 <section role="tabpanel" id="tab-workspaces" aria-label="Workspaces" hidden>
 <span id="workspaces" data-tour="workspaces"></span>
+{% if owner_or_admin %}{% for x in proposed or [] %}<div class="notice warning gov-row"><span><b>{{ names[x.project_id] }}</b>: {{ x.by_name }} made this workspace and says it holds {{ d.name }}'s data. <small class="muted">{{ x.at | rel }}</small></span>
+  <form method="post" action="/governance/domains/{{ d.id }}/workspaces/{{ x.project_id }}" class="inline"><input type="hidden" name="on" value="1"><button class="small">Confirm</button></form>
+  <form method="post" action="/governance/domains/{{ d.id }}/workspaces/{{ x.project_id }}" class="inline"><input type="hidden" name="on" value="0"><button class="small secondary">Decline</button></form></div>{% endfor %}{% endif %}
 {% if hs %}
 <div class="table-scroll"><table class="items panel">
   <caption class="sr-only">Workspaces in {{ d.name }}</caption>

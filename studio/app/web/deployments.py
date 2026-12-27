@@ -1,5 +1,5 @@
 """Deployment pipelines (deployments.py)."""
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import audit, deployments, nbstore, services as svc
 from ..auth import User, current_user
@@ -88,8 +88,34 @@ def _lakehouses_of(wss: list[dict]) -> list[dict]:
 
 
 def _handover_form(f) -> tuple[str, list[str], str, list[str]]:
-    lines = lambda k: [x.strip() for x in str(f.get(k) or "").replace(",", "\n").splitlines() if x.strip()]   # noqa: E731
+    got = lambda k: "\n".join(str(x) for x in (f.getlist(k) if hasattr(f, "getlist") else [f.get(k) or ""]))        # noqa: E731
+    lines = lambda k: [x.strip() for x in got(k).replace(",", "\n").splitlines() if x.strip()]                       # noqa: E731
     return str(f.get("source") or ""), lines("tables"), str(f.get("target") or ""), lines("items")
+
+
+async def _handover_tables(user, source: str, ticked: list[str]) -> dict:
+    """The "Tables" field of the hand-over form: the lakehouse's tables to tick, for the admins of its workspace. picks None:
+    they can't be listed (no such lakehouse, not its admin, Studio knows none), so the names are typed."""
+    from .. import datagov, db
+    source, picks = source.strip(), None
+    row = db.q("select project_id from lakehouses where catalog=?", source)
+    if row and "read_grants" in await svc.allowed(user, row[0]["project_id"]):
+        pid = row[0]["project_id"]
+        try:
+            await datagov.refresh(pid, force=True)                 # (a table made a moment ago; at most once a minute)
+        except Exception:                                          # noqa: BLE001 — what Studio knows will do
+            pass
+        picks = [f"{s}.{t}" for c, s, t in datagov.inventory(pid) if c == source and not s.lower().startswith("product_")] or None
+    known = {t.lower() for t in picks or []}
+    return {"source": source, "picks": picks, "ticked": {t.lower() for t in ticked}, "typed": "\n".join(ticked),
+            "unknown": [t for t in ticked if t.lower() not in known]}
+
+
+@router.get("/handover/tables", response_class=HTMLResponse)
+async def handover_tables(request: Request, source: str = "", tables: list[str] = Query([]), user: User = Depends(current_user)):
+    """The form's tables again, once its lakehouse is chosen (htmx)."""
+    ticked = [x.strip() for x in "\n".join(tables).replace(",", "\n").splitlines() if x.strip()]
+    return _part(request, "_handover_tables.html", pick=await _handover_tables(user, source, ticked))
 
 
 @router.get("/handover", response_class=HTMLResponse)
@@ -100,7 +126,7 @@ async def handover_page(request: Request, source: str = "", user: User = Depends
     for w in wss:
         if "read_grants" in await svc.allowed(user, w["project-id"]):
             past += [h for h in handover.history(w["project-id"]) if h["id"] not in {x["id"] for x in past}]
-    return await page(request, "handover.html", user, lakehouses=_lakehouses_of(wss), plan=None, form={"source": source}, error="",
+    return await page(request, "handover.html", user, lakehouses=_lakehouses_of(wss), plan=None, form={"source": source}, error="", pick=await _handover_tables(user, source, []),
                       past=sorted(past, key=lambda h: -h["at"])[:20], names={w["project-id"]: w["project-name"] for w in wss})
 
 
@@ -118,6 +144,6 @@ async def handover_plan_or_apply(request: Request, user: User = Depends(current_
             plan = handover.shown(await handover.plan(user, src, tables, dst, items))
     except ApiError as e:
         error = str(e)
-    return await page(request, "handover.html", user, lakehouses=_lakehouses_of(wss), plan=plan, done=done, error=error,
+    return await page(request, "handover.html", user, lakehouses=_lakehouses_of(wss), plan=plan, done=done, error=error, pick=await _handover_tables(user, src, [] if done else tables),
                       form={"source": src, "tables": "\n".join(tables), "target": dst, "items": "\n".join(items)}, past=[],
                       names={w["project-id"]: w["project-name"] for w in wss})

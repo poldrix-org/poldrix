@@ -38,6 +38,18 @@ async def new_member(pid: str, email: str = Form(...), role: str = Form(...),
     return RedirectResponse(f"/w/{pid}/settings{q}#tab-members", status_code=303)
 
 
+@router.post("/w/{pid}/joins/{rid}")
+async def answer_join(pid: str, rid: int, role: str = Form(""), reason: str = Form(""), user: User = Depends(current_user)):
+    """Settings › Members › Asking to join: an admin gives who asked a role, or declines saying why (wsrequests.py)."""
+    from .. import wsrequests
+    await _workspace(user, pid)
+    try:
+        r = await wsrequests.answer_join(user, pid, rid, role, reason)
+    except ApiError as e:
+        return flash_redirect(f"/w/{pid}/settings#tab-members", str(e), "error")
+    return flash_redirect(f"/w/{pid}/settings#tab-members", f"{r['name']} is a {r['role']} here now." if role else f"Declined: {r['name']} reads why.")
+
+
 @router.post("/w/{pid}/invites/revoke")
 async def revoke_invite(pid: str, email: str = Form(...), user: User = Depends(current_user)):
     """Settings → Members → Invitations → Revoke: an invitation nobody has used yet (a mistyped address, say)."""

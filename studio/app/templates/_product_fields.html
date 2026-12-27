@@ -1,10 +1,10 @@
 {# A product draft's fields (product_new.html, product.html): p is the product or None; tables [(schema, table, [[column, type]])]; chosen {"schema.table": [columns] or None} #}
 <label>Description <textarea name="description" rows="3" maxlength="4000" placeholder="What it holds and who it's for.">{{ p.description if p else (draft_description or '') }}</textarea></label>
-<fieldset class="prod-tables"><legend>Tables <small class="muted">(of {{ lakehouse }}; another workspace's table comes in by a shortcut first)</small></legend>
+<fieldset class="prod-tables" data-readers="/governance/readers?lakehouse={{ lakehouse | urlencode }}{% if p %}&product={{ p.id }}{% endif %}" data-demand="/governance/demand?scope={{ ('lakehouse:' ~ lakehouse) | urlencode }}"><legend>Tables <small class="muted">(of {{ lakehouse }}; another workspace's table comes in by a shortcut first)</small></legend>
   <small class="muted">Tick a table for all its columns, or open it and tick the columns the product promises.</small>
   {% for s, t, cols in tables %}{% set ref = s ~ '.' ~ t %}{% set some = chosen.get(ref) or [] %}
   <div class="prod-table" data-prod-table>
-    <label class="check"><input type="checkbox" name="t" value="{{ ref }}" {{ 'checked' if ref in chosen }} data-prod-all> {{ ref }}</label>
+    <div class="prod-name"><label class="check"><input type="checkbox" name="t" value="{{ ref }}" {{ 'checked' if ref in chosen }} data-prod-all> {{ ref }}</label><small class="muted" data-reads="{{ ref | lower }}"></small></div>
     {% if cols %}<details class="prod-cols" {{ 'open' if some }}>
       <summary data-prod-count>{% if some %}{{ some | length }} of {{ cols | length }} columns{% elif ref in chosen %}all {{ cols | length }} columns{% else %}{{ cols | length }} columns{% endif %}</summary>
       <div class="prod-col-list" role="group" aria-label="Columns of {{ ref }}">{% for c, typ in cols %}
@@ -12,6 +12,7 @@
       </div></details>{% else %}<small class="muted">its columns aren't known yet: reload the page</small>{% endif %}</div>
   {% else %}<p class="muted">No tables in this lakehouse that Studio knows yet.</p>{% endfor %}
 </fieldset>
+<script src="/static/table-readers.js?v={{ static_v }}" defer></script>
 {% if models is defined and models %}<label>Semantic model <small class="muted">(optional: its tables must be among the product's)</small>
   <select name="model"><option value="0">none</option>{% for m in models %}<option value="{{ m.id }}" {{ 'selected' if p and p.model_id == m.id }}>{{ m.name }}</option>{% endfor %}</select></label>{% endif %}
 <fieldset class="prod-warranty"><legend>Warranty <small class="muted">(measured every 10 minutes once published)</small></legend>

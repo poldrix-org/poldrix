@@ -140,7 +140,9 @@ def test_when_the_owner_left_the_domain_owners_act(env):
     s = run(pw.measure(p, at(3, 8)))
     assert s["owner_left"] and state["mail"][-1][0] == ["dana@x.example.net"]
     todo = pw.to_do(DANA)
-    assert {x["kind"] for x in todo} == {"owner", "degraded"} and pw.to_do(PRIYA) == []
+    assert {x["kind"] for x in todo} == {"owner", "degraded"}
+    (mine,) = pw.to_do(PRIYA)                                     # (they still own it: join its workspace, or have it handed over)
+    assert mine["kind"] == "owner" and "aren't in its workspace" in mine["why"]
     assert pw.may_hand_over(DANA, p) and not pw.may_hand_over(MARCO, p)
     p = pw.set_owner(p, {"sub": MARCO.sub, "name": "Marco"})
     assert p["owner_name"] == "Marco" and not pw.status(p["id"])["owner_left"] and [x["kind"] for x in pw.to_do(MARCO)] == ["degraded"]

@@ -239,6 +239,7 @@
 {%- elif spec[2] in ('quality', 'security') -%}{% set href = '/w/' ~ pid ~ '/lh/' ~ x.catalog ~ '?schema=' ~ (x.schema | urlencode) ~ '&table=' ~ (x.table | urlencode) ~ '#' ~ spec[2] %}
 {%- else -%}{% set href = '/governance/t/' ~ pid ~ '/' ~ x.catalog ~ '/' ~ x.schema ~ '/' ~ x.table ~ '#' ~ spec[2] %}{%- endif -%}
 <a class="badge gov-issue{{ ' bad' if spec[1] }}" href="{{ href }}">{{ short.get(k, text) }}</a> {% endif %}{% endfor %}
+{%- if 'private' in x.kinds and x.private %}<small class="gov-why">Holds {{ x.private | private_words }}.{% if member %} <a href="/w/{{ pid }}/lh/{{ x.catalog }}?schema={{ x.schema | urlencode }}&table={{ x.table | urlencode }}#security">Mask it</a>{% endif %}</small>{% endif %}
 {%- for w in said.why %}<small class="muted gov-why">{{ w }}</small>{% endfor %}
 {%- endmacro %}
 

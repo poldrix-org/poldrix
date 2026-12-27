@@ -1,0 +1,12 @@
+{# The hand-over form's tables (web/deployments.py _handover_tables): boxes to tick once the lakehouse is chosen; typed when they can't be listed #}
+{% set pick = pick | default({}) %}{% if pick.picks %}
+<fieldset class="ho-pick" data-readers="/governance/readers?lakehouse={{ pick.source | urlencode }}" data-readers-other>
+  <legend>Tables of {{ pick.source }} <small class="muted">(<span data-ticked>{{ pick.picks | map('lower') | select('in', pick.ticked) | list | length }}</span> of {{ pick.picks | length }} ticked)</small></legend>
+  {% if pick.picks | length > 8 %}<input type="search" data-filter placeholder="Filter {{ pick.picks | length }} tables" aria-label="Filter the tables">{% endif %}
+  {% if pick.unknown %}<p class="notice error">Not a table of {{ pick.source }}: {{ pick.unknown | join(', ') }}</p>{% endif %}
+  <div class="ho-list">{% for t in pick.picks %}
+    <label class="check" data-filter-row="{{ t | lower }}"><input type="checkbox" name="tables" value="{{ t }}" {{ 'checked' if t | lower in pick.ticked }}> <span>{{ t }}</span> <small class="muted" data-reads="{{ t | lower }}"></small></label>{% endfor %}
+    <p class="muted" data-filter-none hidden>No table has that in its name.</p></div>
+</fieldset>
+{% else %}<label>Tables <small>(schema.table, one per line)</small><textarea name="tables" rows="5" required>{{ pick.typed or '' }}</textarea></label>
+{% if pick.source %}<p class="muted"><small>Its tables can't be listed here (its workspace's admins see them): type their names.</small></p>{% endif %}{% endif %}

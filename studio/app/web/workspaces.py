@@ -2,7 +2,7 @@
 import asyncio
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
-from .. import bundle, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
+from .. import bundle, datagov, dataroles, folders, finder, monitor as mon, db, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import FOLDER_COOKIE, _asked, _workspace, _writer, flash_redirect, page, tpl
@@ -115,21 +115,48 @@ async def pin_workspace(request: Request, pid: str, on: str = Form(""), user: Us
 async def workspaces_new(request: Request, user: User = Depends(current_user)):
     from .. import workspace_templates as wt
     wss = await svc.my_workspaces(user)
-    return await page(request, "workspaces.html", user, workspaces=wss, new=True, info=await _workspace_info(user, wss), deleted=await recycle.mine(user), bin_days=recycle.KEEP_DAYS,
-                      workspace_templates=wt.all_templates())
+    return await page(request, "workspaces.html", user, workspaces=wss, new=True, info={}, deleted=[], bin_days=recycle.KEEP_DAYS,
+                      ws_domains=datagov.domains(), workspace_templates=wt.all_templates())
 
 
 @router.get("/welcome", response_class=HTMLResponse)
 async def welcome(request: Request, user: User = Depends(current_user)):
     from .. import workspace_templates as wt
-    return await page(request, "welcome.html", user, workspace_templates=wt.all_templates())
+    return await page(request, "welcome.html", user, ws_domains=datagov.domains(), workspace_templates=wt.all_templates())
+
+
+async def _whose(user, pid: str, name: str, domain_id: str, second_admin: str) -> tuple[str, str]:
+    """A new workspace's domain and second admin: (what was done, what went wrong). The workspace is there and stays,
+    whatever goes wrong here."""
+    from .. import people, wsrequests
+    said, wrong = [], []
+    if domain_id:
+        d = datagov.domain(domain_id)
+        try:
+            at_once = await wsrequests.propose_domain(user, pid, name, domain_id)
+            said.append(f"It's in {d['name']}." if at_once else f"{d['name']}'s owners were asked to confirm that it holds their data.")
+        except Exception as e:                             # noqa: BLE001
+            wrong.append(f"its domain wasn't proposed: {str(e).rstrip('.')} (Settings › Governance)")
+    if who := second_admin.strip():
+        try:
+            p = await svc.find_person(user, who)           # (someone who's here already: nobody is invited from this form)
+            if not p:
+                raise ApiError(f"{who[:80]} isn't on the platform, or hasn't signed in yet")
+            if p["id"] != user.lakekeeper_id:
+                await people.invite(user, who, "guest", pid, "admin")
+                said.append(f"{p.get('name') or who} is an admin too.")
+        except Exception as e:                             # noqa: BLE001
+            wrong.append(f"there's no second admin yet: {str(e).rstrip('.')} (Settings › Members)")
+    return " ".join([f"Made {name}.", *said]) if said else "", f"{name} is made, but {'; and '.join(wrong)}." if wrong else ""
 
 
 @router.post("/workspaces")
-async def new_workspace(name: str = Form(...), template: str = Form(""), user: User = Depends(current_user)):
+async def new_workspace(name: str = Form(...), template: str = Form(""), domain_id: str = Form(""), second_admin: str = Form(""), user: User = Depends(current_user)):
     from .. import workspace_templates as wt
     if template and template not in wt.TEMPLATES:
         raise ApiError("unknown template")
+    if domain_id:
+        datagov.domain(domain_id)                          # (checked before anything is made)
     pid = await svc.create_workspace(user, name.strip())
     try:
         await pl.enable(user, pid, name.strip())
@@ -139,13 +166,17 @@ async def new_workspace(name: str = Form(...), template: str = Form(""), user: U
         await rt.enable(pid, pl.identity(pid))
     except Exception as e:   # can be enabled later from the workspace page
         print(f"studio: enabling real-time for {pid} failed: {e!r}", flush=True)
+    said, wrong = await _whose(user, pid, name.strip(), domain_id, second_admin)
     if template:             # lakehouse names are global: this copy's get a suffix
         try:
             await bundle.import_(user, pid, name.strip(), wt.bundle(template), f"_{pid.replace('-', '')[-6:]}", "", False)
         except Exception as e:
             print(f"studio: template {template} into {pid} failed: {e!r}", flush=True)
-            return RedirectResponse(f"/w/{pid}?template_error=1", status_code=303)
-    return RedirectResponse(f"/w/{pid}", status_code=303)
+            back = f"/w/{pid}?template_error=1"
+            return flash_redirect(back, wrong, "error") if wrong else RedirectResponse(back, status_code=303)
+    if wrong:
+        return flash_redirect(f"/w/{pid}", wrong, "error")
+    return flash_redirect(f"/w/{pid}", said) if said else RedirectResponse(f"/w/{pid}", status_code=303)
 
 
 def _last_runs(pid: str, items: list[dict]) -> dict[str, dict] | None:

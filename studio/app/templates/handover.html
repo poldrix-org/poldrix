@@ -11,12 +11,14 @@
 {% endif %}
 <form method="post" action="/handover" class="card">
   <datalist id="lhs">{% for l in lakehouses %}<option value="{{ l.catalog }}">{{ l.workspace }}</option>{% endfor %}</datalist>
-  <label>From lakehouse <input name="source" list="lhs" value="{{ form.source or '' }}" required></label>
-  <label>Tables <small>(schema.table, one per line)</small><textarea name="tables" rows="5" required>{{ form.tables or '' }}</textarea></label>
+  <label>From lakehouse <input name="source" list="lhs" value="{{ form.source or '' }}" required
+    hx-get="/handover/tables" hx-trigger="change" hx-target="#ho-tables" hx-swap="innerHTML" hx-include="#ho-tables [name=tables]"></label>
+  <div id="ho-tables">{% include "_handover_tables.html" %}</div>
   <label>To lakehouse <input name="target" list="lhs" value="{{ form.target or '' }}" required></label>
   <label>More items to move <small>(optional: pipeline:&lt;name&gt; or notebook:&lt;name&gt;, one per line; the ones that write these tables are found)</small><textarea name="items" rows="2" placeholder="pipeline:pl_gold_sales&#10;notebook:nb_silver_orders">{{ form.get('items') or '' }}</textarea></label>
   <div class="actions"><button class="btn">Show the plan</button></div>
 </form>
+<script src="/static/table-readers.js?v={{ static_v }}" defer></script>
 {% if plan %}
 <div class="card">
   <h3>The plan: {{ plan.source.workspace }} · {{ plan.source.lakehouse }} → {{ plan.target.workspace }} · {{ plan.target.lakehouse }}</h3>

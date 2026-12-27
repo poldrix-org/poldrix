@@ -420,7 +420,8 @@ CHASE_SUBS, CHASE_DAYS = 3, 60
 
 
 def to_do(user) -> list[dict]:
-    """Products needing this person: degraded ones they own (or act for), ones whose owner left in their domains, and, for
+    """Products needing this person: degraded ones they own (or act for), ones they own without being
+    in the workspace, ones in their domains whose owner left it, and, for
     the domain's owners and stewards, products many rely on (CHASE_SUBS or more subscribers) still uncertified
     CHASE_DAYS after they were first published, and public ones whose certification ran out."""
     from . import datagov
@@ -459,8 +460,10 @@ def to_do(user) -> list[dict]:
             continue
         d = pr.domain(p)
         acting = bool(r["owner_left"]) and d is not None and d["id"] in mine_dom
-        if r["owner_left"] and acting:
-            out.append({"product": p, "why": "owner left: hand it to someone", "kind": "owner"})
+        if r["owner_left"] and p["owner_sub"] == user.sub:
+            out.append({"product": p, "why": "you own it but aren't in its workspace: ask to join it, or have it handed over", "kind": "owner"})
+        elif r["owner_left"] and acting:
+            out.append({"product": p, "why": "owner isn't in its workspace any more: hand it to someone", "kind": "owner"})
         if r["state"] == "degraded" and ((p["owner_sub"] == user.sub and not r["owner_left"]) or acting):
             out.append({"product": p, "why": json.loads(r["problems"] or "[]")[0]["text"] if r["problems"] else "degraded", "kind": "degraded"})
     return out

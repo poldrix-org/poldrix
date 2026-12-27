@@ -716,6 +716,20 @@ def next_version(before: dict | None, kind: str) -> tuple[int, int, int]:
     return before["major"], before["minor"], before["patch"] + 1
 
 
+def if_gone(p: dict) -> dict | None:
+    """What leaving out a table or column of the latest version makes of the next one, by the same rule as publishing (bump):
+    {"now": "1.0", "next": "2.0.0", "tables": {table: [columns]}} of those that make a new major. None before a first version."""
+    v = latest(p["id"])
+    if v is None:
+        return None
+    was = {t["table"]: t["columns"] for t in v["tables"]}
+    major = lambda now: bump(v, now)[0] == "major"                                                   # noqa: E731
+    return {"now": f"{v['major']}.{v['minor']}", "next": ".".join(map(str, next_version(v, "major"))),
+            "tables": {f"{t['schema']}.{t['table']}".lower(): [c[0] for c in t["columns"]
+                                                               if major({**was, t["table"]: [x for x in t["columns"] if x[0] != c[0]]})]
+                       for t in v["tables"] if major({k: c for k, c in was.items() if k != t["table"]})}}
+
+
 def view_name(table: str, major: int, minor: int) -> str:
     return f"{table}__v{major}_{minor}"
 

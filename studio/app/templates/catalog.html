@@ -29,7 +29,14 @@
 </form>
 <div class="table-scroll"><table class="items panel cat-table">
   <thead><tr><th>Table</th><th>Owner</th><th>Where</th><th class="num">Rows</th><th class="num">Size</th><th>Changed</th></tr></thead>
-  <tbody>{% for t in tables %}
+  <tbody>{% if not_yet %}<tr class="cat-part"><td colspan="6"><small class="muted">You don't have {{ 'this' if not_yet | length == 1 else 'these' }} yet</small></td></tr>
+    {% for p in not_yet %}<tr class="cat-not-yet"><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a> {% if p.cert.state %}{{ mark_badges(p.cert) }}{% endif %}{% if not (p.cert.state == 'promoted' or (p.cert.state == 'certified' and not p.cert.expired)) %} {{ uncertified_badge('This product') }}{% endif %}
+        {% if p.version.description %}<div class="cat-desc"><small class="muted">{{ p.version.description | truncate(140) }}</small></div>{% endif %}</td>
+      <td><small{% if not p.owner_name %} class="muted"{% endif %}>{{ p.owner_name or '—' }}</small></td>
+      <td colspan="4"><div class="cat-ask"><small class="muted">Data product{% if p.domain %} of {{ p.domain.name }}{% endif %} · version {{ p.version.version }}</small>
+        {% if p.asked %}<a href="/products/{{ p.id }}#subscribe"><small>Asked for, no answer yet</small></a>{% else %}<a role="button" class="small secondary" href="/products/{{ p.id }}#subscribe" aria-label="Ask for access to {{ p.name }}">Ask for access</a>{% endif %}</div></td></tr>{% endfor %}
+    {% if tables and not tables[0].by_meaning %}<tr class="cat-part"><td colspan="6"><small class="muted">You can read these</small></td></tr>{% endif %}{% endif %}
+  {% for t in tables %}
     {% if t.by_meaning and (loop.first or not loop.previtem.by_meaning) %}<tr class="cat-meaning-head"><td colspan="6"><small class="muted">Close in meaning: no word matched, but these may be what you're after</small></td></tr>{% endif %}
     {% if t.product %}<tr><td class="name"><a href="/products/{{ t.product.slug }}">{{ icon('product', 'sm') }} {{ t.product.name }}</a> <span class="badge">data product</span> {{ mark_badges(t.mark) }}
         {% if t.info.description %}<div class="cat-desc"><small class="muted">{{ t.info.description | truncate(140) }}</small></div>{% endif %}
@@ -44,6 +51,6 @@
       <td>{{ icon('lakehouse', 'sm') }} {{ t.lakehouse }}<div><small class="muted">{% if t.open %}<a href="/w/{{ t.pid }}">{{ t.workspace }}</a>{% else %}{{ t.workspace }}{% endif %}{% if t.domain %} · {{ t.domain.name }}{% endif %}{% if not t.open %} · <span title="Shared with you: you aren't a member of this workspace">not your workspace</span>{% endif %}</small></div></td>
       {% set f = t.facts %}<td class="num"><small>{{ '{:,}'.format(f.rows) if f and f.rows is not none else '' }}</small></td><td class="num"><small>{{ f.bytes | filesizeformat if f and f.bytes is not none else '' }}</small></td>
       <td><small{% if f %} title="As of {{ f.at | ts }}"{% endif %}>{{ f.changed | rel if f and f.changed else '' }}</small></td></tr>{% endif %}
-  {% else %}<tr><td colspan="6" class="muted">{{ 'Nothing matches.' if q or mark or tag or quality or limited or private or dom_filter or owner or described else 'No tables yet.' }}</td></tr>{% endfor %}</tbody>
+  {% else %}<tr><td colspan="6" class="muted">{{ 'No table you can read matches.' if not_yet else 'Nothing matches.' if q or mark or tag or quality or limited or private or dom_filter or owner or described else 'No tables yet.' }}</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endblock %}

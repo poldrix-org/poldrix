@@ -38,6 +38,7 @@ FIELDS = ("name", "to", "ref", "role", "member", "member_id", "user_id", "email"
 NAMES = {
     "POST /workspaces": "Created a workspace", "POST /rename": "Renamed the workspace", "POST /delete": "Deleted the workspace",
     "POST /workspaces/{pid}/restore": "Restored the workspace", "POST /workspaces/{pid}/purge": "Deleted the workspace for good",
+    "POST /joins/{rid}": "Answered a request to join the workspace",
     "POST /members": "Added a member", "POST /members/role": "Changed a member's role", "POST /members/remove": "Removed a member",
     "POST /lakehouses": "Created a lakehouse", "POST /lh/{catalog}/delete": "Deleted a lakehouse", "POST /lakehouses/{wid}/delete": "Deleted a lakehouse",
     "POST /lh/{catalog}/drop": "Dropped a table", "POST /lh/{catalog}/new-table": "Created a table",
@@ -170,6 +171,7 @@ NAMES.update({
     "POST /me/query-lens": "Switched between the visual and SQL view",
     "POST /products": "Drafted a data product",
     "POST /products/{ref}": "Changed a data product",
+    "POST /products/join": "Asked to join the workspaces of data products they own", "POST /products/hand-over": "Handed several data products to someone",
     "POST /products/{ref}/certify": "Certified or promoted a data product",
     "POST /products/{ref}/changes": "Said how subscribers move to a new version",
     "POST /products/{ref}/measure": "Measured a data product",

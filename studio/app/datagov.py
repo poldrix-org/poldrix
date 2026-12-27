@@ -18,6 +18,7 @@ import asyncio
 import datetime as dt
 import json
 import re
+import sqlite3
 import time
 
 from . import db
@@ -255,6 +256,10 @@ def set_workspace_domain(pid: str, did, who: str):
         d = domain(did)
         db.x("insert or replace into workspace_domains values (?,?,?,?)", pid, d["id"], who, time.time())
         db.x("update asset_info set domain_id=null where project_id=? and domain_id=?", pid, d["id"])     # (now simply the workspace's)
+    try:
+        db.x("delete from domain_proposals where project_id=?", pid)      # (settled: wsrequests.py)
+    except sqlite3.OperationalError:                      # (not set up)
+        pass
     if before or brands.of_workspace(pid):              # (its reports take the new domain's brand, or lose the old one's)
         brands.later([pid])
     return d
@@ -991,8 +996,9 @@ def issue_counts(problems: list[dict]) -> list[tuple[str, str, int]]:
 
 
 def by_severity(problems: list[dict]) -> list[dict]:
+    from . import privatedata
     order = list(ISSUES)
-    return sorted(problems, key=lambda p: (min(order.index(k) for k in p["kinds"]), -len(p["kinds"])))
+    return sorted(problems, key=lambda p: (min(order.index(k) for k in p["kinds"]), privatedata.worst(p.get("private") or []), -len(p["kinds"])))
 
 
 async def health(pid: str, today: dt.date | None = None) -> dict:
@@ -1063,7 +1069,8 @@ async def health(pid: str, today: dt.date | None = None) -> dict:
             add("copied", copyflags.text(f))
         if issues:
             out["problems"].append({"catalog": c, "schema": s, "table": t, "issues": issues, "kinds": kinds, "owner_sub": i["owner_sub"],
-                                    "steward_sub": i["steward_sub"], "domain_id": did})
+                                    "steward_sub": i["steward_sub"], "domain_id": did,
+                                    "private": private.get(name, []) if "private" in kinds else []})
     out["problems"] = by_severity(out["problems"])
     return out
 
@@ -1137,7 +1144,7 @@ async def todo(user, names: dict[str, str], known: dict[str, dict] | None = None
     for r in db.q("select distinct project_id from asset_info where owner_sub=? or steward_sub=?", user.sub, user.sub):
         pids.setdefault(r["project_id"], "table")
     out = []
-    from . import copyflags
+    from . import copyflags, privatedata
     for p_ in {r["project_id"] for r in db.q("select distinct project_id from cert_requests where status='open'")} | copyflags.pids_with_open():
         if p_ not in pids and (await _roles(p_)).get(user.sub) == "admin":   # (requests reach who can answer them; copies, the admins)
             pids[p_] = "admin"
@@ -1166,7 +1173,7 @@ async def todo(user, names: dict[str, str], known: dict[str, dict] | None = None
             out.append({"pid": pid, "workspace": names.get(pid, pid[:8]), **p, "why": "yours" if own else "your domain",
                         "role": role_of.get(p["domain_id"], "") if in_mine else ("admin" if ws_admin else "")})
     order = list(ISSUES)
-    return sorted(out, key=lambda r: (r["why"] != "yours", min(order.index(k) for k in r["kinds"]), r["workspace"].lower(), r["catalog"], r["schema"], r["table"]))
+    return sorted(out, key=lambda r: (r["why"] != "yours", min(order.index(k) for k in r["kinds"]), privatedata.worst(r.get("private") or []), r["workspace"].lower(), r["catalog"], r["schema"], r["table"]))
 
 
 _counts: dict[str, tuple[float, int]] = {}

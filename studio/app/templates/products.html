@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, mark_badges, uncertified_badge %}
+{% from "_macros.html" import icon, mark_badges, people_pick, uncertified_badge %}
 {% from "_quality_macros.html" import pct_text, score_class %}
 {% block title %}Data Products{% endblock %}
 {% block content %}
@@ -10,9 +10,9 @@
   {% if can_draft %}<div class="actions"><a role="button" href="/products/new">+ New data product</a></div>{% endif %}
 </div>
 
-{% set todo_total = (to_review | length) + (warranty_todo | length) + (to_decide | length) %}
+{% set todo_total = (to_review | length) + (warranty_todo | length) + (to_decide | length) + (strays.products | length) %}
 {% if todo_total %}
-<details class="panel products-todo-bar" id="products-todo">
+<details class="panel products-todo-bar" id="products-todo" open>
   <summary>
     <span class="products-todo-title"><b>Needs you</b> <span class="badge">{{ todo_total }}</span></span>
     <span class="products-todo-pills">
@@ -22,6 +22,21 @@
     </span>
   </summary>
   <div class="products-todo-body">
+  {% if strays.products %}{% set n = strays.products | length %}{% set k = (strays.ask + strays.asked) | length %}
+  <section class="products-todo prod-strays" aria-labelledby="h-strays">
+    <h2 id="h-strays">You own {{ n }} product{{ 's' if n != 1 }} but aren't in {{ 'their workspaces' if k > 1 else 'their workspace' if n > 1 else 'its workspace' }}</h2>
+    <p><small class="muted">{% for p in strays.products %}<a href="/products/{{ p.id }}">{{ p.name }}</a>{{ ' · ' if not loop.last }}{% endfor %}. Until this is settled, the domain owners get their warranty mails.</small></p>
+    {% if strays.asked %}<p><small>You asked to join {% for x in strays.asked %}{{ names.get(x, x) }}{{ ', ' if not loop.last }}{% endfor %}: {{ 'its' if strays.asked | length == 1 else 'their' }} admins haven't answered yet.</small></p>{% endif %}
+    <div class="prod-strays-acts">
+    {% if strays.ask %}<form method="post" action="/products/join" class="inline"><button type="submit" class="small">Ask to join the {{ strays.ask | length ~ ' workspaces' if strays.ask | length > 1 else 'workspace' }}</button></form>{% endif %}
+    {% if strays.hand %}{% set h = strays.hand | length %}<details class="prod-strays-hand"><summary class="btn small secondary" role="button">Hand {{ ('them all' if h == n else h ~ ' of them') if n > 1 else 'it' }} over…</summary>
+      <form method="post" action="/products/hand-over" data-confirm="Hand over {{ strays.hand | map(attribute='name') | join(', ') }}? The new owner gets {{ 'their' if h > 1 else 'its' }} warranty mails and access requests." data-confirm-yes="Hand over" data-confirm-no="Keep {{ 'them' if h > 1 else 'it' }}">
+        {% for p in strays.hand %}<label class="check"><input type="checkbox" name="product" value="{{ p.id }}" checked> {{ p.name }}</label>{% endfor %}
+        {{ people_pick("prod-hand-all", "Hand " ~ ("them" if h > 1 else "it") ~ " to", "person", required=true, only=true, placeholder="Type a name", cls="prod-hand-over") }}
+        <button type="submit" class="small">Hand over</button></form></details>
+    {% else %}<small class="muted">Only the domain's owners can hand {{ 'them' if n > 1 else 'it' }} to someone else.</small>{% endif %}</div>
+  </section>
+  {% endif %}
   {% if to_review %}
   <section class="products-todo" aria-labelledby="h-review">
     <h2 id="h-review">Waiting for your review <span class="badge">{{ to_review | length }}</span></h2>

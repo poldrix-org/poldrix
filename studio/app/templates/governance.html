@@ -16,12 +16,22 @@
 
 <section role="tabpanel" id="tab-todo" aria-labelledby="todo">
 
-<h2 id="todo" data-tour="todo">Your to-do {% if todo_all %}<small class="muted">({{ todo_all | length }})</small>{% endif %}</h2>
+<div class="list-head"><h2 id="todo" data-tour="todo">Your to-do {% if todo_all %}<small class="muted">({{ todo_all | length }})</small>{% endif %}</h2>
+  {% if owns_any %}<a href="/catalog?owner=me">All tables you own or steward →</a>{% endif %}</div>
+<p class="muted dlp-note"><small>The platform's private data policy: <b>{{ {'off': 'off', 'warn': 'warn', 'block': 'block until masked'}[dlp_p.level] }}</b>{% if user.kind == 'admin' %} (<a href="/admin/governance#policy">Configuration › Governance</a>){% else %}, set by the platform admins{% endif %}; a domain's owners may set a stricter one on the domain's page.</small></p>
+{% if answers %}<section class="st-needs card gov-waiting" aria-labelledby="waiting">
+  <div class="st-needs-head"><h2 id="waiting">Waiting for your answer <small class="muted">({{ answers | length }})</small></h2></div>
+  <ul>{% for a in answers %}<li><span class="status started">{% if a.at %}{{ (now() - a.at) | lasted }}{% else %}asked{% endif %}</span>
+    <div><b>{{ a.title }}</b>{% if a.where %} <small class="muted gov-where">{{ a.where }}</small>{% endif %}
+      <small class="muted">{{ a.who or 'Someone' }} {{ 'sent it for review' if a.kind == 'review' else 'asked' }}{% if a.note %}: “{{ a.note }}”{% else %}.{% endif %}</small></div>
+    <a role="button" class="small" href="{{ a.url }}" aria-label="Decide: {{ a.title }}">Decide</a></li>{% endfor %}</ul>
+</section>{% endif %}
+{% if answers and (todo_all or early) %}<h3 id="look-after">Tables to look after</h3>{% endif %}
 {% if todo_all or early %}
 {% set early_box %}<form method="get" action="/governance" class="gov-early">{% if issue %}<input type="hidden" name="issue" value="{{ issue }}">{% endif %}<label class="check"><input type="checkbox" name="all" value="1" {{ 'checked' if with_all }} onchange="this.form.submit()"> Also dev and test ({{ early }})</label></form>{% endset %}
 {% if counts %}{% call gov_chips(counts, issue, '/governance?all=1' if with_all else '/governance', 'todo') %}{% if early %}{{ early_box }}{% endif %}{% endcall %}
 {% else %}<p class="muted">Nothing in production needs you right now.</p>{{ early_box }}{% endif %}
-{% if todo %}<div class="scroll-list table-scroll"><table class="items panel" id="gov-todo">
+{% if todo %}<div class="scroll-list whole table-scroll"><table class="items panel" id="gov-todo">
   <caption class="sr-only">Tables that need you</caption>
   <thead><tr><th>Table</th><th>Workspace</th><th>Needs</th><th>Your role</th></tr></thead>
   <tbody>{% for t in todo %}{% if t.group %}{% set url = '/governance/several/' ~ t.pid ~ '/' ~ t.catalog ~ '/' ~ t.schema %}{% set gid = 'gg-' ~ loop.index %}
@@ -42,10 +52,8 @@
       <td>{{ gov_badges(t.pid, t, t.pid in visible) }}</td>
       <td><small class="muted">{{ 'Owner or steward' if t.why == 'yours' else ('Workspace admin' if t.role == 'admin' else 'Domain ' ~ (t.role or 'steward')) }}</small></td></tr>{% endif %}
   {% endfor %}</tbody></table></div>{% endif %}
-{% elif mine or owns_any %}<p class="muted">Nothing needs you right now.</p>
-{% else %}<p class="muted">Nothing yet: you see a to-do here once you're a domain's owner or steward, or a table's owner or steward.</p>{% endif %}
-
-{% if owns_any %}<p><a href="/catalog?owner=me">All tables you own or steward →</a></p>{% endif %}
+{% elif mine or owns_any %}<p class="muted">{{ 'No table needs' if answers else 'Nothing needs' }} you right now.</p>
+{% elif not answers %}<p class="muted">Nothing yet: you see a to-do here once you're a domain's owner or steward, or a table's owner or steward.</p>{% endif %}
 
 {% if share_todo %}<h3 id="share-todo">Table shares ending <small class="muted">({{ share_todo | length }})</small></h3>
 <div class="scroll-list table-scroll"><table class="items panel" id="share-todo-list">
@@ -67,8 +75,6 @@
       <td><small>{{ h.why | join(', ') }}</small></td>
       <td style="text-align:right">{% if h.product %}<a href="/products/{{ h.product.id }}">In {{ h.product.name }}</a> <small class="muted">readers can subscribe</small>{% else %}<a href="/products/new?ws={{ h.pid }}&lakehouse={{ h.catalog | urlencode }}&table={{ (h.schema ~ '.' ~ h.table) | urlencode }}">Draft a data product</a>{% endif %}</td></tr>
   {% endfor %}</tbody></table></div>{% endif %}
-
-<p class="muted dlp-note"><small>The platform's private data policy: <b>{{ {'off': 'off', 'warn': 'warn', 'block': 'block until masked'}[dlp_p.level] }}</b>{% if user.kind == 'admin' %} (<a href="/admin/governance#policy">Configuration › Governance</a>){% else %}, set by the platform admins{% endif %}; a domain's owners may set a stricter one on the domain's page.</small></p>
 
 </section>
 

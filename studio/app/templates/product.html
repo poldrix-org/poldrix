@@ -221,6 +221,11 @@
           <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/approve" class="inline"><button type="submit" class="small secondary" title="Make it active, if the products it's built on are">Try again</button></form>{% endif %}
           <form method="post" action="/products/{{ p.id }}/subs/{{ x.id }}/end" class="inline"><input name="reason" required maxlength="1000" placeholder="Why (mailed to its admins)" aria-label="Why it ends"><button type="submit" class="small secondary danger">End</button></form>
         {% endif %}</div></td></tr>
+      {% set a = asked.get(x.id) if asked else none %}{% if a %}<tr class="sub-asks"><td colspan="5"><dl class="notice kv">
+        <dt>Asked by</dt><dd>{{ x.accepted_by }}{% if a.role %}, {{ a.role }} in {{ a.where }}{% elif a.people is not none %}, who has no role in {{ a.where }} now{% endif %}{% if a.domain %} ({{ a.domain }}){% endif %}</dd>
+        <dt>Who gets to read it</dt><dd>{% if a.people is none %}Everyone in {{ a.where }}{% else %}{{ a.people }} {{ 'person' if a.people == 1 else 'people' }} in {{ a.where }}{% if a.pipelines %}, and its pipelines{% endif %}{% endif %}</dd>
+        <dt>What they see</dt><dd>{{ a.holds }}{% for t in a.sees %} {{ t }}{% endfor %}</dd>
+        <dt>Terms</dt><dd>{% if a.terms %}{{ a.terms | truncate(220) }} <small class="muted">accepted for the workspace</small>{% else %}Those of {{ x.terms_version }}, accepted for the workspace{% endif %}</dd></dl></td></tr>{% endif %}
     {% else %}<tr><td colspan="5" class="muted">No subscribers yet.</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>

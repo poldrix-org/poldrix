@@ -19,6 +19,7 @@ log = logging.getLogger("studio.privatedata")
 KINDS = {"email": "email addresses", "phone": "phone numbers", "iban": "bank accounts (IBAN)", "card": "card numbers",
          "bsn": "citizen numbers (BSN)", "ssn": "social security numbers (SSN)", "ip": "IP addresses",
          "postcode": "postcodes", "name": "people's names", "address": "addresses", "birth": "birthdays"}
+WORST_FIRST = ("bsn", "ssn", "card", "iban", "birth", "address", "phone", "email", "name", "postcode", "ip")    # (what hurts a person most when it leaks)
 SAMPLE, SHARE, MIN_VALUES, HOUR, PER_NIGHT = 500, 0.7, 3, 5, 300
 
 SCHEMA = """
@@ -291,6 +292,17 @@ def tables_with(pid: str) -> dict[str, list[str]]:
         if r["kind"] not in ks:
             ks.append(r["kind"])
     return out
+
+
+def worst(kinds) -> int:
+    """How serious the worst of these kinds is: 0 the most."""
+    return min((WORST_FIRST.index(k) for k in kinds if k in WORST_FIRST), default=len(WORST_FIRST))
+
+
+def in_words(kinds) -> str:
+    """"bank accounts (IBAN), phone numbers and email addresses", the worst first."""
+    w = [KINDS.get(k, k) for k in sorted(kinds, key=lambda k: worst([k]))]
+    return w[0] if len(w) == 1 else f"{', '.join(w[:-1])} and {w[-1]}" if w else ""
 
 
 async def dismiss(user, pid: str, catalog: str, schema: str, table: str, column: str, yes: bool):

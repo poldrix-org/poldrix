@@ -522,6 +522,23 @@ def _sources(pids, cats) -> dict[str, dict]:
     return out
 
 
+def in_products(cats) -> set[str]:
+    """The tables (lakehouse.schema.table, lower case) of these lakehouses in the latest version of a published product; not of
+    one whose versions are all retired."""
+    from . import productlife, products as pr
+    out: set[str] = set()
+    try:
+        for p in pr.all_products():
+            if p["catalog"] not in cats:
+                continue
+            v = pr.latest(p["id"])
+            if v and any(x["state"] != "retired" for x in productlife.lines(p["id"])):
+                out |= {f"{p['catalog']}.{t['schema']}.{t['table']}".lower() for t in v["tables"]}
+    except Exception as e:                                # noqa: BLE001 — (no products yet)
+        log.info("demand: products: %s", e)
+    return out
+
+
 def _consumers(m: Map) -> tuple[set[str], dict[str, dict[tuple, str]]]:
     """The workspaces the shares, shortcuts and product subscriptions reach, and each one's names for the source tables."""
     from . import lakefiles
@@ -786,8 +803,46 @@ KEEP = 60                                                  # seconds a map is ke
 _made: dict[str, tuple[float, dict]] = {}
 
 
+_read_by: dict[str, dict[str, dict[str, dict]]] = {}        # (with each map: {table: {workspace id: {"columns", "all"}}})
+
+
 def forget():
     _made.clear()
+    _read_by.clear()
+
+
+async def readers(user, catalog: str) -> dict:
+    """Who reads each table of a lakehouse, for its workspace's own people: {"see": may they open the demand map, "tables":
+    {"schema.table" (lower case): {"workspaces": n, "hidden": how many of them this person can't see, "of": its columns
+    or None, "by": [{"name", "columns", "all"}] of the others}}}. Everyone who may write in the workspace asks this; they get names of
+    the workspaces they're in, whoever may see the demand map gets them all (as there), and a workspace they can't see
+    only counts."""
+    from . import datagov, lakefiles, nbstore, services as svc
+    pid = lakefiles.project_of(catalog)
+    if not pid:
+        raise ApiError(f"No lakehouse {catalog!r}.")
+    try:
+        label, pids, cats = await may_see(user, "lakehouse", catalog)
+        see = True
+    except ApiError:
+        see = False
+        if not (await nbstore.access(user, pid))[1]:
+            raise ApiError("The people who may write in its workspace see who reads its tables.") from None
+        label, pids, cats = catalog, [pid], [catalog]
+    key = f"lakehouse:{catalog}"
+    if key not in _read_by or time.time() - _made.get(key, (0,))[0] >= KEEP:
+        _made[key] = (time.time(), await _make("lakehouse", catalog, label, pids, cats))
+    names = await datagov.workspace_names()
+    seen = set(names) if see else {w["project-id"] for w in await svc.my_workspaces(user)}
+    out = {}
+    for f, by in _read_by[key].items():
+        _, schema, table = f.split(".", 2)
+        known = datagov.known_columns(catalog, schema, table)
+        out[f"{schema}.{table}"] = {"workspaces": len(by), "hidden": sum(1 for ws in by if ws not in seen), "of": len(known) or None,
+                                    "used": None if any(x["all"] for x in by.values()) else len({c for x in by.values() for c in x["columns"]}),
+                                    "by": sorted(({"name": names[ws] if ws in seen else "", "columns": x["columns"], "all": x["all"]} for ws, x in by.items()),
+                                                 key=lambda x: (not x["name"], x["name"].lower()))}
+    return {"see": see, "tables": out}
 
 
 async def _make(kind: str, ref: str, label: str, pids: list[str], cats: list[str]) -> dict:
@@ -821,6 +876,12 @@ async def _make(kind: str, ref: str, label: str, pids: list[str], cats: list[str
                 m.add(ws, analyse(sql, n.resolver(catalog or None), known))
     await asyncio.to_thread(read_history)
     out = report(m, names)
+    _read_by[f"{kind}:{ref}"] = {f: {ws: {"columns": sorted(rd["columns"] - {"*"}), "all": "*" in rd["columns"]}
+                                     for ws, rd in m.reads.get(f, {}).items()} for f in m.sources}
+    held = in_products(cats)                              # (a candidate whose tables are all in a product: not made again)
+    old = [c for c in out["candidates"] if held.issuperset(c["tables"])]
+    out["candidates"] = [c for c in out["candidates"] if c not in old]
+    out["in_products"] = list(dict.fromkeys(t for c in old for t in c["tables"]))
     return {"scope": {"kind": kind, "ref": ref, "name": label, "workspaces": [names.get(p, p) for p in pids], "lakehouses": cats},
             "days": DAYS, **out, "limits": list(dict.fromkeys(skipped)) + LIMITS}
 

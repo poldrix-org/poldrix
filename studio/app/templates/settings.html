@@ -6,8 +6,8 @@
 {% set P = ws['project-id'] %}
 <div class="page-head"><div><h1>Workspace settings</h1><div class="sub">{{ ws['project-name'] }} · <code>{{ P }}</code></div></div>{% if can_manage %}<div class="actions"><a role="button" class="secondary" href="/w/{{ P }}/audit">Audit log</a><a role="button" class="secondary" href="/w/{{ P }}/insights">Query insights</a></div>{% endif %}</div>
 
-<nav class="chips settings-tabs" role="tablist" aria-label="Settings"><button type="button" class="chip active" role="tab" data-stab="general" aria-selected="true">General</button><button type="button" class="chip" role="tab" data-stab="members" aria-selected="false">Members</button>{% if can_manage %}<button type="button" class="chip" role="tab" data-stab="keys" aria-selected="false">Event keys{% if left_keys or left_kafka %} <span class="badge gov-issue" title="Made by people who left: keep or revoke">{{ (left_keys | length) + (left_kafka | length) }}</span>{% endif %}</button>{% endif %}<button type="button" class="chip" role="tab" data-stab="governance" aria-selected="false">Governance</button><button type="button" class="chip" role="tab" data-stab="features" aria-selected="false">Features</button><button type="button" class="chip" role="tab" data-stab="monitoring" aria-selected="false">Monitoring</button><button type="button" class="chip" role="tab" data-stab="transfer" aria-selected="false">Import / export</button></nav>
-<section class="stab" data-stab-panel="general" role="tabpanel">
+{# (opens on Members: what people come for; on General after a rename, which is told there) #}{% set first = 'general' if renamed or members is none else 'members' %}<nav class="chips settings-tabs" role="tablist" aria-label="Settings"><button type="button" class="chip{{ ' active' if first == 'general' }}" role="tab" data-stab="general" aria-selected="{{ 'true' if first == 'general' else 'false' }}">General</button><button type="button" class="chip{{ ' active' if first == 'members' }}" role="tab" data-stab="members" aria-selected="{{ 'true' if first == 'members' else 'false' }}">Members{% if joins %} <span class="badge gov-issue" title="Asking to join">{{ joins | length }}</span>{% endif %}</button>{% if can_manage %}<button type="button" class="chip" role="tab" data-stab="keys" aria-selected="false">Event keys{% if left_keys or left_kafka %} <span class="badge gov-issue" title="Made by people who left: keep or revoke">{{ (left_keys | length) + (left_kafka | length) }}</span>{% endif %}</button>{% endif %}<button type="button" class="chip" role="tab" data-stab="governance" aria-selected="false">Governance</button><button type="button" class="chip" role="tab" data-stab="features" aria-selected="false">Features</button><button type="button" class="chip" role="tab" data-stab="monitoring" aria-selected="false">Monitoring</button><button type="button" class="chip" role="tab" data-stab="transfer" aria-selected="false">Import / export</button></nav>
+<section class="stab" data-stab-panel="general" role="tabpanel"{{ ' hidden' if first != 'general' }}>
 <h2>Name</h2>
 {% if renamed %}<p class="notice">Renamed from <b>{{ renamed }}</b>. Code that uses the old name keeps working.</p>{% endif %}
 {% if can_manage %}
@@ -34,15 +34,16 @@
 </div>
 {% endif %}
 </section>
-<section class="stab" data-stab-panel="members" role="tabpanel" hidden>
+<section class="stab" data-stab-panel="members" role="tabpanel"{{ ' hidden' if first != 'members' }}>
 <h2>Members</h2>
 {% if members is none %}
   <p class="muted">You can't view this workspace's members.</p>
 {% else %}
 <table class="items panel">
   <thead><tr><th>Member</th><th>Role</th><th></th></tr></thead>
-  <tbody>{% for m in members %}
-    <tr><td>{{ m.name }}{% if m.email and m.email != m.name %}<br><small class="muted">{{ m.email }}</small>{% endif %}</td>
+  <tbody>{% set needed = {'identity': 'runs the pipelines and streams', 'operator': 'keeps the platform running', 'scanner': 'reads names and columns for the governance catalog'} %}
+  {% for m in members if m.service not in needed %}
+    <tr><td>{{ m.name }}{% if m.service %} <span class="badge">a program</span>{% endif %}{% if m.email and m.email != m.name %}<br><small class="muted">{{ m.email }}</small>{% endif %}</td>
       <td>{% if can_manage %}
         <form method="post" action="/w/{{ P }}/members/role" class="inline">
           <input type="hidden" name="member" value="{{ m.id }}">
@@ -51,8 +52,23 @@
         </form>{% else %}{{ m.role }}{% endif %}</td>
       <td>{% if can_manage %}<form method="post" action="/w/{{ P }}/members/remove" data-confirm="Remove {{ m.name }} from this workspace?">
         <input type="hidden" name="member" value="{{ m.id }}"><button class="small danger" type="submit">Remove</button></form>{% endif %}</td></tr>
-  {% endfor %}</tbody>
+  {% else %}<tr><td colspan="3" class="muted">Nobody yet.</td></tr>{% endfor %}</tbody>
 </table>
+{% set services = members | selectattr('service', 'in', needed) | list %}{% if services %}
+<h3 id="service-accounts">Service accounts</h3>
+<p class="muted set-services-why"><small>The platform needs these. Without the workspace identity no pipeline or stream runs.</small></p>
+<table class="items panel set-services">
+  <thead class="sr-only"><tr><th>Account</th><th>It</th><th>Role</th></tr></thead>
+  <tbody>{% for m in services %}<tr><td>{{ m.name }}</td><td><small class="muted">{{ needed[m.service] }}</small></td><td><span class="badge">{{ m.role }}</span></td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+{% if joins %}
+<h3 id="join-requests">Asking to join</h3>
+{% for j in joins %}<div class="card join-ask"><div><b>{{ j.name }}</b>{% if j.email %} <small class="muted">{{ j.email }}</small>{% endif %} <small class="muted">{{ j.at | rel }}</small>{% if j.why %}<div><small>{{ j.why }}</small></div>{% endif %}</div>
+  {% if j.sub == user.sub %}<small class="muted">Another admin answers.</small>{% else %}<div class="gov-row">
+  <form method="post" action="/w/{{ P }}/joins/{{ j.id }}" class="inline"><select name="role" aria-label="Role for {{ j.name }}">{% for r in roles %}<option {{ 'selected' if r == 'viewer' }}>{{ r }}</option>{% endfor %}</select><button type="submit" class="small">Let them in</button></form>
+  <form method="post" action="/w/{{ P }}/joins/{{ j.id }}" class="inline"><input name="reason" required maxlength="300" placeholder="Why not" aria-label="Why not"><button type="submit" class="small secondary">Decline</button></form></div>{% endif %}</div>{% endfor %}
+{% endif %}
 {% if invites_open %}
 <h3 style="margin-top:16px">Invitations</h3>
 <p class="muted" style="margin:0 0 6px"><small>Not signed in yet, so not members yet: they get their role at their first sign-in.
@@ -164,6 +180,7 @@
 <p class="muted"><small>How this workspace follows the platform's best practices: layout, names, readiness of shared data, copies, certification. Nothing here blocks anything; it says what to fix.</small></p>
 <div class="panel" hx-get="/w/{{ P }}/best-practices?part=1" hx-trigger="intersect once" hx-swap="innerHTML"><p class="muted">Counting…</p></div>
 <h2 id="domain">Domain</h2>
+{% if proposal %}<p class="notice">{{ proposal.by_name }} proposed <b>{{ proposal.domain }}</b> {{ proposal.at | rel }}: its owners confirm it.</p>{% endif %}
 <p class="muted"><small>A domain groups the workspaces of a business area under owners and stewards who look after its data's descriptions, owners and certification (<a href="/governance">Governance</a>). They don't get to see the data.</small></p>
 {% if can_manage and domains and not (ws_domain and not domain_free) %}
 <form method="post" action="/w/{{ P }}/domain" class="inline">

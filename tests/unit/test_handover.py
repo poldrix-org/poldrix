@@ -280,3 +280,32 @@ def test_the_form_opens_with_no_items():
     field = lambda form: re.search(r'<textarea name="items"[^>]*>(.*?)</textarea>', tpl.get_template("handover.html").render(  # noqa: E731
         request=req, user=None, nav_workspaces=[], lakehouses=[], plan=None, form=form, error="", past=[], names={}), re.S).group(1)
     assert field({"source": "lh"}) == "" and field({"source": "lh", "items": "pipeline:pl_x"}) == "pipeline:pl_x"
+
+
+def test_tables_are_ticked_or_typed_when_they_cant_be_listed(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as U
+    from app import datagov, db, services as svc
+    from app.main import tpl
+    from app.web import deployments
+    db.init()
+    db.x("delete from lakehouses where catalog='pick_lh'")
+    db.x("insert into lakehouses (catalog, project_id, warehouse_id) values ('pick_lh', 'p-pick', 'wh')")
+    allowed = {"read_grants"}
+
+    async def acts(user, pid):
+        return allowed
+
+    async def refresh(pid, force=False):
+        raise ApiError("away")                                     # (what Studio knows will do)
+    monkeypatch.setattr(svc, "allowed", acts)
+    monkeypatch.setattr(datagov, "refresh", refresh)
+    monkeypatch.setattr(datagov, "inventory", lambda pid: [("pick_lh", "dbo", "orders"), ("pick_lh", "dbo", "lines"), ("pick_lh", "product_x", "v"), ("other", "dbo", "t")])
+    show = lambda ticked: tpl.get_template("_handover_tables.html").render(                      # noqa: E731
+        pick=asyncio.run(deployments._handover_tables(U(sub="s"), "pick_lh", ticked)))
+    page = show(["dbo.orders", "dbo.gone"])
+    assert page.count('type="checkbox"') == 2 and page.count("checked") == 1 and "Not a table of pick_lh: dbo.gone" in page and "product_x" not in page
+    allowed.clear()
+    page = show(["dbo.orders"])
+    assert "<textarea" in page and "dbo.orders" in page and "type their names" in page
+    db.x("delete from lakehouses where catalog='pick_lh'")

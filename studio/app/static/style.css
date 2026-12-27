@@ -2149,7 +2149,7 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 .ho-list { max-height: 340px; overflow-y: auto; } .ho-list label.check { display: flex; gap: 8px; align-items: center; margin: 5px 0; } .ho-list label.check[hidden] { display: none; }
 .ho-list label.check span { min-width: 0; overflow-wrap: anywhere; } .ho-list label.check small { margin-left: auto; text-align: right; flex: none; max-width: 45%; }
 /* workspace settings: the accounts the platform needs, apart from the people */
-#service-accounts { margin: 18px 0 8px; } .set-services-why { margin: 0 0 8px; } .set-services td:last-child { width: 14%; }
+#service-accounts { margin: 18px 0 8px; } .set-services td:last-child { width: 14%; }
 /* a request to use a product: what saying yes means */
 .sub-asks > td { padding-top: 8px; } .sub-asks dl.notice.kv { margin: 0 0 6px; white-space: normal; }
 /* products somebody owns without being in their workspaces */
@@ -2218,3 +2218,8 @@ details.item-menu.drop { align-self: end; } details.item-menu.drop > summary { f
   .ws-items td.name > a { display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 26px); vertical-align: middle; } .ws-items td.name > a > span:last-child { overflow: hidden; text-overflow: ellipsis; } .ws-items td.name:has(.badge) > a { max-width: calc(100% - 130px); } }
 .ws-items .group-row small { font-weight: 400; }
 @media (max-width: 700px) { table.items tr.group-row > th { display: block; width: 100%; box-sizing: border-box; background: none; padding: 2px 0; border: 0; } }
+/* members: a person a line, the role changes behind its word */
+.sec-head h2 small, #join-requests small { font-weight: 400; font-size: 13px; } .members-list td { vertical-align: middle; } .members-list .role-now { white-space: nowrap; } .members-list .as-link { font-size: 13px; margin-left: 4px; } .members-list select { margin: 0; }
+form.member-add { margin-bottom: 14px; align-items: end; } section.member-add { margin-bottom: 14px; }
+@media (min-width: 701px) { .members-list th:nth-child(1) { width: 24%; } .members-list th:nth-child(2) { width: 42%; } }
+.sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 18px 0 10px; } .sec-head h2, .sec-head .sec-acts { margin: 0; } .members-list td form.inline { margin: 0; } .members-list td select { width: auto; }

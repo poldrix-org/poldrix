@@ -35,42 +35,64 @@
 {% endif %}
 </section>
 <section class="stab" data-stab-panel="members" role="tabpanel"{{ ' hidden' if first != 'members' }}>
-<h2>Members</h2>
+{% macro role_cell(id, name, role, action, field) %}{% if can_manage %}<span class="role-now"><span class="badge">{{ role }}</span> <button type="button" class="as-link" data-change-role aria-label="Change the role of {{ name }}">Change</button></span>
+        <form method="post" action="/w/{{ P }}/{{ action }}" class="inline" hidden><input type="hidden" name="{{ field }}" value="{{ id }}">
+          <select name="role" aria-label="Role of {{ name }}" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == role }}>{{ r }}</option>{% endfor %}{% if role not in roles %}<option selected>{{ role }}</option>{% endif %}</select></form>{% else %}<span class="badge">{{ role }}</span>{% endif %}{% endmacro %}
+{% set needed = {'identity': 'runs the pipelines and streams', 'operator': 'keeps the platform running', 'scanner': 'reads names and columns for the governance catalog'} %}
+{% set people_here = (members or []) | rejectattr('service', 'in', needed) | list %}
+{% set group_roles = group_roles | default([]) %}{% set taken = group_roles | map(attribute='group_id') | list %}{% set free = all_groups | default([]) | rejectattr('id', 'in', taken) | list %}
+{% if invite %}
+<div class="notice">{% if invite.emailed %}Invitation sent to <b>{{ invite.invited }}</b>: they set a password and 2FA from the email, then land in this workspace.
+{% else %}<b>{{ invite.invited }}</b> has an account now. Email isn't set up yet, so pass this on yourself: sign in at
+<code>{{ request.base_url }}</code> with their email and the temporary password <code>{{ invite.temporary_password }}</code> (shown only now). They choose their own password and set up 2FA at the first sign-in.{% endif %}</div>
+{% endif %}
+{% if joins %}
+<h2 id="join-requests">Asking to join <small class="muted">({{ joins | length }})</small></h2>
+{% for j in joins %}<div class="card join-ask"><div><b>{{ j.name }}</b>{% if j.email %} <small class="muted">{{ j.email }}</small>{% endif %} <small class="muted">{{ j.at | rel }}</small>{% if j.why %}<div><small>{{ j.why }}</small></div>{% endif %}</div>
+  {% if j.sub == user.sub %}<small class="muted">Another admin answers.</small>{% else %}<div class="gov-row">
+  <form method="post" action="/w/{{ P }}/joins/{{ j.id }}" class="inline"><select name="role" aria-label="Role for {{ j.name }}">{% for r in roles %}<option {{ 'selected' if r == 'viewer' }}>{{ r }}</option>{% endfor %}</select><button type="submit" class="small secondary">Let them in</button></form>
+  <form method="post" action="/w/{{ P }}/joins/{{ j.id }}" class="inline"><input name="reason" required maxlength="300" placeholder="Why not" aria-label="Why not"><button type="submit" class="small secondary">Decline</button></form></div>{% endif %}</div>{% endfor %}
+{% endif %}
+<div class="sec-head"><h2>Members{% if members is not none %} <small class="muted">({{ people_here | length }})</small>{% endif %}</h2>{% if can_manage %}<div class="sec-acts">
+  {% if free %}<button type="button" class="small secondary" data-opens="#add-group" aria-expanded="false" aria-controls="add-group">Give a group a role</button>{% endif %}
+  <button type="button" class="small" data-opens="#add-member" aria-expanded="false" aria-controls="add-member">+ Add someone</button></div>{% endif %}</div>
 {% if members is none %}
   <p class="muted">You can't view this workspace's members.</p>
 {% else %}
-<table class="items panel">
-  <thead><tr><th>Member</th><th>Role</th><th></th></tr></thead>
-  <tbody>{% set needed = {'identity': 'runs the pipelines and streams', 'operator': 'keeps the platform running', 'scanner': 'reads names and columns for the governance catalog'} %}
-  {% for m in members if m.service not in needed %}
-    <tr><td>{{ m.name }}{% if m.service %} <span class="badge">a program</span>{% endif %}{% if m.email and m.email != m.name %}<br><small class="muted">{{ m.email }}</small>{% endif %}</td>
-      <td>{% if can_manage %}
-        <form method="post" action="/w/{{ P }}/members/role" class="inline">
-          <input type="hidden" name="member" value="{{ m.id }}">
-          <select name="role" aria-label="Role" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == m.role }}>{{ r }}</option>{% endfor %}
-            {% if m.role not in roles %}<option selected>{{ m.role }}</option>{% endif %}</select>
-        </form>{% else %}{{ m.role }}{% endif %}</td>
-      <td>{% if can_manage %}<form method="post" action="/w/{{ P }}/members/remove" data-confirm="Remove {{ m.name }} from this workspace?">
-        <input type="hidden" name="member" value="{{ m.id }}"><button class="small danger" type="submit">Remove</button></form>{% endif %}</td></tr>
-  {% else %}<tr><td colspan="3" class="muted">Nobody yet.</td></tr>{% endfor %}</tbody>
-</table>
-{% set services = members | selectattr('service', 'in', needed) | list %}{% if services %}
-<h3 id="service-accounts">Service accounts</h3>
-<p class="muted set-services-why"><small>The platform needs these. Without the workspace identity no pipeline or stream runs.</small></p>
-<table class="items panel set-services">
-  <thead class="sr-only"><tr><th>Account</th><th>It</th><th>Role</th></tr></thead>
-  <tbody>{% for m in services %}<tr><td>{{ m.name }}</td><td><small class="muted">{{ needed[m.service] }}</small></td><td><span class="badge">{{ m.role }}</span></td></tr>{% endfor %}</tbody>
-</table>
+{% if can_manage and free %}<form method="post" action="/w/{{ P }}/group-roles" class="panel gov-row member-add" id="add-group" hidden>
+  <label>Group <select name="group" required>{% for g in free %}<option value="{{ g.id }}">{{ g.name }} ({{ g.members | length }})</option>{% endfor %}</select></label>
+  <label>Role <select name="role">{% for r in roles %}<option {{ 'selected' if r == 'viewer' }}>{{ r }}</option>{% endfor %}</select></label>
+  <button type="submit" class="small">Give the role</button></form>{% endif %}
+{% if can_manage %}
+{% set role_text = {'admin': 'Everything, people and settings too', 'member': 'A contributor who also adds and removes people',
+                    'contributor': 'Makes and changes items and data', 'viewer': 'Reads everything, changes nothing',
+                    'reader': "Sees the items; of the data, only what a lakehouse's data access roles give"} %}
+<section class="panel member-add" id="add-member" aria-labelledby="add-member-h" hidden>
+  <h3 id="add-member-h">Add someone to {{ ws['project-name'] }}</h3>
+  <form method="post" action="/w/{{ P }}/members">
+    {% if dir_on %}{{ people_pick("member-add", "Who", "email", required=true, placeholder="Type a name", cls="member-add-who") }}
+    {% else %}{{ people_pick("member-add", "Who", "email", required=true, outside="not on the platform yet: they're invited as a guest", placeholder="Type a name, or a new person's e-mail address", cls="member-add-who") }}{% endif %}
+    <fieldset class="role-pick"><legend>Role</legend>
+      {% for r in roles %}<label class="role-card"><input type="radio" name="role" value="{{ r }}" {{ 'checked' if r == 'contributor' }}>
+        <span><b>{{ r }}</b><small>{{ role_text.get(r, '') }}</small></span></label>{% endfor %}</fieldset>
+    <div class="gov-row">{% if dir_on %}<button type="submit">Add</button>
+      <small class="muted">People come from {{ dir_name }}. Someone who isn't here yet: give one of their directory groups a role (Give a group a role).</small>
+      {% else %}<button type="submit">Add or invite</button>
+      <small class="muted">Anyone on the platform is added now; a new person's e-mail address gets them an invitation (as a guest).</small>{% endif %}</div>
+  </form>
+</section>
 {% endif %}
-{% if joins %}
-<h3 id="join-requests">Asking to join</h3>
-{% for j in joins %}<div class="card join-ask"><div><b>{{ j.name }}</b>{% if j.email %} <small class="muted">{{ j.email }}</small>{% endif %} <small class="muted">{{ j.at | rel }}</small>{% if j.why %}<div><small>{{ j.why }}</small></div>{% endif %}</div>
-  {% if j.sub == user.sub %}<small class="muted">Another admin answers.</small>{% else %}<div class="gov-row">
-  <form method="post" action="/w/{{ P }}/joins/{{ j.id }}" class="inline"><select name="role" aria-label="Role for {{ j.name }}">{% for r in roles %}<option {{ 'selected' if r == 'viewer' }}>{{ r }}</option>{% endfor %}</select><button type="submit" class="small">Let them in</button></form>
-  <form method="post" action="/w/{{ P }}/joins/{{ j.id }}" class="inline"><input name="reason" required maxlength="300" placeholder="Why not" aria-label="Why not"><button type="submit" class="small secondary">Decline</button></form></div>{% endif %}</div>{% endfor %}
-{% endif %}
+<table class="items panel members-list">
+  <thead><tr><th>Member</th><th>E-mail</th><th>Role</th>{% if can_manage %}<th></th>{% endif %}</tr></thead>
+  <tbody>{% for rank in roles + [none] %}{% for m in people_here | sort(attribute='name') if m.role == rank or (rank is none and m.role not in roles) %}
+    <tr><td class="name">{{ m.name }}{% if m.service %} <span class="badge">a program</span>{% endif %}</td><td><small class="muted">{% if m.email and m.email != m.name %}{{ m.email }}{% endif %}</small></td>
+      <td>{{ role_cell(m.id, m.name, m.role, 'members/role', 'member') }}</td>
+      {% if can_manage %}<td class="item-actions"><details class="item-menu"><summary role="button" class="btn small secondary" aria-label="More for {{ m.name }}" title="More">⋯</summary><div class="menu-list"><form method="post" action="/w/{{ P }}/members/remove" data-confirm="Remove {{ m.name }} from this workspace?">
+        <input type="hidden" name="member" value="{{ m.id }}"><button class="small danger" type="submit">Remove from the workspace…</button></form></div></details></td>{% endif %}</tr>
+  {% endfor %}{% endfor %}{% if not people_here %}<tr><td colspan="4" class="muted">Nobody yet.</td></tr>{% endif %}</tbody>
+</table>
 {% if invites_open %}
-<h3 style="margin-top:16px">Invitations</h3>
+<h3 style="margin-top:16px">Invitations <small class="muted">({{ invites_open | length }})</small></h3>
 <p class="muted" style="margin:0 0 6px"><small>Not signed in yet, so not members yet: they get their role at their first sign-in.
   Revoke one nobody will use (a mistyped address, say): the invitation and its unused account go.</small></p>
 <table class="items panel">
@@ -82,51 +104,31 @@
   {% endfor %}</tbody>
 </table>
 {% endif %}
-{% if invite %}
-<div class="notice">{% if invite.emailed %}Invitation sent to <b>{{ invite.invited }}</b>: they set a password and 2FA from the email, then land in this workspace.
-{% else %}<b>{{ invite.invited }}</b> has an account now. Email isn't set up yet, so pass this on yourself: sign in at
-<code>{{ request.base_url }}</code> with their email and the temporary password <code>{{ invite.temporary_password }}</code> (shown only now). They choose their own password and set up 2FA at the first sign-in.{% endif %}</div>
-{% endif %}
 <h3 style="margin-top:16px" id="group-roles">Groups</h3>
-<p class="muted" style="margin:0 0 6px"><small>A role for everybody in a group{% if dir_on %} (brought in from {{ dir_name }}, or made in Configuration › People &amp; Groups){% else %} (made in Configuration › People &amp; Groups){% endif %}:
-  who joins the group gets it, who leaves loses it, within a minute. A role someone also has here by hand stays as it is.</small></p>
-{% set group_roles = group_roles | default([]) %}{% if group_roles %}<table class="items panel">
-  <thead><tr><th>Group</th><th>Role</th><th></th></tr></thead>
+{% if group_roles %}<p class="muted" style="margin:0 0 6px"><small>Who joins the group gets its role, who leaves loses it, within a minute. A role someone also has here by hand stays as it is.</small></p>
+<table class="items panel members-list">
+  <thead><tr><th>Group</th><th>People</th><th>Role</th>{% if can_manage %}<th></th>{% endif %}</tr></thead>
   <tbody>{% for g in group_roles %}
-    <tr><td>{{ g.name }}<br><small class="muted">{{ g.members }} {{ 'person' if g.members == 1 else 'people' }}{% if g.directory %} · from the directory{% endif %}</small></td>
-      <td>{% if can_manage %}<form method="post" action="/w/{{ P }}/group-roles" class="inline"><input type="hidden" name="group" value="{{ g.group_id }}">
-        <select name="role" aria-label="Role of {{ g.name }}" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == g.role }}>{{ r }}</option>{% endfor %}</select></form>
-        {% else %}{{ g.role }}{% endif %}</td>
-      <td>{% if can_manage %}<form method="post" action="/w/{{ P }}/group-roles" data-confirm="Take {{ g.name }}'s role away? The roles it gave go; a role someone has here by hand stays.">
-        <input type="hidden" name="group" value="{{ g.group_id }}"><input type="hidden" name="role" value=""><button class="small danger" type="submit">Take away</button></form>{% endif %}</td></tr>
-  {% endfor %}</tbody></table>{% else %}<p class="muted">No group has a role here.</p>{% endif %}
-{% set taken = group_roles | map(attribute='group_id') | list %}{% set free = all_groups | default([]) | rejectattr('id', 'in', taken) | list %}
-{% if can_manage and free %}<form method="post" action="/w/{{ P }}/group-roles" class="gov-row">
-  <label>Group <select name="group" required>{% for g in free %}<option value="{{ g.id }}">{{ g.name }} ({{ g.members | length }})</option>{% endfor %}</select></label>
-  <label>Role <select name="role">{% for r in roles %}<option {{ 'selected' if r == 'viewer' }}>{{ r }}</option>{% endfor %}</select></label>
-  <button type="submit" class="small">Give the role</button></form>{% endif %}
-{% if can_manage %}
-{% set role_text = {'admin': 'Everything, people and settings too', 'member': 'A contributor who also adds and removes people',
-                    'contributor': 'Makes and changes items and data', 'viewer': 'Reads everything, changes nothing',
-                    'reader': "Sees the items; of the data, only what a lakehouse's data access roles give"} %}
-<section class="panel member-add" id="add-member" aria-labelledby="add-member-h">
-  <h3 id="add-member-h">Add someone to {{ ws['project-name'] }}</h3>
-  <form method="post" action="/w/{{ P }}/members">
-    {% if dir_on %}{{ people_pick("member-add", "Who", "email", required=true, placeholder="Type a name", cls="member-add-who") }}
-    {% else %}{{ people_pick("member-add", "Who", "email", required=true, outside="not on the platform yet: they're invited as a guest", placeholder="Type a name, or a new person's e-mail address", cls="member-add-who") }}{% endif %}
-    <fieldset class="role-pick"><legend>Role</legend>
-      {% for r in roles %}<label class="role-card"><input type="radio" name="role" value="{{ r }}" {{ 'checked' if r == 'contributor' }}>
-        <span><b>{{ r }}</b><small>{{ role_text.get(r, '') }}</small></span></label>{% endfor %}</fieldset>
-    <div class="gov-row">{% if dir_on %}<button type="submit">Add</button>
-      <small class="muted">People come from {{ dir_name }}. Someone who isn't here yet: give one of their directory groups a role (Groups, above).</small>
-      {% else %}<button type="submit">Add or invite</button>
-      <small class="muted">Anyone on the platform is added now; a new person's e-mail address gets them an invitation (as a guest).</small>{% endif %}</div>
-  </form>
-</section>
+    <tr><td class="name">{{ g.name }}</td><td><small class="muted">{{ g.members }} {{ 'person' if g.members == 1 else 'people' }}{% if g.directory %} · from the directory{% endif %}</small></td>
+      <td>{{ role_cell(g.group_id, g.name, g.role, 'group-roles', 'group') }}</td>
+      {% if can_manage %}<td class="item-actions"><details class="item-menu"><summary role="button" class="btn small secondary" aria-label="More for {{ g.name }}" title="More">⋯</summary><div class="menu-list"><form method="post" action="/w/{{ P }}/group-roles" data-confirm="Take {{ g.name }}'s role away? The roles it gave go; a role someone has here by hand stays.">
+        <input type="hidden" name="group" value="{{ g.group_id }}"><input type="hidden" name="role" value=""><button class="small danger" type="submit">Take the role away…</button></form></div></details></td>{% endif %}</tr>
+  {% endfor %}</tbody></table>{% else %}<p class="muted">No group has a role here.{% if can_manage and not free %} Groups are made in Configuration › People &amp; Groups.{% endif %}</p>{% endif %}
+{% set services = members | selectattr('service', 'in', needed) | list %}{% if services %}
+<details class="panel fold-card" id="service-accounts"><summary>Service accounts <small class="muted">({{ services | length }}) the platform needs these to run pipelines and streams</small></summary>
+<table class="items set-services">
+  <thead class="sr-only"><tr><th>Account</th><th>It</th><th>Role</th></tr></thead>
+  <tbody>{% for m in services %}<tr><td>{{ m.name }}</td><td><small class="muted">{{ needed[m.service] }}</small></td><td><span class="badge">{{ m.role }}</span></td></tr>{% endfor %}</tbody>
+</table></details>
 {% endif %}
 {% endif %}
-
-
+<script>
+document.addEventListener("click", (e) => {            // "Change": the role as a choice, saved when it's picked
+  const b = e.target.closest?.("[data-change-role]"); if (!b) return;
+  const now = b.closest(".role-now"), form = now.nextElementSibling;
+  now.hidden = true; form.hidden = false; form.querySelector("select").focus();
+});
+</script>
 </section>
 {% if can_manage %}<section class="stab" data-stab-panel="keys" role="tabpanel" hidden>
 <h2 id="keys">Event keys</h2>

@@ -1,14 +1,6 @@
 {% set base = "/w/" ~ i.project_id ~ "/quality/incidents/" ~ i.id %}
 <section class="card" id="dq-affected"><h2>Who is affected</h2>
 {% if msg %}<p class="notice {{ 'error' if msg_bad else 'ok' }}">{{ msg }}</p>{% endif %}
-{% if a['items'] %}<div class="table-scroll"><table class="items dq-affected"><thead><tr><th>What</th><th>Kind</th><th>How</th><th>Owner</th></tr></thead><tbody>
-{% for x in a['items'] %}<tr><td><a href="{{ x.url }}"><b>{{ x.name | breakable }}</b></a></td><td><small>{{ kinds[x.kind] }}</small></td>
-  <td><small>{{ x.how }}{% if x.at %}, last <span title="{{ x.at | ts }}">{{ x.at | rel }}</span>{% endif %}</small></td>
-  <td><small>{% if x.answers %}{{ x.answers }}{% else %}<span class="muted">nobody yet</span>{% endif %}</small></td></tr>
-{% endfor %}</tbody></table></div>
-{% elif not a.hidden and a.reports %}<p class="muted">Nothing that Studio knows of reads this table: no table, lake view, report, semantic model, data agent or data product.</p>{% endif %}
-{% if a.hidden %}<p class="muted"><small>{{ 'And' if a['items'] }} {{ a.hidden }} {{ 'more in a workspace' if a.hidden == 1 else 'more in workspaces' }} you aren't in.</small></p>{% endif %}
-{% if not a.reports %}<p class="muted"><small>Reports couldn't be looked up just now: Superset didn't answer.</small></p>{% endif %}
 {% if may and a['items'] and i.state != 'closed' %}
 {% if who %}
 <form hx-post="{{ base }}/tell" hx-target="#dq-affected" hx-swap="outerHTML" hx-disabled-elt="find button" class="dq-tell">
@@ -26,4 +18,12 @@
 {% else %}<small class="muted">None of these has another owner to tell.</small>{% endif %}
 {% if i.told_at %}<small class="muted"> Told <span title="{{ i.told_at | ts }}">{{ i.told_at | rel }}</span> by {{ i.told_by }}.</small>{% endif %}
 {% endif %}
+{% if a['items'] %}<div class="table-scroll"><table class="items dq-affected"><thead><tr><th>What</th><th>Kind</th><th>How</th><th>Owner</th></tr></thead><tbody>
+{% for x in a['items'] %}<tr><td><a href="{{ x.url }}"><b>{{ x.name | breakable }}</b></a></td><td><small>{{ kinds[x.kind] }}</small></td>
+  <td><small>{{ x.how }}{% if x.at %}, last <span title="{{ x.at | ts }}">{{ x.at | rel }}</span>{% endif %}</small></td>
+  <td><small>{% if x.answers %}{{ x.answers }}{% else %}<span class="muted">nobody yet</span>{% endif %}</small></td></tr>
+{% endfor %}</tbody></table></div>
+{% elif not a.hidden and a.reports %}<p class="muted">Nothing that Studio knows of reads this table: no table, lake view, report, semantic model, data agent or data product.</p>{% endif %}
+{% if a.hidden %}<p class="muted"><small>{{ 'And' if a['items'] }} {{ a.hidden }} {{ 'more in a workspace' if a.hidden == 1 else 'more in workspaces' }} you aren't in.</small></p>{% endif %}
+{% if not a.reports %}<p class="muted"><small>Reports couldn't be looked up just now: Superset didn't answer.</small></p>{% endif %}
 </section>

@@ -34,7 +34,8 @@
 {% for c in i.checks %}<tr><td>{% if c.table %}<small class="muted">{{ c.table }}</small><br>{% endif %}{{ c.title }}{% if c.sql %}<details class="dq-sql"><summary><small>Details</small></summary>{% for v in c.sql %}<pre><code>{{ v }}</code></pre>{% endfor %}</details>{% endif %}</td>
   <td><small>{{ 'the cause' if c.role == 'cause' else 'affected (written from it)' }}{% if not c.failing %}, passing {{ c.ok_runs }}×{% endif %}</small></td>
   <td class="n">{{ pct_text(c.first_pct) }}<br><small class="muted">{{ c.first_at | rel }}</small></td><td class="n">{% if c.broken %}<span class="status started">can't run</span>{% else %}<b>{{ pct_text(c.last_pct) }}</b>{% endif %}</td><td class="n">{{ pct_text(c.worst_pct) }}</td>
-  <td>{{ sparkline(hist.get(c.check_id, []), 100, 140, 28) }}</td><td><small>{{ (c.broken[:1] | upper ~ c.broken[1:] ~ '.') if c.broken else c.text }}</small></td></tr>{% endfor %}
+  <td>{{ sparkline(hist.get(c.check_id, []), 100, 140, 28) }}</td><td><small>{% set f = failing.get(c.check_id) %}{% if f and not c.broken %}<a href="/w/{{ i.project_id }}/lh/{{ f.catalog }}?schema={{ f.schema_name | urlencode }}&table={{ f.table_name | urlencode }}#quality" title="Show the failing rows"
+    hx-get="/w/{{ i.project_id }}/lh/{{ f.catalog }}/table/quality/check?schema={{ f.schema_name | urlencode }}&table={{ f.table_name | urlencode }}&check={{ c.check_id }}" hx-target="#quality-detail" hx-swap="innerHTML show:top">{{ c.text }}</a>{% else %}{{ (c.broken[:1] | upper ~ c.broken[1:] ~ '.') if c.broken else c.text }}{% endif %}</small></td></tr>{% endfor %}
 </tbody></table>
 
 <section class="card" id="dq-affected" hx-get="/w/{{ i.project_id }}/quality/incidents/{{ i.id }}/affected" hx-trigger="load" hx-swap="outerHTML"><h2>Who is affected</h2><small class="muted">Looking up what reads this table…</small></section>

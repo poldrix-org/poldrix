@@ -51,7 +51,7 @@ async def _access_pane(request, user, pid, catalog, **extra):
     robots = {f"oidc~{r['sa_user_id']}" for r in db.q("select sa_user_id from identities")} | {f"oidc~{config.OPS_SUB}"}
     reads = [{**m, "writer": m["role"] in tablesecurity.WRITERS,
               "roles": [r["name"] for r in dataroles.of_lakehouse(catalog) if m["id"] in r["members"]]} for m in people if m["id"] not in robots]
-    limited = len([r for r in tablesecurity.list_for(pid) if r["catalog"] == catalog]) if manage else 0
+    limited = sorted((r["schema_name"], r["table_name"]) for r in tablesecurity.list_for(pid) if r["catalog"] == catalog) if manage else []
     roles = [dataroles.described(r, names) for r in dataroles.of_lakehouse(catalog)]
     return _part(request, "_lh_access.html", pid=pid, catalog=catalog, roles=roles, manage=manage, schemas=schemas,
                  readers=[m for m in people if m["role"] == "reader"], reads=reads, limited=limited,

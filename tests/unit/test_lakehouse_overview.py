@@ -75,8 +75,12 @@ def test_who_reads_it_now():
     ctx = dict(pid="p", catalog="lh", roles=[], manage=True, editing=0, schemas=[], readers=[], robots=[{"name": "Workspace identity", "role": "contributor"}],
                reads=[{"name": "Ann", "role": "admin", "writer": True, "roles": []}, {"name": "Bo", "role": "viewer", "writer": False, "roles": []},
                       {"name": "Cas", "role": "reader", "writer": False, "roles": ["Sales readers"]}, {"name": "Di", "role": "reader", "writer": False, "roles": []}])
-    html = lakehouse.tpl.env.get_template("_lh_access.html").render(limited=2, **ctx)
-    assert "every table, unmasked" in html and "every table, within row rules and masks" in html and "what Sales readers gives, within" in html
-    assert "nothing: no role above has them" in html and "Also with access: Workspace identity (contributor)" in html
-    assert "within row rules" not in lakehouse.tpl.env.get_template("_lh_access.html").render(limited=0, **ctx)
-    assert "Who reads it now" not in lakehouse.tpl.env.get_template("_lh_access.html").render(limited=0, **{**ctx, "manage": False})
+    import re
+    show = lambda **k: " ".join(re.sub(r"<[^>]+>", " ", lakehouse.tpl.env.get_template("_lh_access.html").render(**{**ctx, **k})).split())     # noqa: E731
+    text = show(limited=[("gold", "pay"), ("gold", "people")])
+    assert "Everything, unmasked (1) Ann admin Everything, within row rules and masks (1) Bo viewer Nothing or only parts (2) Cas reader what Sales readers gives, within" in text
+    assert "Di reader no role below has them" in text and "Also with access: Workspace identity (contributor)" in text and "2 tables have row rules or masks here gold.pay gold.people" in text
+    assert "None yet, so readers of this workspace read nothing here." in text
+    text = show(limited=[])
+    assert "Everything (2) Ann admin Bo viewer Nothing or only parts (2)" in text and "within row rules" not in text
+    assert "Who reads it now" not in show(limited=[], manage=False)

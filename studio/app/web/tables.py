@@ -29,9 +29,23 @@ async def _quality_tab(request, user, pid, catalog, schema, table, message="", e
     if q:
         q["checks"] = quality.worst_first(q["checks"])
     conns = [c["name"] for c in connections.list_for(pid) if c["kind"] in connections.QUERY_KINDS] if can_write else []
-    return _part(request, "_table_quality.html", user, pid=pid, catalog=catalog, schema=schema, table=table, q=q, columns=columns, can_write=can_write,
-                 state=quality.state(q["checks"]) if q else "", message=message, error=error, mail=mailer.enabled(), connections=conns,
+    return _part(request, "_table_quality.html", user, g=_grouped(q) if q else None, pid=pid, catalog=catalog, schema=schema, table=table, q=q, columns=columns, can_write=can_write,
+                 message=message, error=error, mail=mailer.enabled(), connections=conns,
                  kinds=qualityrules.KINDS, cant_run=quality.cant_run, dimensions=qualityrules.DIMENSIONS, incidents=_open_incidents(pid, q))
+
+
+def _grouped(q: dict) -> dict:
+    """The checks as the tab lists them: bad (fail, warn or can't run), good, new (not run yet); and dims, each dimension's %
+    with a colour that says how its checks stand, as in their own rows: red when one fails, however high the % is."""
+    out = {"bad": [], "good": [], "new": []}
+    for c in q["checks"]:
+        out["new" if not c["last"] else "good" if c["last"]["ok"] and not c["broken"] else "bad"].append(c)
+    dims = []
+    for d, pct in ((q.get("score") or {}).get("dimensions") or {}).items():
+        cs = [c for c in q["checks"] if c["dimension"] == d and c["last"]]
+        bad = [c for c in cs if c in out["bad"]]
+        dims.append((d, pct, "dq-none" if not cs else "dq-ok" if not bad else "dq-bad" if any(c["severity"] == "fail" and not c["broken"] for c in bad) else "dq-warn"))
+    return {**out, "dims": dims}
 
 
 def _open_incidents(pid, q) -> list:
@@ -381,7 +395,8 @@ async def quality_incident(request: Request, pid: str, iid: int, user: User = De
     hist = {c["check_id"]: [r["pct"] for r in reversed(db.q("select pct from quality_results where check_id=? and pct is not null order by id desc limit 30", c["check_id"]))]
             for c in i["checks"]}
     return await page(request, "quality_incident.html", user, ws=ws, i=i, hist=hist, may=await qualityincidents.may_act(user, i),
-                      explains=bool(_to_explain(pid, i)) and (await nbstore.access(user, pid))[1])
+                      explains=bool(_to_explain(pid, i)) and (await nbstore.access(user, pid))[1],
+                      failing={c["check_id"]: c for c in _to_explain(pid, i)})
 
 
 def _to_explain(pid: str, i: dict) -> list[dict]:
@@ -521,6 +536,7 @@ async def lh_table_lineage(request: Request, pid: str, catalog: str, schema: str
     except Exception as e:                           # noqa: BLE001 — the rest of the tab still shows, and says so
         print(f"studio: products of {catalog}.{schema}.{table}: {e!r}", flush=True)
         prods = None
+    from .. import products
     wss = await svc.workspaces(user)
     mine = {w["project-id"] for w in wss}
     folder_pid = {f: p for p, f in nbstore.folder_names(wss).items()}
@@ -552,7 +568,12 @@ async def lh_table_lineage(request: Request, pid: str, catalog: str, schema: str
             s, _, t = rest.partition(".")
             if where.get(lh) in mine:                # a link only where the person can go
                 it["url"], it["checked"] = f"/w/{where[lh]}/lh/{lh}?schema={quote(s)}&table={quote(t)}", True
-                it["product_view"] = bool(s.startswith("product_") and re.search(r"__v\d+_\d+$", t))
+                if s.startswith("product_") and re.search(r"__v\d+_\d+$", t):      # (a view of a product they subscribe to: its schema says no more)
+                    it["product_view"], it["shown"] = True, t
+                    it["product"] = next((p["name"] for p in products.all_products() if products.view_schema(p) == s), "")
+            if lh == catalog:                        # (the lakehouse only where it's another one)
+                it.setdefault("shown", rest)
+    lin["downstream"].sort(key=lambda it: not it.get("dash_id"))         # (reports, after the products; then tables)
     ups = lin["upstream"]
     stand = tablestate.checks(it["name"] for it in ups if it.get("checked"))
     for it in ups:

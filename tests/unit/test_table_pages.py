@@ -89,6 +89,15 @@ def test_lineage_shows_the_failing_table_first_and_when_each_changed(lake):
     assert way == ["shop_erp SQL Server, read by pl_bronze_erp_sales", "bronze_erp.sales changed 7 min ago", "silver.sales changed 7 min ago", "gold.fact_sales changed 7 min ago"]
 
 
+def test_lineage_names_a_product_views_product_and_leaves_out_its_own_lakehouse(lake):
+    db.x("insert into products (slug, name, project_id, catalog, status, tables) values ('codes', 'Reference codes', ?, 'finance', 'published', '[]')", FINANCE)
+    db.x("update lake_views set deps=? where schema_name='gold' and name='fact_sales'", json.dumps([["sales", "product_codes", "units__v1_2"], ["sales", "silver", "sales"], ["finance", "core", "ledger"]]))
+    tab = lake.get(f"{LH}/table/lineage?{FACT}").text
+    text = said(tab)
+    assert "Built from (3)" in text and "units__v1_2 from Reference codes" in text and "silver.sales" in text and "sales.silver.sales" not in text
+    assert "finance.core.ledger" in text and "Used by (1) gold.monthly lake view" in text
+
+
 def test_the_way_back_follows_the_freshness_column_else_the_newest_input(lake):
     lake.changed["sales.silver.customers"] = time.time()                          # (changed last, but the dates don't come from it)
     table_checks("sales.gold.fact_sales", FRESH)
@@ -182,10 +191,23 @@ def test_rules_and_shares_are_in_the_answer(web, monkeypatch):  # noqa: F811
 
 def test_the_quality_tabs_forms_open_on_request_once_there_are_checks(web):  # noqa: F811
     url = f"{LH}/table/quality?{FACT}"
-    assert 'id="quality-add">' in web.get(url).text                               # (nothing yet: the form is what the tab is for)
+    assert '<div id="quality-new">' in web.get(url).text                               # (nothing yet: the form is what the tab is for)
     table_checks("sales.gold.fact_sales", ("not_null", ["sale_id"], {}, 1, "fail", {}))
     page = web.get(url).text
-    assert 'id="quality-add" hidden>' in page and 'id="quality-settings" hidden>' in page and "No schedule: checked when somebody or a pipeline does it" in said(page)
+    assert '<div id="quality-new" hidden>' in page and 'id="quality-settings" hidden>' in page and "No schedule: checked when somebody or a pipeline does it" in said(page)
+
+
+def test_the_quality_tab_opens_what_fails_and_folds_the_rest(web):  # noqa: F811
+    fine = [("not_null", [c], {}, 1, "fail", {"pct": 100.0}) for c in ("sale_id", "day", "amount", "margin_pct")]
+    tid, ids = table_checks("sales.gold.fact_sales", FRESH[:5] + ({"pct": 44.0, "text": "newest value 3 hours ago"},), *fine, ("unique", ["sale_id"], {}, 0, "fail", {"pct": 90.0, "in_scope": 10, "passed": 9}))
+    db.x("insert into quality_checks (table_id, kind, columns, params, severity) values (?,'unique','[\"day\"]','{}','fail')", tid)
+    page = web.get(f"{LH}/table/quality?{FACT}").text
+    assert "1 fails 5 pass 1 not run yet score" in said(page)
+    assert re.findall(r'data-check="(\d+)" data-g="(\w+)"( hidden)?', page)[:2] == [(str(ids[-1]), "bad", ""), (str(ids[0]), "good", " hidden")]
+    assert re.findall(r'id="dq-under-(\d+)" hx-get', page) == [str(ids[-1])]                      # (only the failing one is looked up by itself)
+    assert "5 checks pass" in said(page) and "and 2 more" in said(page)
+    assert 'dq-ok" title="Timeliness' in page                    # (it passes: green, as in its row, whatever its %)
+    assert 'dq-bad" title="Uniqueness' in page
 
 
 # ── its governance information: read first, one fact saved at a time ──

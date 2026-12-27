@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Capacity{% endblock %}
-{% macro line(c, title, unit, sub='', room=none) %}<section class="cap-chart"><h3>{{ title }}</h3>
-{% if c %}{% if room %}<p class="cap-now"><b>{{ show(room.free, unit) }} free</b> <small class="muted">of {{ show(room.total, unit) }}</small>{% if room.grew is not none %}<span class="cap-grew{{ ' short' if room.short }}">{% if room.grew > 0 %}Grew {{ show(room.grew, unit) }}{% elif room.grew < 0 %}Shrank {{ show(-room.grew, unit) }}{% else %}Didn't grow{% endif %} in {{ room.over }}{% if room.short %}, more than is free{% endif %}</span>{% endif %}</p>
-{% else %}<p class="cap-now"><b>{{ show(c.now, unit) }}</b> <small class="muted">now · {{ show(c.avg, unit) }} on average · {{ show(c.max, unit) }} at most{{ sub }}</small></p>{% endif %}
+{% macro line(c, title, unit, sub='', room=none) %}<section class="cap-chart"><h2 class="as-h3">{{ title }}</h2>
+{% if c %}{% if room %}<p class="cap-now"><b>{{ show(room.free, unit) }} free</b> <small class="muted">of {{ show(room.total, unit) }}</small>{% if room.grew is not none %}<span class="cap-more cap-grew{{ ' short' if room.short }}">{% if room.grew > 0 %}Grew {{ show(room.grew, unit) }}{% elif room.grew < 0 %}Shrank {{ show(-room.grew, unit) }}{% else %}Didn't grow{% endif %} in {{ room.over }}{% if room.short %}, more than is free{% endif %}</span>{% else %}<span class="cap-more"></span>{% endif %}</p>
+{% else %}<p class="cap-now"><b>{{ show(c.now, unit) }}</b> <small class="muted">now{{ sub }}</small><small class="cap-more muted">{{ show(c.avg, unit) }} on average · {{ show(c.max, unit) }} at most</small></p>{% endif %}
 <div class="cap-plot" data-points='{{ c.points | tojson }}' data-unit="{{ unit }}"><span class="cap-top muted">{{ show(c.top, unit) }}</span>
 <svg viewBox="0 0 {{ c.w }} {{ c.h }}" preserveAspectRatio="none" role="img" aria-label="{{ title }}: {{ show(c.now, unit) }} now, {{ show(c.avg, unit) }} on average, {{ show(c.max, unit) }} at most"><line x1="0" x2="{{ c.w }}" y1="{{ c.h - 1 }}" y2="{{ c.h - 1 }}" class="axis"/><path d="{{ c.path }}"/><line class="cross" y1="0" y2="{{ c.h }}" hidden/></svg><span class="cap-tip" hidden></span></div>
 <p class="cap-ends muted"><small>{{ c.from | ts }}</small><small>{{ c.to | ts }}</small></p>
@@ -11,10 +11,10 @@
 {% block content %}
 <div class="page-head"><div><h1>Capacity</h1><div class="sub">What the platform and its workspaces use. Readings every minute, kept {{ days }} days.</div></div></div>
 <form class="filters" method="get" action="/admin/capacity"><label>Time <select name="range" onchange="this.form.submit()">{% for k, (l, _) in ranges.items() %}<option value="{{ k }}" {{ 'selected' if range == k }}>{{ l }}</option>{% endfor %}</select></label><label class="check"><input type="checkbox" name="tests" value="1" {{ 'checked' if tests }} onchange="this.form.submit()"> Also the tests'</label></form>
-<div class="cap-charts">{{ line(cpu, 'CPU, all cores', '%') }}{{ line(mem, 'Memory', 'bytes', ' · of ' ~ (mem_total | filesizeformat(true)) if mem_total else '') }}{{ line(disk, 'Disk', 'bytes', ' · of ' ~ (disk_total | filesizeformat(true)) if disk_total else '', room) }}</div>
+<div class="cap-charts">{{ line(cpu, 'CPU, all cores', '%') }}{{ line(mem, 'Memory', 'bytes', ' of ' ~ (mem_total | filesizeformat(true)) if mem_total else '') }}{{ line(disk, 'Disk', 'bytes', ' of ' ~ (disk_total | filesizeformat(true)) if disk_total else '', room) }}</div>
 
 {% macro how(what) %}<a href="https://github.com/poldrix-org/poldrix/blob/main/docs/operate.md#what-fills-the-disk" target="_blank" rel="noopener">{{ what }}</a>{% endmacro %}
-<section class="card cap-fills" id="fills"><h3>What fills the disk</h3>
+<section class="card cap-fills" id="fills"><h2 class="as-h3">What fills the disk</h2>
 {% if fills %}<div class="table-scroll"><table class="items"><thead><tr><th>What</th><th class="num">Now</th>{% if fills.over %}<th class="num">In {{ fills.over }}</th>{% endif %}<th></th></tr></thead><tbody>
 {% for r in fills.rows %}<tr><td class="name">{{ r.name }}</td><td class="n num">{{ r.bytes | filesizeformat(true) }}</td>
   {% if fills.over %}<td class="n num">{% if r.grew is not none %}<span{% if r.kind == fills.most %} class="cap-most" title="Grew most"{% endif %}>{{ '+' if r.grew > 0 else '−' if r.grew < 0 }}{{ r.grew | abs | filesizeformat(true) }}</span>{% endif %}</td>{% endif %}

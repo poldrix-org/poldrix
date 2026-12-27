@@ -16,7 +16,7 @@ import logging
 import struct
 import time
 
-from . import db
+from . import aiconfig, db
 
 log = logging.getLogger("studio.meaning")
 SCHEMA = "create table if not exists emb_cache (h text primary key, vec blob, at real);"
@@ -115,6 +115,7 @@ async def vectors(texts: list[str], budget: float = 20.0) -> list:
             break
         part = list(dict(todo[i:i + BATCH]).items())
         got = await _call(m, [t for _, t in part])
+        aiconfig.answered(m)
         now = time.time()
         with db.conn() as c:
             for (k, _), v in zip(part, got):

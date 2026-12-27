@@ -1186,7 +1186,7 @@ function agentAt(x, y) {                   // an agent's spark within 18 px of a
   return best;
 }
 
-// ── labels (HTML, at most ~30, collision-culled) ──────────────────────────
+// ── labels (HTML, at most ~40; where two would touch only the more important shows: the lists at the right name the rest) ──────────────────────────
 const labelBox = $("obs-labels"), labelEls = new Map();
 const _v = new THREE.Vector3();
 function labels(now) {
@@ -1202,7 +1202,7 @@ function labels(now) {
     want.push({ id: "ow" + o.ws, text: "⏱ " + nm, pos: o.pos.clone().add(new THREE.Vector3(0, 2.6, 0)), cls: "call own name", p: 150, align: "center", force: true }); }
   if (!SHOW) for (const p of people.values()) if (p.shown) want.push({ id: "pp" + p.id, text: "● " + p.who, pos: p.pos.clone().add(new THREE.Vector3(0, 2.6, 0)), cls: "call person name", p: 150, align: "center", force: true });
   for (const c of calls) if (c.until > simTime) want.push({ id: c.id, text: c.text, pos: c.pos.clone().add(new THREE.Vector3(0, 3.2, 0)), cls: "call " + c.cls, p: 100, align: "center", fade: Math.min(1, (c.until - simTime) / 0.6) });
-  for (const n of [hovered, selected]) if (n) want.push({ id: "n" + n.id, text: n.label + (n.table_count && !n.open ? ` · ${n.table_count} ${n.table_count === 1 ? "table" : "tables"}` : ""), pos: n.pos.clone().add(new THREE.Vector3(0, 2.2, 0)), cls: "node", p: 90, align: "center" });
+  for (const n of [hovered, selected]) if (n) want.push({ id: "n" + n.id, text: n.label + (n.table_count && !n.open ? ` · ${n.table_count} ${n.table_count === 1 ? "table" : "tables"}` : ""), pos: n.pos.clone().add(new THREE.Vector3(0, 2.2, 0)), cls: "node", p: 210, align: "center" });   // (what someone points at goes before every other)
   for (const a of agents.values()) if (a.thought && a.thought.until > simTime)
     want.push({ id: "th" + a.id, text: "“" + a.thought.text + "”", pos: a.pos.clone().add(new THREE.Vector3(0, 4.5, 0)), cls: "call thought", p: 95, align: "center", fade: Math.min(1, (a.thought.until - simTime) / 1.5) });
   if (!SHOW) for (const a of agents.values()) if (a.shown) want.push({ id: "ag" + a.id, text: "◆ " + a.who, pos: a.pos.clone().add(new THREE.Vector3(0, 2.6, 0)), cls: "call name", p: 150, align: "center", force: true });
@@ -1219,9 +1219,9 @@ function labels(now) {
     if (!el._w) { el.style.display = ""; el._w = el.offsetWidth; el._h = el.offsetHeight; }
     const sx = (_v.x + 1) / 2 * innerWidth, sy = (1 - _v.y) / 2 * innerHeight;
     const x = w.align === "right" ? sx - el._w : w.align === "center" ? sx - el._w / 2 : sx, y = sy - el._h / 2;
-    const r = [x - 3, y - 2, x + el._w + 3, y + el._h + 2];
-    if (!w.force && placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) continue;   // (forced: always shown)
-    placed.push(r); used.add(w.id);
+    const gap = el._on ? 1 : 5, r = [x - gap, y - gap, x + el._w + gap, y + el._h + gap];                    // (a hidden one needs more room to come back: no flicker at the edge)
+    if (placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) { el._on = false; continue; }
+    placed.push(r); used.add(w.id); el._on = true;
     el.style.display = ""; el.style.opacity = w.fade ?? 1;
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
@@ -1538,10 +1538,12 @@ if (SHOW) {
 }
 
 // ── the loop ──────────────────────────────────────────────────────────────
+const NARROW = matchMedia("(max-width: 820px)");
 let prev = performance.now() / 1000, frames = 0, frameMs = 0, lastTierCheck = 0, lastPaint = 0;
 function frame() {
   const now = performance.now() / 1000, dt = Math.min(0.1, now - prev); prev = now;
   if (!paused) simTime += dt;
+  if (NARROW.matches) return;                    // (a phone gets the lists, not the picture: nothing to draw)
   pMat.uniforms.uTime.value = simTime;
   if (membrane) {
     membrane.material.uniforms.uTime.value = simTime;

@@ -1,8 +1,8 @@
 {# The private data policy (dlp.py) of a scope: the platform's (/governance) or a domain's (/governance/domains/<id>).
    exposed (the platform's only) = dlp.exposed(), names = every workspace's name.
-   p = dlp.policy(scope); can = may change it; action = where the form posts; platform = the platform's level (on a domain). #}
-<section class="panel dlp-policy" id="policy" aria-labelledby="policy-h">
-  <h2 id="policy-h" style="margin-top:0">{% if scope_name is defined %}Private data policy of {{ scope_name }} <small class="muted">(this domain only)</small>{% else %}Private data policy <small class="muted">(the whole platform)</small>{% endif %}</h2>
+   titled = the page has its title already. p = dlp.policy(scope); can = may change it; action = where the form posts; platform = the platform's level (on a domain). #}
+<section class="panel dlp-policy" id="policy" {% if titled is defined %}aria-label="Private data policy"{% else %}aria-labelledby="policy-h"{% endif %}>
+  {% if titled is not defined %}<h2 id="policy-h" style="margin-top:0">{% if scope_name is defined %}Private data policy of {{ scope_name }} <small class="muted">(this domain only)</small>{% else %}Private data policy <small class="muted">(the whole platform)</small>{% endif %}</h2>{% endif %}
   <p class="muted"><small>What may happen with private columns (email addresses, phone numbers, bank accounts, names…) that
     aren't masked, when the data leaves its workspace: shared with another workspace, downloaded as CSV or Excel (from
     Studio, or exported from a report or SQL Lab), or read by an AI agent over MCP.

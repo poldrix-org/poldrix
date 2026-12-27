@@ -4,10 +4,11 @@
 {% block content %}
 <div class="page-head"><div><h1>Groups</h1>
   <div class="sub">Groups by role or team (Sales managers, Finance) used in workspace roles, domains, row rules and masks.
-    <details class="sub-more"><summary>How it works</summary><span>A table's row rules and masks can name a group instead of people one by one; whoever is in the group then, and views the workspace, is covered, and rules follow when people join or leave. A group gives nobody access to a workspace on its own. Groups are kept in Keycloak (under <code>poldrix-groups</code>), so company sign-in can fill them later.</span></details></div></div></div>
+    <details class="sub-more"><summary>How it works</summary><span>A table's row rules and masks can name a group instead of people one by one; whoever is in the group then, and views the workspace, is covered, and rules follow when people join or leave. A group gives nobody access to a workspace on its own. Groups are kept in Keycloak (under <code>poldrix-groups</code>), so company sign-in can fill them later.</span></details></div></div>
+  {% if dir_on %}<div class="actions"><button type="button" class="secondary" id="bring-in" aria-controls="directory-groups" aria-expanded="{{ 'true' if dir_q else 'false' }}">Bring in a group</button></div>{% endif %}</div>
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 {% if dir_on %}
-<section class="card" id="directory-groups" style="padding:12px 14px;margin:14px 0">
+<section class="card" id="directory-groups" style="padding:12px 14px;margin:14px 0"{% if not dir_q %} hidden{% endif %}>
   <h2 style="margin:0 0 6px">Bring in a directory group</h2>
   <p class="muted" style="margin:0 0 8px"><small>A group here whose members follow a group of {{ dir_name }} (nested groups too), within a
     minute. Its members change in the directory only. Give it a workspace role (a workspace's Settings › Members), make it a domain's
@@ -22,6 +23,14 @@
         <button class="small">Bring in</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>
   {% else %}<p class="muted">No directory group with a word starting with “{{ dir_q }}”.</p>{% endif %}{% endif %}
 </section>
+<script>
+(() => {
+  const b = document.getElementById("bring-in"), box = document.getElementById("directory-groups");
+  const show = (on) => { box.hidden = !on; b.setAttribute("aria-expanded", String(on)); if (on) box.querySelector("[name=dir_q]").focus(); };
+  b.addEventListener("click", () => show(box.hidden));
+  if (location.hash === "#directory-groups") show(true);
+})();
+</script>
 {% endif %}
 {% if not dir_on %}<form method="post" action="/admin/groups" class="gov-row" id="new-group">
   <label class="grow">New group <input name="name" required maxlength="80" placeholder="Sales managers" autocomplete="off"></label>
@@ -79,7 +88,7 @@
   addEventListener("hashchange", named); named();
 })();
 </script>
-{% else %}<p class="muted">No groups yet: make one above.</p>{% endif %}
+{% else %}<p class="muted">No groups yet: {{ 'bring one in' if dir_on else 'make one' }} above.</p>{% endif %}
 <small class="muted" style="display:block;margin-top:8px">Guests and creators can be put in a group here. Platform admins are put in groups in Keycloak's
   admin console.</small>
 {% endblock %}

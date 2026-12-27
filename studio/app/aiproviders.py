@@ -232,13 +232,17 @@ async def _anthropic(conn, system, messages, tools, call_tool):
 
 # ── the shared entry points ──────────────────────────────────────────────
 async def chat(conn, system, messages, tools, call_tool):
-    from . import tenant
+    from . import aiconfig, tenant
     if conn["provider"] != "ollama" and not tenant.on("external_ai"):    # (tenant settings: no data to an outside AI)
         yield _ev(t="error", v="AI models outside the platform are turned off here (a platform admin: Configuration > Tenant settings).")
         return
     run = {"ollama": _ollama, "openai": _openai, "anthropic": _anthropic}[conn["provider"]]
+    said = False
     try:
         async for ev in run(conn, system, messages, tools, call_tool):
+            if not said and ev["t"] in ("text", "tool"):                     # (it answers: Configuration > AI says when it last did)
+                said = True
+                aiconfig.answered(conn)
             yield ev
         yield _ev(t="done")
     except httpx.HTTPError as e:

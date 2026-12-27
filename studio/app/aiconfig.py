@@ -12,9 +12,12 @@ name an Ollama server and model (POLDRIX_AI_URL / POLDRIX_AI_MODEL in .env): whi
 start makes that the first one, the default, with AI on for everyone. After that, Configuration › AI & Runtime is where AI is set up.
 """
 import json
+import logging
 import time
 
 from . import config, crypto, db
+
+log = logging.getLogger("studio.ai")
 
 PROVIDERS = {
     "anthropic": {"label": "Anthropic (Claude)", "base_url": "", "model": "claude-opus-5-5", "key": True,
@@ -74,6 +77,7 @@ create table if not exists ai_models (
   id integer primary key autoincrement, name text, provider text, base_url text, model text,
   api_key text, options text default '{}', enabled integer default 1, created_by text, created_at real,
   last_test text);
+create table if not exists ai_answers (conn integer, model text, at real, primary key (conn, model));
 create table if not exists ai_settings (key text primary key, value text);
 create table if not exists ai_access (sub text primary key, enabled integer, by text, at real);
 """
@@ -175,12 +179,28 @@ def save(mid: int | None, data: dict, by: str) -> int:
 
 def delete(mid: int):
     db.x("delete from ai_models where id=?", int(mid))
+    db.x("delete from ai_answers where conn=?", int(mid))
     if setting("default_model") == str(mid):
         set_setting("default_model", "")
 
 
 def record_test(mid: int, result: dict):
     db.x("update ai_models set last_test=? where id=?", json.dumps({**result, "at": time.time()}), int(mid))
+
+
+def answered(conn: dict):
+    """A model just answered a call (chat, or vectors for search): when, per connection and model. Never in the caller's way."""
+    if not conn.get("id"):                                  # (a connection that isn't saved yet)
+        return
+    try:
+        db.x("insert into ai_answers (conn, model, at) values (?, ?, ?) on conflict(conn, model) do update set at=excluded.at", int(conn["id"]), conn["model"], time.time())
+    except Exception:                                      # noqa: BLE001
+        log.warning("when %s answered wasn't kept", conn.get("model"), exc_info=True)
+
+
+def last_answers() -> dict[int, dict]:
+    """{connection id: {at, model}}: the last time a model of each connection answered."""
+    return {r["conn"]: dict(r) for r in db.q("select conn, model, max(at) at from ai_answers group by conn")}
 
 
 def default_model(with_key: bool = False) -> dict | None:

@@ -56,22 +56,23 @@
   <div class="ai-model-head">
     <div><b>{{ m.name }}</b> {% if (m.id | string) == default_id %}<span class="badge" title="AI features use this model">default</span>{% endif %}
       {% if not m.enabled %}<span class="badge muted">disabled</span>{% endif %}
+      {% set l = last.get(m.id) %}<small class="muted">{% if l %}last answered {{ l.at | rel }}{% if l.model != m.model %} ({{ l.model }}){% endif %}{% else %}no answer recorded yet{% endif %}</small>
       <div class="meta">{{ providers[m.provider].label }} · <code>{{ m.model }}</code>{% if m.base_url %} · {{ m.base_url }}{% endif %}
         {% if providers[m.provider].key %} · {{ 'key stored' if m.has_key else 'no key' }}{% endif %}
         {% if m.options.num_ctx %} · context {{ m.options.num_ctx }}{% endif %}{% if m.options.effort %} · effort {{ m.options.effort }}{% endif %}</div>
       {% if m.last_test %}<div class="meta">Last test {{ m.last_test.at | ts }}: {% if m.last_test.ok %}<span class="ok">passed</span> · first answer {{ m.last_test.first_s }} s · {{ m.last_test.total_s }} s in all{% else %}<span class="error">failed</span>{% if m.last_test.error %}: {{ m.last_test.error }}{% endif %}{% endif %}</div>{% endif %}
     </div>
     <div class="ai-model-act">
-      <button class="small" hx-post="/admin/ai/models/{{ m.id }}/test" hx-target="#t{{ m.id }}" hx-indicator="#t{{ m.id }}-busy"
+      <button class="small secondary" hx-post="/admin/ai/models/{{ m.id }}/test" hx-target="#t{{ m.id }}" hx-indicator="#t{{ m.id }}-busy"
               title="Asks the model to call a test tool and use its result">Test</button>
       {% if (m.id | string) != default_id and m.enabled %}<form method="post" action="/admin/ai/models/{{ m.id }}/default" class="inline"><button class="small secondary">Make default</button></form>{% endif %}
       <a class="btn small secondary" href="/admin/ai?edit={{ m.id }}#ai-form">Edit</a>
-      <form method="post" action="/admin/ai/models/{{ m.id }}/delete" class="inline" data-confirm="Delete the connection {{ m.name }}? Its stored key goes too."><button class="small danger">Delete</button></form>
+      <details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="More for {{ m.name }}">⋯</summary><div class="menu-list" style="min-width:300px">
+        <form hx-post="/admin/ai/models/{{ m.id }}/test" hx-target="#t{{ m.id }}" hx-indicator="#t{{ m.id }}-busy" hx-on::before-request="this.closest('details').open = false">
+          <label>Try a prompt <input name="prompt" placeholder="Ask it anything" required maxlength="4000"></label><button class="small secondary">Send</button></form><hr>
+        <form method="post" action="/admin/ai/models/{{ m.id }}/delete" data-confirm="Delete the connection {{ m.name }}? Its stored key goes too."><button class="small danger">Delete</button></form></div></details>
     </div>
   </div>
-  <details class="ai-try"><summary>Try a prompt</summary>
-    <form hx-post="/admin/ai/models/{{ m.id }}/test" hx-target="#t{{ m.id }}" hx-indicator="#t{{ m.id }}-busy" class="inline">
-      <input name="prompt" placeholder="Ask it anything" required maxlength="4000" style="flex:1 1 auto"><button class="small">Send</button></form></details>
   <div class="ai-busy htmx-indicator" id="t{{ m.id }}-busy"><small class="muted">Waiting for the model…</small></div>
   <div id="t{{ m.id }}"></div>
 </div>
@@ -79,17 +80,16 @@
 <p class="muted">No models yet. Add one above: AI features stay hidden until there's a default model.</p>
 {% endfor %}
 
-<h2 id="features">What each AI use gets</h2>
-<p class="muted" style="margin-top:0"><small>Each use can have a model of its own: a connection above, or, for an Ollama connection, any model on
-its server. Without one it uses the default. The recommendations come from testing these uses on the models available
-(see docs/ai-models.md).</small></p>
 {% set d = models | selectattr('id', 'equalto', (default_id | int if default_id else -1)) | first %}
-{% if recommended and d %}<form method="post" action="/admin/ai/features" class="inline" style="margin-bottom:10px">
-  <input type="hidden" name="feature" value="*recommended"><button type="submit" class="secondary small">Use the recommended models</button>
-  <small class="muted">For every use whose recommended model is on an Ollama server above.</small></form>{% endif %}
-<table class="items panel">
-  <thead><tr><th>Use</th><th>Model</th><th>Recommended</th></tr></thead>
-  <tbody>{% for k, (label, what) in features.items() %}{% set c = choices[k] %}
+{% set away = namespace(uses=[]) %}{% for k in features %}{% set c = choices[k] %}{% if c and c.model and c.model not in on_server.get(c.conn, []) %}{% set away.uses = away.uses + [k] %}{% endif %}{% endfor %}
+{% set fine = namespace(uses=[]) %}{% for k in features if k not in away.uses and (recommended.get(k) or {}).as_is %}{% set fine.uses = fine.uses + [k] %}{% endfor %}
+{% set differ = (features | length) - (fine.uses | length) %}
+<div class="ai-head"><h2 id="features">What each AI use gets</h2>
+{% if recommended and d and differ %}<form method="post" action="/admin/ai/features" class="inline" style="margin-left:auto"><input type="hidden" name="feature" value="*recommended">
+  <button type="submit" class="secondary small" title="For every use whose recommended model is on an Ollama server above">Use the recommended models</button></form>{% endif %}</div>
+<div class="sub muted">Each use has a model of its own or the default. {% if not differ %}All are as we recommend after testing.{% elif fine.uses %}These differ from what we recommend after testing.{% endif %}
+  <details class="sub-more"><summary>How it works</summary><span>A use can have a connection above, or, for an Ollama connection, any model on its server. Without one it uses the default. The recommendations come from testing these uses on the models available (see docs/ai-models.md).</span></details></div>
+{% macro use(k) %}{% set label, what = features[k] %}{% set c = choices[k] %}
   <tr><td class="name">{{ label }}<div class="meta">{{ what }}</div></td>
     <td><form method="post" action="/admin/ai/features" class="inline">
       <input type="hidden" name="feature" value="{{ k }}">
@@ -106,9 +106,19 @@ its server. Without one it uses the default. The recommendations come from testi
         {% endfor %}
         {% if c and c.model and c.model not in on_server.get(c.conn, []) %}<option selected value="{{ c.conn }}|{{ c.model }}">{{ c.model }} (not on its server now)</option>{% endif %}
       </select></form></td>
-    <td>{% set r = recommended.get(k) %}{% if r and r.as_is %}<span class="muted" title="{{ r.model }}. {{ r.why }}">✓ as recommended</span>{% elif r %}{% if r.gets %}<span class="badge">differs</span> {% endif %}recommended: <code>{{ r.model }}</code><div class="meta">{{ r.why }}</div>{% endif %}</td></tr>
-  {% endfor %}</tbody>
+    <td>{% set r = recommended.get(k) %}{% if k in away.uses %}<span class="badge gov-issue">not on its server now</span> {% endif %}{% if r and r.as_is %}<span class="muted" title="{{ r.model }}. {{ r.why }}">✓ as recommended</span>{% elif r %}{% if r.gets %}<span class="badge">differs</span> {% endif %}recommended: <code>{{ r.model }}</code><div class="meta">{{ r.why }}</div>{% endif %}</td></tr>
+{% endmacro %}
+<table class="items panel ai-uses">
+  <thead><tr><th>Use</th><th>Model</th><th>Recommended</th></tr></thead>
+  <tbody>{% for k in features if k not in fine.uses %}{{ use(k) }}{% endfor %}
+  {% if fine.uses %}<tr class="ai-fine"><td colspan="3"><button type="button" class="linklike" aria-expanded="false" aria-controls="ai-as-recommended"><span class="tw" aria-hidden="true"></span><b>{{ fine.uses | length }} as recommended</b>
+    <small class="muted">{% for k in fine.uses[:4] %}{{ features[k][0] }}{{ ' · ' if not loop.last }}{% endfor %}{% if fine.uses | length > 4 %} and {{ fine.uses | length - 4 }} more{% endif %}</small></button></td></tr>{% endif %}</tbody>
+  {% if fine.uses %}<tbody id="ai-as-recommended" hidden>{% for k in fine.uses %}{{ use(k) }}{% endfor %}</tbody>{% endif %}
 </table>
+<script>
+document.querySelector(".ai-fine button")?.addEventListener("click", (e) => {
+  const b = e.currentTarget, on = b.getAttribute("aria-expanded") !== "true"; b.setAttribute("aria-expanded", String(on)); document.getElementById("ai-as-recommended").hidden = !on; });
+</script>
 </div>
 
 <div data-part-panel="evals" hidden>

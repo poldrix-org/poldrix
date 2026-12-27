@@ -693,11 +693,12 @@ def leaver(web, monkeypatch):
 
 def test_people_say_what_they_look_after_and_who_left_comes_first(leaver):
     html = leaver.get("/admin/people").text
-    rows = re.findall(r"<tr>.*?</tr>", html[html.index("<tbody>"):], re.S)
+    rows = re.findall(r"<tr data-name.*?</tr>", html, re.S)
     assert [("Sam Old" in r, "Lee &lt;Gone&gt;" in r, "Noor Haddad" in r) for r in rows] == [(True, False, False), (False, True, False), (False, False, True)]
     assert "3 tables, 1 product still theirs" in rows[0] and "also steward of 1 table, 1 domain role" in rows[0] and "Hand over…" in rows[0] and "Enable" in rows[0]
+    assert "0 of " in rows[0] and "/quota" in rows[0] and "Workspaces they may create" in rows[0] and "/kind" not in rows[2] and "/enabled" not in rows[2] and "Reset 2FA" in rows[2]   # (noor: the directory's)
     assert "their account is gone" in rows[1] and "1 table still theirs" in rows[1] and "nothing" in rows[2] and "Hand over" not in rows[2]
-    assert html.count("People from the directory are disabled and enabled there.") == 1 and "Disabled and enabled in the directory" not in html
+    assert html.count("are disabled and enabled there.") == 1
 
 
 def test_handing_over_shows_first_changes_what_it_may_and_says_what_not(leaver):
@@ -778,7 +779,7 @@ def test_an_account_keycloak_wont_speak_of_is_handed_over_once_someone_says_it_w
     monkeypatch.setattr(people, "_kc", kc)
     db.x("update asset_info set project_id='w-log' where owner_sub=?", GONE)
     url = f"/admin/people/{GONE}/hand-over"
-    rows = re.findall(r"<tr>.*?</tr>", leaver.get("/admin/people").text, re.S)
+    rows = re.findall(r"<tr data-name.*?</tr>", leaver.get("/admin/people").text, re.S)
     assert ["No account found" in r for r in rows if "Lee &lt;Gone&gt;" in r] == [True]
     ask = leaver.get(url, params={"to": "noor@example.org"}).text
     assert 'name="deleted"' in ask and "no account found" in ask and "not by you" not in ask

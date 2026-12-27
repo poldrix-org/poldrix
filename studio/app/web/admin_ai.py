@@ -36,7 +36,7 @@ async def admin_ai(request: Request, edit: int = 0, new: str = "", user: User = 
                 on_server[m["id"]] = await asyncio.wait_for(aiproviders.list_models(aiconfig.model(m["id"], True)), 5)
             except Exception:                              # noqa: BLE001 — server away: its own model still is
                 on_server[m["id"]] = []
-    return await page(request, "admin_ai.html", user, models=aiconfig.models(), providers=aiconfig.PROVIDERS,
+    return await page(request, "admin_ai.html", user, models=aiconfig.models(), last=aiconfig.last_answers(), providers=aiconfig.PROVIDERS,
                       default_id=aiconfig.setting("default_model"), access_default=aiconfig.access_default(),
                       overrides=aiconfig.overrides(), people=everyone, edit=aiconfig.model(edit) if edit else None,
                       new=new if new in aiconfig.PROVIDERS else "", features=aiconfig.FEATURES,

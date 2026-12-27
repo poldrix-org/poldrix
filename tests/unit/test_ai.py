@@ -236,3 +236,29 @@ def test_admin_pages_admin_only_and_test_button(ai, monkeypatch):
             assert not ai.allowed(ALICE) and ai.allowed(ADMIN)
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_when_a_model_last_answered_comes_from_real_calls(ai, monkeypatch):
+    """Any use that gets an answer counts, per connection and model; a refusal doesn't, nor does a connection that isn't saved."""
+    import asyncio
+    from app import aiproviders
+    mid = ai.save(None, {"name": "Local", "provider": "ollama", "model": "gemma4:26b", "base_url": "http://ollama:11434", "enabled": True, "options": {}}, "t")
+    says = {"ev": {"t": "error", "v": "busy"}}
+
+    async def fake(conn, *a):
+        yield says["ev"]
+        yield says["ev"]
+    monkeypatch.setattr(aiproviders, "_ollama", fake)
+
+    async def ask(conn):
+        return [e async for e in aiproviders.chat(conn, "s", [], [], None)]
+    asyncio.run(ask(ai.model(mid)))
+    assert mid not in ai.last_answers()
+    says["ev"] = {"t": "text", "v": "hello"}
+    assert [e["t"] for e in asyncio.run(ask({**ai.model(mid), "model": "qwen4"}))] == ["text", "text", "done"]
+    assert ai.last_answers()[mid]["model"] == "qwen4" and ai.last_answers()[mid]["at"] > 0
+    before = ai.last_answers()
+    asyncio.run(ask({"provider": "ollama", "model": "x", "options": {}}))
+    assert ai.last_answers() == before
+    ai.delete(mid)
+    assert mid not in ai.last_answers()

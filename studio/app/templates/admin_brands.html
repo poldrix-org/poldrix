@@ -22,11 +22,11 @@
   {% if edit_brand is none %}<p style="margin-top:10px"><a role="button" class="secondary small" href="/admin/brands?brand=new">New brand</a></p>
   {% else %}{% set b = edit_brand %}
   <form method="post" action="/admin/brands" class="brand-form" style="margin-top:12px">
-    <h3 style="margin:0 0 8px">{{ ('Change ' ~ b.name) if b.id else 'New brand' }}</h3>
+    <h2 class="as-h3" style="margin:0 0 8px">{{ ('Change ' ~ b.name) if b.id else 'New brand' }}</h2>
     {% if b.id %}<input type="hidden" name="id" value="{{ b.id }}">{% endif %}
     <div class="filters" style="align-items:end">
       <label>Name <input name="name" required maxlength="60" value="{{ b.name or '' }}" placeholder="Wide World Importers"></label>
-      <label>Primary colour <input type="color" name="primary" value="{{ b.primary or '#0f7b6c' }}"></label>
+      <label>Primary colour <span class="colour"><input type="color" name="primary" value="{{ b.primary or '#0f7b6c' }}"><code aria-hidden="true"></code></span></label>
       <label>Light or dark <select name="base">
         <option value="" {{ 'selected' if not b.base }}>As the viewer's browser has it</option>
         <option value="light" {{ 'selected' if b.base == 'light' }}>Light</option>
@@ -36,7 +36,7 @@
     <div class="filters" style="align-items:end">
       {% for key, label in [('background', 'Background'), ('secondary_background', 'Secondary background'), ('text', 'Text')] %}
       <label><span><input type="checkbox" name="use_{{ key }}" value="1" {{ 'checked' if b[key] }}> {{ label }}</span>
-        <input type="color" name="{{ key }}" value="{{ b[key] or ('#262730' if key == 'text' else '#ffffff' if key == 'background' else '#f0f2f6') }}"></label>{% endfor %}
+        <span class="colour"><input type="color" name="{{ key }}" value="{{ b[key] or ('#262730' if key == 'text' else '#ffffff' if key == 'background' else '#f0f2f6') }}"><code aria-hidden="true"></code></span></label>{% endfor %}
     </div>
     <label>Chart palette <small class="muted">(3 to 10 colours, #RRGGBB, in order)</small>
       <input name="palette" class="code" required value="{{ (b.palette or []) | join(', ') }}" placeholder="#1f4e79, #2e86c1, #f39c12, #27ae60, #c0392b"></label>
@@ -61,7 +61,7 @@
   <form method="post" action="/admin/ai-apps" class="filters" style="align-items:end">
     <input type="hidden" name="what" value="theme">
     <input type="hidden" name="return_to" value="/admin/brands#theme">
-    <label>Primary colour <input type="color" name="primary" value="{{ app_theme.primaryColor }}"></label>
+    <label>Primary colour <span class="colour"><input type="color" name="primary" value="{{ app_theme.primaryColor }}"><code aria-hidden="true"></code></span></label>
     <label>Light or dark <select name="base">
       <option value="" {{ 'selected' if not app_theme.base }}>As the viewer's browser has it</option>
       <option value="light" {{ 'selected' if app_theme.base == 'light' }}>Light</option>
@@ -73,6 +73,7 @@
 {% endif %}
 
 <style>
+.colour { display: flex; gap: 8px; align-items: center; min-height: 36px; } .colour input[type=color] { width: 56px; min-width: 0; height: 36px; padding: 3px; margin: 0; flex: none; }
 .swatch { display: inline-block; width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); vertical-align: middle; }
 .swatch.small { width: 12px; height: 12px; margin-left: 2px; }
 .brand-logo { max-height: 28px; max-width: 140px; vertical-align: middle; }
@@ -85,6 +86,8 @@
 <script>
 (() => {
   const el = (t, text) => { const e = document.createElement(t); if (text !== undefined) e.textContent = text; return e; };
+  // each colour with its code beside it
+  document.querySelectorAll(".colour input").forEach((i) => { const say = () => { i.nextElementSibling.textContent = i.value; }; i.addEventListener("input", say); say(); });
   // brands: swatches of the palette; the logo and icon as they'd be saved (Studio sanitizes them: what's refused says why)
   const pal = document.querySelector(".brand-form input[name=palette]"), sw = document.querySelector(".brand-swatches");
   if (pal && sw) {

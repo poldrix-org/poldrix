@@ -22,7 +22,7 @@
     <textarea name="text" rows="16" maxlength="20000" class="code" spellcheck="true" aria-label="{{ title }} (Markdown)">{{ d.text }}</textarea>
     <div class="guide-preview" hidden></div>
     <div class="actions" style="justify-content:flex-start;align-items:center">
-      <button type="submit">Save</button>
+      <button type="submit" class="secondary guide-save">Save</button>
       <button type="submit" name="reset" value="1" class="secondary" formnovalidate
         title="Back to the text proposed with the platform (the current one is kept in the history)">Use the proposed text</button>
       {% if d.history %}<details class="guide-hist"><summary class="muted">Earlier versions ({{ d.history | length }})</summary>
@@ -63,7 +63,7 @@ viewing them.)</small></p>
   <form method="post" action="/admin/ai-apps/packages" class="filters" style="align-items:end;margin-top:10px">
     <label>Package (as on PyPI) <input name="name" required maxlength="100" placeholder="scikit-learn"></label>
     <label>Version <small class="muted">(empty: the latest)</small><input name="version" maxlength="40" placeholder="1.5.2"></label>
-    <button type="submit">Approve and install</button>
+    <button type="submit" class="secondary">Approve and install</button>
   </form>
 </section>
 
@@ -87,7 +87,7 @@ viewing them.)</small></p>
     <input type="hidden" name="target" value="functions">
     <label>Package (as on PyPI) <input name="name" required maxlength="100" placeholder="scipy"></label>
     <label>Version <small class="muted">(empty: the latest)</small><input name="version" maxlength="40" placeholder="1.14.1"></label>
-    <button type="submit">Approve for functions</button>
+    <button type="submit" class="secondary">Approve for functions</button>
   </form>
 </section>
 </div>
@@ -97,7 +97,7 @@ viewing them.)</small></p>
 .guide-tabs { display: flex; gap: 4px; align-items: center; margin-bottom: 6px; }
 .guide-tabs [role=tab] { margin: 0; background: transparent; border: 1px solid transparent; color: var(--muted); padding: 4px 12px; font-size: 13px; }
 .guide-tabs [role=tab][aria-selected=true] { border-color: var(--border); background: var(--panel-2); color: var(--text); font-weight: 600; }
-.guide textarea { width: 100%; font-size: 13px; line-height: 1.5; resize: vertical; }
+.guide textarea { field-sizing: content; min-height: 200px; overflow-y: hidden; width: 100%; font-size: 13px; line-height: 1.5; resize: vertical; }
 .guide-preview { border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 18px; max-height: 560px; overflow: auto; background: var(--bg); }
 .guide-preview h1 { font-size: 20px; } .guide-preview h2 { font-size: 16px; margin-top: 18px; } .guide-preview li { margin: 2px 0; }
 .guide-hist { margin-left: auto; } .guide-hist ul { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
@@ -135,12 +135,14 @@ viewing them.)</small></p>
   document.querySelectorAll(".guide-form").forEach((form) => {
     const ta = form.querySelector("textarea"), pv = form.querySelector(".guide-preview"), count = form.querySelector(".guide-count");
     const tabs = [...form.querySelectorAll("[role=tab]")];
-    const n = () => { count.textContent = `${ta.value.length.toLocaleString()} / 20,000`; };
+    // the field is as tall as its text (browsers without field-sizing: measured); Save turns green once something changed
+    const grow = () => { if (CSS.supports("field-sizing", "content") || !ta.offsetParent) return; const y = scrollY; ta.style.height = "auto"; ta.style.height = `${ta.scrollHeight + 2}px`; scrollTo(scrollX, y); };
+    const n = () => { count.textContent = `${ta.value.length.toLocaleString()} / 20,000`; form.querySelector(".guide-save").classList.toggle("secondary", ta.value === ta.defaultValue); grow(); };
     ta.addEventListener("input", n); n();
     tabs.forEach((t) => t.addEventListener("click", () => {
       const show = t.dataset.show;
       tabs.forEach((x) => { x.setAttribute("aria-selected", String(x === t)); x.tabIndex = x === t ? 0 : -1; });
-      ta.hidden = show !== "edit"; pv.hidden = show !== "preview";
+      ta.hidden = show !== "edit"; pv.hidden = show !== "preview"; if (!ta.hidden) grow();
       if (show === "preview") render(ta.value, pv);
     }));
     let saved = ta.value;

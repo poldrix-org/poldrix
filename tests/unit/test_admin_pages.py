@@ -148,8 +148,8 @@ def test_needs_you_puts_everything_that_waits_for_someone_first(web):
     run("aaaaaaaa-1", p, "w-sales", "FAILURE", now - 18 * 3600)
     html = web.get("/admin/status").text
     box = needs_box(html)
-    assert "Needs you (4)" in box and html.index('id="status-needs"') < html.index('class="st-layout"')
-    assert "No backup recorded for 21" in box and "Nobody was emailed" in box and "backup.md#setting-them-up" in box
+    assert "Needs you (4)" in box and html.index('id="status-needs"') < html.index('id="status-live"')
+    assert "No backup recorded for 21" in box and "Nothing could be restored: everything since the start would be lost." in box and "backup.md#setting-them-up" in box
     assert "bad:backup" in keys(html)                                            # (a day without one: a problem, no longer a check)
     assert "Alerts reach nobody" in box and "SMTP_HOST" in box
     assert "Maintenance of log_bronze failed 2 nights in a row" in box and "/w/w-log/lh" not in box     # (they aren't in that workspace: no link into it)
@@ -784,7 +784,24 @@ def test_groups_that_are_fine_are_a_line_and_the_others_come_first(web, monkeypa
     for path in ("/admin/status", "/admin/status/live"):
         html = web.get(path).text
         assert html.index('<section class="st-group lvl-bad" id="st-query">') < html.index('<details class="st-fold" id="st-edge">') < html.index('<details class="st-fold" id="st-studio">')
+        assert 'id="st-services"' not in html                                   # (one line for all: only when all are fine)
         assert "Show 3 services" in html and "Show 1 service<" in html and html.count("<table class=\"items panel st-ctr\"") == 3
+
+
+def test_services_that_are_all_fine_are_one_line_and_what_ran_once_says_so(web, monkeypatch):
+    from app import status as st
+    row = {**dict.fromkeys(st.ROW_KEYS), "name": "x", "label": "svc", "state": "running", "level": "ok", "note": "healthy", "up_since": None, "startup": False, "mem_pct": None}
+    g = lambda key, rows: {"key": key, "title": key.title(), "level": "ok", "rows": rows, "running": sum(r["state"] == "running" for r in rows), "count": len(rows), "cpu": 0, "mem": 0}  # noqa: E731
+    monkeypatch.setattr(st, "groups", lambda *a, **k: [g("edge", [row, row]), g("studio", [row, {**row, "state": "exited", "note": "done"}])])
+    html = web.get("/admin/status").text
+    assert "4 in 2 groups · all fine" in html and html.index('id="st-services"') < html.index('id="st-edge"')
+    assert "2 of 2 running" in html and "1 running, 1 runs only once and is done" in html
+
+
+def test_a_clash_of_two_writers_is_said_in_words():
+    from app import needs
+    assert needs._plain("events.readings: compact: Failed to commit: CatalogCommitConflicts, context: { expected: 7 }") == "events.readings: compact, a clash of two writers"
+    assert needs._plain("events.readings: compact: out of memory") == "events.readings: compact: out of memory"
 
 
 def test_can_it_be_restored_is_yes_only_after_a_recent_test(web):
@@ -799,8 +816,12 @@ def test_can_it_be_restored_is_yes_only_after_a_recent_test(web):
     assert word(backup_kept={"where": "/x", "disk": "same"}) == "not if the disk dies" and word(restore_test={**test, "status": "", "at": None}) == "not known"
     assert st.restorable(None)["word"] == "not known" and st.restorable({"backup": now})["word"] == "not known"        # (an older sysmon doesn't say)
     part = lambda h: h[h.index('id="status-restore"'):h.index("</section>", h.index('id="status-restore"'))]           # noqa: E731
-    html = part(web.get("/admin/status").text)
-    assert ">no<" in html and "none recorded" in html and "everything since the start" in html and "nothing stored yet" in html
+    page = web.get("/admin/status").text
+    assert 'hidden' in part(page).split(">")[0] and page.count("How to test a restore") == 2        # (the backup's problem says it: once is enough)
+    shown = re.findall(r'name="key" value="([^"]+)"', page)
+    web.post("/admin/status/needs/hide", data={"key": shown})
+    html = part(web.get("/admin/status").text)                                    # (closed there: said here)
+    assert 'hidden' not in html.split(">")[0] and ">no<" in html and "none recorded" in html and "everything since the start" in html and "nothing stored yet" in html
     web.host.update(good)
     html = part(web.get("/admin/status/live").text)
     assert 'hx-swap-oob="true"' in html and ">yes<" in html and "s3:https://store.example.com/b" in html and "5 of 5 checks" in html and "what changed in the last 2 h" in html

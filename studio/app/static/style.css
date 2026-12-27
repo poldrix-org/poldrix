@@ -563,12 +563,10 @@ iframe.nb-preview { flex: 1 1 auto; width: 100%; min-height: 50vh; border: 1px s
 .nb-runs table.items { margin: 0; }
 
 /* Platform status (admins) */
-.st-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 18px; align-items: start; }
-.st-side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 64px; }
-.st-side h2 { margin: 0 0 10px; }
-@media (max-width: 1100px) { .st-layout { grid-template-columns: minmax(0, 1fr); } .st-side { position: static; } }
+.st-below { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; align-items: start; margin-top: 16px; }
+.st-below h2 { margin: 0 0 10px; } .st-below > .card { min-width: 0; overflow-wrap: anywhere; }
 .st-allgood { margin: 0 0 14px; display: flex; gap: 10px; align-items: center; color: var(--muted); }
-.st-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.st-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .st-tile { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .st-k { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; }
 .st-v { font-size: 26px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
@@ -582,9 +580,6 @@ svg.spark polyline.b { stroke: var(--t-pipeline); }
 .st-bar { height: 6px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; min-width: 60px; }
 .st-bar i { display: block; height: 100%; background: var(--accent); }
 .st-bar.warn i { background: var(--warn); } .st-bar.bad i { background: var(--danger); }
-.st-fs { margin-bottom: 16px; }
-.st-fs td.st-barcol, .st-fs th.st-barcol { width: 30%; }
-.st-barwrap { display: flex; gap: 8px; align-items: center; } .st-barwrap .st-bar { flex: 1; }
 .st-group h3 { display: flex; gap: 8px; align-items: center; margin: 18px 0 6px; }
 .st-group h3 small { font-weight: 500; }
 .st-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
@@ -1926,7 +1921,7 @@ form fieldset + div.grid { margin-top: 14px; }
 .st-needs li small { display: block; margin-top: 2px; overflow-wrap: anywhere; } .st-needs li .status { justify-self: start; }
 .st-needs-hidden { display: flex; gap: 4px; align-items: baseline; margin: 0 0 14px; } .st-needs.card .st-needs-hidden { margin: 0 0 8px; }
 @media (max-width: 700px) { .st-needs li { grid-template-columns: 74px minmax(0, 1fr); } .st-needs li > a { grid-column: 2; } }
-.st-side details > ul.st-alerts { max-height: 260px; overflow-y: auto; }
+.st-below details > ul.st-alerts { max-height: 260px; overflow-y: auto; }
 /* runs: schedules that are off */
 .runs-off > .table-scroll { margin-top: 10px; }
 /* directory, in one line */
@@ -2104,9 +2099,7 @@ details.st-fold > summary small { font-weight: 500; }
 details.st-fold[open] > summary { margin-bottom: 0; } details.st-fold[open] { padding-bottom: 12px; }
 .st-more { margin-left: auto; color: var(--accent); font-weight: 400; font-size: 13px; }
 details.st-fold:not([open]) .when-open, details.st-fold[open] .when-shut { display: none; }
-.st-restore { padding: 14px 18px; margin: 0 0 16px; } .st-restore p { margin: 6px 0 0; }
-.st-restore .st-needs-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.st-restore .gov-facts { border: 0; padding: 0; margin: 12px 0 0; background: none; } .st-restore dd { overflow-wrap: anywhere; }
+#status-restore .gov-facts { border: 0; padding: 0; margin: 0; background: none; } #status-restore dd { overflow-wrap: anywhere; } #status-restore details > p { margin: 10px 0 0; }
 /* (Capacity: what fills the disk) */
 .cap-fills { margin: 14px 0 0; padding: 14px 18px; } .cap-fills h3 { margin: 0 0 8px; } .cap-fills table { margin: 0; } .cap-fills > p { margin: 8px 0 0; }
 .cap-most { color: var(--warn); font-weight: 600; }
@@ -2217,3 +2210,7 @@ fieldset.agent-tables-box { min-width: 0; }
   .crumbs > *:has(~ .sep ~ .sep), .crumbs > .sep:has(~ .sep) { display: none; }
   .crumbs > a { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .crumbs > .here { flex: 0 1 auto; min-width: 45%; } .crumbs > :is(.sep, .ico) { flex: none; }
 }
+/* Status: the services, then the charts on a phone */
+.st-tile .st-bar { margin: 8px 0 4px; } .st-tile .st-sub { white-space: normal; } .st-livebox { margin: 0; display: inline-flex; align-items: center; white-space: nowrap; }
+#st-services > details.st-fold { margin-left: 16px; } #status-live > .st-folds { margin: 0 0 14px; } #status-live > .st-group { margin-bottom: 14px; }
+@media (max-width: 700px) { #status-live { display: flex; flex-direction: column; } #status-live > .st-tiles { order: 2; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin: 14px 0 0; } #status-live > .st-updated { order: 3; } .st-group h3 { flex-wrap: wrap; } }

@@ -97,9 +97,14 @@ def maintenance(now: float, mine: set[str]) -> list[dict]:
             n += 1
         here = js[0]["project_id"] in mine
         out.append(item(f"maintenance:{catalog}", "bad" if n > 1 else "warn", f"Maintenance of {catalog} failed " + (f"{n} nights in a row" if n > 1 else "last night"),
-                        _short(js[0]["message"]), since=js[n - 1]["started"], link=js[0]["url"] if here else "/admin/workspaces",
+                        _short(_plain(js[0]["message"] or "")), since=js[n - 1]["started"], link=js[0]["url"] if here else "/admin/workspaces",
                         label="Open the job" if here else "Find the workspace"))
     return out
+
+
+def _plain(text: str) -> str:
+    """Two writers at once is what a table's failed commit means: said in words, after the table and the step."""
+    return re.sub(r"^((?:[\w.\-]+: )?[\w \-]+): .*(?:CommitConflict|CommitFailed|commit conflict).*$", r"\1, a clash of two writers", text, flags=re.S | re.I)
 
 
 def _short(text: str, most: int = 200) -> str:

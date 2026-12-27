@@ -1,22 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Status{% endblock %}
 {% block content %}
+{% set h = live.host %}
 <div class="page-head"><div><h1>Platform status</h1>
-  <div class="sub">The host, every service of the stack and who's working, live. Platform admins only; nothing on this page changes anything.</div></div>
-  <div class="actions auto-refresh">
+  <div class="sub">{% if h %}{{ h.hostname or 'The host' }} · up {{ h.uptime | dur }} · {% endif %}every service of the stack and who's working, live.</div></div>
+  <div class="actions">
     <a role="button" class="obs-launch" href="/admin/observatory" title="Open the full-screen 3D Observatory cockpit">◆ Launch Observatory ↗</a>
-    <label class="check"><input type="checkbox" id="status-live-toggle" checked> Live</label>
-    <small class="muted" aria-live="polite" id="status-note">host and services every 5 s · activity every 30 s · storage every 5 min</small>
+    <label class="check st-livebox" title="Host and services every 5 s, activity every 30 s, storage every 5 min"><input type="checkbox" id="status-live-toggle" checked> Live</label>
   </div></div>
 {% include "_status_needs.html" %}
+{% include "_status_live.html" %}
 {% include "_status_restore.html" %}
-<div class="st-layout">
-  <div class="st-main">{% include "_status_live.html" %}</div>
-  <aside class="st-side">
-    <section id="status-alerts" class="card" hx-get="/admin/status/alerts" hx-trigger="load, every 60s [poldrixStatusLive()]"><h2>Alerts</h2><small class="muted">Loading…</small></section>
-    <section id="status-activity" class="card" hx-get="/admin/status/activity" hx-trigger="load, every 30s [poldrixStatusLive()]"><h2>Activity</h2><small class="muted">Loading…</small></section>
-    <section id="status-storage" class="card" hx-get="/admin/status/storage" hx-trigger="load, every 300s [poldrixStatusLive()]"><h2>Storage</h2><small class="muted">Loading…</small></section>
-  </aside>
+<div class="st-below">
+  <section id="status-alerts" class="card" hx-get="/admin/status/alerts" hx-trigger="load, every 60s [poldrixStatusLive()]"><h2>Alerts</h2><small class="muted">Loading…</small></section>
+  <section id="status-activity" class="card" hx-get="/admin/status/activity" hx-trigger="load, every 30s [poldrixStatusLive()]"><h2>Activity</h2><small class="muted">Loading…</small></section>
+  <section id="status-storage" class="card" hx-get="/admin/status/storage" hx-trigger="load, every 300s [poldrixStatusLive()]"><h2>Storage</h2><small class="muted">Loading…</small></section>
 </div>
 <script>
 // Polling (hx-trigger filters above and in _status_live.html): paused while the tab is hidden or
@@ -25,9 +23,9 @@
   const box = document.getElementById("status-live-toggle"), KEY = "poldrix.status.live";
   try { if (localStorage.getItem(KEY) === "off") box.checked = false; } catch (e) {}
   window.poldrixStatusLive = () => box.checked && !document.hidden;
-  // the groups of services that are fine are folded: what somebody opened (or a link names) stays open when the live part is replaced
+  // the services that are fine are folded: what somebody opened (or a link names) stays open when the live part is replaced
   const open = new Set(location.hash.startsWith("#st-") ? [location.hash.slice(1)] : []);
-  const again = () => open.forEach((id) => { const d = document.getElementById(id); if (d && d.tagName === "DETAILS") d.open = true; });
+  const again = () => open.forEach((id) => { for (let d = document.getElementById(id); d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true; });
   document.addEventListener("click", (e) => { const s = e.target.closest("details.st-fold > summary"); if (s) open[s.parentNode.open ? "delete" : "add"](s.parentNode.id); });
   document.addEventListener("htmx:afterSwap", again);
   window.addEventListener("hashchange", () => { open.add(location.hash.slice(1)); again(); });

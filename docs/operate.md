@@ -10,10 +10,12 @@ in the repository folder.
   under **Needs you**: the problems of the services, disks and backups, alerts that reach nobody, a lakehouse whose
   nightly maintenance keeps failing, pipelines whose last run failed. *Close* hides those problems for you only; a line
   says how many are hidden, with *show*. The box returns by itself for a new problem, for one that got worse, and for
-  one that went away and came back. Groups of services that are fine are one line each; the ones that aren't stand open, first.
-- **Can it be restored?**, under it: the last backup, where it's kept, the last restore test, and what you would lose now.
+  one that went away and came back. When every service is fine, **Services** is one line that opens; otherwise the groups
+  with a problem stand open, first.
+- **Can it be restored?**, under the services: the last backup, where it's kept, the last restore test, and what you would lose now.
   It says *yes* only when a restore test passed in the last 90 days, of a backup that isn't on the data's own disk
   ([how to test](backup.md#checking-that-a-backup-can-be-restored)); what Poldrix can't tell, it calls *not known*.
+  While there's a problem with the backup, *Needs you* gives the answer instead.
 - **Status › Query insights**: which table most failed queries have in common. Poldrix's own queries (the nightly
   maintenance) are left out of the lists unless you tick *Also Poldrix's own*.
 - `docker compose -p poldrix ps -a`: the containers; `scripts/logs.sh <service>` (e.g. `studio`, `traefik`,

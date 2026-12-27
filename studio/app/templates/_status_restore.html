@@ -1,13 +1,14 @@
-{# "Can it be restored?" (status.restorable): with the page, then with every live part (hx-swap-oob). #}
-{% set r = live.restore %}
-<section id="status-restore" class="card st-restore" aria-label="Can it be restored?"{% if oob %} hx-swap-oob="true"{% endif %}>
-  <div class="st-needs-head"><h2>Can it be restored? <span class="status {{ {'ok': 'success', 'warn': 'started', 'bad': 'failure'}.get(r.level, 'idle') }}">{{ r.word }}</span></h2>
-    <a href="https://github.com/poldrix-org/poldrix/blob/main/docs/backup.md#checking-that-a-backup-can-be-restored" target="_blank" rel="noopener">How to test a restore</a></div>
-  {% if r.why %}<p class="muted"><small>{{ r.why }}</small></p>{% endif %}
+{# "Can it be restored?" (status.restorable): with the page, then with every live part (hx-swap-oob). One line that opens; while "Needs
+   you" has the backup's problem, the answer stands there (_status_needs.html). #}
+{% set r = live.restore %}{% set said = needs.shown | selectattr('key', 'equalto', 'backup') | list %}
+<section id="status-restore" class="card st-folds" aria-label="Can it be restored?"{{ ' hidden' if said }}{% if oob %} hx-swap-oob="true"{% endif %}>
+  <details class="st-fold" id="st-restore-facts"><summary><b>Can it be restored?</b> <span class="status {{ {'ok': 'success', 'warn': 'started', 'bad': 'failure'}.get(r.level, 'idle') }}">{{ r.word }}</span>
+    <small class="muted">{% if r.why %}{{ r.why }}{% else %}Last backup {{ r.last | rel }}, last restore test {{ r.test.at | rel }}{% endif %}</small><span class="st-more"><span class="when-shut">Show</span><span class="when-open">Hide</span></span></summary>
   <dl class="gov-facts">
     <div><dt>Last backup</dt><dd>{% if r.last %}<span title="{{ r.last | ts }}">{{ r.last | rel }}</span>{% elif r.known %}none recorded{% else %}not known{% endif %}</dd></div>
     <div><dt>Kept where</dt><dd>{% if r.known and not r.last %}nothing stored yet{% elif r.kept %}{{ r.kept.where }}{{ {'same': ', same disk as the data', 'server': ', on this server'}.get(r.kept.disk, '') }}{% else %}not known{% endif %}</dd></div>
     <div><dt>Last restore test</dt><dd>{% if r.test and r.test.at %}<span title="{{ r.test.at | ts }}">{{ r.test.at | rel }}</span>, {{ {'PASS': 'passed', 'FAIL': 'failed', 'PARTIAL': 'partly checked'}[r.test.status] }}{% if r.test.total %} <small class="muted">({{ r.test.passed }} of {{ r.test.total }} checks)</small>{% endif %}{% elif r.told and not r.test %}none recorded{% else %}not known{% endif %}</dd></div>
     <div><dt>You would lose</dt><dd>{% if r.known and not r.last %}everything since the start{% elif r.last %}{% if r.kept and r.kept.disk == 'same' %}everything, if this disk dies; otherwise {% endif %}what changed in the last {{ [live.now - r.last, 60] | max | lasted }}{% else %}not known{% endif %}</dd></div>
   </dl>
+  <p><a href="https://github.com/poldrix-org/poldrix/blob/main/docs/backup.md#checking-that-a-backup-can-be-restored" target="_blank" rel="noopener">How to test a restore</a></p></details>
 </section>

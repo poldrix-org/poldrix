@@ -21,6 +21,16 @@
     <svg class="spark" viewBox="0 0 220 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ spark(h.history.mem, vmax=100) }}"/></svg>
     <div class="st-sub">{% if h.mem.swap_total %}Swap {{ h.mem.swap_used | bytes }} of {{ h.mem.swap_total | bytes }}{% else %}No swap{% endif %}</div>
   </div>
+  {% set full = h.fs | sort(attribute='pct', reverse=true) if h.fs and h.fs | rejectattr('pct', 'none') | list | length == h.fs | length else h.fs %}
+  {% if full %}{% set d = full[0] %}{% set pct = d.pct or 0 %}
+  <div class="card st-tile" title="{{ d.paths | join(', ') }}{% if d.inodes_pct is not none %} · inodes {{ '%.0f' | format(d.inodes_pct) }}% used{% endif %}">
+    <div class="st-k">Disk</div>
+    <div class="st-v">{{ '%.0f' | format(pct) }}%</div>
+    <div class="st-sub">{{ d.used | bytes }} of {{ d.total | bytes }} · {{ d.free | bytes }} free</div>
+    <div class="st-bar {{ 'bad' if pct >= 95 else 'warn' if pct >= 85 }}"><i style="width: {{ pct }}%"></i></div>
+    {% if d.inodes_pct is not none and d.inodes_pct >= 80 %}<div class="st-sub">{{ '%.0f' | format(d.inodes_pct) }}% of its inodes used</div>{% endif %}
+    {% for o in full[1:] %}<div class="st-sub" title="{{ o.paths | join(', ') }}: {{ o.used | bytes }} of {{ o.total | bytes }}, {{ o.free | bytes }} free">{{ o.paths[0] }} {{ '—' if o.pct is none else '%.0f' | format(o.pct) ~ '%' }}</div>{% endfor %}
+  </div>{% endif %}
   <div class="card st-tile">
     <div class="st-k">Load</div>
     <div class="st-v">{{ '%.2f' | format(h.load[0]) }}</div>
@@ -45,30 +55,11 @@
     {% set top = [(h.history.rx | max) if h.history.rx else 0, (h.history.tx | max) if h.history.tx else 0, 1] | max %}
     <svg class="spark two" viewBox="0 0 220 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ spark(h.history.rx, vmax=top) }}"/><polyline class="b" points="{{ spark(h.history.tx, vmax=top) }}"/></svg>
   </div>
-  <div class="card st-tile">
-    <div class="st-k">Host</div>
-    <div class="st-v st-v2">{{ h.hostname or 'host' }}</div>
-    <div class="st-sub">Up {{ h.uptime | dur }}</div>
-    <div class="st-sub">{% if h.backup %}Last backup stored {{ h.backup | rel }}{% else %}No backup recorded yet{% endif %}</div>
-    <div class="st-sub muted">History: last {{ ((h.history.t | length) * 5 / 60) | round | int }} min</div>
-  </div>
 </div>
-
-<table class="items panel st-fs">
-  <thead><tr><th>Filesystem</th><th>Used</th><th class="st-barcol"></th><th>Free</th><th>Inodes</th></tr></thead>
-  <tbody>{% for fs in h.fs %}
-    {% set pct = fs.pct or 0 %}
-    {% set lv = 'bad' if pct >= 95 else ('warn' if pct >= 85 else '') %}
-    <tr><td>{% for p in fs.paths %}<code>{{ p }}</code>{{ ' ' if not loop.last }}{% endfor %}</td>
-      <td style="white-space:nowrap">{{ fs.used | bytes }} of {{ fs.total | bytes }}</td>
-      <td class="st-barcol"><div class="st-barwrap"><div class="st-bar {{ lv }}"><i style="width: {{ pct }}%"></i></div><small>{{ '%.0f' | format(pct) }}%</small></div></td>
-      <td>{{ fs.free | bytes }}</td><td><small>{{ '—' if fs.inodes_pct is none else '%.0f' | format(fs.inodes_pct) ~ '%' }}</small></td></tr>
-  {% else %}<tr><td colspan="5" class="muted">No filesystems reported.</td></tr>{% endfor %}</tbody>
-</table>
 {% endif %}
 
 {# A group with something wrong stands open, first; one that's fine is a line that opens. #}
-{% macro head(g) %}<span class="st-dot {{ g.level }}"></span>{{ g.title }} <small class="muted">{{ g.running }} of {{ g.count }} running{% if g.cpu %} · CPU {{ g.cpu }}%{% endif %}{% if g.mem %} · {{ g.mem | bytes }}{% endif %}</small>{% endmacro %}
+{% macro head(g) %}<span class="st-dot {{ g.level }}"></span>{{ g.title }} <small class="muted">{% set once = g.rows | selectattr('state', 'equalto', 'exited') | rejectattr('level', 'in', ('bad', 'warn')) | list | length %}{% if once and g.running + once == g.count %}{% if g.running %}{{ g.running }} running, {% endif %}{{ once }} {{ 'runs' if once == 1 else 'run' }} only once and {{ 'is' if once == 1 else 'are' }} done{% else %}{{ g.running }} of {{ g.count }} running{% endif %}{% if g.cpu %} · CPU {{ g.cpu }}%{% endif %}{% if g.mem %} · {{ g.mem | bytes }}{% endif %}</small>{% endmacro %}
 {% macro services(g) %}
   <table class="items panel st-ctr">
     <thead><tr><th>{{ 'Person' if g.key == 'notebooks' else 'Service' }}</th><th>State</th><th>Up</th><th title="Restarts since the container was created">Restarts</th><th>CPU</th><th>Memory</th><th>Network ↓ ↑</th><th>Disk R W</th></tr></thead>
@@ -91,10 +82,13 @@
 <section class="st-group lvl-{{ g.level }}" id="st-{{ g.key }}">
   <h3>{{ head(g) }}</h3>{{ services(g) }}</section>
 {% endfor %}
-{% set fine = live.groups | rejectattr('level', 'in', ('bad', 'warn')) | list %}
-{% if fine %}<div class="card st-folds">{% for g in fine %}
+{% macro folds(gs) %}{% for g in gs %}
 <details class="st-fold" id="st-{{ g.key }}"><summary>{{ head(g) }}<span class="st-more"><span class="when-shut">Show {{ g.rows | length }} {{ 'service' if g.rows | length == 1 else 'services' }}</span><span class="when-open">Hide</span></span></summary>{{ services(g) }}</details>
-{% endfor %}</div>{% endif %}
-<p class="muted"><small>Updated {{ live.now | ts }}{% if h %} · CPU % of one core (100% = a whole core) · memory without the page cache, against the container's limit{% endif %}.</small></p>
+{% endfor %}{% endmacro %}
+{% set fine = live.groups | rejectattr('level', 'in', ('bad', 'warn')) | list %}
+{% if fine and fine | length == live.groups | length %}<div class="card st-folds"><details class="st-fold" id="st-services"><summary><b>Services</b> <small class="muted">{{ live.groups | sum(attribute='count') }} in {{ fine | length }} group{{ 's' if fine | length != 1 }} · all fine</small><span class="st-more"><span class="when-shut">Show</span><span class="when-open">Hide</span></span></summary>
+{{ folds(fine) }}</details></div>
+{% elif fine %}<div class="card st-folds">{{ folds(fine) }}</div>{% endif %}
+<p class="muted st-updated"><small>Updated {{ live.now | ts }}{% if h %} · CPU % of one core (100% = a whole core) · memory without the page cache, against the container's limit · charts: the last {{ ((h.history.t | length) * 5 / 60) | round | int }} min{% endif %}.</small></p>
 </div>
 {% if oob %}{% include "_status_needs.html" %}{% include "_status_restore.html" %}{% endif %}

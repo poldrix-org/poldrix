@@ -3,30 +3,31 @@
 {% block title %}Catalog{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Catalog</h1><div class="sub">Every table and shortcut you can see, across all your workspaces, with who looks after it and what it holds. Rows, size and last change are from the last maintenance (nightly). <a href="/governance">Governance</a></div></div>
+  <div><h1>Catalog</h1><div class="sub">Every table and data product you can see, with who looks after it. Rows, size and last change: as of last night.</div></div>
 </div>
-{% set more_active = (1 if described else 0) + (1 if mark else 0) + (1 if tag else 0) + (1 if quality else 0) + (1 if limited else 0) + (1 if private else 0) %}
-{% set any_active = q or dom_filter or owner or more_active %}
+{% set now = {'q': q, 'domain': dom_filter, 'owner': owner, 'described': described, 'mark': mark, 'quality': quality, 'tag': tag, 'limited': limited, 'private': private} %}
+{% macro pill(key, label, options) %}{% set on = now[key] %}{% set names = dict(options) %}<details class="item-menu drop pill"><summary class="chip {{ 'active' if on }}">{{ label }}{% if on %}: {{ names.get(on, on) | lower }}{% endif %} ▾</summary><div class="menu-list">
+  {% for v, l in [('', 'Any')] + options %}<a href="/catalog?{{ qs(now, **{key: v}) }}"{% if v == on %} aria-current="true"{% endif %}>{{ l }}</a>{% endfor %}</div></details>{% endmacro %}
+{% set more_active = [tag, limited, private] | select | list | length %}
+{% set any_active = q or dom_filter or owner or described or mark or quality or more_active %}
 <form class="catalog-filters" method="get" action="/catalog" id="catalog-filters" data-tour="catalog-filters">
   <div class="catalog-bar">
     <input type="search" name="q" placeholder="Find by name, description, owner, column or tag" value="{{ q }}" autofocus aria-label="Find tables">
     {% if all_domains %}<select name="domain" id="catalog-domain" aria-label="Domain" onchange="this.form.submit()"><option value="">Any domain</option>{% for i, n in all_domains %}<option value="{{ i }}" {{ 'selected' if dom_filter == i | string }}>{{ n }}</option>{% endfor %}<option value="none" {{ 'selected' if dom_filter == 'none' }}>No domain</option></select>{% endif %}
     <select name="owner" id="catalog-owner" data-tour="catalog-owner" aria-label="Owner" onchange="this.form.submit()"><option value="">Any owner</option><option value="me" {{ 'selected' if owner == 'me' }}>Mine (owner or steward)</option><option value="none" {{ 'selected' if owner == 'none' }}>No owner</option></select>
-    <button type="submit" class="secondary">Filter</button>
+    {% for k in ('described', 'mark', 'quality') if now[k] %}<input type="hidden" name="{{ k }}" value="{{ now[k] }}">{% endfor %}
+    {{ pill('described', 'Description', [('no', 'No description')]) }}
+    {{ pill('mark', 'Endorsement', [('promoted', 'Promoted or certified'), ('certified', 'Certified')]) }}
+    {{ pill('quality', 'Quality', [('ok', 'Checks pass'), ('failing', 'Checks fail'), ('broken', "Checks can't run"), ('warning', 'Warnings'), ('none', 'No checks')]) }}
+    <details class="item-menu drop pill" id="catalog-more"><summary class="chip {{ 'active' if more_active }}">More{% if more_active %} ({{ more_active }}){% endif %} ▾</summary><div class="menu-list">
+      {% if all_tags or tag %}<label>Tag <select name="tag" onchange="this.form.submit()"><option value="">Any tag</option>{% for t in all_tags %}<option {{ 'selected' if t == tag }}>{{ t }}</option>{% endfor %}{% if tag and tag not in all_tags %}<option selected>{{ tag }}</option>{% endif %}</select></label>{% endif %}
+      <label>Row and column security <select name="limited" onchange="this.form.submit()"><option value="">Limited or not</option><option value="yes" {{ 'selected' if limited == 'yes' }}>Limited for viewers</option><option value="no" {{ 'selected' if limited == 'no' }}>Not limited</option></select></label>
+      <label>Private data <select name="private" onchange="this.form.submit()"><option value="">Private data or not</option><option value="yes" {{ 'selected' if private == 'yes' }}>Looks like private data</option><option value="unmasked" {{ 'selected' if private == 'unmasked' }}>…and not limited</option></select></label></div></details>
+    <button type="submit" class="sr-only">Search</button>
     {% if any_active %}<a class="small clear" href="/catalog">Clear</a>{% endif %}
   </div>
-  <details class="catalog-more" id="catalog-more"{% if more_active %} open{% endif %}>
-    <summary class="chip{{ ' active' if more_active }}" aria-label="More filters">Filters{% if more_active %} ({{ more_active }}){% endif %}</summary>
-    <div class="catalog-more-grid">
-      <select name="described" aria-label="Description" onchange="this.form.submit()"><option value="">Described or not</option><option value="no" {{ 'selected' if described == 'no' }}>No description</option></select>
-      <select name="mark" aria-label="Endorsement" onchange="this.form.submit()"><option value="">Any endorsement</option><option value="promoted" {{ 'selected' if mark == 'promoted' }}>Promoted or certified</option><option value="certified" {{ 'selected' if mark == 'certified' }}>Certified</option></select>
-      {% if all_tags %}<select name="tag" aria-label="Tag" onchange="this.form.submit()"><option value="">Any tag</option>{% for t in all_tags %}<option {{ 'selected' if t == tag }}>{{ t }}</option>{% endfor %}</select>{% endif %}
-      <select name="quality" aria-label="Data quality" onchange="this.form.submit()"><option value="">Any quality</option>{% for k, l in [('ok', 'Checks pass'), ('failing', 'Checks fail'), ('broken', 'Checks can\'t run'), ('warning', 'Warnings'), ('none', 'No checks')] %}<option value="{{ k }}" {{ 'selected' if quality == k }}>{{ l }}</option>{% endfor %}</select>
-      <select name="limited" aria-label="Row and column security" onchange="this.form.submit()"><option value="">Limited or not</option><option value="yes" {{ 'selected' if limited == 'yes' }}>Limited for viewers</option><option value="no" {{ 'selected' if limited == 'no' }}>Not limited</option></select>
-      <select name="private" aria-label="Private data" onchange="this.form.submit()"><option value="">Private data or not</option><option value="yes" {{ 'selected' if private == 'yes' }}>Looks like private data</option><option value="unmasked" {{ 'selected' if private == 'unmasked' }}>…and not limited</option></select>
-    </div>
-  </details>
 </form>
+{% set prods = tables | selectattr('product') | rejectattr('by_meaning') | list %}{% set plain = tables | rejectattr('product') | list + (tables | selectattr('product') | selectattr('by_meaning') | list) %}
 <div class="table-scroll"><table class="items panel cat-table">
   <thead><tr><th>Table</th><th>Owner</th><th>Where</th><th class="num">Rows</th><th class="num">Size</th><th>Changed</th></tr></thead>
   <tbody>{% if not_yet %}<tr class="cat-part"><td colspan="6"><small class="muted">You don't have {{ 'this' if not_yet | length == 1 else 'these' }} yet</small></td></tr>
@@ -36,14 +37,17 @@
       <td colspan="4"><div class="cat-ask"><small class="muted">Data product{% if p.domain %} of {{ p.domain.name }}{% endif %} · version {{ p.version.version }}</small>
         {% if p.asked %}<a href="/products/{{ p.id }}#subscribe"><small>Asked for, no answer yet</small></a>{% else %}<a role="button" class="small secondary" href="/products/{{ p.id }}#subscribe" aria-label="Ask for access to {{ p.name }}">Ask for access</a>{% endif %}</div></td></tr>{% endfor %}
     {% if tables and not tables[0].by_meaning %}<tr class="cat-part"><td colspan="6"><small class="muted">You can read these</small></td></tr>{% endif %}{% endif %}
-  {% for t in tables %}
-    {% if t.by_meaning and (loop.first or not loop.previtem.by_meaning) %}<tr class="cat-meaning-head"><td colspan="6"><small class="muted">Close in meaning: no word matched, but these may be what you're after</small></td></tr>{% endif %}
-    {% if t.product %}<tr><td class="name"><a href="/products/{{ t.product.slug }}">{{ icon('product', 'sm') }} {{ t.product.name }}</a> <span class="badge">data product</span> {{ mark_badges(t.mark) }}
-        {% if t.info.description %}<div class="cat-desc"><small class="muted">{{ t.info.description | truncate(140) }}</small></div>{% endif %}
-        <details class="cat-views"><summary><small>{{ t.views | length }} view{{ 's' if t.views | length != 1 }}</small></summary><ul class="plain">{% for v in t.views %}<li><small>{% if v.open and v.endpoint %}<a href="/w/{{ v.pid }}/lh/{{ v.endpoint }}?schema={{ v.schema | urlencode }}&table={{ v.name | urlencode }}">{{ v.name | breakable }}</a>{% else %}{{ v.name | breakable }}{% endif %} <span class="muted">{{ v.lakehouse }}</span></small></li>{% endfor %}</ul></details></td>
+  {% macro product_row(t, folded=false) %}<tr class="cat-product"{% if folded %} data-more-product hidden{% endif %}><td class="name"><a href="/products/{{ t.product.slug }}">{{ icon('product', 'sm') }} {{ t.product.name }}</a> {{ mark_badges(t.mark) }}
+        <details class="cat-views"><summary><small>{{ t.views | length }} view{{ 's' if t.views | length != 1 }}</small></summary><ul class="plain">{% for v in t.views %}<li><small>{% if v.open and v.endpoint %}<a href="/w/{{ v.pid }}/lh/{{ v.endpoint }}?schema={{ v.schema | urlencode }}&table={{ v.name | urlencode }}">{{ v.name | breakable }}</a>{% else %}{{ v.name | breakable }}{% endif %} <span class="muted">{{ v.lakehouse }}</span></small></li>{% endfor %}</ul></details>
+        {% if t.info.description %}<div class="cat-desc" data-more-product hidden><small class="muted">{{ t.info.description }}</small></div>{% endif %}</td>
       <td><small{% if not t.info.owner_name %} class="muted"{% endif %}>{{ t.info.owner_name or '—' }}</small></td>
-      {% set lhs = t.views | map(attribute='lakehouse') | unique | list %}<td>{% if lhs | length == 1 %}{{ icon('lakehouse', 'sm') }} {{ t.lakehouse }}{% else %}{{ lhs | length }} lakehouses{% endif %}<div><small class="muted">{{ t.workspace if lhs | length == 1 else 'read through a subscription' }}{% if t.domain %} · {{ t.domain.name }}{% endif %}</small></div></td>
-      <td class="num"></td><td class="num"></td><td></td></tr>
+      {% set lhs = t.views | map(attribute='lakehouse') | unique | list %}<td colspan="4">{% if lhs | length == 1 %}{{ icon('lakehouse', 'sm') }} {{ t.lakehouse }}{% else %}{{ lhs | length }} lakehouses{% endif %} <small class="muted">{{ t.workspace if lhs | length == 1 else 'read through a subscription' }}</small></td></tr>{% endmacro %}
+  {% if prods %}<tr class="group-row"><th colspan="6" scope="rowgroup">Data products {{ prods | length }} · <button type="button" class="as-link" id="cat-all-products" aria-expanded="false">show all</button></th></tr>
+  {% for t in prods %}{{ product_row(t, loop.index > 4) }}
+  {% endfor %}{% if plain and not plain[0].by_meaning %}<tr class="group-row"><th colspan="6" scope="rowgroup">Tables</th></tr>{% endif %}{% endif %}
+  {% for t in plain %}
+    {% if t.by_meaning and (loop.first or not loop.previtem.by_meaning) %}<tr class="cat-meaning-head"><td colspan="6"><small class="muted">Close in meaning: no word matched, but these may be what you're after</small></td></tr>{% endif %}
+    {% if t.product %}{{ product_row(t) }}
     {% else %}<tr{% if t.by_meaning %} class="cat-meaning"{% endif %}><td class="name">{% if t.endpoint and t.open %}<a href="/w/{{ t.pid }}/lh/{{ t.endpoint }}?schema={{ t.schema | urlencode }}&table={{ t.name | urlencode }}">{{ icon(t.kind, 'sm') }} {{ (t.schema ~ '.' ~ t.name) | breakable }}</a>{% else %}{{ icon(t.kind, 'sm') }} {{ (t.schema ~ '.' ~ t.name) | breakable }}{% endif %}
         {% if t.kind == 'view' %}<span class="badge">view</span>{% endif %}{% if t.by_meaning %} <span class="badge" title="Found by meaning (similarity {{ t.by_meaning }})">by meaning</span>{% endif %}{% if t.contract_broken %} {% if t.open %}<a class="badge gov-issue bad" href="/governance/t/{{ t.pid }}/{{ t.endpoint }}/{{ t.schema }}/{{ t.name }}#gov-contract">contract broken</a>{% else %}<span class="badge gov-issue bad">contract broken</span>{% endif %}{% endif %} {{ mark_badges(t.mark) }}{% if t.uncertified %} {{ uncertified_badge('This table') }}{% endif %}{% if t.quality in ('ok', 'failing', 'broken', 'warning') %} <{{ 'a' if t.open else 'span' }} class="status {{ {'ok': 'success', 'failing': 'failure', 'broken': 'started', 'warning': 'started'}[t.quality] }}"{% if t.open %} href="/w/{{ t.pid }}/lh/{{ t.endpoint }}?schema={{ t.schema | urlencode }}&table={{ t.name | urlencode }}#quality"{% endif %}>{{ {'ok': 'checks pass', 'failing': 'checks fail', 'broken': "checks can't run", 'warning': 'warnings'}[t.quality] }}</{{ 'a' if t.open else 'span' }}>{% endif %}{% if t.private %} <span class="badge" title="Looks like {{ t.private | join(', ') }}">private data</span>{% endif %}{% if t.limited %} <span class="badge" title="Row and column security: viewers see part of it">limited</span>{% endif %}
         {% if t.info.description %}<div class="cat-desc"><small class="muted">{{ t.info.description | truncate(140) }}</small></div>{% endif %}</td>
@@ -51,6 +55,13 @@
       <td>{{ icon('lakehouse', 'sm') }} {{ t.lakehouse }}<div><small class="muted">{% if t.open %}<a href="/w/{{ t.pid }}">{{ t.workspace }}</a>{% else %}{{ t.workspace }}{% endif %}{% if t.domain %} · {{ t.domain.name }}{% endif %}{% if not t.open %} · <span title="Shared with you: you aren't a member of this workspace">not your workspace</span>{% endif %}</small></div></td>
       {% set f = t.facts %}<td class="num"><small>{{ '{:,}'.format(f.rows) if f and f.rows is not none else '' }}</small></td><td class="num"><small>{{ f.bytes | filesizeformat if f and f.bytes is not none else '' }}</small></td>
       <td><small{% if f %} title="As of {{ f.at | ts }}"{% endif %}>{{ f.changed | rel if f and f.changed else '' }}</small></td></tr>{% endif %}
-  {% else %}<tr><td colspan="6" class="muted">{{ 'No table you can read matches.' if not_yet else 'Nothing matches.' if q or mark or tag or quality or limited or private or dom_filter or owner or described else 'No tables yet.' }}</td></tr>{% endfor %}</tbody>
+  {% else %}<tr><td colspan="6" class="muted">{{ 'No table matches.' if prods else 'No table you can read matches.' if not_yet else 'Nothing matches.' if q or mark or tag or quality or limited or private or dom_filter or owner or described else 'No tables yet.' }}</td></tr>{% endfor %}</tbody>
 </table></div>
+<script>
+document.getElementById("cat-all-products")?.addEventListener("click", (e) => {         // every product, each with its description; again: the first few
+  const open = e.target.getAttribute("aria-expanded") !== "true";
+  e.target.setAttribute("aria-expanded", String(open)); e.target.textContent = open ? "show fewer" : "show all";
+  document.querySelectorAll("[data-more-product]").forEach((x) => { x.hidden = !open; });
+});
+</script>
 {% endblock %}

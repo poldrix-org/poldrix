@@ -1722,14 +1722,8 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .catalog-filters { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
 .catalog-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .catalog-bar input[type=search] { flex: 1 1 260px; margin: 0; }
-.catalog-bar select { width: auto; min-width: 150px; margin: 0; }
+.catalog-bar > select { width: auto; min-width: 150px; margin: 0; }
 .catalog-bar a.clear { color: var(--muted); font-size: 12.5px; margin-left: 4px; }
-.catalog-more > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; width: fit-content; }
-.catalog-more > summary::-webkit-details-marker { display: none; }
-.catalog-more > summary::after { content: "▾"; font-size: 11px; opacity: .75; }
-.catalog-more[open] > summary::after { content: "▴"; }
-.catalog-more-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
-.catalog-more-grid select { width: auto; min-width: 165px; margin: 0; }
 
 /* Data Products: single collapsed Needs you bar above tabs */
 .products-todo-bar { padding: 0; margin: 0 0 16px; }
@@ -1944,7 +1938,6 @@ table.dq-affected a { color: var(--text); } #dq-affected { margin-top: 16px; } #
 @media (max-width: 700px) { .gov-group .gov-act { white-space: normal; text-align: left; } .gov-act button { margin: 0 0 6px; } }
 /* the catalog: where a table is in one column; the filters' chip without a box around it */
 .cat-table td:nth-child(2) { width: 11%; } .cat-table td:nth-child(3) { width: 22%; min-width: 160px; } .cat-table td:nth-child(n+4) { white-space: nowrap; } .cat-table th.num, .cat-table td.num { width: 1%; } .cat-table td:last-child { width: 1%; }
-details.catalog-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; }
 .cat-views, details.dm-more { border: 0; background: none; box-shadow: none; padding: 0; margin: 0; } .cat-views > summary, details.dm-more > summary { padding: 0; cursor: pointer; color: var(--accent); font-weight: 400; } .cat-views ul.plain { margin: 4px 0 0 14px; }
 /* the demand map: counts first, names and expressions on asking */
 #dm-tables td { vertical-align: top; } #dm-tables td:nth-child(1), #dm-tables td:nth-child(2) { width: 24%; } details.dm-more code { overflow-wrap: anywhere; } .dm-cards .card { min-width: 0; overflow-wrap: anywhere; } .dm-cards code { white-space: normal; }
@@ -2223,3 +2216,10 @@ details.item-menu.drop { align-self: end; } details.item-menu.drop > summary { f
 form.member-add { margin-bottom: 14px; align-items: end; } section.member-add { margin-bottom: 14px; }
 @media (min-width: 701px) { .members-list th:nth-child(1) { width: 24%; } .members-list th:nth-child(2) { width: 42%; } }
 .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 18px 0 10px; } .sec-head h2, .sec-head .sec-acts { margin: 0; } .members-list td form.inline { margin: 0; } .members-list td select { width: auto; }
+/* a filter as a chip that opens its choices */
+details.item-menu.drop.pill { align-self: center; } details.item-menu.drop.pill > summary { min-height: 0; padding: 4px 11px; font-size: 13px; font-weight: 400; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--muted); } details.item-menu.drop.pill > summary.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-2); font-weight: 600; }
+details.item-menu.drop.pill .menu-list { width: max-content; min-width: 180px; max-width: 300px; padding: 6px; } details.item-menu.drop.pill .menu-list a { font-size: 13.5px; padding: 7px 10px; } details.item-menu.drop.pill .menu-list a[aria-current] { font-weight: 600; color: var(--accent-2); }
+details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } details.item-menu.drop.pill .menu-list label select { width: 100%; margin: 4px 0; }
+/* catalog: data products in a line each, then the tables */
+.cat-product .cat-views { display: inline-block; vertical-align: middle; } .cat-product .cat-views[open] { display: block; } .cat-product td { padding-top: 7px; padding-bottom: 7px; vertical-align: middle; } .cat-table .group-row button.as-link { font-weight: 600; color: var(--accent-2); }
+.cat-table .cat-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .cat-product .cat-desc { display: block; } .cat-product .cat-desc[hidden] { display: none; }

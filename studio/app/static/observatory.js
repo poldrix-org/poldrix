@@ -17,27 +17,16 @@ const OBS = window.OBS || {};
 const SHOW = !!OBS.showcase;
 const Q = SHOW ? "?showcase=1" : "";
 const $ = (id) => document.getElementById(id);
-// The two looks (docs/observatory.md, "Light and dark"); observatory.css has the same colours for the page around the scene.
-// Dark draws light (added to the background, with bloom); on a light background added light would vanish, so there the same
-// shapes are painted (normal blending, no bloom), in darker inks of the same meanings.
-const LOOKS = {
-  dark: { bg: "#0A0E16", agent: "#FFB547", person: "#DDE6F0", data: "#3FA7A0", fail: "#FF5A5F", gov: "#9B8CFF", node: "#8FA3C4", edge: "#34507A",
-    wall: "#5E7BA8", port: "#4A5F80", floor: "#0F1622", line: "#1C2638", cool: "#5E93C8", warm: "#CFC8D8", hot: "#FF3B1F",
-    ambient: ["#8EA2C0", 1.15], key: ["#DDE6F0", 1.1], rim: ["#5F7FB8", 1.4] },
-  light: { bg: "#F4F6F9", agent: "#9A5B00", person: "#334155", data: "#0F766E", fail: "#C62828", gov: "#6D4AFF", node: "#5B6F91", edge: "#8FA3BF",
-    wall: "#6B86AE", port: "#7C8FAD", floor: "#E6EBF2", line: "#C9D2DF", cool: "#3B78B5", warm: "#8A7FA0", hot: "#D92D0F",
-    ambient: ["#FFFFFF", 2.3], key: ["#FFFFFF", 1.7], rim: ["#C9D8F0", 0.8] },
-};
+// The look: always dark, whatever the account's appearance says (docs/observatory.md): the picture is light added to the
+// background. observatory.css has the same colours for the page around the scene.
+const LOOK = {
+  bg: "#0A0E16", agent: "#FFB547", person: "#DDE6F0", data: "#3FA7A0", fail: "#FF5A5F", gov: "#9B8CFF", node: "#8FA3C4", edge: "#34507A",
+  wall: "#5E7BA8", port: "#4A5F80", floor: "#0F1622", line: "#1C2638", cool: "#5E93C8", warm: "#CFC8D8", hot: "#FF3B1F",
+  ambient: ["#8EA2C0", 1.15], key: ["#DDE6F0", 1.1], rim: ["#5F7FB8", 1.4] };
 const root = document.documentElement;
-let LIGHT = root.dataset.mode === "light";
-const look = () => LOOKS[LIGHT ? "light" : "dark"];
-const C = Object.fromEntries(["bg", "agent", "person", "data", "fail", "gov", "node", "edge", "wall", "port", "cool", "warm", "hot"].map((k) => [k, new THREE.Color(look()[k])]));
-// weaker: towards the background (dark: less light)
-const fade = (col, f) => LIGHT ? col.lerp(C.bg, 1 - f) : col.multiplyScalar(f);
-const uLight = { value: LIGHT ? 1 : 0 };                     // (one uniform, shared by every material below)
-const blend = () => LIGHT ? THREE.NormalBlending : THREE.AdditiveBlending;
-const PAINT = `uniform float uLight;
-    vec4 paint(vec3 c, float a) { return uLight > 0.5 ? linearToOutputTexel(vec4(c, min(a, 1.0))) : vec4(c * a, a); }`;
+const C = Object.fromEntries(["bg", "agent", "person", "data", "fail", "gov", "node", "edge", "wall", "port", "cool", "warm", "hot"].map((k) => [k, new THREE.Color(LOOK[k])]));
+const fade = (col, f) => col.multiplyScalar(f);              // weaker: less light
+const PAINT = "vec4 paint(vec3 c, float a) { return vec4(c * a, a); }";
 const STAGE_X = [-66, -40, -14, 12, 38, 64];
 const STAGES = ["Sources", "Ingest", "Store", "Transform", "Serve", "Out"];
 const KIND_STAGE = { ingest: 1, query: 2, govern: 2, act: 2, transform: 3, train: 4, serve: 4, export: 5 };
@@ -117,9 +106,9 @@ if (controls) {
   controls.minDistance = 30; controls.maxDistance = 240;
   controls.target.set(0, 8, -20);
 }
-const ambient = new THREE.AmbientLight(...look().ambient); scene.add(ambient);
-const key = new THREE.DirectionalLight(...look().key); key.position.set(-30, 80, 60); scene.add(key);
-const rim = new THREE.DirectionalLight(...look().rim); rim.position.set(20, 30, -120); scene.add(rim);
+const ambient = new THREE.AmbientLight(...LOOK.ambient); scene.add(ambient);
+const key = new THREE.DirectionalLight(...LOOK.key); key.position.set(-30, 80, 60); scene.add(key);
+const rim = new THREE.DirectionalLight(...LOOK.rim); rim.position.set(20, 30, -120); scene.add(rim);
 
 // quality tiers: pixel ratio, real bloom (half resolution) only on high
 const TIERS = { low: { dpr: 1, bloom: false }, medium: { dpr: Math.min(devicePixelRatio, 1.25), bloom: false }, high: { dpr: Math.min(devicePixelRatio, 1.5), bloom: true } };
@@ -129,7 +118,7 @@ function setTier(t) {
   if (!renderer) return;
   renderer.setPixelRatio(TIERS[t].dpr);
   renderer.setSize(innerWidth, innerHeight, false);
-  if (TIERS[t].bloom && !LIGHT && !composer) {
+  if (TIERS[t].bloom && !composer) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.5, 0.18);
@@ -172,8 +161,8 @@ for (const [k, [arr, n]] of Object.entries(attrs)) {
 pGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(POOL * 3), 3));
 pGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
 const pMat = new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false, blending: blend(),
-  uniforms: { uTime: { value: 0 }, uScale: { value: innerHeight * 1.15 }, uLight },
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: { uTime: { value: 0 }, uScale: { value: innerHeight * 1.15 } },
   vertexShader: `
     attribute vec3 aA; attribute vec3 aB; attribute vec3 aC; attribute vec2 aT; attribute vec3 aCol; attribute vec2 aS;
     uniform float uTime; uniform float uScale; varying vec3 vCol; varying float vAge; varying float vShape;
@@ -258,8 +247,8 @@ function buildMembrane() {
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   const m = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: blend(),
-    uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uHits: { value: hits }, uAgent: { value: C.agent }, uEdge: { value: C.wall }, uLight },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uHits: { value: hits }, uAgent: { value: C.agent }, uEdge: { value: C.wall } },
     vertexShader: `varying vec2 vUv; varying vec3 vP; void main() { vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: PAINT + `
       uniform float uTime; uniform float uReveal; uniform vec4 uHits[8]; uniform vec3 uAgent; uniform vec3 uEdge;
@@ -280,7 +269,7 @@ function buildMembrane() {
             col += uAgent * rip * 0.5 * ends; a += rip * 0.5 * ends;
           }
         }
-        gl_FragColor = uLight > 0.5 ? paint(col / max(a, 0.001), a) : vec4(col, a);
+        gl_FragColor = vec4(col, a);
       }`,
   });
   membrane = new THREE.Mesh(g, m);
@@ -294,7 +283,7 @@ function buildPorts() {
   const areas = (OBS.tools && OBS.tools.areas) || [];
   areas.forEach((a, i) => {
     const x = -74 + (148 * (i + 0.5)) / areas.length, p = new THREE.Vector3(x, PORT_Y + (i % 2 ? 4 : -4), wallZ(x) + 0.05);   // (low, high, low …: each label on its port's outer side)
-    const mat = new THREE.MeshBasicMaterial({ color: C.port.clone(), transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: blend() });
+    const mat = new THREE.MeshBasicMaterial({ color: C.port.clone(), transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
     const mesh = new THREE.Mesh(portGeo, mat); mesh.position.copy(p); mesh.rotation.y = -Math.atan(x / WALL_R); portMeshes.add(mesh);
     const fill = new THREE.Mesh(portFill, new THREE.MeshBasicMaterial({ color: C.port, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide }));
     fill.position.copy(p); fill.rotation.y = mesh.rotation.y; portMeshes.add(fill);
@@ -369,7 +358,7 @@ const easeBack = (t) => { const c1 = 1.4, c3 = c1 + 1; return 1 + c3 * Math.pow(
 // hottest a halo.
 function tempColor(out, t) {
   if (t < 0.5) out.copy(C.cool).lerp(C.warm, t / 0.5); else out.copy(C.warm).lerp(C.hot, (t - 0.5) / 0.5);
-  return LIGHT ? out : out.multiplyScalar(1 + 0.6 * Math.max(0, t - 0.6) / 0.4);
+  return out.multiplyScalar(1 + 0.6 * Math.max(0, t - 0.6) / 0.4);
 }
 function updateNodes(dt, now) {
   for (const m of meshes.values()) {
@@ -455,14 +444,13 @@ const floors = new THREE.Group(); scene.add(floors);
 const fGeo = new THREE.BufferGeometry();
 let fHeat = new Float32Array(0), fCol = new Float32Array(0);
 const fMat = new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false, blending: blend(), uniforms: { uScale: { value: innerHeight * 1.15 }, uLight, uIdle: { value: new THREE.Color() } },
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uScale: { value: innerHeight * 1.15 }, uIdle: { value: new THREE.Color() } },
   vertexShader: `attribute float aHeat; attribute vec3 aCol; varying float vH; varying vec3 vC; uniform float uScale;
     void main() { vH = aHeat; vC = aCol; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = (1.6 + aHeat * 5.0) * uScale / -mv.z; }`,
   fragmentShader: PAINT + `uniform vec3 uIdle; varying float vH; varying vec3 vC; void main() { float r = length(gl_PointCoord - 0.5) * 2.0; float a = exp(-r * r * 5.0) * (0.35 + vH);
     if (a < 0.02) discard; gl_FragColor = paint(mix(uIdle, vC, min(1.0, vH)), a); }`,
 });
-const fieldIdle = () => LIGHT ? fMat.uniforms.uIdle.value.copy(C.node) : fMat.uniforms.uIdle.value.setRGB(0.38, 0.46, 0.6, THREE.LinearSRGBColorSpace);
-fieldIdle();
+fMat.uniforms.uIdle.value.setRGB(0.38, 0.46, 0.6, THREE.LinearSRGBColorSpace);
 const fieldPoints = new THREE.Points(fGeo, fMat); fieldPoints.frustumCulled = false; scene.add(fieldPoints);
 function buildField() {
   const n = field.length, pos = new Float32Array(n * 3), oldHeat = new Map(field.map((f, i) => [f.ws, 0]));
@@ -486,7 +474,7 @@ function buildFloors() {
   for (const L of lanes.values()) {
     if (L.depth <= 0) continue;                     // (the other lane with nobody in it)
     const g = new THREE.PlaneGeometry(156, L.depth); g.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: look().floor, transparent: true, opacity: L.i % 2 ? 0.7 : 0.9, depthWrite: false }));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: LOOK.floor, transparent: true, opacity: L.i % 2 ? 0.7 : 0.9, depthWrite: false }));
     m.position.set(0, -0.3, L.zs - L.depth / 2); m.userData.lane = L; floors.add(m);
     if (L.fresh) { L.fresh = false; ring(new THREE.Vector3(-60, 0.5, L.z - L.depth / 2), simTime, 1.6, C.agent, 20); }
     if (L.ws === demoWs) {
@@ -497,7 +485,7 @@ function buildFloors() {
   for (let s = 1; s < 6; s++) {
     const x = (STAGE_X[s - 1] + STAGE_X[s]) / 2;
     const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, -0.25, zFront + 2), new THREE.Vector3(x, -0.25, zBack - 2)]);
-    floors.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: look().line })));
+    floors.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: LOOK.line })));
   }
 }
 
@@ -1247,7 +1235,7 @@ const aPos = new Float32Array(AG * 3), aHeat = new Float32Array(AG);
 aGeo.setAttribute("position", new THREE.BufferAttribute(aPos, 3));
 aGeo.setAttribute("aHeat", new THREE.BufferAttribute(aHeat, 1));
 const aMat = new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false, blending: blend(), uniforms: { uScale: { value: innerHeight * 1.15 }, uCol: { value: C.agent }, uLight },
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uScale: { value: innerHeight * 1.15 }, uCol: { value: C.agent } },
   vertexShader: `attribute float aHeat; varying float vH; uniform float uScale;
     void main() { vH = aHeat; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = (7.5 + aHeat * 7.0) * uScale / -mv.z; }`,
   fragmentShader: PAINT + `uniform vec3 uCol; varying float vH; void main() { float r = length(gl_PointCoord - 0.5) * 2.0;
@@ -1261,7 +1249,7 @@ const PPL = 40, PER_ROW = 5;
 const pplGeo = new THREE.BufferGeometry(), pplPos = new Float32Array(PPL * 3), pplHeat = new Float32Array(PPL);
 pplGeo.setAttribute("position", new THREE.BufferAttribute(pplPos, 3));
 pplGeo.setAttribute("aHeat", new THREE.BufferAttribute(pplHeat, 1));
-const pplMat = aMat.clone(); pplMat.uniforms = { uScale: aMat.uniforms.uScale, uCol: { value: C.person }, uLight };
+const pplMat = aMat.clone(); pplMat.uniforms = { uScale: aMat.uniforms.uScale, uCol: { value: C.person } };
 const peoplePoints = new THREE.Points(pplGeo, pplMat); peoplePoints.frustumCulled = false; scene.add(peoplePoints);
 const epochNow = () => Date.now() / 1000 + serverOffset / 1000;
 // The 8 most active people (left) and AI agents (right) of the last 15 minutes, each in a place of their own above the wall:
@@ -1279,7 +1267,7 @@ const OWN = 6, owns = new Map();               // ws -> {ws, pos, goal, last, he
 const ownGeo = new THREE.BufferGeometry(), ownPos = new Float32Array(OWN * 3), ownHeat = new Float32Array(OWN);
 ownGeo.setAttribute("position", new THREE.BufferAttribute(ownPos, 3));
 ownGeo.setAttribute("aHeat", new THREE.BufferAttribute(ownHeat, 1));
-const ownMat = aMat.clone(); ownMat.uniforms = { uScale: aMat.uniforms.uScale, uCol: { value: C.data }, uLight };
+const ownMat = aMat.clone(); ownMat.uniforms = { uScale: aMat.uniforms.uScale, uCol: { value: C.data } };
 const ownPoints = new THREE.Points(ownGeo, ownMat); ownPoints.frustumCulled = false; scene.add(ownPoints);
 function ownSlot(i, n) { return colSlot(COL_X.own, i, n); }
 function layoutOwn() {
@@ -1509,33 +1497,6 @@ $("obs-quality")?.addEventListener("click", () => {
   const order = ["auto", "low", "medium", "high"], cur = tierAuto ? "auto" : tier, nx = order[(order.indexOf(cur) + 1) % order.length];
   tierAuto = nx === "auto"; setTier(tierAuto ? "medium" : nx);
 });
-// Light or dark: the Account setting (or the system's), unless the button here chose for this browser. The page's head script
-// (observatory.html) decided it for the first picture; a switch recolours what is there: the camera and the events stay.
-const systemLight = matchMedia("(prefers-color-scheme: light)");
-function lookButton() {
-  const b = $("obs-theme"); if (!b) return;
-  b.textContent = "Theme: " + (LIGHT ? "light" : "dark"); b.title = `Switch to ${LIGHT ? "dark" : "light"}, in this browser (Account has the setting for all of Studio)`;
-}
-function applyLook(light) {
-  LIGHT = light; root.dataset.mode = light ? "light" : "dark"; uLight.value = light ? 1 : 0;
-  const p = look();
-  for (const k of Object.keys(C)) C[k].set(p[k]);
-  for (const [l, k] of [[ambient, "ambient"], [key, "key"], [rim, "rim"]]) { l.color.set(p[k][0]); l.intensity = p[k][1]; }
-  for (const m of [pMat, fMat, aMat, pplMat, ownMat, membrane?.material]) if (m) m.blending = blend();
-  fieldIdle();
-  if (lanes.size) { buildFloors(); buildPorts(); paintEdges(0); }
-  if (renderer) setTier(tier);
-  lookButton();
-}
-const followed = () => (OBS.theme ? OBS.theme === "light" : systemLight.matches);
-function chosenLook() { try { return SHOW ? "" : localStorage.getItem("obs.theme") || ""; } catch (_) { return ""; } }
-$("obs-theme")?.addEventListener("click", () => {
-  const light = !LIGHT;
-  try { if (light === followed()) localStorage.removeItem("obs.theme"); else localStorage.setItem("obs.theme", light ? "light" : "dark"); } catch (_) { /* (private window: not remembered) */ }
-  applyLook(light);
-});
-systemLight.addEventListener("change", () => { if (!chosenLook() && followed() !== LIGHT) applyLook(followed()); });
-lookButton();
 if (SHOW) {
   const nar = $("obs-narration");
   nar.innerHTML = '<span class="who">AI</span>Watching…'; nar.title = "The Observatory · AI"; nar.classList.add("on");
@@ -1574,7 +1535,7 @@ function frame() {
   flushParticles();
   labels(now);
   const t0 = performance.now();
-  if (composer && TIERS[tier].bloom && !LIGHT) composer.render(); else renderer.render(scene, camera);
+  if (composer && TIERS[tier].bloom) composer.render(); else renderer.render(scene, camera);
   frameMs += performance.now() - t0 + dt * 1000 * 0; frames++;
   if (tierAuto && now - lastTierCheck > 4 && now - started > 12) {          // the frame rate picks the quality
     const fps = frames / (now - lastTierCheck);

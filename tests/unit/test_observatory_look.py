@@ -1,15 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The Observatory's two looks: the page and the 3D scene use the same colours, text is readable in both, and which look a
-page opens in."""
-import asyncio
+"""The Observatory's look: always dark, the page and the 3D scene use the same colours, and text is readable."""
 import re
 from pathlib import Path
-from types import SimpleNamespace
 
-import pytest
-
-from app import db, observatory
-from app.web import observatory as page
+from app import observatory
 
 APP = Path(observatory.__file__).parent
 CSS = (APP / "static" / "observatory.css").read_text()
@@ -21,12 +15,9 @@ def css(block: str) -> dict:
     return dict(re.findall(r"--([\w-]+): (#[0-9A-Fa-f]{6})\b", body[:body.index("}")]))
 
 
-def scene(name: str) -> dict:
-    body = JS[JS.index(f"\n  {name}: {{ bg:"):]
-    return dict(re.findall(r'(\w+): "(#[0-9A-Fa-f]{6})"', body[:body.index("] },")]))
-
-
-LOOKS = {"dark": css(":root {"), "light": css(':root[data-mode="light"] {')}
+def scene() -> dict:
+    body = JS[JS.index("const LOOK = {"):]
+    return dict(re.findall(r'(\w+): "(#[0-9A-Fa-f]{6})"', body[:body.index("};")]))
 
 
 def contrast(a: str, b: str) -> float:
@@ -38,45 +29,24 @@ def contrast(a: str, b: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-@pytest.mark.parametrize("look", ["dark", "light"])
-def test_text_is_readable_and_the_scene_has_the_pages_colours(look):
-    c, s = LOOKS[look], scene(look)
+def test_text_is_readable_and_the_scene_has_the_pages_colours():
+    c, s = css(":root {"), scene()
     for k in ("ink", "ink-2", "ink-3", "agent", "person", "data", "fail", "gov"):
         assert contrast(c[k], c["bg"]) >= 4.5, (k, contrast(c[k], c["bg"]))
     for k in ("cool", "warm", "hot"):
         assert contrast(c[k], c["bg"]) >= 3, k
     for k in ("bg", "agent", "person", "data", "fail", "gov", "cool", "warm", "hot"):
         assert c[k].lower() == s[k].lower(), k
-    assert set(scene("dark")) == set(scene("light"))
 
 
-def test_no_colour_outside_the_two_looks():
+def test_no_colour_outside_the_look():
     rest = CSS[CSS.index("* { box-sizing"):]
     assert not re.findall(r"#[0-9A-Fa-f]{6}\b|rgba\(", rest)
     after = JS[JS.index("const root = document.documentElement"):]
     assert not [x for x in re.findall(r'"#[0-9A-Fa-f]{6}"|0x[0-9A-Fa-f]{6}', after) if x != "0xffffff"]
-    assert after.count("AdditiveBlending") == 1                   # (in blend(): every material asks it)
 
 
-@pytest.mark.parametrize("showcase, asked, account, look", [
-    (0, "", "", ""), (0, "", "light", "light"), (0, "", "dark", "dark"), (0, "light", "dark", "dark"),
-    (1, "", "light", "dark"), (1, "light", "dark", "light"), (1, '"><script>', "light", "dark")])
-def test_which_look_a_page_opens_in(monkeypatch, showcase, asked, account, look):
-    got = {}
-
-    async def areas():
-        return {"count": 1, "areas": []}
-    monkeypatch.setattr(page.platform_status, "require_admin", lambda u: None)
-    monkeypatch.setattr(page.observatory, "tool_areas", areas)
-    monkeypatch.setattr(page, "tpl", SimpleNamespace(TemplateResponse=lambda r, n, ctx: got.update(ctx)))
-    db.x("insert into prefs (sub, theme) values ('ann', ?) on conflict(sub) do update set theme=excluded.theme", account)
-    asyncio.run(page.observatory_page(None, showcase=showcase, theme=asked, user=SimpleNamespace(sub="ann", username="ann")))
-    assert got["theme"] == look
-
-
-def test_only_the_admins_page_remembers_a_choice_of_its_own():
-    import jinja2
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(APP / "templates")), autoescape=True)
-    full, show = (env.get_template("observatory.html").render(static_v="1", showcase=s, tools={"count": 3}, me="me", theme="dark") for s in (False, True))
-    assert 'data-theme="dark"' in full and 'localStorage.getItem("obs.theme")' in full and 'id="obs-theme"' in full
-    assert 'data-theme="dark"' in show and "localStorage" not in show and "obs-theme" not in show
+def test_always_dark_whatever_the_account_or_the_system_says():
+    html = (APP / "templates" / "observatory.html").read_text()
+    assert "color-scheme: dark" in CSS and "data-mode" not in CSS and "prefers-color-scheme" not in CSS + JS + html
+    assert "obs-theme" not in JS + html and "theme" not in html

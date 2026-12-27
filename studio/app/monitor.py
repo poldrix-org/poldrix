@@ -287,7 +287,7 @@ def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
     errors = {r["id"]: r["error"] for r in _named("select id, error from runs where id in (select value from json_each(:ids))", ids=json.dumps(ids))} if ids else {}
     for r in out:
         text = pl.readable(errors.get(r["run_id"]) or "") if r["kind"] == "pipeline" else r["message"]
-        line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        line = plainwhy.step(text) if r["kind"] == "pipeline" else next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
         r["maintain"] = maintained(r)
         r["why"] = plainwhy.cut(plainwhy.plain(line), 299)
         r["full"] = text.strip() if r["why"] != text.strip() or len(r["why"]) > LINE else ""

@@ -48,3 +48,31 @@ def plain(text: str) -> str:
                 else "Two jobs wrote to the same table at the same time" for s in steps]
         out.append(name + "; ".join(dict.fromkeys(said)))
     return "; ".join(out)
+
+
+_WHERE = re.compile(r"^line \d+:\d+: ")                                       # (Trino's place in the statement: it's in the whole message)
+_NO_TABLE = re.compile(r"^(Table|Schema|Catalog|View) '([^']+)' does not exist\.?$")
+_RAISED = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Interrupt|Exit|Timeout|error)\b(?:: .*)?$")
+
+
+def step(text: str) -> str:
+    """A pipeline run's error in one line. A run keeps "failed: load" and then "load: <what went wrong>", which may be a notebook's
+    whole trace: this is what went wrong, with the step's name when somebody gave it one."""
+    lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    if len(lines) < 2 or not lines[0].startswith("failed: "):
+        return lines[0] if lines else ""
+    name, _, said = lines[1].partition(": ")
+    if name not in [n.strip() for n in lines[0][len("failed: "):].split(",")] or not said:
+        return lines[1]
+    if re.search(r"\.ipynb failed:?$", said):                                # (its trace follows, up to the next step's: the error is its last line)
+        others = tuple(f"{n.strip()}: " for n in lines[0][len("failed: "):].split(",") if n.strip() != name)
+        trace = []
+        for ln in lines[2:]:
+            if others and ln.startswith(others):
+                break
+            trace.append(ln)
+        said = next((ln for ln in reversed(trace) if _RAISED.match(ln)), said.rstrip(":"))
+    said = _WHERE.sub("", said)
+    if m := _NO_TABLE.match(said):
+        said = f"{m[1]} {m[2]} doesn't exist"
+    return said if re.fullmatch(r"step\d+", name) else f"{name}: {said}"

@@ -2128,7 +2128,7 @@ label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10
 /* long labels and full tables stay inside the page */
 @media (min-width: 641px) {
   .monitor-runs td.item-actions.item-actions { white-space: normal; } .monitor-runs td.item-actions form { display: block; } .monitor-runs td.item-actions form + form { margin-top: 5px; }
-  .monitor-runs td.item-actions button { max-width: 136px; white-space: normal; line-height: 1.35; }
+  .monitor-runs td.item-actions button { max-width: 136px; white-space: normal; line-height: 1.35; } .monitor-runs td.item-actions form:has(+ form) button { min-width: 136px; }
   .monitor-runs td.name, .monitor-runs td.name a { white-space: normal; } .monitor-runs.items td.name.name { width: 32%; min-width: 236px; } .monitor-runs.items td.name.name > a { max-width: 100%; }
 }
 @media (min-width: 641px) { table.items.peek td, table.items.peek td small { overflow-wrap: break-word; word-break: normal; } }

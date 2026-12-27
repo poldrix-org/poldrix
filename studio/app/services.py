@@ -74,12 +74,20 @@ async def keep_fresh(user):
             log.debug("renewing %s's token: %s", getattr(user, "username", "?"), e)
 
 
+BUSY_WAITS = (0.4, 1.2)
+
+
 async def lk(user: User, method: str, path: str, project: str | None = None, **kw):
     await keep_fresh(user)
     headers = {"Authorization": f"Bearer {user.token}"}
     if project:
         headers["x-project-id"] = project
     r = await shared_client().request(method, f"{config.MGMT}{path}", headers=headers, timeout=60, **kw)
+    for wait in BUSY_WAITS if method == "GET" else ():       # (its permission service had too much to do for a moment: ask again)
+        if r.status_code != 503:
+            break
+        await asyncio.sleep(wait)
+        r = await shared_client().request(method, f"{config.MGMT}{path}", headers=headers, timeout=60, **kw)
     if r.status_code >= 400:
         try:
             msg = r.json()["error"]["message"]

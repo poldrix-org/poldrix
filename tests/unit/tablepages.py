@@ -19,6 +19,7 @@ class Web:
     def __init__(self, client):
         self.c, self.roles = client, {"ann": "admin", "bob": "contributor", "cleo": "viewer"}
         self.changed: dict[str, float] = {}
+        self.counts: dict[str, tuple] = {}                    # what a table's current state says: total records, deleted by position, by value
         self.me = User(sid="s", sub="bob", username="bob", name="Bob Lind", token="t")
 
     def as_(self, sub):
@@ -85,8 +86,8 @@ def web(fresh_db, monkeypatch):
 
     async def run_sql(user, sql, *a, **k):
         if "$snapshots" in sql:
-            name = sql.split("FROM ")[1].replace('"', "").replace("$snapshots", "").strip()
-            return ["at"], [[w.changed.get(name)]]
+            name = sql.split("FROM ")[1].replace('"', "").split("$snapshots")[0].strip()
+            return ["at"], [[w.changed.get(name), *(w.counts.get(name, ()) if "$refs" in sql else ())]]
         return ["sale_id", "day", "amount", "margin_pct"], [[1, "2026-12-26", "10.00", 0.4]]
 
     async def lk(user, method, path, project=None, **k):

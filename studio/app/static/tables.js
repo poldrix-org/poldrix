@@ -3,8 +3,13 @@
 // - "Used by" under a column (_gov_table.html): opens a row under it with where it comes from and what uses it, and closes it again.
 // - data-copy-from="#id": copies that field's text (a message to paste in a chat); without a clipboard the text is selected.
 // - data-table-tab="quality": a link to a tab of the table; on the table's own page it opens the tab.
-// - data-opens="#id": opens that form, and closes it and the others of its row again.
+// - data-opens="#id": opens that form, and closes it and the others of its row again; data-closes="#id" (Cancel) closes it.
+// - a link to a part of a table's governance information (#gov-people, the contract, the AI drafts) opens the tab it's in, and
+//   the form for what's missing there (data-missing).
 (() => {
+  const openerOf = (form) => document.querySelector(`[data-opens="#${form.id}"]`);
+  const missing = (el) => { const b = el && el.querySelector("[data-missing]"); if (b && b.getAttribute("aria-expanded") !== "true") b.click(); };
+  if (/^#gov-[a-z]+$/.test(location.hash)) addEventListener("load", () => missing(document.querySelector(location.hash)));
   const flip = (a, open) => { a.setAttribute("aria-expanded", open); a.textContent = open ? "Hide uses" : "Used by"; };
   document.addEventListener("click", (e) => {
     const a = e.target.closest("[data-col-uses]");
@@ -29,10 +34,25 @@
       }
       return;
     }
+    const c = e.target.closest("[data-closes]");
+    if (c) {
+      const form = document.querySelector(c.dataset.closes), from = openerOf(form);
+      form.reset?.(); form.hidden = true;
+      if (from) { from.setAttribute("aria-expanded", false); from.focus(); }
+      return;
+    }
+    const g = e.target.closest('a[href^="#gov-"]'), part = g && document.querySelector(g.getAttribute("href"));
+    if (part) {
+      const pane = part.closest("[data-pane]");
+      if (pane && pane.hidden) { e.preventDefault(); document.querySelector(`.table-tabs [data-tab="${pane.dataset.pane}"]`).click(); }
+      setTimeout(() => { missing(part); part.scrollIntoView({block: "start"}); }, 60);
+      return;
+    }
     const b = e.target.closest("[data-copy-from]"), from = b && document.querySelector(b.dataset.copyFrom);
     if (!from) return;
     const done = () => { const was = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = was; }, 1600); };
     const pick = () => { from.hidden = false; from.focus(); from.select(); };
     if (navigator.clipboard) navigator.clipboard.writeText(from.value).then(done, pick); else pick();
   });
+  document.addEventListener("htmx:afterSettle", () => window.initListFilters?.(document));    // (a filter box that came later)
 })();

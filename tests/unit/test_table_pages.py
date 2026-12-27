@@ -40,25 +40,36 @@ MOVED = {"step": 1, "lakehouse": "sales", "into": "bronze_erp.sales", "rows": 12
 
 
 def filled(web):  # noqa: F811
-    got = re.search(r'<div class="table-fill">(.*?)</div>', web.get(f"{LH}/table?{FACT}").text, re.S)
+    got = re.search(r'<span class="table-fill">(.*?)</span>(?=</div>|<span>)', web.get(f"{LH}/table?{FACT}").text, re.S)
     return said(got[1]) if got else None
 
 
 def test_the_header_names_the_pipeline_its_last_run_and_the_next(lake):
-    assert re.fullmatch(r"Filled by pl_bronze_erp_sales · hasn't run yet · next run (today|tomorrow) 03:30", filled(lake))
+    assert re.fullmatch(r"Filled by pl_bronze_erp_sales , hasn't run yet, next (today|tomorrow) 03:30", filled(lake))
     run("r1", lake.pipe, moved=[MOVED])
     page = lake.get(f"{LH}/table?{FACT}").text
     assert f'href="/w/{SALES}/pipelines/{lake.pipe}"' in page and f'href="/w/{SALES}/pipelines/{lake.pipe}/runs/r1"' in page
-    assert re.match(r"Filled by pl_bronze_erp_sales · last run 6 min ago succeeded and brought in new rows · next run", filled(lake))
+    assert re.match(r"Filled by pl_bronze_erp_sales succeeded 6 min ago , next ", filled(lake)) and "It brought in new rows." in page
 
 
 def test_new_rows_are_only_said_when_the_run_recorded_them(lake):
     for rid, ended, status, moved, words in (("a", 400, "SUCCESS", None, ""), ("b", 300, "SUCCESS", [{**MOVED, "changed": 0}], ""), ("c", 200, "SUCCESS", [{**MOVED, "changed": None}], ""),
                                              ("d", 100, "FAILURE", [MOVED], "")):
         run(rid, lake.pipe, status, time.time() - ended, moved)
-        assert tablestate.brought(rid, "sales", "gold", "fact_sales") == words and "brought" not in filled(lake)
+        assert tablestate.brought(rid, "sales", "gold", "fact_sales") == words and "It brought" not in lake.get(f"{LH}/table?{FACT}").text
     assert "failed" in filled(lake)
     assert tablestate.brought("b", "sales", "bronze_erp", "sales") == "found nothing new"
+
+
+def test_the_head_counts_the_rows_of_the_current_state(lake):
+    db.x("insert into table_maintenance (catalog, schema_name, table_name, rows, bytes, changed, at) values ('sales','gold','fact_sales',267813,6000000,?,?)", *[time.time() - 50000] * 2)
+    head = lambda: said(re.search(r'<div class="table-facts">(.*?)</div>', lake.get(f"{LH}/table?{FACT}").text, re.S)[1])      # noqa: E731
+    lake.counts["sales.gold.fact_sales"] = (270560, 8, 0)
+    assert "4 columns 270,552 rows 6.0 MB" in head() and "changed 7 min ago" in head() and "267,813" not in head()
+    lake.counts["sales.gold.fact_sales"] = (270560, 8, 3)                           # (rows deleted by value: the last count, and when that was)
+    assert "267,813 rows 13 h ago" in head()
+    del lake.counts["sales.gold.fact_sales"]
+    assert "267,813 rows 13 h ago" in head()
 
 
 def test_no_pipeline_no_line(lake):
@@ -175,3 +186,52 @@ def test_the_quality_tabs_forms_open_on_request_once_there_are_checks(web):  # n
     table_checks("sales.gold.fact_sales", ("not_null", ["sale_id"], {}, 1, "fail", {}))
     page = web.get(url).text
     assert 'id="quality-add" hidden>' in page and 'id="quality-settings" hidden>' in page and "No schedule: checked when somebody or a pipeline does it" in said(page)
+
+
+# ── its governance information: read first, one fact saved at a time ──
+GOV = f"/governance/t/{SALES}/sales/gold/fact_sales"
+REF = "table:sales.gold.fact_sales"
+
+
+def test_saving_one_fact_leaves_the_others(web, monkeypatch):  # noqa: F811
+    async def none(*a, **k):
+        return ""
+    monkeypatch.setattr(datagov, "write_comments", none)
+    web.as_("ann")
+    for part, form in (("about", {"description": "Sales, one row per line"}), ("about", {"contact": "#sales"}), ("people", {"owner": "bob"}), ("people", {"steward": "cleo"})):
+        assert "Saved" in web.post(f"{GOV}/{part}", form).text
+    i = datagov.info(SALES, REF)
+    assert (i["description"], i["contact"], i["owner_name"], i["steward_name"]) == ("Sales, one row per line", "#sales", "Bob Lind", "Cleo Diaz")
+    web.post(f"{GOV}/about", {"contact": ""}), web.post(f"{GOV}/people", {"steward": ""})          # (emptied: gone, and only that)
+    i = datagov.info(SALES, REF)
+    assert (i["description"], i["contact"], i["owner_name"], i["steward_name"] or "") == ("Sales, one row per line", "", "Bob Lind", "")
+
+
+def test_columns_are_read_first_and_the_undescribed_come_first_to_edit(web):  # noqa: F811
+    datagov.save_column(SALES, REF, "sale_id", "One line", "", "bob", None, None)
+    page = web.get(GOV).text
+    assert 'name="d:amount"' not in page and "4, 1 described" in said(page)
+    fields = re.findall(r'name="d:(\w+)"', web.get(f"{GOV}?edit=columns").text)
+    assert fields == ["day", "amount", "margin_pct", "sale_id"]
+    assert "name=\"d:" not in web.as_("cleo").get(f"{GOV}?edit=columns").text                     # (who only reads gets no fields)
+
+
+def test_what_is_missing_comes_before_the_description(web):  # noqa: F811
+    order = lambda: [web.get(GOV).text.index(f'id="gov-{x}"') for x in ("people", "about")]      # noqa: E731
+    assert order() == sorted(order(), reverse=True)                                              # (no description either: that first)
+    datagov.save_info(SALES, REF, "x", description="Sales")
+    assert order() == sorted(order())
+    datagov.save_info(SALES, REF, "x", owner={"sub": "ann", "name": "Ann Bell"}, steward={"sub": "bob", "name": "Bob Lind"})
+    assert order() == sorted(order(), reverse=True)
+
+
+def test_the_next_table_of_the_to_do(web, monkeypatch):  # noqa: F811
+    rows = [{"pid": SALES, "catalog": "sales", "schema": "gold", "table": t} for t in ("a", "b")]
+
+    async def todo(user, names, known=None):
+        return rows
+    monkeypatch.setattr(datagov, "todo", todo)
+    ask = lambda t: re.findall(r'href="([^"]+)"', web.get(f"/governance/next?after={SALES}/sales/gold/{t}").text)       # noqa: E731
+    assert [ask(t) for t in ("a", "b", "x")] == [[f"/governance/t/{SALES}/sales/gold/{t}"] for t in ("b", "a", "a")]
+    rows.pop()
+    assert ask("a") == []

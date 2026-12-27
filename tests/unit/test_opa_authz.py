@@ -31,7 +31,8 @@ def test_the_folders_opa_watches_stay():
     assert "rm -rf /policies" not in SCRIPT.read_text()           # (it stops watching a folder that's deleted)
 
 
-def test_the_only_session_setting_a_query_may_change_is_its_writer_count():
+def test_a_query_may_only_change_how_it_writes():
     rules = re.findall(r"allow_default_access if \{(.*?)\n\}", repo_path("deploy/opa-security.rego").read_text(), re.S)
     assert [re.sub(r"\s+", " ", r).strip() for r in rules] == [
-        'input.action.operation == "SetSystemSessionProperty" input.action.resource.systemSessionProperty.name == "task_max_writer_count"']
+        'input.action.operation == "SetSystemSessionProperty" input.action.resource.systemSessionProperty.name == "task_max_writer_count"',
+        'input.action.operation == "SetCatalogSessionProperty" input.action.resource.catalogSessionProperty.propertyName == "parquet_writer_row_group_max_row_count"']

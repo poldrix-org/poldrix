@@ -205,6 +205,11 @@ data functions**: [functions.md](functions.md). **Semantic models**: [semantic-m
   session keeps the token it started with; `lh.spark(new=True)` starts one with a fresh token for longer work.
 - **Resources:** each server gets 2 GB and 4 CPUs (`NOTEBOOK_MEM_LIMIT`, `NOTEBOOK_CPU_LIMIT`) and stops after an hour
   idle (`NOTEBOOK_IDLE_TIMEOUT`).
+- **Files that fit the readers:** a notebook that reads a Parquet file unpacks it a block (row group) at a time, so nightly
+  table maintenance writes blocks that take, unpacked, at most a sixteenth of the smallest memory a notebook or pipeline
+  run gets (`NOTEBOOK_MEM_LIMIT`, `PIPELINES_RUN_MEMORY_MB`): 128 MB with the defaults. How many rows that is follows from
+  each table's columns. Blocks more than three times over it are rewritten once, also after you lower the memory,
+  except a partition's only file, which Trino leaves as it is (`maintenance.block_rows`).
 - **Shared notebooks:** JupyterLab shows `shared/<workspace>/` for every workspace you can see, through a contents
   manager (`images/notebook/poldrix_contents.py`) that calls Studio's `/api/v1` with your token. You read if you can see
   the workspace and write if you are a contributor or admin. Your home folder stays private. Saves are

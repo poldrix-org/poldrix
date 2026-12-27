@@ -51,9 +51,15 @@ batchColumnMasks contains {"index": i, "viewExpression": {"expression": m}} if {
 	m := _security_rights(r.column).masks[r.column.columnName]
 }
 
-# The one session setting a query may change: how many writers it uses. One writer lets Studio's nightly compaction of a table with
-# many partitions fit its memory (maintenance.maintain); a query's memory limit holds whatever the number.
+# The two session settings a query may change, both about how it writes: the number of writers (one lets Studio's nightly compaction
+# of a table with many partitions fit its memory; a query's memory limit holds whatever the number), and the rows in a file's block
+# (Studio's compaction fits it to the notebooks' memory). See maintenance.maintain.
 allow_default_access if {
 	input.action.operation == "SetSystemSessionProperty"
 	input.action.resource.systemSessionProperty.name == "task_max_writer_count"
+}
+
+allow_default_access if {
+	input.action.operation == "SetCatalogSessionProperty"
+	input.action.resource.catalogSessionProperty.propertyName == "parquet_writer_row_group_max_row_count"
 }

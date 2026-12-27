@@ -2,7 +2,9 @@
 by hand, per table:
 
 * compact: rewrites small files into larger ones and applies delete files (Trino `optimize`), when a
-  table has enough of them;
+  table has enough of them. The blocks (Parquet row groups) it writes fit the installation's memory: a notebook that reads
+  a file unpacks whole blocks, so one takes at most a sixteenth of the smallest memory a notebook or run gets (block_rows).
+  Where a partition has several files and blocks far over that, they are rewritten once (optimize skips a partition's only file);
 * expire: drops snapshots older than the lakehouse's retention (3 days unless changed). What was
   current at that moment is kept, so every state within the retention stays reachable; branches and
   tags too. Through PyIceberg as the workspace identity: Trino has a 7-day floor that only its access
@@ -18,6 +20,7 @@ import asyncio
 import datetime as dt
 import logging
 import os
+import re
 import time
 
 from . import config, db, jobs, lakefiles, schedules
@@ -28,6 +31,9 @@ KEEP_DAYS, MAX_KEEP_DAYS = 3, 30           # days of history; every lakehouse is
 START, END = int(os.environ.get("POLDRIX_MAINTENANCE_START", "2")), int(os.environ.get("POLDRIX_MAINTENANCE_END", "6"))
 SMALL = 32 * 1024 * 1024
 MANY_SMALL, MANY_DELETES = 8, 5
+BLOCK_SHARE, BLOCKS_OVER = 16, 3  # a block unpacked: this part of a reader's memory at most; rewritten when this many times over
+BIG_BLOCKS = "large blocks kept"
+MIN_BLOCK = 100_000                # rows: smaller blocks only make files larger and slower
 ORPHAN_DAYS = 7
 WEEK = 7 * 86400
 ONE_WRITER = {"task_max_writer_count": "1"}      # each writer keeps a file open per partition: more of them fill the query's memory
@@ -121,24 +127,52 @@ def _iceberg(token: str, catalog: str, schema: str, table: str):
     return cat.load_table((schema, table))
 
 
+def reader_memory() -> int:
+    """The smallest memory (bytes) a notebook or a pipeline run gets on this installation."""
+    from . import launcher
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMGT]?)I?B?", os.environ.get("NOTEBOOK_MEM_LIMIT", "").strip().upper())
+    notebook = int(float(m[1]) * 1024 ** " KMGT".index(m[2] or " ")) if m else 0
+    return min(notebook or 2 * 2**30, launcher.MEMORY)
+
+
+def block_rows(types: list[str], stored: float, memory: int) -> int:
+    """How many rows a block of a table may hold, so that a reader with this memory can unpack it: from its columns' types,
+    and the bytes a row takes in its files (`stored`: long texts show there)."""
+    width, texts = 0, 0
+    for t in types:
+        t = t.lower()
+        if t.startswith(("boolean", "tinyint", "smallint", "integer", "date", "real")):
+            width += 4
+        elif t.startswith(("bigint", "double", "timestamp", "time")):
+            width += 8
+        elif t.startswith(("decimal", "uuid")):
+            width += 16
+        else:                                         # text, bytes, lists, structs: 32 bytes, or more by what the files hold
+            texts += 32
+    width += max(texts, int(3 * stored)) if texts else 0
+    return max(MIN_BLOCK, memory // BLOCK_SHARE // max(width, 1))
+
+
 async def stats(tok: Token, catalog: str, schema: str, table: str) -> dict:
     f = _q(catalog, schema, f"{table}$files")
     s = _q(catalog, schema, f"{table}$snapshots")
     r = (await _sql(tok, "SELECT count_if(content = 0), coalesce(sum(file_size_in_bytes), 0), "
                          f"count_if(content = 0 AND file_size_in_bytes < {SMALL}), count_if(content > 0), "
                          f"coalesce(sum(record_count) FILTER (WHERE content = 0), 0) - coalesce(sum(record_count) FILTER (WHERE content = 1), 0), "
-                         f"count_if(content = 2) FROM {f}", catalog))[0]
-    small = r[2]
-    if small >= MANY_SMALL:                           # a partition's only file has nothing to be merged with
+                         "count_if(content = 2), coalesce(max(record_count / greatest(cardinality(split_offsets), 1)) FILTER (WHERE content = 0), 0) "
+                         f"FROM {f}", catalog))[0]
+    small, block = r[2], r[6] if r[0] > 1 else 0
+    if small >= MANY_SMALL or block > BLOCKS_OVER * MIN_BLOCK:      # (Trino's optimize leaves a partition's only file as it is)
         try:
-            small = (await _sql(tok, f"SELECT coalesce(sum(small), 0) FROM (SELECT count_if(file_size_in_bytes < {SMALL}) small FROM {f} "
-                                     "WHERE content = 0 GROUP BY partition HAVING count(*) > 1)", catalog))[0][0]
+            small, block = (await _sql(tok, "SELECT coalesce(sum(small), 0), coalesce(max(block), 0) FROM (SELECT "
+                                            f"count_if(file_size_in_bytes < {SMALL}) small, max(record_count / greatest(cardinality(split_offsets), 1)) block "
+                                            f"FROM {f} WHERE content = 0 GROUP BY partition HAVING count(*) > 1)", catalog))[0]
         except Exception as e:                        # noqa: BLE001 — a table without partitions has no such column
             if "partition" not in str(getattr(e, "message", "") or e):
                 raise
     n = (await _sql(tok, f"SELECT count(*), to_unixtime(min(committed_at)), max_by(snapshot_id, committed_at), "
                          f"to_unixtime(max(committed_at) FILTER (WHERE operation <> 'replace')) FROM {s}", catalog))[0]
-    return {"files": r[0], "bytes": r[1], "small": small, "deletes": r[3], "snapshots": n[0], "oldest": n[1], "current": str(n[2] or ""),
+    return {"files": r[0], "bytes": r[1], "small": small, "deletes": r[3], "snapshots": n[0], "oldest": n[1], "current": str(n[2] or ""), "block": block,
             "rows": None if r[5] else r[4], "changed": n[3]}        # (deletes by value: how many rows is unknown)
 
 
@@ -203,9 +237,21 @@ async def maintain(tok: Token, catalog: str, schema: str, table: str, keep_days:
     st = await stats(tok, catalog, schema, table)
     before, orphans_at, analyzed = dict(st), prev.get("orphans_at"), prev.get("analyzed") or ""
 
+    async def optimize(how=""):
+        await _retry(lambda: _sql(tok, f"ALTER TABLE {ident} EXECUTE optimize{how}", catalog,
+                                  ONE_WRITER | {f"{catalog}.parquet_writer_row_group_max_row_count": str(limit)}))
+
     async def compact():
-        await _retry(lambda: _sql(tok, f"ALTER TABLE {ident} EXECUTE optimize", catalog, ONE_WRITER))
+        await optimize()
         return "compacted"
+
+    async def reblock():
+        try:
+            await optimize("(file_size_threshold => '100GB')")            # (every file, not only the small ones)
+        except Exception as e:                        # noqa: BLE001 — the table reads as before: no failure of the night
+            log.warning("%s.%s.%s: blocks not rewritten: %s", catalog, schema, table, str(getattr(e, "message", "") or e)[:200])
+            return BIG_BLOCKS
+        return "rewritten in smaller blocks"
 
     async def expire():
         token = await tok.get()
@@ -226,7 +272,16 @@ async def maintain(tok: Token, catalog: str, schema: str, table: str, keep_days:
             analyzed = (await stats(tok, catalog, schema, table))["current"]
             return "statistics refreshed"
         return ""
-    if needs_compacting(st) or (force and st["files"] > 1 and (st["small"] or st["deletes"])):
+    limit = 0
+    if st.get("block", 0) > BLOCKS_OVER * MIN_BLOCK or st["small"] or st["deletes"]:
+        text = lambda x: "'" + x.replace("'", "''") + "'"          # noqa: E731
+        types = [r[0] for r in await _sql(tok, "SELECT data_type FROM information_schema.columns WHERE table_schema = "
+                                               f"{text(schema)} AND table_name = {text(table)}", catalog)]
+        limit = block_rows(types, st["bytes"] / st["rows"] if st.get("rows") else 0, reader_memory())
+    tried = BIG_BLOCKS in (prev.get("message") or "") and st["current"] == analyzed      # (nothing changed since it didn't work)
+    if limit and st.get("block", 0) > BLOCKS_OVER * limit and not tried:
+        await step("rewrite", reblock)
+    elif needs_compacting(st) or (force and st["files"] > 1 and (st["small"] or st["deletes"])):
         await step("compact", compact)
     await step("expire", expire)
     if force or not orphans_at or time.time() - orphans_at > WEEK:

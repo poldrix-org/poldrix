@@ -49,7 +49,12 @@ def test_table_steps_only_when_needed(m, monkeypatch):
         return dict(st)
 
     async def sql(tok, q, catalog, session=None):
-        assert session == (mt.ONE_WRITER if "EXECUTE optimize" in q else None)
+        if "information_schema" in q:
+            return [["bigint"], ["varchar"]]
+        if "EXECUTE optimize" in q:                                # (128 MB of 2 GB, 40 bytes a row)
+            assert session == mt.ONE_WRITER | {"lh.parquet_writer_row_group_max_row_count": "3355443"}
+        else:
+            assert session is None
         ran.append(q.split("EXECUTE ")[-1].split("(")[0] if "EXECUTE" in q else q.split()[0])
         return []
 
@@ -124,15 +129,64 @@ def test_small_files_alone_in_their_partition_dont_count(m, monkeypatch):
         if "GROUP BY partition" in q:
             if isinstance(shared[0], Exception):
                 raise shared[0]
-            return [[shared[0]]]
-        return [[90, 10, 90, 0, 7, 0]] if "$files" in q else [[2, 1.0, 5, 5.0]]
+            return [[shared[0], 5_000_000 if shared[0] else 0]]
+        return [[90, 10, 90, 0, 7, 0, 9_000_000]] if "$files" in q else [[2, 1.0, 5, 5.0]]
     monkeypatch.setattr(mt, "_sql", sql)
     st = lambda: asyncio.run(mt.stats(mt.Token("w"), "lh", "dbo", "t"))
+    assert st()["block"] == 0                                               # (nor would its large blocks be rewritten)
     assert st()["small"] == 0 and not mt.needs_compacting(st())            # one file per partition: nothing to merge
     shared[0] = 9
-    assert mt.needs_compacting(st())
+    assert mt.needs_compacting(st()) and st()["block"] == 5_000_000
     shared[0] = RuntimeError("Column 'partition' cannot be resolved")      # a table without partitions: all of them count
-    assert st()["small"] == 90
+    assert (st()["small"], st()["block"]) == (90, 9_000_000)
     shared[0] = RuntimeError("no connection")
     with pytest.raises(RuntimeError):
         st()
+
+
+def test_a_blocks_rows_follow_the_memory_and_the_columns(monkeypatch):
+    G, narrow, wide = 2**30, ["date", "bigint", "integer", "bigint", "bigint", "integer"], ["bigint", "varchar", "timestamp(6)"] * 14
+    assert mt.block_rows(narrow, 7, 2 * G) == 2 * G // 16 // 36                 # 3.7 million: 128 MB unpacked
+    assert mt.block_rows(narrow, 7, 4 * G) > 1.9 * mt.block_rows(narrow, 7, 2 * G) > 10 * mt.block_rows(wide, 12, 2 * G)
+    assert mt.block_rows(["bigint", "varchar"], 2000, 2 * G) == mt.MIN_BLOCK    # long texts, by what the files hold
+    assert mt.block_rows(["varchar"], 100, 2 * G) == 2 * G // 16 // 300 and mt.block_rows([], 0, 2 * G) > 0
+    from app import launcher
+    monkeypatch.setattr(launcher, "MEMORY", 3584 * 2**20)
+    for said, b in (("2G", 2 * G), ("1536M", 1536 * 2**20), ("8g", 3584 * 2**20), ("1.5G", 1536 * 2**20), ("", 2 * G), ("lots", 2 * G)):
+        monkeypatch.setenv("NOTEBOOK_MEM_LIMIT", said)
+        assert mt.reader_memory() == b, said
+
+
+def test_blocks_far_too_large_are_rewritten_once(m, monkeypatch):
+    ran, fail = [], [False]
+    st = {"files": 3, "bytes": 70, "small": 0, "deletes": 0, "snapshots": 2, "oldest": 1.0, "current": "s1", "rows": 10, "changed": 5.0, "block": 60_000_000}
+
+    async def stats(*a):
+        return dict(st)
+
+    async def sql(tok, q, catalog, session=None):
+        if "information_schema" in q:
+            return [["bigint"], ["date"]]
+        ran.append(q.split("EXECUTE ")[-1].split(" ")[0] if "EXECUTE" in q else q.split()[0])
+        if "file_size_threshold" in q:
+            assert int(session["lh.parquet_writer_row_group_max_row_count"]) < 60_000_000 / mt.BLOCKS_OVER
+            if fail[0]:
+                raise RuntimeError("Query exceeded per-node memory limit")
+            st.update(block=3_000_000, current="s2")
+        return []
+
+    async def get(self):
+        return "t"
+    monkeypatch.delenv("NOTEBOOK_MEM_LIMIT", raising=False)
+    monkeypatch.setattr(mt, "stats", stats); monkeypatch.setattr(mt, "_sql", sql); monkeypatch.setattr(mt.Token, "get", get)
+    monkeypatch.setattr(mt, "_expire", lambda *a: 0)
+    go = lambda: asyncio.run(mt.maintain(mt.Token("w"), "lh", "dbo", "big", 3))
+    rewrites = lambda: sum(x.startswith("optimize(") for x in ran)
+    fail[0] = True
+    assert mt.BIG_BLOCKS in go() and rewrites() == 1                            # it couldn't: the night isn't a failure
+    go()
+    assert rewrites() == 1                                                      # nor tried again while the table is the same
+    fail[0], st["current"] = False, "s1b"
+    assert "rewritten in smaller blocks" in go() and rewrites() == 2
+    go()
+    assert rewrites() == 2

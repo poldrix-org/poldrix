@@ -17,6 +17,7 @@ A stream that's further behind than MAX_LAG is followed from its end again."""
 import asyncio
 import collections
 import json
+import math
 import logging
 import re
 import threading
@@ -408,6 +409,17 @@ def switch(pid: str, rid: int, on: bool):
 
 def events(rid: int, n: int = 30) -> list[dict]:
     return [{**e, "results": json.loads(e["results"] or "[]")} for e in db.q("select * from stream_rule_events where rule_id=? order by id desc limit ?", rid, n)]
+
+
+def failed(e: dict) -> bool:
+    """Whether something an event (with_runs()) made its rule do went wrong: the action itself, or the run it started."""
+    return any(not r.get("ok") or (r.get("run") or {}).get("status") == "FAILURE" for r in e["results"])
+
+
+def tally(rid: int, evs: list[dict]) -> dict | None:
+    """How often a rule fired since its oldest event still kept: {"n", "days", "failed": how many of `evs`, its latest}; None: never."""
+    r = db.q("select count(*) n, min(at) first from stream_rule_events where rule_id=?", rid)[0]
+    return {"n": r["n"], "days": max(1, math.ceil((time.time() - r["first"]) / 86400)), "failed": sum(map(failed, evs))} if r["n"] else None
 
 
 def keys(rid: int, n: int = 50) -> list[dict]:

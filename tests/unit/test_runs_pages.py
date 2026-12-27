@@ -312,13 +312,43 @@ def test_a_streaming_alerts_events_read_as_text_with_the_run_they_started(web):
                              {"action": "email", "ok": False, "text": "<b>refused</b>"}])
     page = web.get(f"/w/w1/rules/{rid}/events").text
     t = text(page)
-    assert "K-7 · max_c 9.4" in t and "kind cold" in t and "<img" not in page and "<b>refused" not in page
+    assert "unit K-7 · max_c 9.4" in t and "kind cold" not in t and "<img" not in page and "<b>refused" not in page
     assert f'href="/w/w1/pipelines/{p}/runs/abcdef12-1"' in page and "pl_route failed" in t
+    assert "1 time in the last day, 1 failed" in t and 'class=st-failed' in page and " met" not in t
     assert "/w/w2/" not in page and "pl_far in Ops: run 99999999" in t               # (another workspace's run: as it was said, no link)
     assert "The whole event" in t and '"deep": {' in t
     web.who["write"] = False                                                         # viewers see which one, not what the event held
     t = text(web.get(f"/w/w1/rules/{rid}/events").text)
     assert "K-7" in t and "9.4" not in t and "whole event" not in t
+
+
+def test_how_often_an_alert_fired_counts_all_that_is_kept(web):
+    rid = streamrule({"unit": "K-7", "max_c": 9.4}, [{"action": "email", "ok": True, "text": "sent"}])
+    for i in range(34):
+        db.x("insert into stream_rule_events (rule_id, key, ident, at, event, what, status, results) values (?,?,?,?,?,?,?,?)", rid, "K", f"o{i}", time.time() - 86400 * 3.5, "null",
+             "nothing for 10 s", "done", json.dumps([{"action": "email", "ok": i != 33, "text": "x"}]))
+    t = text(web.get(f"/w/w1/rules/{rid}/events").text)
+    assert "35 times in 4 days, 1 of the last 30 failed" in t and "K · nothing for 10 s" in t      # (the list has 30: failures are only known of those)
+    db.x("delete from stream_rule_events")
+    t = text(web.get(f"/w/w1/rules/{rid}/events").text)
+    assert "times" not in t and "It hasn't fired yet." in t
+
+
+def test_an_environments_line_holds_what_it_adds():
+    from app.web.settings import _entries
+    assert _entries("# ours\nscikit-learn==1.7.2  # pinned\n\n--extra-index-url https://x\npandas>=2.2\n") == ["scikit-learn==1.7.2", "pandas>=2.2"]
+    assert _entries("") == []
+
+
+def test_a_functions_failed_calls_come_first(web):
+    from app import udf
+    fid = udf.save("w1", None, "prices", udf.EXAMPLE, User(sid="", sub="s1", username="ann@example.com", name="Ann", token=""))
+    for i in range(33):
+        db.x("insert into udf_runs (project_id, udf_id, function, who, sub, via, ok, ms, error, at) values ('w1',?,?,'ann','s','app',?,200,?,?)", fid, f"f{i}", int(i not in (0, 10, 20)), "" if i not in (0, 10, 20) else "<b>boom", 1000.0 + i)
+    page = web.get(f"/w/w1/functions/{fid}").text
+    order = re.findall(r"<code>(f\d+)</code>", page)
+    assert order[:4] == ["f20", "f10", "f32", "f31"] and len(order) == 30 and "f0" not in order      # (the last 30, the failed ones first)
+    assert "Show the last 30 calls" in page and "<b>boom" not in page and page.count("<tr hidden>") == 25
 
 
 def test_a_streams_latest_events_are_a_table_whatever_they_hold():

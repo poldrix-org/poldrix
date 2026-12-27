@@ -55,7 +55,7 @@
           {% set ci = certs.get(item.full, {}) %}
           <label class="agent-trow" data-text="{{ item.full | lower }}"{{ ' data-sure' if ci.certified }}{{ ' hidden' if sure and not ci.certified and not item.sel }} title="{{ item.full }}{% if ci.certified %} ({{ ci.label }}){% endif %}">
             <input type="checkbox" name="tables" value="{{ item.full }}" {{ 'checked' if item.sel }}>
-            <span class="agent-tname">{{ item.short }}</span>{% if ci.certified %} <span class="badge success" title="{{ ci.label }}">Certified</span>{% endif %}
+            <span class="agent-tname">{{ item.short }}</span>{% if ci.certified %} <span class="badge success" title="{{ ci.label }}">{{ 'in a certified product' if ci.source == 'product' else 'Certified' }}</span>{% endif %}
           </label>
           {% endfor %}
         </div>
@@ -116,7 +116,7 @@
 <aside id="agent-tables-panel" class="agent-side card" aria-labelledby="agent-tables-title" hidden>
   <div class="agent-side-head"><h2 id="agent-tables-title">{{ 'Tables' if can_write else 'Tables and instructions' }}</h2>
     <button type="button" class="small secondary" data-close aria-label="Close the tables">×</button></div>
-  {% if a.tables %}<ul class="plain agent-reads">{% for t in a.tables %}{% set ci = (cert_map | default({})).get(t, {}) %}<li><code>{{ t | breakable }}</code> {% if ci.certified %}<span class="badge success" title="{{ ci.label }}">Certified</span>{% else %}<small class="muted">not certified</small>{% endif %}</li>{% endfor %}</ul>
+  {% if a.tables %}<ul class="plain agent-reads">{% for t in a.tables %}{% set ci = (cert_map | default({})).get(t, {}) %}<li><code>{{ t | breakable }}</code> {% if ci.certified %}<span class="badge success" title="{{ ci.label }}">{{ 'in a certified product' if ci.source == 'product' else 'Certified' }}</span>{% else %}<small class="muted">not certified</small>{% endif %}</li>{% endfor %}</ul>
   {% else %}<p class="muted">No tables of its own: it answers from the semantic model.</p>{% endif %}
   {% if not can_write and a.instructions %}<h3>Instructions</h3><p style="white-space:pre-wrap">{{ a.instructions }}</p>{% endif %}
 </aside>

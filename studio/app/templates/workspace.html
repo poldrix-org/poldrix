@@ -58,8 +58,8 @@
 </div>{% endif %}
 
 {% if items or subfolders %}
-<table class="items panel ws-items{{ ' has-runs' if last_runs is not none }}" id="items">
-  <thead><tr><th>Name</th><th>Type</th><th>Details</th>{% if last_runs is not none %}<th>Last run</th>{% endif %}<th>Modified</th>{% if can_write %}<th></th>{% endif %}</tr></thead>
+<table class="items panel ws-items{{ ' has-runs' if last_runs is not none }}" id="items"{% if last_runs is not none and not can_write %} data-runs-seen{% endif %}>
+  <thead><tr><th>Name</th><th>Type</th><th>Details</th>{% if last_runs is not none %}<th class="ws-run-col">Last run</th>{% endif %}<th>Modified</th>{% if can_write %}<th></th>{% endif %}</tr></thead>
   <tbody>
   {% if crumbs_path %}
     <tr data-type="folder" class="folder-row up-row" data-drop="{{ crumbs_path[-2].id if crumbs_path | length > 1 else 0 }}" data-drop-name="{{ up_name }}">
@@ -74,7 +74,7 @@
       <td class="name">{% if it.url and is_item(it.url) %}{% set on = item_key(it.url) in starred_items %}<button type="button" class="row-star" data-url="{{ it.url }}" aria-pressed="{{ 'true' if on else 'false' }}" aria-label="Favorite: {{ it.name }}" title="{{ 'A favorite: on your home page' if on else 'Favorite: keep it on your home page' }}">{{ '★' if on else '☆' }}</button>{% else %}<span class="row-star-gap"></span>{% endif %}{% if it.url %}<a href="{{ it.url }}">{{ icon(it.type) }} <span title="{{ it.name }}">{{ it.name }}</span></a>{% else %}{{ icon(it.type) }} {{ it.name }}{% endif %} {{ mark_badges(marks.get(it.ref)) }}</td>
       <td>{{ item_types[it.type][0] }}</td>
       <td>{% if said %}<small class="error" title="{% for b in said %}{{ b.said }}{% if b.why %}: {{ b.why }}{% endif %}. {% endfor %}{{ it.detail }}">{{ said | map(attribute='said') | join(', ') }}</small>{% else %}<small title="{{ it.detail }}">{{ it.detail }}</small>{% endif %}</td>
-      {% if last_runs is not none %}<td class="ws-last-run">{% set lr = said[0] if said else last_runs.get(it.ref) %}{% if lr %}<a href="{{ lr.url }}" title="{{ lr.start | rel }}: open {{ 'what failed' if said else 'the run' }}">{% if lr.status == 'failed' and not bad %}<span class="badge">failed</span>{% else %}{{ run_status(lr.status) }}{% endif %}</a><small class="muted">{{ lr.start | ts }}</small>{% endif %}</td>{% endif %}
+      {% if last_runs is not none %}<td class="ws-last-run ws-run-col">{% set lr = said[0] if said else last_runs.get(it.ref) %}{% if lr %}<a href="{{ lr.url }}" title="{{ lr.start | rel }}: open {{ 'what failed' if said else 'the run' }}">{% if lr.status == 'failed' and not bad %}<span class="badge">failed</span>{% else %}{{ run_status(lr.status) }}{% endif %}</a><small class="muted">{{ lr.start | ts }}</small>{% endif %}</td>{% endif %}
       <td style="white-space:nowrap"><small>{% if it.modified %}<span title="{{ it.modified }}">{{ it.modified.strftime('%Y-%m-%d') }}</span>{% endif %}</small></td>
       {% if can_write %}<td class="item-actions">{% if it.ref %}{% set tl = item_types[it.type][0] %}{{ item_menu(ws['project-id'], it.ref, it.name, tl if tl[1:2].isupper() else tl | lower,
           can_rename=it.type in renamable, can_delete=it.type in deletable or it.type == 'lakehouse', move_targets=move_targets, here=folder) }}{% endif %}</td>{% endif %}
@@ -84,7 +84,7 @@
   {% macro folder_row(f, depth=0, anc=[]) %}
     <tr data-type="folder" class="folder-row{{ ' nested' if depth }}" data-folder="{{ f.id }}" data-drop="{{ f.id }}" data-drop-name="{{ f.name }}"{% if depth %} data-parent="{{ anc[-1] }}" data-anc="{{ anc | join(' ') }}" style="--depth:{{ depth }}" hidden{% endif %}{% if can_write %} draggable="true" data-ref="folder:{{ f.id }}"{% endif %} data-name="{{ f.name }}">
       <td class="name"><button type="button" class="ftoggle" data-toggle="{{ f.id }}" aria-expanded="false" aria-label="Show what's in {{ f.name }} here" title="Show what's in it here">▸</button><a href="/w/{{ ws['project-id'] }}?folder={{ f.id }}" title="Open the folder">{{ icon('folder') }} {{ f.name }}</a></td>
-      <td>Folder</td><td><small>{{ folder_counts.get(f.id, 0) }} inside</small></td>{% if last_runs is not none %}<td></td>{% endif %}<td></td>
+      <td>Folder</td><td><small>{{ folder_counts.get(f.id, 0) }} inside</small></td>{% if last_runs is not none %}<td class="ws-run-col"></td>{% endif %}<td></td>
       {% if can_write %}<td class="item-actions">
         <details class="menu item-menu"><summary role="button" class="btn small secondary" aria-label="More actions for folder {{ f.name }}" title="More actions">⋯</summary>
           <div class="menu-list im">
@@ -188,6 +188,13 @@
   let unfolded = false;
   try { unfolded = localStorage.getItem(foldKey) === '1'; } catch (e) {}
   if (fold) fold.addEventListener('click', () => { unfolded = !unfolded; try { localStorage.setItem(foldKey, unfolded ? '1' : ''); } catch (e) {} show(); });
+  function runs() {                    // for who only reads: Last run is there when a row in view has a run
+    const t = document.querySelector('#items[data-runs-seen]');
+    if (!t) return;
+    const on = rows().some(r => !r.hidden && r.style.display !== 'none' && r.querySelector('.ws-last-run a'));
+    t.classList.toggle('has-runs', on); t.classList.toggle('no-runs', !on);
+    t.querySelectorAll('[colspan]').forEach(c => { c.dataset.span ||= c.colSpan; c.colSpan = c.dataset.span - (on ? 0 : 1); });
+  }
   function heads() {                   // a group's heading counts what's shown of it, and goes with its last item
     let head = null, n = 0;
     const done = () => { if (!head) return;
@@ -212,7 +219,7 @@
     const all = document.querySelectorAll('[data-toggle]'), ea = document.getElementById('expand-all');
     if (ea) { const every = all.length && [...all].every(b => open.has(b.dataset.toggle));
       ea.textContent = every ? 'Collapse all' : 'Expand all'; ea.setAttribute('aria-pressed', String(!!every)); ea.hidden = !!some(); }
-    heads();
+    heads(); runs();
   }
   document.addEventListener('click', (e) => {
     const t = e.target.closest && e.target.closest('[data-toggle]');

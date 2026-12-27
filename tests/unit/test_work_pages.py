@@ -123,7 +123,7 @@ def test_headline_numbers_of_apps_are_never_cut():
     theme = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(theme)
     page = theme.patched("<html><head></head><body></body></html>")
-    assert "stMetricValue" in page and theme.patched(page) == page
+    assert "stMetricValue" in page and "stMetricLabel" in page and theme.patched(page) == page
     with pytest.raises(SystemExit):
         theme.patched("<html></html>")
     docker = repo_path("images/apps/Dockerfile").read_text()

@@ -28,7 +28,8 @@
   const used = {};                                       // {variable: its "Used by" line}, once looked up
   const box = document.getElementById("vl-used");
   if (box) box.addEventListener("htmx:afterSettle", () => { box.querySelectorAll("[data-used]").forEach(d => { used[d.dataset.used] = d; d.remove(); }); draw(); });
-  const note = (v) => { const e = el("textarea", {"aria-label": `Note on ${v.name || "the variable"}`, class: "vl-note", rows: "2"}); e.value = v.note || ""; e.addEventListener("input", () => { v.note = e.value.replace(/\n/g, " "); }); return e; };
+  const grow = (e) => { if (!CSS.supports("field-sizing", "content")) { e.style.height = "auto"; e.style.height = `${e.scrollHeight + 2}px`; } };      // (the note's box fits its text)
+  const note = (v) => { const e = el("textarea", {"aria-label": `Note on ${v.name || "the variable"}`, class: "vl-note", rows: "2"}); e.value = v.note || ""; e.addEventListener("input", () => { v.note = e.value.replace(/\n/g, " "); grow(e); }); return e; };
   D.variables.forEach(v => { v.was = v.name; });          // (what's looked up goes by the saved name)
   function draw() {
     active.replaceChildren(el("option", {value: ""}, "default"), ...D.sets.map(s => el("option", {value: s}, s)));
@@ -42,6 +43,7 @@
         td("Note", note(v)), el("td", {class: "tc-menu"}, el("button", {type: "button", class: "pe-x", "aria-label": `Remove ${v.name || "the variable"}`, onclick: () => { D.variables.splice(i, 1); draw(); }}, "✕")));
     });
     table.replaceChildren(el("thead", {}, head), el("tbody", {}, ...rows));
+    table.querySelectorAll(".vl-note").forEach(grow);
   }
   active.addEventListener("change", () => { D.active = active.value; });
   document.getElementById("vl-add").addEventListener("click", () => { D.variables.push({name: "", type: "string", value: "", note: "", values: {}}); draw(); });

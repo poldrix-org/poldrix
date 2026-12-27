@@ -215,7 +215,7 @@ def test_connections_used_by_renders_wrapping_chips():
 
 def test_secrets_fold_under_the_databases_and_open_when_one_fails():
     row = lambda name, kind: {"name": name, "kind": kind, "host": "h", "port": 1, "database": "", "username": "", "created_at": 1, "created_by": "admin", "options": None}     # noqa: E731
-    use = lambda status: {"here": [{"id": i, "name": f"pl_{i}", "kind": "pipeline", "url": "/", "last": {"status": status, "start": 1, "seconds": 1, "id": "r"}} for i in (1, 2)], "there": {}}   # noqa: E731
+    use = lambda status: {"here": [{"id": i, "name": f"pl_{i}", "kind": "pipeline", "url": "/", "last": {"status": status, "start": 1, "seconds": 1, "id": "r"}, "failing": status == "failed"} for i in (1, 2)], "there": {}}   # noqa: E731
 
     def page(status):
         return tpl.get_template("connections.html").render(

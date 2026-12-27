@@ -12,7 +12,7 @@
 
   <dt>Docker</dt>
   <dd>{% if s.docker.error %}<small class="error">unavailable: {{ s.docker.error }}</small>{% else %}
-    Images <b>{{ s.docker.images.size | bytes }}</b> <small class="muted">({{ s.docker.images.count }}{% if s.docker.images.unused %}, {{ s.docker.images.unused | bytes }} unused{% endif %})</small> ·
+    Images <b>{{ s.docker.images.size | bytes }}</b> <small class="muted">({{ s.docker.images.count }}{% if s.docker.images.unused_own %}, {{ s.docker.images.unused_own | bytes }} unused{% endif %})</small> ·
     build cache <b>{{ s.docker.build_cache | bytes }}</b> · containers <b>{{ s.docker.containers.size | bytes }}</b>
     <table class="st-vols">
       {% for v in s.docker.volumes[:10] %}<tr><td><code>{{ v.name | replace('poldrix_', '') }}</code>{% if not v.in_use %} <small class="muted">unused</small>{% endif %}</td><td>{{ v.size | bytes }}</td></tr>{% endfor %}

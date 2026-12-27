@@ -13,7 +13,7 @@
   <td><small>{{ s.when }}</small></td>
   <td><small>{% if off %}<span class="status idle">Off</span>{% elif s.next %}<span title="{{ s.next | ts }}">{{ s.next | rel }}</span>{% else %}<span class="muted">none (past its last day)</span>{% endif %}</small></td>
   <td><small>{% if s.last %}<span class="status {{ s.last.status | lower }}">{{ s.last.status | run_word }}</span> <span title="{{ s.last.at | ts }}">{{ s.last.at | rel }}</span>{% if s.last.status != 'SUCCESS' %} <a class="open-run" href="/w/{{ s.pid }}/pipelines/{{ s.pipeline_id }}/runs/{{ s.last.id }}">Open the run</a>{% endif %}
-    {% elif s.note %}{% if s.failed %}<span class="status failure">not started</span> {% endif %}{{ s.note }}{% if s.noted %} <span class="muted">· {{ s.noted | rel }}</span>{% endif %}{% elif not off %}<span class="muted">not yet</span>{% endif %}</small></td></tr>
+    {% elif s.note %}{% if s.failed %}<span class="status failure">not started</span> {% endif %}{{ s.note }}{% if s.noted %} <span class="muted">· {{ s.noted | rel }}</span>{% endif %}{% elif not off %}<span class="muted">no scheduled run yet</span>{% endif %}</small></td></tr>
 {% endfor %}</tbody></table></div>{% endmacro %}
 <h2>Running and waiting <small class="muted">{{ q.rows | selectattr('status', 'ne', 'QUEUED') | list | length }} running · {{ q.rows | selectattr('status', 'eq', 'QUEUED') | list | length }} waiting · {{ q.limits[0].used }} of {{ q.limits[0].limit }} slots in use</small></h2>
 {% if q.rows %}

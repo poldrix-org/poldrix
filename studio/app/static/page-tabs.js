@@ -11,6 +11,7 @@
   const name = (t) => t.getAttribute("href").slice(1);
   const panel = (t) => document.getElementById(t.getAttribute("aria-controls"));
 
+  let refit = () => {};
   const show = (t, remember) => {
     tabs.forEach((x) => {
       const on = x === t;
@@ -19,6 +20,7 @@
       x.tabIndex = on ? 0 : -1;
       panel(x).hidden = !on;
     });
+    refit();                                         // (the open tab's name on "…" takes room)
     if (remember) history.replaceState(null, "", location.pathname + location.search + "#" + name(t));
   };
 
@@ -68,16 +70,25 @@
       const shown = [...bar.querySelectorAll(':scope > [role="tab"], :scope > details.tab-more:not([hidden])')];
       return shown.length <= 1 || shown.every((x) => x.offsetTop === shown[0].offsetTop);
     };
-    const mark = () => sum.classList.toggle("active", !!list.querySelector(".active"));
+    const mark = () => {                              // (the open tab is under "…": its name stands there)
+      const t = list.querySelector(".active"), said = t && t.textContent.trim().replace(/\s+/g, " ");
+      sum.classList.toggle("active", !!t);
+      sum.textContent = t ? said + " …" : "…";
+      sum.setAttribute("aria-label", t ? `${said}, more tabs` : "More tabs");
+    };
     const fit = () => {
+      const had = document.activeElement;
       all.forEach((t) => bar.insertBefore(t, more));
       more.hidden = true;
-      if (fits()) return mark();
-      more.hidden = false;
-      for (let i = all.length - 1; i > 0 && !fits(); i--) list.prepend(all[i]);
+      if (!fits()) {
+        more.hidden = false; mark();
+        for (let i = all.length - 1; i > 0 && !fits(); i--) { list.prepend(all[i]); mark(); }
+      }
       mark();
+      if (all.includes(had)) (list.contains(had) && !more.open ? sum : had).focus({preventScroll: true});
     };
-    tabs.forEach((t) => t.addEventListener("click", () => { if (list.contains(t)) more.open = false; setTimeout(mark); }));
+    refit = fit;
+    tabs.forEach((t) => t.addEventListener("click", () => { more.open = false; }));
     let lastW = 0;
     if (window.ResizeObserver) {
       new ResizeObserver(() => { if (bar.clientWidth !== lastW) { lastW = bar.clientWidth; fit(); } }).observe(bar);

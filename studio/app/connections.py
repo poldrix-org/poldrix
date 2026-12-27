@@ -753,17 +753,19 @@ def _kind_of(p: dict) -> str:
 
 
 def used_in(pid: str, others: list[str] = ()) -> dict[str, dict]:
-    """What uses each connection of a workspace: {name: {here: [{id, name, kind, url, last}], there: {workspace id: [names]}}}.
-    here: its own pipelines, copy jobs, mirrors and dataflows, with their last run (monitor.latest); there: the ones of the
+    """What uses each connection of a workspace: {name: {here: [{id, name, kind, url, last, failing}], there: {workspace id: [names]}}}.
+    here: its own pipelines, copy jobs, mirrors and dataflows, with their last run (monitor.latest) and whether they still fail, by the rule
+    of Monitor and the workspace's page (monitor.still_failing: not a failure of weeks ago); there: the ones of the
     workspaces it's shared with (others) whose Copy and Mirror steps get this one by that name, not one of their own."""
     from . import monitor, pipelines as pl
     out: dict[str, dict] = {}
     last = monitor.latest([pid])
+    failing = {r["pipeline_id"] for r in monitor.still_failing({pid: ""})["failing"]}
     at = lambda name: out.setdefault(name, {"here": [], "there": {}})                         # noqa: E731
     for p in pl.list_for(pid):
         for name in named_in(p["steps"]):
             at(name)["here"].append({"id": p["id"], "name": p["name"], "kind": _kind_of(p), "url": f"/w/{pid}/pipelines/{p['id']}",
-                                     "last": (last.get(p["id"]) or [None])[0]})
+                                     "last": (last.get(p["id"]) or [None])[0], "failing": p["id"] in failing})
     for to in dict.fromkeys(others):
         mine = {r["name"] for r in shared_in(to) if r["shared_by"] == pid}
         for p in pl.list_for(to) if mine else []:

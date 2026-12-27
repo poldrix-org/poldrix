@@ -1376,9 +1376,10 @@ if (controls) controls.addEventListener("start", () => { want.on = false; userMo
 let userMoved = false;                          // (someone moved the camera: their view stays, nothing refits it)
 function freeRect() {                           // the part of the screen nothing covers: below the top bar, above the charts, left of the column
   const r = (sel) => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return b.width && b.height ? b : null; };
-  const side = r(".obs-side"), top = r(".obs-top"), mc = r("#obs-machine"), lg = r(".obs-legend");
+  const side = r(".obs-side"), top = r(".obs-top"), lg = r(".obs-legend");
   const right = side && getComputedStyle(document.querySelector(".obs-side")).position === "fixed" ? side.left - 12 : innerWidth - 12;
-  const bottom = (mc && getComputedStyle(document.querySelector("#obs-machine")).position === "fixed" ? mc.top : lg ? lg.top : innerHeight) - 14;
+  const over = ["#obs-machine", ".obs-stats"].map((s) => (getComputedStyle(document.querySelector(s) || document.body).position === "fixed" ? r(s) : null)).filter(Boolean);
+  const bottom = (over.length ? Math.min(...over.map((b) => b.top)) - 12 : lg ? lg.top : innerHeight) - 14;     // (12: the stages' names on the floor's edge)
   return { left: Math.min(230, innerWidth * 0.18), right, top: (top ? top.bottom : 48) + 24, bottom };   // (left: room for the workspaces' names)
 }
 function fitAt(el, pts, f) {                    // the camera's distance and aim that fit pts into the free rect f, looking down at angle el
@@ -1646,7 +1647,17 @@ function placeMachine() {                       // (the charts start where the h
   if (st && mc && innerWidth > 1100) mc.style.left = Math.round(st.getBoundingClientRect().right + 16) + "px";
 }
 addEventListener("resize", placeMachine);
-let machinePlaced = false;
+let machinePlaced = false, coversTop = 0;
+if (window.ResizeObserver) {                    // (the numbers fill in and the charts grow: the charts move over, the floor ends above both)
+  const ro = new ResizeObserver(() => {
+    placeMachine();
+    const top = Math.round(freeRect().bottom);
+    if (!machinePlaced || Math.abs(top - coversTop) < 3) return;
+    coversTop = top;
+    if (!userMoved && !follow) wide();
+  });
+  for (const el of [document.querySelector(".obs-stats"), $("obs-machine")]) if (el) ro.observe(el);
+}
 async function loadMachine() {
   try { const r = await fetch("/admin/observatory/machine", { headers: { accept: "application/json" } }); machine = await r.json(); }
   catch (_) { machine = { error: "offline" }; }

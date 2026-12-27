@@ -298,3 +298,18 @@ def test_admins_cancel_any_run_after_a_fresh_sign_in(client, monkeypatch):
     r = c.post("/admin/runs/cccccccc-run/cancel", follow_redirects=False)
     assert r.status_code == 303 and rq.status("cccccccc-run") == "CANCELED"
     db.x("delete from runs where id='cccccccc-run'")
+
+
+def test_unused_images_are_the_platforms_own(client, monkeypatch):
+    """The number of Storage: images of other programs on this server aren't called unused here."""
+    from app import status as st
+    c, who, _ = client
+    was = st.collector
+
+    async def host(path):
+        got = await was(path)
+        return {**got, "images": {"count": 9, "size": 10, "unused": 5 << 30, "unused_own": 3 << 30}} if "images" in got else got
+    monkeypatch.setattr(st, "collector", host)
+    st._cache.clear()
+    page = c.get("/admin/status/storage").text
+    assert "3.0 GB unused" in page and "5.0 GB" not in page

@@ -8,6 +8,7 @@ CSS = """
 [data-testid="stColumn"] { container-type: inline-size; }
 [data-testid="stMetricValue"] { font-size: clamp(1.05rem, 11cqi, 2.25rem) !important; }
 [data-testid="stMetricValue"], [data-testid="stMetricValue"] * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; }
+[data-testid="stMetricLabel"] { height: auto !important; max-height: none !important; } [data-testid="stMetricLabel"] * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: break-word; }
 """
 MARK = '<style id="poldrix-apps">'
 

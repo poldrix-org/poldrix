@@ -36,7 +36,7 @@
     <div class="table-facts">{% if kind != 'table' %}<span>{{ kind }}</span>{% endif %}<span>{{ columns | length }} column{{ 's' if columns | length != 1 }}</span>
       {%- if n is not none %}<span title="{{ 'As it is now' if counted else 'Counted ' ~ (facts.at | ts) }}">{{ '{:,}'.format(n) }} row{{ 's' if n != 1 }}{% if not counted %} {{ facts.at | rel }}{% endif %}</span>{% endif %}
       {%- if facts and facts.bytes is not none %}<span title="Measured {{ facts.at | ts }}">{{ facts.bytes | filesizeformat }}</span>{% endif %}
-      {%- if checks and checks.data_to %}<span title="The newest value its freshness check read">data to {{ (checks.data_to | ts)[:10] }}</span>{% endif %}
+      {%- if checks and checks.data_day %}<span title="The day of the newest value its freshness check read">data to {{ checks.data_day }}</span>{% endif %}
       {%- set at = now.at or (facts.changed if facts) %}{% if at %}<span title="{{ at | ts }}">changed {{ at | rel }}</span>{% endif %}</div>
   </details>
   <script>if (matchMedia("(max-width: 700px)").matches) document.querySelector(".table-about").open = false;</script>

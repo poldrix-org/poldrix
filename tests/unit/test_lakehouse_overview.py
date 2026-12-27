@@ -19,9 +19,15 @@ def checked():
                 db.x("insert into quality_results (table_id, check_id, at, ok, value) values (?,?,2,?,7)", tid, cid, ok)
 
 
+def test_the_day_of_the_data_is_the_day_the_check_read(checked):
+    """Not the end of that day in another zone, which is the next day."""
+    db.x("update quality_results set upto='2026-12-24' where at=2 and check_id % 10 = 0")
+    assert quality.briefs("p", "lh")["gold", "bad"]["data_day"] == "2026-12-24"
+
+
 def test_the_last_results_in_words(checked):
     b = quality.briefs("p", "lh")
-    assert b["gold", "bad"]["text"] == "1 of 3 checks fail" and b["gold", "bad"]["state"] == "failing" and b["gold", "bad"]["data_to"] == 7
+    assert b["gold", "bad"]["text"] == "1 of 3 checks fail" and b["gold", "bad"]["state"] == "failing" and b["gold", "bad"]["data_day"] is None
     assert (b["gold", "good"]["text"], b["gold", "new"]["text"]) == ("All 2 checks pass", "Not checked yet")
     assert list(quality.briefs("p", "lh", "gold", "good")) == [("gold", "good")] and quality.briefs("other", "lh") == {}
 

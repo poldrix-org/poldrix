@@ -52,10 +52,10 @@
 {% endif %}
 <div class="table-scroll"><table class="items panel conn-table">
   <thead><tr><th>Name</th><th>Server</th><th>Database / user</th><th>Used by</th><th></th></tr></thead>
-  <tbody>{% macro use(u) %}<span class="conn-pipe">{% if u.last %}{{ run_marks([u.last]) }} {% endif %}<a href="{{ u.url }}"{% if u.last %} title="last run {{ u.last.status | run_word }}, {{ u.last.start | ts }}"{% endif %}>{{ u.name }}</a>{% if u.last and u.last.status == 'failed' %} <small class="error">failed</small>{% endif %}</span>{% endmacro %}
+  <tbody>{% macro use(u) %}<span class="conn-pipe">{% if u.last and (u.failing or u.last.status != 'failed') %}{{ run_marks([u.last]) }} {% endif %}<a href="{{ u.url }}"{% if u.last %} title="last run {{ u.last.status | run_word }}, {{ u.last.start | ts }}"{% endif %}>{{ u.name }}</a>{% if u.last and u.last.status == 'failed' %} {% if u.failing %}<small class="error">failed</small>{% else %}<span class="badge">failed</span>{% endif %}{% endif %}</span>{% endmacro %}
   {% set secrets = connections | selectattr('kind', 'eq', 'secret') | list %}{% set servers = connections | rejectattr('kind', 'eq', 'secret') | list %}
   {% for part in [servers, secrets] if part %}{% set key = 'secrets' if part is sameas secrets else 'servers' %}
-  {% set of = namespace(n=0, failed=0) %}{% for c in part %}{% for u in ((uses or {}).get(c.name) or {}).get('here', []) %}{% set of.n = of.n + 1 %}{% if u.last and u.last.status == 'failed' %}{% set of.failed = of.failed + 1 %}{% endif %}{% endfor %}{% endfor %}
+  {% set of = namespace(n=0, failed=0) %}{% for c in part %}{% for u in ((uses or {}).get(c.name) or {}).get('here', []) %}{% set of.n = of.n + 1 %}{% if u.failing %}{% set of.failed = of.failed + 1 %}{% endif %}{% endfor %}{% endfor %}
   {% set fold = key == 'secrets' and not of.failed and servers %}
   <tr class="row-group"><td colspan="5">{% if key == 'servers' %}Databases, APIs and servers <span>{{ part | length }}</span>{% else %}{% macro head() %}Secrets for Web steps <span>{{ part | length }}{% if of.n %}, {{ of.n }} use{{ 's' if of.n != 1 }}, {{ of.failed ~ ' failing' if of.failed else 'none failing' }}{% endif %}</span>{% endmacro %}
     {% if servers %}<button type="button" class="conn-fold" data-folds="secrets" aria-expanded="{{ 'false' if fold else 'true' }}"><b>{{ head() }}</b></button>{% else %}{{ head() }}{% endif %}{% endif %}</td></tr>
@@ -79,7 +79,7 @@
       {% elif c.kind == 'sftp' %}<small class="muted">host key</small> {% if c.database %}<code title="{{ c.database }}">{{ c.database[:20] }}…</code>{% else %}not pinned{% endif %}<small class="conn-user muted">{{ c.username }}</small>
       {% elif c.database or c.username %}{% if c.database %}<code>{{ c.database | breakable }}</code>{% endif %}{% if c.username %}<small class="conn-user muted">{{ c.username | breakable }}</small>{% endif %}
       {% else %}<span class="muted">—</span>{% endif %}</td>
-    {% set failed = [] %}{% for u in here if u.last and u.last.status == 'failed' %}{% set _ = failed.append(u) %}{% endfor %}
+    {% set failed = [] %}{% for u in here if u.failing %}{% set _ = failed.append(u) %}{% endfor %}
     {% set shown = failed[:1] or (here if here | length == 1 else []) %}{% set more = here | length > shown | length or users %}
     <td class="conn-used-col">{% if here or users %}<div class="conn-here">{% if here %}<b>{{ used_words(here) }} here</b>{% endif %}{% if users %}{{ ', shared' if here else 'Shared' }} with {{ users | length }} workspace{{ 's' if users | length != 1 }}{% endif %}</div>
       {% else %}<span class="muted conn-this-ws">no pipeline here</span>{% endif %}

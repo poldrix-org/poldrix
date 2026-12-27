@@ -55,3 +55,16 @@ def test_the_code_on_request_and_the_way_back():
     assert page.count('<details class="px-code"') == 2 and "one row" in page and 'href="/w/w1/pipelines/3/runs/0123456789ab"' in page and "Open the notebook" in page
     page = show(book(status="completed"), with_code=True, notebook="")
     assert '<details class="px-code"' not in page and "Open the notebook" not in page and "one row" in page
+
+
+def test_what_the_run_started_with_is_on_top():
+    nb = nbformat.reads(book(status="completed").decode(), as_version=4)
+    assert "px-with\">" not in show(nbformat.writes(nb).encode())
+    nb.cells.insert(0, new_code_cell("mode = 'all'\nmax_files: int = 3\nthe_day = today()\napi_key = 'abc'", metadata={"tags": ["parameters"]}))
+    nb.cells.insert(1, new_code_cell("mode = '<b>recent</b>'", metadata={"tags": ["injected-parameters"]}))
+    assert runoutput.parameters(nb) == {"max_files": "3", "api_key": "•••", "mode": "<b>recent</b>"}                # (one that is worked out isn't known here)
+    page = show(nbformat.writes(nb).encode())
+    assert "With max_files = 3, api_key = •••, mode = &lt;b&gt;recent&lt;/b&gt;</span>" in page
+    nb.cells = [new_code_cell("SELECT 1", metadata={"tags": ["parameters"]})]
+    nb.metadata["papermill"] = {"parameters": {"day": "2026-12-26"}}
+    assert runoutput.parameters(nb) == {"day": "2026-12-26"}

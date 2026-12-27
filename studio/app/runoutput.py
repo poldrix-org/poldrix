@@ -15,7 +15,7 @@ _TEMPLATE = """{% extends 'lab/index.html.j2' %}
 {% block html_head_css %}{{ super() }}<style>""" + """
 .px-head { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 9px 24px; margin: 0 0 18px; background: #fff; border-bottom: 1px solid #dfe3e8;
   font: 14px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #56606c; }
-.px-head a { color: #0f766e; text-decoration: none; } .px-head a:hover { text-decoration: underline; } .px-head b { color: #1b232c; overflow-wrap: anywhere; } .px-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.px-head a { color: #0f766e; text-decoration: none; } .px-head a:hover { text-decoration: underline; } .px-head b { color: #1b232c; overflow-wrap: anywhere; } .px-right { margin-left: auto; display: flex; align-items: center; gap: 12px; } .px-with { flex: 1 0 100%; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 .px-head .ok, .px-head .bad { padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; } .px-head .ok { background: #e6f4ea; color: #1a6b33; border: 1px solid #b5dcc0; } .px-head .bad { background: #fdeceb; color: #b42318; border: 1px solid #f3c1bc; }
 .px-seg { display: inline-flex; border: 1px solid #c3cad2; border-radius: 6px; overflow: hidden; } .px-seg a { padding: 4px 11px; color: #1b232c; } .px-seg a[aria-current] { background: #0f766e; color: #fff; }
 .px-code { margin: 0 0 4px; scroll-margin-top: 70px; } #error { scroll-margin-top: 70px; } .px-code > summary { cursor: pointer; padding: 4px 0 4px 76px; font: 13px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #56606c; }
@@ -86,6 +86,43 @@ def _exited(cell) -> str | None:
         return m[1]
 
 
+_SECRET = re.compile(r"pass(word|wd)?|secret|token|api_?key|credential", re.I)
+
+
+def parameters(nb) -> dict[str, str]:
+    """The values a run's notebook started with, as written: its parameters cell's, with the ones the run gave (papermill's record and its
+    own cell) in their place. {} without a parameters cell and given ones; a value that isn't a plain one is left out."""
+    out: dict[str, str] = {}
+    for tag in ("parameters", "injected-parameters"):
+        for c in nb.cells:
+            if c.cell_type != "code" or tag not in ((c.metadata or {}).get("tags") or []):
+                continue
+            try:
+                body = ast.parse(c.source).body
+            except SyntaxError:                          # (SQL, or a line that starts with %)
+                continue
+            for s in body:
+                names = [t.id for t in s.targets if isinstance(t, ast.Name)] if isinstance(s, ast.Assign) else [s.target.id] if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) else []
+                for n in names:
+                    out.pop(n, None)
+                    try:
+                        out[n] = str(ast.literal_eval(s.value))
+                    except (ValueError, TypeError, SyntaxError):
+                        pass
+    given = ((nb.metadata or {}).get("papermill") or {}).get("parameters")
+    for n, v in (given.items() if isinstance(given, dict) else ()):
+        out[str(n)] = str(v)
+    return {n: "•••" if v and _SECRET.search(n) else v for n, v in out.items()}
+
+
+def _started_with(nb, most: int = 12) -> str:
+    """parameters() as a line of the head: "With mode = recent, max_files = 3"; "" without any."""
+    got = parameters(nb)
+    said = [f"{n} = {(v[:60] + '…' if len(v) > 60 else v) or 'empty'}" for n, v in list(got.items())[:most]]
+    more = f" and {len(got) - most} more" if len(got) > most else ""
+    return f'<span class="px-with">With {escape(re.sub(r"[ \t\r\n]+", " ", ", ".join(said)))}{more}</span>' if said else ""
+
+
 def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here: str, notebook: str = "", with_code: bool = False, theme: str = "") -> str:
     """The page. back: the run's page; here: this page's own address; notebook: where the notebook itself opens ("" when it's gone);
     theme: the person's setting: light, dark, or "" as their device has it."""
@@ -109,7 +146,7 @@ def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here:
             f'<span>run {e(run_id[:8])}{", " + e(started) if started else ""}{", ended with the value " + e(value[:80] + ("…" if len(value) > 80 else "")) if value else ""}</span>'
             + ('<a href="#error">Go to the error</a>' if end["failed"] else "") + '<span class="px-right">'
             + (f'<a href="{e(notebook)}">Open the notebook</a>' if notebook else "")
-            + f'<span class="px-seg">{seg("Results", here, not with_code)}{seg("With code", here + "?code=1", with_code)}</span></span></div>')
+            + f'<span class="px-seg">{seg("Results", here, not with_code)}{seg("With code", here + "?code=1", with_code)}</span></span>{_started_with(nb)}</div>')
     nb.metadata["title"] = f"{name}, run {run_id[:8]}"
     body, _ = HTMLExporter(raw_template=_TEMPLATE).from_notebook_node(nb, resources={"poldrix": {"head": head, "with_code": with_code, "dark": _dark(theme)}})
     return body

@@ -72,7 +72,7 @@ body.obs::after { content: ""; position: fixed; inset: 0; pointer-events: none;
 .obs-share .people { color: var(--person); font-size: 20px; }
 .obs-share .lbl { color: var(--ink-2); font-size: 12px; }
 .obs-share small { grid-column: 1 / -1; color: var(--ink-3); font-size: 12px; margin-top: 2px; }
-.obs-nums { margin-top: 10px; display: flex; gap: 16px; color: var(--ink-3); font-size: 12px; }
+.obs-nums { margin-top: 10px; display: flex; white-space: nowrap; gap: 16px; color: var(--ink-3); font-size: 12px; }
 .obs-nums b { font: 600 13px var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 3px; }
 
 .obs-feed { display: none; }

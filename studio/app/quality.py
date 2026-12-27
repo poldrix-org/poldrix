@@ -248,23 +248,23 @@ def worst_first(checks: list[dict]) -> list[dict]:
 
 def briefs(pid: str, catalog: str, schema: str = "", table: str = "") -> dict[tuple, dict]:
     """How a lakehouse's checked tables (or one) stand, from each check's last result, in one question:
-    {(schema, table): {checks, ran, failing, warning, broken, state, text, data_to}}. text: "2 of 8 checks fail"; data_to: the newest
-    value a freshness check on a column read (seconds), else None."""
+    {(schema, table): {checks, ran, failing, warning, broken, state, text, data_day}}. text: "2 of 8 checks fail"; data_day: the day
+    its data runs to by its freshness checks on a column (the earliest of several, as dataline.of says it), None when that isn't known."""
     one = " and t.schema_name=? and t.table_name=?" if table else ""
-    rows = db.q("select t.schema_name, t.table_name, c.kind, c.columns, c.severity, r.id as rid, r.ok, r.value, r.broken from quality_tables t join quality_checks c on c.table_id=t.id "
+    rows = db.q("select t.schema_name, t.table_name, c.severity, r.id as rid, r.ok, r.upto, r.broken from quality_tables t join quality_checks c on c.table_id=t.id "
                 "left join quality_results r on r.id=(select max(id) from quality_results where check_id=c.id) "
                 f"where t.project_id=? and t.catalog=?{one}", pid, catalog, *([schema, table] if table else []))
     out: dict[tuple, dict] = {}
     for r in rows:
-        b = out.setdefault((r["schema_name"], r["table_name"]), {"checks": 0, "ran": 0, "failing": 0, "warning": 0, "broken": 0, "data_to": None})
+        b = out.setdefault((r["schema_name"], r["table_name"]), {"checks": 0, "ran": 0, "failing": 0, "warning": 0, "broken": 0, "data_day": None})
         b["checks"] += 1
         if r["rid"] is None:
             continue
         b["ran"] += 1
         if not r["ok"]:
             b["broken" if r["broken"] else "failing" if r["severity"] == "fail" else "warning"] += 1
-        if r["kind"] == "fresh" and json.loads(r["columns"] or "[]") and r["value"]:
-            b["data_to"] = max(b["data_to"] or 0, r["value"])
+        if r["upto"]:
+            b["data_day"] = min(b["data_day"] or r["upto"], r["upto"])
     for b in out.values():
         n, m = b["failing"] or b["broken"] or b["warning"], b["checks"]
         b["state"] = "failing" if b["failing"] else "broken" if b["broken"] else "warning" if b["warning"] else "ok" if b["ran"] else "new"

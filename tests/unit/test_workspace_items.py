@@ -79,3 +79,17 @@ def test_who_only_reads_sees_reports_and_apps_first(web, monkeypatch):  # noqa: 
 def test_the_list_of_workspaces_counts_what_the_workspace_lists(web, monkeypatch):  # noqa: F811
     shows(monkeypatch, item("report", "a"), item("eventhouse", "e"), item("environment", "Environment"), item("shortcuts", "Shortcuts"), {**item("shortcut", "s"), "hidden": True})
     assert "4 items in Sales" in web.get("/workspaces").text and "4 items here" in web.get(f"/w/{SALES}").text
+
+
+def test_a_connections_old_failure_is_not_called_failing(web):  # noqa: F811
+    from app import connections
+    db.x("insert into connections (project_id, name, kind, host, port, created_by, created_at) values (?,'erp','postgres','db',5432,'bob',1)", SALES)
+    step = [{"kind": "copy", "name": "a", "connection": "erp"}]
+    new, old = pipeline("p_new", step), pipeline("p_old", step)
+    run("n", new, "FAILURE"), run("o", old, "FAILURE", ended=time.time() - 20 * 86400)
+    try:
+        assert {u["name"]: u["failing"] for u in connections.used_in(SALES)["erp"]["here"]} == {"p_new": True, "p_old": False}
+        page = web.get(f"/w/{SALES}/connections").text
+        assert page.count('<small class="error">failed</small>') == 1 and page.count('<span class="badge">failed</span>') == 1
+    finally:
+        db.x("delete from connections where project_id=?", SALES)

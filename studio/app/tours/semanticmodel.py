@@ -331,18 +331,18 @@ TOUR = Tour(
              snippet=[s for i, m in enumerate(MEASURES[2:], 1) for s in ((f"Measure {i}: Name", m["name"]), (f"Measure {i}: Formula", m["expression"]))] + [("Shown as, for profit_margin", "12.3%")],
              check=measures_check, do=measures_do, fabric="New measure (DAX): Total Sales, Total Cost, Profit, Profit Margin"),
         Step("time", "Time calculations",
-             "Fabric makes a <b>calculation group</b>: six formulas that work on any measure. Here it's a switch: click the heading of <code>dimdate</code> in the diagram. The draft made its dates the "
+             "Fabric makes a <b>calculation group</b>: six formulas that work on any measure. Here it's a switch: on <b>Diagram</b>, click the heading of <code>dimdate</code>. The draft made its dates the "
              "model's dates; choose which times to offer.<br>Then click <code>fulldate</code> in that box and press <b>Field: its month</b>, to group by month. <b>Save</b>.",
-             where=model_page, highlight="#mb-time, #mb-save", check=time_check, do=time_do, fabric="New calculation group: Time Calculations"),
+             where=model_page, highlight="#mb-tab-model, #mb-time, #mb-save", check=time_check, do=time_do, fabric="New calculation group: Time Calculations"),
         Step("ship", "Sales by ship date",
-             "Click the dashed line (or <code>factsales.shipdatekey</code> under Relationships) and press <b>New measure that uses it</b>: for this measure only, dates are ship dates. "
+             "On <b>Diagram</b>, click the dashed line (or <code>factsales.shipdatekey</code> under Relationships) and press <b>New measure that uses it</b>: for this measure only, dates are ship dates. "
              "Call it <code>sales_by_ship_date</code>, then <b>Save</b>.",
              where=model_page, highlight="#r-m, #mb-save", snippet=[("Name", SHIPPED["name"]), ("Formula", SHIPPED["expression"])],
              check=ship_check, do=ship_do, fabric="CALCULATE([Total Sales], USERELATIONSHIP(…))"),
         Step("ask", "Ask the model",
-             "Under the diagram, in <b>Ask</b>: add the measures <b>total_sales</b> and <b>sales_by_ship_date</b> (or drag them there), <b>Growth on last year</b>, and by <code>dimdate.year</code>. "
+             "Press <b>Ask the model</b>, under the measures or the diagram: add the measures <b>total_sales</b> and <b>sales_by_ship_date</b> (or drag them there), <b>Growth on last year</b>, and by <code>dimdate.year</code>. "
              "Nobody wrote SQL; the SQL the model wrote is under the answer. Then add <code>dimproduct.category</code> as well.",
-             where=model_page, highlight="#mb-ask", check=ask_check, do=ask_do, fabric="Validate with a report (card, bar chart, slicer)"),
+             where=model_page, highlight="#mb-t-ask, #mb-ask", check=ask_check, do=ask_do, fabric="Validate with a report (card, bar chart, slicer)"),
         Step("publish", "Keep two answers, and publish",
              "<b>1.</b> In <b>Ask</b>: <b>total_sales</b>, by <code>fulldate_month</code>, with <b>As it is</b>, <b>Year to date</b>, <b>Same period last year</b> and <b>Growth on last year</b>. "
              "<b>Keep as a view</b>, and name it as below.<br><b>2.</b> Again: <b>total_sales</b> and <b>sales_by_ship_date</b>, by <code>dimdate.year</code>, only <b>As it is</b>. <b>Keep as a view</b>, "

@@ -4,7 +4,7 @@
 {% block item_meta %}<link rel="stylesheet" href="/static/model.css?v={{ static_v }}">{% if x %}<meta name="poldrix-item" content='{{ {"type": 'semantic', "title": x.name, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endif %}{% endblock %}
 {% block title %}{{ title }}{% endblock %}
 {% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{% if x %}{{ folder_crumbs(P, 'semantic:' ~ x.id) }}{% endif %}{{ icon('semantic', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
-{% block contentclass %}mb-page{% endblock %}
+{% block contentclass %}{{ 'mb-page' if x or data.draft else '' }}{% endblock %}
 {% block content %}
 {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
 {% if shared_from %}<p class="notice" role="status">Shared from <b>{{ shared_from }}</b>: you can look{{ ' and ask' if x }}, not change it here.</p>{% endif %}

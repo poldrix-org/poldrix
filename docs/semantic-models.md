@@ -2,6 +2,11 @@
 
 **+ New item › Models › Semantic model.** (A group of its own, between Data and what reads it.) Tables, how they relate, and measures defined once; used by questions, data agents, reports, scorecards and SQL.
 
+A model opens on **Measures**: each one's meaning (or that nobody wrote it yet), formula, table and format. A click opens a
+measure in its row, to change it and try it by a field. **Diagram** shows the tables and how they relate, **Code** the same
+model as text; Studio remembers which of the three you used last. Properties of a table, column, relationship, field, hierarchy or view open beside
+them when you pick one.
+
 ## Making one
 
 1. **Pick tables.** *Make a draft* looks at names, types and the data (no AI) and suggests relationships (the one side has no duplicates; how many rows find one),
@@ -11,7 +16,7 @@
 3. **Measures.** Right-click a number (or use its properties) for sum, average or count distinct; type a formula with completion; or describe it in words (the platform's
    AI model). A formula is checked and its value shown while you type. Renaming one renames it in the formulas and views that use it. *Shown as* is its number format: 1,234.56, 1,235, 12.3%,
    $1,234.56 or $1,235 (d3 codes: `,.2f`, `,.0f`, `.1%`, `$,.2f`, `$,.0f`); questions, agents, reports, the OData feed and Excel use it.
-4. **Ask.** Measures by fields, with filters and over time, of the model as it is in the editor. *Keep as a view* and *Ratio as a measure* turn an answer into part of the model.
+4. **Ask.** *Ask the model*, under the measures or the diagram: measures by fields, with filters and over time, of the model as it is in the editor. *Keep as a view* and *Ratio as a measure* turn an answer into part of the model.
 5. **Hierarchies and folders.** *Hierarchies › + New* makes a drill path (year → quarter → month, region → customer): in
    Ask, a value of one level is a link that drills down to the next (it becomes a filter), and *⇡ Up to …* goes back. Data
    agents are told the drill paths. A measure's or field's *Display folder* (Revenue/Margins, up to three deep) groups it in

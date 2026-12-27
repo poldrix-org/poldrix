@@ -1,5 +1,5 @@
 /* The semantic model builder: pick tables, take or drop what was found, then a diagram with its tree, properties and Ask, or the
- * same model as YAML. What's shown is asked from the server (modeling.py) as the person; only Save changes what others use.
+ * same model as YAML. A made model opens on the list of its measures. What's shown is asked from the server (modeling.py) as the person; only Save changes what others use.
  * Everything from data and names goes in as text, never as HTML.
  * The short names used throughout: X = the page's data (#mb-data), P = the workspace's address, S = the model being edited
  * ({name, d: its definition}), V = what the screen shows (view state), h = makes an element, svgE = an SVG element,
@@ -79,7 +79,7 @@ const state = () => JSON.stringify([S.name, S.d]), pending = () => codeText !== 
 let codeText = "", codeWas = "", keepFail = "";
 const V = {
   screen: X.definition ? "work" : "pick",
-  tab: "model",
+  tab: ["measures", "model", "code"].includes(pref("view")) ? pref("view") : "measures",      // (model: the diagram)
   sel: {k: "sug"},
   pick: new Set(),
   open: {},
@@ -88,9 +88,11 @@ const V = {
   hot: "",
   busy: "",
   ask: {m: [], by: [], time: [""], f: []},
-  props: pref("props") !== "0",
-  asking: pref("ask") !== "0"
+  props: true,
+  asking: false
 };
+// properties stand beside the work when something is picked; a measure's stand in its own row of the list
+const beside = () => V.props && !(V.tab === "measures" && V.sel.k === "m" && M(V.sel.id)) && (V.sel.k !== "sug" || sug.length > 0);
 const T = (n) => S.d.tables.find(t => t.name === n),
   M = (n) => S.d.measures.find(m => m.name === n),
   D = (n) => S.d.dimensions.find(x => x.name === n),
@@ -158,8 +160,10 @@ function drawNow() {
     sc = c && [c.scrollLeft, c.scrollTop],
     ts = $(".mb-tree")?.scrollTop,
     rs = $(".mb-right")?.scrollTop,
+    top = scrollY,
     same = JSON.stringify(V.sel) === shownSel;
   shownSel = JSON.stringify(V.sel);
+  root.closest(".content")?.classList.toggle("mb-page", V.screen !== "pick");
   root.replaceChildren(
     ...(
       V.screen === "pick" ? [pick()] : [
@@ -169,10 +173,10 @@ function drawNow() {
           {class: "mb-box"},
           h(
             "div",
-            {class: "mb-ws" + (V.props ? "" : " mb-noprops")},
+            {class: "mb-ws" + (beside() ? "" : " mb-noprops")},
             tree(),
-            h("div", {class: "mb-mid"}, diagram(), askBox()),
-            V.props ? right() : null
+            V.tab === "measures" ? h("div", {class: "mb-mid"}, measures(), M(V.sel.k === "m" && V.sel.id) ? null : askBox()) : h("div", {class: "mb-mid"}, diagram(), askBox()),
+            beside() ? right() : null
           )
         )
       ]
@@ -184,8 +188,8 @@ function drawNow() {
     seen[k] = (seen[k] || 0) + 1;
     e.id = k + "-" + seen[k];
   }
-  if (V.screen === "work" && V.tab === "model") {
-    edges();
+  if (V.screen === "work" && V.tab !== "code") {
+    if (V.tab === "model") edges();
     rove();
     const n = $(".mb-canvas");
     if (sc && n) n.scrollTo(sc[0], sc[1]);
@@ -193,6 +197,7 @@ function drawNow() {
     if (rs && same && $(".mb-right")) $(".mb-right").scrollTop = rs;
     answer();
   }
+  if (scrollY !== top) scrollTo(scrollX, top);
   if (id) {
     const e = document.getElementById(id) || (next && document.getElementById(next)) || document.getElementById("mb-props-head");
     if (e) {
@@ -202,6 +207,7 @@ function drawNow() {
   }
 }
 const sel = (s) => {
+  if (V.tab === "measures" && !is(s) && s.k === "m") V.asking = false;      // (what was asked of another measure doesn't stand under this one)
   V.sel = s;
   V.props = true;
   const mf = s.k === "m" && (M(s.id) || {}).folder;
@@ -217,7 +223,7 @@ function reveal() {
   c = $(".mb-canvas"),
   n = root.querySelector(".mb-tree .mb-sel"),
   tr = $(".mb-tree"),
-  pr = $(".mb-right");
+  pr = $(".mb-right") || $(".mb-meas .mb-open");
   if (t && c && T(t)) {
     const [x, y] = at(t),
     z = V.zoom;
@@ -374,6 +380,7 @@ async function make() {
     if (g.problems.length) toast(g.problems[0]);
     lay(true);
     V.screen = "work";
+    V.tab = "model";                                 // (what was found is mostly how the tables relate)
     V.sel = {k: "sug"};
     if (S.d.tables.length) V.open[S.d.tables[0].name] = true;
     later();
@@ -398,7 +405,7 @@ async function find() {
 }
 
 // ── the header ──
-const menus = {share: document.getElementById("mb-share"), more: document.getElementById("mb-more")};      // (the page's own: templates/semantic.html)
+const menus = {share: document.getElementById("mb-share"), more: document.getElementById("mb-more"), used: document.querySelector(".mb-used")};      // (the page's own: templates/semantic.html)
 function head() {
   const tab = (k, l) => h(
     "button",
@@ -409,8 +416,10 @@ function head() {
         if (V.tab === k) return;
         if (V.tab === "code" && !await applyCode()) return;
         V.tab = k;
+        pref("view", k);
         draw();
         if (k === "code") loadCode();
+        else if (k === "model" && !V.byHand) fit();
       }
     },
     l
@@ -432,20 +441,9 @@ function head() {
       }
     ),
     X.write ? h("span", {id: "mb-badge", class: "mb-badge"}) : h("span", {class: "mb-badge"}, "You can ask it"),
+    menus.used,
     h("span", {class: "mb-sp"}),
-    h("span", {class: "mb-seg", role: "group", "aria-label": "How it's shown"}, tab("model", "Model"), tab("code", "Code")),
-      V.tab === "model" ? [
-        h(
-          "button",
-          {id: "mb-t-ask", onclick: () => { V.asking = !V.asking; pref("ask", V.asking ? "1" : "0"); draw(); }},
-          V.asking ? "Hide Ask" : "Show Ask"
-        ),
-        h(
-          "button",
-          {id: "mb-t-props", onclick: () => { V.props = !V.props; pref("props", V.props ? "1" : "0"); draw(); }},
-          V.props ? "Hide properties" : "Show properties"
-        )
-      ] : null,
+    h("span", {class: "mb-seg", role: "group", "aria-label": "How it's shown"}, tab("measures", "Measures"), tab("model", "Diagram"), tab("code", "Code")),
     X.write ? [
       h("button", {id: "mb-undo", disabled: !undo.length, onclick: undoOne}, "Undo"),
       h("button", {id: "mb-save", onclick: () => save()}, "Save")
@@ -519,7 +517,7 @@ function unfinished(t, where, remove) {
         onsubmit: (e) => {
           e.preventDefault();
           d.close();
-          V.tab = "model";
+          V.tab = where.k === "m" ? "measures" : "model";
           V.sel = where;
           V.props = true;
           drawNow();
@@ -737,8 +735,7 @@ function pHier(id) {
         onclick: () => {
           V.ask.by = [x.levels[0]];
           V.ask.drill = [];
-          V.asking = true;
-          draw();
+          toAsk();
           toast(`Ask now groups by ${x.levels[0]}. Click a value to drill down.`);
         }
       },
@@ -899,6 +896,7 @@ function newMeasure(t, e, n = "new_measure", f = ",.2f", use) {
     }
   );
   if (!e) document.getElementById("mb-fx")?.focus();
+  setTimeout(reveal);
 }
 function newField(t, e, n) {
   const name = free(clean(n));
@@ -1112,7 +1110,7 @@ function diagram() {
         tabindex: "0",
         role: "region",
         "aria-label": "Diagram of the tables",
-        style: `height:${V.high || Math.round(Math.max(260, Math.min(460, hh * V.zoom + 16)))}px`,
+        style: `height:${V.high || Math.round(Math.max(260, Math.min(Math.max(460, innerHeight - 250), hh * V.zoom + 16)))}px`,
         onpointerdown: pan,
         onpointerup: (e) => { if (Math.abs(e.currentTarget.offsetHeight - (V.drawn || 0)) > 2) V.high = e.currentTarget.offsetHeight; },
         onwheel: (e) => {
@@ -1304,7 +1302,9 @@ const proof = {};
 function right() {
   const s = V.sel,
   b = ({sug: pSug, m: pMeasure, r: pRel, t: pTable, c: pCol, v: pView, d: pField, hh: pHier}[s.k] || pSug)(s.id);
-  const e = h("aside", {class: "mb-card mb-side mb-right", "aria-label": "Properties"}, h("fieldset", {disabled: !X.write}, b)),
+  const e = h("aside", {class: "mb-card mb-side mb-right", "aria-label": "Properties"},
+    h("button", {class: "mb-link mb-x", id: "mb-props-x", "aria-label": "Close the properties", onclick: () => { V.props = false; if (!sug.length) V.sel = {k: "sug"}; draw(); }}, "×"),
+    h("fieldset", {disabled: !X.write}, b)),
   t = e.querySelector("h2");
   if (t) { t.id = "mb-props-head"; t.tabIndex = -1; }
   return e;
@@ -1827,8 +1827,7 @@ function pView(n) {
               time: [...new Set(v.measures.map(x => x.split("@")[1] || ""))],
               f: []
             };
-            V.asking = true;
-            draw();
+            toAsk();
           }
         },
         "Open in Ask"
@@ -1862,7 +1861,7 @@ function folderBox(x, id) {
     ),
     h("datalist", {id: id + "-l"}, known.map(f => h("option", {value: f})))];
 }
-function pMeasure(id) {
+function pMeasure(id, wide) {      // (wide: in its row of the list, else beside the diagram)
   const m = M(id);
   if (!m) return pSug();
   const ed = (k, v) => change(() => m[k] = v),
@@ -1951,8 +1950,9 @@ function pMeasure(id) {
     answer();
     const u = $("#mb-undo");
     if (u) u.disabled = false;
-    const t = $("#m-t");
+    const t = $("#m-t"), cur = $("#mb-cur-fx");
     if (t) t.value = m.table;
+    if (cur) cur.replaceChildren(written(m));
   };
   const popup = (w) => {
     ac.hidden = !list.length;
@@ -2047,16 +2047,14 @@ function pMeasure(id) {
   };
   ai.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); think(); } });
   if (X.write) live();
-  else out.append(h("small", {class: "muted"}, "Ask it below for its value."));
+  else out.append(h("small", {class: "muted"}, "Ask it for its value."));
   const inact = S.d.relationships.filter(r => r.inactive && r.from.split(".")[0] === m.table),
     used = [
       ...S.d.measures.filter(x => x.expression.toLowerCase().includes(`[${id}]`)).map(x => x.name),
       ...S.d.views.filter(v => v.measures.some(x => x.split("@")[0] === id)).map(v => v.name)
     ],
     fm = FORMATS.some(f => f[0] === (m.format || "")) ? FORMATS : [...FORMATS, [m.format, m.format]];
-  return [
-    h("h2", {}, "Measure"),
-    lbl(
+  const name = lbl(
       "Name",
       h(
         "input",
@@ -2084,8 +2082,7 @@ function pMeasure(id) {
         }
       )
     ),
-    lbl("Formula", h("div", {class: "mb-fx"}, fx, ac)),
-      out,
+    settings = [
       lbl(
         "Counts rows of",
         h(
@@ -2117,27 +2114,114 @@ function pMeasure(id) {
           )
         )
       )
-    ) : null,
-      desc(m, "m-d"),
-      folderBox(m, "m-fo"),
-      X.ai ? [
+    ) : null
+    ],
+    words_ = X.ai ? [
         lbl(
           "Describe it in words",
           h("div", {class: "mb-row", style: "flex-wrap:nowrap"}, ai, h("button", {type: "button", id: "m-w", onclick: think}, "Write"))
         ),
         aiOut
       ] : null,
-      used.length ? h("small", {class: "muted"}, "Used by " + used.join(", ")) : null,
+    usedBy = used.length ? h("small", {class: "muted"}, "Used by " + used.join(", ")) : null,
+    rm = used.length ? null : gone(d => { d.measures = d.measures.filter(x => x !== m); V.ask.m = V.ask.m.filter(x => x !== id); }),
+    formula = lbl("Formula", h("div", {class: "mb-fx"}, fx, ac));
+  if (!wide) return [
+    h("h2", {}, "Measure"),
+    name,
+    formula,
+    out,
+    settings,
+    desc(m, "m-d"),
+    folderBox(m, "m-fo"),
+    words_,
+    usedBy,
+    h("div", {class: "mb-row"}, h("button", {id: "m-a", onclick: () => { if (!V.ask.m.includes(id)) V.ask.m.push(id); toAsk(); }}, "Ask it"), rm)
+  ];
+  const fl = fields(),
+    by = h(
+      "select",
+      {id: "try-by", "aria-label": "Try it by", onchange: (e) => { V.tryBy = e.target.value; }},
+      h("option", {value: ""}, "nothing (the total)"),
+      fl.map(f => h("option", {selected: f === (V.tryBy ?? S.d.dimensions[0]?.name)}, f))
+    ),
+    off = (...k) => h("fieldset", {disabled: !X.write}, k);
+  return [
     h(
       "div",
-      {class: "mb-row"},
-      h("button", {id: "m-a", onclick: () => { if (!V.ask.m.includes(id)) V.ask.m.push(id); V.asking = true; draw(); }}, "Ask it"),
-      used.length ? null : gone(d => { d.measures = d.measures.filter(x => x !== m); V.ask.m = V.ask.m.filter(x => x !== id); })
-    )];
+      {class: "mb-wide"},
+      off(formula, out),
+      h(
+        "div",
+        {},
+        off(lbl(
+          "What it means",
+          h("input", {id: "m-d", value: m.description || "", maxlength: "500", placeholder: "One sentence for the people who read it", onchange: (e) => ed("description", e.target.value)})
+        ), words_),
+        h(
+          "div",
+          {class: "mb-row"},
+          h("b", {}, "Try it"),
+          h("span", {class: "muted"}, "by"),
+          by,
+          h("button", {id: "m-a", onclick: () => { V.ask = {m: [id], by: by.value ? [by.value] : [], time: [""], f: []}; toAsk(); }}, "Ask")
+        )
+      )
+    ),
+    h(
+      "details",
+      {class: "mb-more", open: !!V.open["m-more"] || !m.expression.trim() || (!m.table && !isCalc()), ontoggle: (e) => { V.open["m-more"] = e.target.open; }},
+      h("summary", {}, "Name, table, format and folder"),
+      off(h("div", {class: "mb-grid"}, name, settings, h("div", {}, folderBox(m, "m-fo"))), rm)
+    ),
+    usedBy,
+    V.asking ? askBox() : null
+  ];
+}
+
+// ── the list of measures ──
+const written = (m) => m.expression.trim() ? h("code", {}, m.expression) : h("span", {class: "mb-ev mb-w"}, "no formula yet");
+function measures() {
+  const many = S.d.tables.length > 5 || S.d.measures.length > 15,
+    open = V.sel.k === "m" && V.sel.id,
+    list = S.d.measures.filter(m => !many || !V.find || m.name === open || m.name.includes(V.find)),
+    shown = (f) => (FORMATS.find(x => x[0] === (f || "")) || [f, f])[1];
+  if (!list.length) return h(
+    "section",
+    {class: "mb-card mb-meas"},
+    h("p", {class: "muted mb-none"}, S.d.measures.length ? "No measure is called that." : X.write ? "No measures yet. Make one with + New at the left, or let Find suggestions propose some." : "No measures yet.")
+  );
+  return h(
+    "section",
+    {class: "mb-card mb-meas", "aria-label": "Measures"},
+    h(
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, ["Measure", "What it means", "Formula", "From", "Shown as"].map(t => h("th", {scope: "col"}, t)))),
+      h("tbody", {}, list.map(m => {
+        const on = m.name === open,
+          turn = () => { if (on) { V.sel = {k: "sug"}; draw(); } else sel({k: "m", id: m.name}); };
+        return [
+          h(
+            "tr",
+            {class: "mb-mrow" + (on ? " mb-open" : ""), onclick: (e) => { if (!e.target.closest("button") && !String(getSelection())) turn(); }},
+            h("td", {}, h("button", {class: "mb-link mb-mname", id: "mr-" + m.name, "aria-expanded": String(on), "aria-controls": on ? "mb-mopen" : null, draggable: "true",
+              ondragstart: (e) => e.dataTransfer.setData("text/plain", "m:" + m.name), onclick: turn}, m.name), m.folder ? h("small", {class: "muted"}, m.folder) : null),
+            h("td", {"data-l": "What it means"}, m.description || h("span", {class: "muted"}, "not described yet")),
+            h("td", {"data-l": "Formula", id: on ? "mb-cur-fx" : null}, written(m)),
+            h("td", {"data-l": "From"}, m.table || h("span", {class: "muted"}, "other measures")),
+            h("td", {"data-l": "Shown as"}, shown(m.format))
+          ),
+          on ? h("tr", {class: "mb-mopen", id: "mb-mopen"}, h("td", {colspan: "5"}, pMeasure(m.name, true))) : null
+        ];
+      }))
+    )
+  );
 }
 
 // ── ask ──
-function addBy(f) { if (!V.ask.by.includes(f)) V.ask.by = [...V.ask.by, f].slice(-4); V.asking = true; draw(); }
+const toAsk = () => { V.asking = true; draw(); setTimeout(() => $("#mb-ask")?.scrollIntoView({block: "nearest"})); };
+function addBy(f) { if (!V.ask.by.includes(f)) V.ask.by = [...V.ask.by, f].slice(-4); toAsk(); }
 const fields = () => [
   ...S.d.dimensions.map(x => x.name),
   ...S.d.tables.flatMap(t => Object.keys(cols[t.name] || {}).map(c => t.name + "." + c)).filter(f => !hidden(f))
@@ -2145,7 +2229,12 @@ const fields = () => [
   tokens = () => V.ask.m.flatMap(m => V.ask.time.map(t => m + (t ? "@" + t : "")));
 const label = (tok) => { const [n, t] = tok.split("@"); return n + (t ? " · " + (X.times[t] || t).toLowerCase() : ""); };
 function askBox() {
-  if (!V.asking) return null;
+  if (!V.asking) return S.d.measures.length ? h(
+    "p",
+    {class: "mb-askopen"},
+    h("button", {id: "mb-t-ask", onclick: () => { V.asking = true; draw(); setTimeout(() => $("#mb-ask")?.scrollIntoView({block: "nearest"})); }}, "Ask the model"),
+    h("small", {class: "muted"}, " several measures at once, by any field, with filters")
+  ) : null;
   const a = V.ask;
   a.m = a.m.filter(M);
   const ok = new Set(fields().concat(S.d.tables.flatMap(t => Object.keys(cols[t.name] || {}).map(c => t.name + "." + c))));
@@ -2199,7 +2288,9 @@ function askBox() {
         "Drag measures and fields from the left, or add them here" + (
           (S.d.hierarchies || []).length ? "; click a ⇣ value to drill down" : ""
         ) + (X.write && dirty() ? ". It answers as the model is here, saved or not" : "")
-      )
+      ),
+      h("span", {class: "mb-sp"}),
+      h("button", {class: "mb-link", id: "mb-ask-x", "aria-label": "Close Ask", "data-next": "mb-t-ask", onclick: () => { V.asking = false; draw(); }}, "×")
     ),
     h(
       "div",
@@ -2543,7 +2634,7 @@ if (X.draft && X.write && X.draft.definition && Array.isArray(X.draft.definition
           undo = [];
           sug = [];
           codeText = codeWas = "";
-          V.tab = "model";
+          V.tab = "measures";
           if (was) { S = was; base = X.base; } else { S = {name: "", d: EMPTY()}; V.screen = "pick"; }
           draw();
         }
@@ -2563,4 +2654,5 @@ try {
 } catch (e) {}
 drawNow();
 fit();
+if (V.screen === "work" && V.tab === "code") loadCode();
 })();

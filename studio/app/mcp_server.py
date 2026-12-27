@@ -1950,7 +1950,8 @@ async def query_insights(workspace: str = "", view: str = "frequent", days: int 
     pid = await _admin_ws(workspace, "query insights")
     days, n = max(1, min(days, 90)), max(1, min(limit, 100))
     rows = (await asyncio.to_thread(insights.rows, view, pid, days, search, "", pid is not None))[:n]
-    people_ = await insights.names({r["sub"] for r in rows if r.get("sub")})
+    seen = None if pid is None else {w["project-id"]: w["project-name"] for w in await svc.workspaces(me())}
+    people_ = await insights.names({r["sub"] for r in rows if r.get("sub")}, seen)
     out = []
     for r in rows:
         r = {k: v for k, v in r.items() if k not in ("shape", "projects", "query_id", "own")}

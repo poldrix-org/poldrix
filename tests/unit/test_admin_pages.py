@@ -440,3 +440,109 @@ def test_older_entries_get_their_name_and_a_refusal_its_reason_under_it(web):
     assert "POST /governance" not in html and row.index("refused") < row.index("a reason &lt;here&gt;") < row.index("</td>")
     assert "<th></th>" not in html
     assert len(audit.entries(q="table's contract")) == 1
+
+
+# ── The audit log as a story; whose pipelines ───────────────────────────────────────────────────────────────────────
+def _read(at, sub="u1", who="mia@example.org", app="81", sql='SELECT 1 FROM "sales"."gold_core"."fact_sales"', ok=1, pid="w-sales", n=1, **detail):
+    return db.x("insert into audit (at, who, sub, via, action, project_id, target, ok, detail, n) values (?,?,?,?,?,?,?,?,?,?)", at, who, sub, "app", "Read data in an app",
+                pid, app, ok, json.dumps({"sql": sql, "rows": "3", **detail}), n)
+
+
+@pytest.fixture
+def story(web, monkeypatch):
+    from app import apps, people, services, shownames
+
+    async def allowed(*a, **k):
+        return None
+    monkeypatch.setattr(services, "require", allowed)
+    if hasattr(apps, "init"):
+        apps.init()
+
+    async def everyone():
+        return [{"sub": "u1", "username": "mia@example.org", "email": "mia@example.org", "name": "Mia Berg"},
+                {"sub": "u2", "username": "noor@example.org", "email": "noor@example.org", "name": "Noor Haddad"}]
+    monkeypatch.setattr(people, "people", everyone)
+    db.x("delete from apps"); db.x("delete from identities")
+    db.x("insert into apps (id, project_id, name) values (81, 'w-sales', 'Sales Performance')")
+    shownames.forget()
+    yield web
+    db.x("delete from apps"); db.x("delete from identities")
+    shownames.forget()
+
+
+def _rows(html):
+    return re.findall(r"<tr><td>.*?</tr>", html, re.S)
+
+
+def test_a_visit_to_an_app_is_one_line_with_its_queries(story):
+    now = time.time() - 9000
+    for i in range(4):
+        _read(now + i * 60)
+    _read(now + 200, sql='WITH x AS (SELECT * FROM "sales"."gold_sales"."rhythm") SELECT * FROM x WHERE a = \'<b>\'')
+    _read(now + 250, sub="u2", who="noor@example.org")                       # (someone else)
+    _read(now + 260, ok=0, error="no access <now>")                          # (refused: never folded away)
+    _read(now + 7200)                                                        # (two hours later: another visit)
+    for path in ("/admin/audit", "/w/w-sales/audit"):
+        r = story.get(path)
+        rows = _rows(r.text)
+        assert r.status_code == 200 and len(rows) == 4, (path, len(rows))
+        assert "Show the query" in rows[0] and "Mia Berg" in rows[0] and 'title="mia@example.org"' in rows[0]
+        assert "refused" in rows[1] and "no access &lt;now&gt;" in rows[1] and "Sales Performance" in rows[1]
+        assert "Noor Haddad" in rows[2]
+        assert "Show the 5 queries" in rows[3] and "Sales Performance" in rows[3] and "Read gold_core.fact_sales, gold_sales.rhythm" in rows[3] and "&lt;b&gt;" in rows[3]
+        assert "Opened an app" in rows[3] and " x" not in re.search(r"Read [^<]*", rows[3])[0]
+    csv = story.get("/admin/audit.csv").text.strip().splitlines()
+    assert len(csv) == 9 and "Opened an app" not in "".join(csv)             # (the log itself: every entry, as it was)
+
+
+def test_the_filters_find_what_the_page_shows(story):
+    now = time.time() - 600
+    _read(now); _read(now, sub="u2", who="noor@example.org", pid="w-log", app="5")
+    for who in ("Mia", "mia@ex", "berg"):
+        rows = _rows(story.get("/admin/audit", params={"who": who}).text)
+        assert len(rows) == 1 and "Mia Berg" in rows[0], who
+    assert len(_rows(story.get("/admin/audit", params={"q": "performance"}).text)) == 1
+    assert len(_rows(story.get("/admin/audit", params={"q": "opened an app"}).text)) == 2
+    rows = _rows(story.get("/admin/audit", params={"who": "noor"}).text)
+    assert "App 5 (deleted)" in rows[0]
+    assert "Nothing matches" in story.get("/admin/audit", params={"who": "nobody here"}).text
+
+
+def test_a_visit_cut_by_the_page_says_so(story, monkeypatch):
+    from app import audit
+    monkeypatch.setattr(audit, "PAGE", 3)
+    now = time.time() - 3000
+    for i in range(5):
+        _read(now + i * 10)
+    first, second = story.get("/admin/audit").text, story.get("/admin/audit?page=1").text
+    assert "Show the 3 queries" in first and "more on the older page" in first and "Older</a>" in first
+    assert "Show the 2 queries" in second and "more on the newer page" in second
+    _read(now + 9000)
+    assert "more on" in story.get("/admin/audit").text and "more on the older page" not in _rows(story.get("/admin/audit").text)[0]
+
+
+def test_tables_of_a_query():
+    from app import audit
+    assert audit.tables_in('select * from a.b.c join "a"."b"."d" on 1=1') == ("a.b.c", "a.b.d")
+    assert audit.tables_in("select 'from x.y.z' from a.b.c") == ("a.b.c",)
+    long = 'select ' + "c, " * 100 + 'd from a.b.c'
+    assert audit.tables_in(long[:300]) == ()                                 # (cut before it: not guessed)
+    assert audit.tables_in(('select 1 from a.b.c join a.b.dimension on ' + "x = 1 and " * 40)[:300]) == ("a.b.c", "a.b.dimension")
+    assert audit.tables_in(("select " + "'x', " * 57 + "1 from a.b.c")[:300]) in ((), ("a.b.c",))
+
+
+def test_pipelines_are_named_by_their_workspace(story):
+    cols = [r["name"] for r in db.q("pragma table_info(identities)")]
+    for pid, sa in (("w-sales", "sa-1"), ("w-log", "sa-2")):
+        row = {"project_id": pid, "client_id": f"poldrix-ws-{pid}", "sa_user_id": sa}
+        db.x(f"insert into identities ({','.join(k for k in row if k in cols)}) values ({','.join('?' for k in row if k in cols)})", *[v for k, v in row.items() if k in cols])
+    for i, (sub, projects) in enumerate((("sa-1", ",w-sales,"), ("sa-2", ",w-sales,"), ("u2", ",w-sales,"), ("u1", ",w-sales,"), ("0123456789abcdef", ",w-sales,"))):
+        db.x("insert into trino_queries (query_id, at, sub, source, type, state, catalog, projects, tables, sql, shape, wall, cpu, queued, bytes, rows, memory, error, own) "
+             "values (?,?,?,'','SELECT','FINISHED','sales',?,'','select 1','s',1,?,0,1,1,1,'',0)", f"q{i}", time.time() - 60, sub, projects, i)
+    names = lambda html: [re.sub(r"<[^>]+>", "", x).strip() for x in re.findall(r"<tbody>(.*)</tbody>", html, re.S)[0].split("</tr>") for x in re.findall(r"<td[^>]*>.*?</td>", x, re.S)[:1]]   # noqa: E731
+    admin = names(story.get("/admin/queries?view=people&sort=person").text)
+    assert admin[1:] == ["Mia Berg", "Noor Haddad", "Pipelines of Logistics", "Pipelines of Sales"] and admin[0] == "0123456789ab"
+    mine = names(story.get("/w/w-sales/insights?view=people&sort=person").text)
+    assert "Pipelines of Sales" in mine and "Pipelines of another workspace" in mine and not any("Logistics" in x for x in mine)
+    assert names(story.get("/admin/queries?view=people&sort=person&dir=desc").text)[0] == "Pipelines of Sales"
+    assert "Mia Berg" in story.get("/admin/queries?view=recent&sort=person").text and story.get("/admin/queries?view=failed&sort=person").status_code == 200

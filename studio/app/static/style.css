@@ -2041,3 +2041,11 @@ details.item-menu.hist-copy > summary { font-size: 12.5px; letter-spacing: 0; fo
 /* a lakehouse on its overview */
 #lh-tables td.name { min-width: 190px; }
 .conn-name { font-weight: 600; }
+
+/* ── admin ── */
+/* (the audit log: the queries of one visit to an app, under its line) */
+details.audit-sql { border: 0; padding: 0; margin: 2px 0 0; background: none; font-size: 13px; }
+details.audit-sql > summary { font-weight: 400; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; list-style: none; display: inline-block; }
+details.audit-sql > summary::-webkit-details-marker { display: none; }
+details.audit-sql[open] > summary { margin-bottom: 4px; }
+details.audit-sql pre { margin: 2px 0 8px; padding: 6px 8px; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

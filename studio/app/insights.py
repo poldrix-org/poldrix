@@ -249,9 +249,21 @@ def failing(pid, days, tests=True) -> dict | None:
             "what": what, "error": error[:160] + ("…" if len(error) > 160 else ""), "at": max(r["at"] for r in its), "own": any(r["own"] for r in its)}
 
 
-def rows(view: str, pid, days: int, q="", sub="", tests=True, sort="", direction="", own=True) -> list[dict]:
+def people_in(pid, days: int, q="", sub="", tests=True, own=True) -> set[str]:
+    """Everyone whose queries these are: their names, for a list sorted by name."""
+    w, a = _scope(pid, days, q, sub, tests, own)
+    return {r["sub"] for r in db.q(f"select distinct sub from trino_queries where {w}", *a) if r["sub"]}
+
+
+def rows(view: str, pid, days: int, q="", sub="", tests=True, sort="", direction="", own=True, shown: dict[str, str] | None = None) -> list[dict]:
+    """shown: {sub: the name the page shows}, to sort by it (else by the sign-in name)."""
     w, a = _scope(pid, days, q, sub, tests, own)
     order = ordered(view, sort, direction)[2]
+    if shown and sort == "person" and view in ("people", "recent", "failed"):
+        order = order.replace("who ", "coalesce((select lower(value) from json_each(?) where key=trino_queries.sub), who) ", 1)
+        a = [*a, *([""] if view == "failed" else []), json.dumps(shown)]
+        if view != "people":
+            return db.q(f"select *, {NAME} from trino_queries where {w} {'and error != ?' if view == 'failed' else ''} order by {order} limit ?", *a, LIMIT)
     if view in ("frequent", "slow"):
         return db.q("select shape, count(*) n, avg(wall) avg, max(wall) max, sum(wall) total, sum(cpu) cpu, sum(bytes) bytes, sum(error != '') failed, "
                     f"count(distinct sub) people, max(at) at, sql, tables, source from trino_queries where {w} "
@@ -263,22 +275,20 @@ def rows(view: str, pid, days: int, q="", sub="", tests=True, sort="", direction
                 *a, *([""] if view == "failed" else []), LIMIT)
 
 
-async def names(subs) -> dict[str, str]:
-    """People's names; a workspace identity (pipelines) by its workspace."""
-    out = {}
-    ids = {r["sa_user_id"]: r["project_id"] for r in db.q("select sa_user_id, project_id from identities")}
-    for s in subs:
-        if s in ids:
-            out[s] = "pipelines"
-    for r in db.q("select distinct sub, username from sessions"):
-        out.setdefault(r["sub"], r["username"])
-    if any(s not in out for s in subs):
-        try:
-            from . import people
-            for p in await people.people():
-                out.setdefault(p["sub"], p.get("username") or p.get("email") or p["sub"])
-        except Exception as e:                            # noqa: BLE001 — the id is shown instead
-            log.warning("names: %s", e)
+async def names(subs, workspaces: dict[str, str] | None = None) -> dict[str, str]:
+    """People by name, a workspace's identity as "Pipelines of <workspace>" (shownames.py: `workspaces` are those the reader may
+    see, None on the platform's own pages); an account without a name by its sign-in name. Who isn't known isn't in it."""
+    from . import shownames
+    out = await shownames.of(subs, workspaces)
+    unnamed = [s for s, name in out.items() if s == name]
+    if unnamed:
+        users = {r["sub"]: r["username"] for r in db.q("select sub, max(username) username from sessions where sub in (select value from json_each(?)) "
+                                                       "group by sub", json.dumps(unnamed))}
+        for s in unnamed:
+            if users.get(s):
+                out[s] = users[s]
+            else:
+                del out[s]
     return out
 
 

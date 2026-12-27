@@ -102,3 +102,45 @@ def test_the_api_page_links_its_sections_and_folds_the_groups(web):  # noqa: F81
     ids = re.findall(r'<a class="chip" href="#(\w+)"', page)
     assert ids == ["cli", "rest", "livy", "endpoints"] and all(f'id="{i}"' in page for i in ids)
     assert page.count('<details class="api-group">') > 3 and 'class="api-group" open' not in page
+
+
+def test_storage_opens_on_ten_tables_and_shows_the_rest_on_a_button(web, monkeypatch):  # noqa: F811
+    def of(n):
+        r = report()
+        return {**r, "tables": [{**r["tables"][0], "table": f"t{i}"} for i in range(n)]}
+    monkeypatch.setattr(storageuse, "report", lambda pid: of(23))
+    page = web.get(f"/w/{SALES}/storage").text
+    assert len(re.findall(r"<tr hidden>", page)) == 13 and "Show all 23</button>" in page
+    monkeypatch.setattr(storageuse, "report", lambda pid: of(10))
+    page = web.get(f"/w/{SALES}/storage").text
+    assert "<tr hidden>" not in page and 'id="st-all"' not in page
+
+
+def test_data_quality_starts_with_the_lowest_score(web, monkeypatch):  # noqa: F811
+    from app import datagov, db, qualityscores
+    db.x("delete from domains")
+    ids = {datagov.save_domain(None, n, "", "admin"): s for n, s in (("Fine", 99.5), ("Unmeasured", None), ("Poor", 41.0))}
+    for i in ids:
+        datagov.set_person(i, {"sub": "bob", "name": "Bob Lind"}, "steward", True, "admin")
+    monkeypatch.setattr(qualityscores, "domain", lambda did: {"score": ids[did], "tables": 1, "tables_passing": 0, "checks": 1, "passing": 0, "broken": 0,
+                                                              "dimensions": {}, "trend": [], "worst": []})
+    page = web.get("/governance/quality").text
+    assert page.index(">Poor</a>") < page.index(">Fine</a>") < page.index(">Unmeasured</a>")
+
+
+def test_the_products_list_marks_what_differs_from_the_usual_label(web, monkeypatch):  # noqa: F811
+    from app import products, productscore, productsubs, productwarranty
+    p = lambda i, name, *tags, public=False: {"id": i, "name": name, "owner_sub": "x", "owner_name": "Ann Bell", "project_id": SALES, "status": "published",     # noqa: E731
+                                              "public": public, "domain": None, "version": {"version": "1.0.0", "tags": list(tags), "description": "", "warranty": {}, "tables": []}}
+    ps = [p(1, "One", "internal"), p(2, "Two", "internal"), p(3, "Three"), p(4, "Four", public=True)]
+    monkeypatch.setattr(products, "search", lambda *a, **k: ps)
+    monkeypatch.setattr(products, "all_products", lambda *a, **k: [])
+    monkeypatch.setattr(productsubs, "of_workspaces", lambda *a, **k: [])
+    monkeypatch.setattr(products, "cert", lambda p: {"state": "certified", "tags": [], "expired": False})
+    monkeypatch.setattr(productwarranty, "shown", lambda p: {"state": "kept", "label": "kept", "problems": [], "columns_only": True})
+    monkeypatch.setattr(productscore, "in_list", lambda *a, **k: {})
+    rows = web.get("/products").text.split('id="products"')[1].split("</table>")[0].split("<tr>")[2:]
+    assert ["no use label" in r for r in rows] == [False, False, True, False] and products.TAGS["internal"] not in "".join(rows)
+    ps[:] = [p(1, "One", "internal"), p(3, "Three"), p(5, "Five")]                                     # (no usual label: each says its own)
+    page = web.get("/products").text
+    assert "no use label" not in page and "All are for use inside" not in page and products.TAGS["internal"] in page

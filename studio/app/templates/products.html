@@ -56,23 +56,21 @@
       {% for d in domains %}<option value="{{ d.id }}" {{ 'selected' if dom_filter == d.id | string }}>{{ d.name }}</option>{% endfor %}</select>
     <button type="submit" class="sr-only">Find</button>
   </form>
-  {% set usual = all_internal %}
-  {% if usual %}<p class="prod-usual"><small class="muted">All are for use inside the company unless a label says otherwise.</small></p>{% endif %}
+  {% if found %}<p class="prod-usual"><small class="muted">{% if usual %}All are for use inside the company unless a label says otherwise. {% endif %}Kept: how often the promise was met in the last 30 days.</small></p>{% endif %}
   <div class="table-scroll"><table class="items panel prod-list" id="products">
     <caption class="sr-only">Published data products</caption>
-    <thead><tr><th>Product</th><th>Domain</th><th>Version</th><th>Warranty</th><th>Kept, 30 days</th><th>Used by</th><th>Owner</th></tr></thead>
+    <thead><tr><th>Product</th><th>Domain</th><th>Promise</th><th>Used by</th><th>Owner</th></tr></thead>
     <tbody>{% for p in found %}
-      <tr><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a>{% if p.public %} <span class="badge prod-public">Public</span>{% endif %}
+      <tr><td class="name"><a href="/products/{{ p.id }}">{{ icon('product', 'sm') }} {{ p.name }}</a> <small class="muted" title="Version">{{ p.version.version }}</small>{% if p.public %} <span class="badge prod-public">Public</span>{% endif %}
           {% if certs[p.id].state %}{{ mark_badges(certs[p.id]) }}{% endif %}{% if not (certs[p.id].state == 'promoted' or (certs[p.id].state == 'certified' and not certs[p.id].expired)) %} {{ uncertified_badge('This product') }}{% endif %}
-{% for t in p.version.tags if not (usual and t == 'internal') %} <span class="badge">{{ tags[t] }}</span>{% endfor %}
+{% for t in p.version.tags if not (usual and t == 'internal') %} <span class="badge">{{ tags[t] }}</span>{% endfor %}{% if usual and not p.public and 'internal' not in p.version.tags %} <span class="badge gov-issue" title="Its owner didn't say whether it's for use inside the company only">no use label</span>{% endif %}
           <div class="prod-line"><small class="muted" title="{{ p.version.description }}">{{ p.version.description }}</small></div></td>
         <td><small>{{ p.domain.name if p.domain else '' }}</small></td>
-        <td>{{ p.version.version }}</td>
-        <td><small>{% set st = wstatus[p.id] %}{% if st.columns_only and st.state != 'degraded' %}<span class="badge" title="Its columns and their types are promised; freshness and quality checks aren't">columns only</span>{% else %}<span class="badge prod-w-{{ st.state }}">{{ st.label }}</span>{% endif %}{% if st.problems %}<br><span class="muted">{{ st.problems[0].text }}</span>{% elif p.version.warranty.fresh_by %}<br><span class="muted">fresh {{ p.version.warranty.fresh_by }}</span>{% endif %}</small></td>
-        {% set n = numbers.get(p.id, {}) %}<td>{% if n.kept_pct is defined and n.kept_pct is not none %}<b class="dq-pct {{ score_class(n.kept_pct) }}" title="Of {{ n.measurements }} measurement{{ 's' if n.measurements != 1 }}">{{ pct_text(n.kept_pct) }}</b>{% else %}<small class="muted">not measured yet</small>{% endif %}</td>
+        {% set n = numbers.get(p.id, {}) %}{% set st = wstatus[p.id] %}<td class="prod-promise"><small>{% if n.kept_pct is defined and n.kept_pct is not none %}<b class="dq-pct {{ score_class(n.kept_pct) }}" title="Of {{ n.measurements }} measurement{{ 's' if n.measurements != 1 }}">{{ pct_text(n.kept_pct) }}</b> <span class="muted">kept</span>{% else %}<span class="muted">not measured yet</span>{% endif %}
+          {% if st.state == 'degraded' %}<div><span class="badge prod-w-degraded">{{ st.label }}</span></div>{% endif %}<div class="muted">{% if st.problems %}{{ st.problems[0].text }}{% elif p.version.warranty.fresh_by %}fresh {{ p.version.warranty.fresh_by }}{% elif st.columns_only %}<span title="Its columns and their types are promised; freshness and quality checks aren't">columns only</span>{% elif st.state not in ('degraded', 'unmeasured') %}{{ st.label }}{% endif %}</div></small></td>
         <td><small>{% if n.used_by %}{{ n.used_by }} workspace{{ 's' if n.used_by != 1 }}{% else %}<span class="muted">nobody yet</span>{% endif %}{% if p.id in have %}<div class="muted">you have it</div>{% endif %}</small></td>
         <td><small>{{ p.owner_name }}</small></td></tr>
-    {% else %}<tr><td colspan="7" class="muted">{{ 'Nothing matches.' if q or dom_filter else 'No data products published yet.' }}</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="5" class="muted">{{ 'Nothing matches.' if q or dom_filter else 'No data products published yet.' }}</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 

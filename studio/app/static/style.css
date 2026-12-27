@@ -74,6 +74,7 @@ body.nav-resizing { cursor: col-resize; user-select: none; }
 form.signout { display: inline; margin: 0; }
 button.as-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent, inherit); cursor: pointer; }
 button.as-link:hover { text-decoration: underline; }
+:is(.as-link, .linklike, .why-toggle, .fold-toggle, .fold-rows, .star, .row-star, .toast-x):is(button):hover { background: none; }   /* (a button that looks like a link: never the green of a button) */
 .avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
 .content { padding: 22px 28px 48px; max-width: 1400px; width: 100%; }
 .content.full { padding: 0; max-width: none; }
@@ -1698,7 +1699,7 @@ td.file-actions details.load-to-table[open] { display: block; margin: 6px 0 2px;
 .catalog-filters { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
 .catalog-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .catalog-bar input[type=search] { flex: 1 1 260px; margin: 0; }
-.catalog-bar > select { width: auto; min-width: 150px; margin: 0; }
+.catalog-bar .cat-filters > select { width: auto; min-width: 150px; margin: 0; }
 .catalog-bar a.clear { color: var(--muted); font-size: 12.5px; margin-left: 4px; }
 
 /* Data Products: single collapsed Needs you bar above tabs */
@@ -2352,8 +2353,8 @@ details.item-menu.drop.pill .menu-list label { padding: 4px 6px; margin: 0; } de
 .content details.prod-more { display: inline; border: 0; padding: 0; margin: 0; background: none; font-size: 13px; } .content details.prod-more > summary { display: inline; cursor: pointer; color: var(--accent-2); font-weight: 400; list-style: none; text-decoration: underline; } .prod-more > summary::-webkit-details-marker { display: none; }
 .prod-strays-hand { padding: 12px 16px; max-width: 520px; margin: 0 0 10px; }
 .prod-find { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; } .prod-find input { flex: 1 1 260px; margin: 0; } .prod-find select { width: auto; min-width: 220px; margin: 0; } .prod-usual { margin: 0 0 6px; }
-.prod-list td { vertical-align: middle; padding-top: 7px; padding-bottom: 7px; } .prod-line { max-width: 100%; } .prod-line small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (min-width: 701px) { .prod-list td.name { width: 40%; max-width: 0; } .prod-list td:nth-child(2), .prod-list td:nth-child(6), .prod-list td:nth-child(7) { white-space: nowrap; } } @media (max-width: 700px) { .prod-find select { flex: 1 1 100%; } }
+.prod-list td { vertical-align: middle; padding-top: 7px; padding-bottom: 7px; } .prod-line { max-width: 100%; } .prod-line small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; }
+@media (min-width: 701px) { .prod-list { table-layout: fixed; min-width: 860px; } .prod-list th:nth-child(2) { width: 180px; } .prod-list th:nth-child(3) { width: 196px; } .prod-list th:nth-child(4) { width: 124px; } .prod-list th:nth-child(5) { width: 116px; } } @media (max-width: 700px) { .prod-find select { flex: 1 1 100%; } }
 /* a data product: what's in it first, its certification's form on request */
 .prod-in td { vertical-align: baseline; } .prod-in td.name { white-space: nowrap; } .prod-in td:nth-child(2) { white-space: nowrap; } .prod-in td:last-child { width: 75%; } .prod-in + .prod-version, .table-scroll + .prod-version { margin-top: 14px; }
 .prod-cert-form label { display: block; margin: 0 0 8px; } .prod-cert-form select, .prod-cert-form input[type=date] { width: auto; min-width: 180px; } .prod-cert-form textarea { width: 100%; } .prod-cert-form button { display: block; margin: 0 0 8px; } .prod-cert h3 { font-size: 13.5px; margin: 0 0 6px; } .prod-evidence { margin: 0; padding-left: 18px; } .prod-evidence li { margin: 3px 0; }
@@ -2457,3 +2458,33 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
   .peek:not(.rule-events) tbody tr:not(.peek-full) td:nth-last-child(2) { width: 100%; max-width: 0; } .peek:not(.rule-events) tbody tr:not(.peek-full) td:nth-last-child(2) small { max-width: none; } .peek td.peek-open { white-space: nowrap; } }
 .peek-full[hidden] { display: none !important; }
 .rule-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; } .rule-events tr.st-failed > td:first-child { box-shadow: inset 3px 0 0 var(--danger); } #rule-edit { margin: 0 0 14px; } #rule-edit[hidden] { display: none; }
+
+/* ── round 4: gov ── */
+/* query insights: the last column has room for its longest text; a table's checks open to each query */
+.iq-table th.iq-when { width: 92px; } .iq-table th.iq-when:last-child { width: 104px; } .iq > summary b .muted { font-weight: 400; } .iq-each { margin: 8px 0 0 14px; font-size: 12.5px; color: var(--muted); }
+/* capacity: the time beside the title, when the disk is full, the services folded */
+.page-head > .cap-time { flex: 0 0 auto; margin: 0; align-items: center; flex-wrap: nowrap; } .cap-time select { width: 150px; } .cap-time label { white-space: nowrap; } .cap-grew.cap-full { font-weight: 600; } .cap-full.short + .cap-grew { color: var(--muted); }
+@media (min-width: 1300px) { .cap-charts:has(.cap-full) .cap-chart:not(:has(.cap-full)) .cap-now { padding-bottom: 20px; } }
+.cap-services { margin: 14px 0 0; padding: 14px 18px; } .cap-services > summary { cursor: pointer; font-weight: 400; } .cap-services h2 { display: inline; margin: 0; font-size: 14px; } .cap-services[open] > summary { margin-bottom: 10px; }
+@media (max-width: 700px) { .page-head > .cap-time { flex: 1 0 100%; } }
+/* a domain: its name and tabs stay on Best practices and Demand map */
+.bp-line { margin: 14px 0; font-size: 14px; } .dm-in { margin: 14px 0; }
+.dm-by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; } .dm-by > details[open] { flex: 1 1 100%; }
+/* data quality: a rule template on two lines */
+.dq-template { padding-top: 10px; padding-bottom: 10px; } .dq-template .list-head { margin: 0; align-items: center; } .dq-template .list-head h3 { margin: 0; flex: 1 1 auto; }
+.dq-made { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 2px 0 0; font-size: 13px; } .dq-made form { display: inline; margin: 0; } .dq-made .gov-row { display: flex; margin: 8px 0 0; } .dq-made > details { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; } .dq-made > details[open] { flex: 1 1 100%; }
+.dq-made > details > summary { cursor: pointer; font-weight: 400; color: var(--accent); padding: 0; } .dq-made .as-link { text-decoration: underline; font-size: 12.5px; }
+/* the audit log: why something was refused, on one line that opens */
+.audit details.audit-why { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; } .audit details.audit-why > summary { list-style: none; cursor: pointer; font-size: 12.5px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audit details.audit-why > summary::-webkit-details-marker { display: none; } .audit details.audit-why > summary:hover { text-decoration: underline; } .audit details.audit-why[open] > summary { white-space: normal; overflow-wrap: anywhere; }
+/* the catalog's filters: behind one button on a phone */
+.catalog-filters .phone-filters { margin: 0; } .cat-filters { display: contents; }
+@media (max-width: 640px) { .cat-filters:not(.open) { display: none; } }
+/* on a phone: 40 px to tap in the lists of a workspace, Monitor and Query Studio */
+@media (max-width: 700px) {
+  .content .cards-phone :is(.row-star, .why-toggle, .fold-toggle, .fold-rows, .peek-open button) { min-height: 40px; min-width: 40px; }
+  .content .cards-phone .row-star { width: 40px; margin: -10px -8px -10px -12px; padding: 0; text-align: center; }
+  .content .cards-phone td :is(button, .btn, a[role=button]).small:not([hidden]) { min-height: 40px; display: inline-flex; align-items: center; }
+  .content .cards-phone details.audit-why { width: 100%; min-width: 0; } .content .cards-phone details.audit-why > summary { display: block; line-height: 40px; } .content .cards-phone details.audit-why[open] > summary { line-height: 1.45; padding: 10px 0; }
+  .qs-x-t > summary, .qs-x-old > summary { min-height: 40px; } .qstudio .qs-x-t summary button.qs-x-name { line-height: 40px; } .qs-x-cols button, .qstudio .qs-x-m button.qs-x-name { min-height: 40px; display: inline-flex; align-items: center; }
+}

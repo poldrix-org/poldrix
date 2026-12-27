@@ -10,7 +10,10 @@ in the repository folder.
   under **Needs you**: the problems of the services, disks and backups, alerts that reach nobody, a lakehouse whose
   nightly maintenance keeps failing, pipelines whose last run failed. *Close* hides those problems for you only; a line
   says how many are hidden, with *show*. The box returns by itself for a new problem, for one that got worse, and for
-  one that went away and came back.
+  one that went away and came back. Groups of services that are fine are one line each; the ones that aren't stand open, first.
+- **Can it be restored?**, under it: the last backup, where it's kept, the last restore test, and what you would lose now.
+  It says *yes* only when a restore test passed in the last 90 days, of a backup that isn't on the data's own disk
+  ([how to test](backup.md#checking-that-a-backup-can-be-restored)); what Poldrix can't tell, it calls *not known*.
 - **Status › Query insights**: which table most failed queries have in common. Poldrix's own queries (the nightly
   maintenance) are left out of the lists unless you tick *Also Poldrix's own*.
 - `docker compose -p poldrix ps -a`: the containers; `scripts/logs.sh <service>` (e.g. `studio`, `traefik`,
@@ -21,6 +24,22 @@ in the repository folder.
   which router and service (`RouterName`, `ServiceName`), how long it took (`Duration`, in ns), and where the error came
   from: `OriginStatus` is what the service answered, 0 when Traefik answered itself (a forwardAuth guard that refused or
   failed, a service that couldn't be reached). Paths are logged with their query; headers are not.
+
+## What fills the disk
+
+**Status › Capacity** splits the disk Docker is on by kind, measured once a day (and after Studio starts) and kept 90
+days, with what grew most: container images, build cache, databases and streams, lakehouse files, notebook and other
+volumes, the backups' copy on this server, and the rest (the system, the containers' logs, which are capped at 300 MB a
+container, anything else on that disk). The page removes nothing. To free space, on the server:
+
+- **Images no container uses** (older versions, after upgrades): `docker image ls` shows them, `docker image prune -a`
+  removes them (`--filter until=168h` keeps those made in the last week). Run it while the stack is up, so its own images are in
+  use. One that's needed again is pulled again; an image you built yourself has to be built again.
+- **Build cache** (only on a server that builds images): `docker builder prune`.
+- **Lakehouse files**: the nightly maintenance removes old table history; dropped tables and deleted items wait in the
+  recycle bins. Capacity's *Workspaces* list says whose they are.
+- **Never** `docker volume prune` or `docker system prune --volumes`: people's notebook homes are volumes that no container
+  uses while their server is stopped.
 
 ## Upgrades
 

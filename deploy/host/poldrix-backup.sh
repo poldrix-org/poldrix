@@ -322,7 +322,9 @@ prepare() {
     echo "config=$( [ -s "$B/config/env.age" ] && echo encrypted || { [ -n "$REPO" ] && [ -s "$B/config/env" ] && echo "copied (the restic repository is encrypted)"; } || { [ -s "$B/config/env" ] && echo "IN THE CLEAR"; } || echo MISSING)"
     echo "images=$(docker ps -f "label=com.docker.compose.project=$P" --format '{{.Image}}' | sort -u | tr '\n' ' ')"
   } > "$S/BACKUP_INFO"
-  log "prepared in $(( $(date +%s) - t0 ))s: $(du -sh "$B" | cut -f1) in $B"
+  local size; size=$(du -sB1 "$B" | cut -f1)
+  echo "$size" > "$B/size"; chmod 644 "$B/size"                # (Capacity says what fills the disk: sysmon)
+  log "prepared in $(( $(date +%s) - t0 ))s: $(numfmt --to=iec "$size") in $B"
 }
 
 alert() {   # email to BACKUP_ALERT_EMAIL through the stack's SMTP server (SMTP_* in .env, or RESEND_API_KEY alone for Resend's)
@@ -371,6 +373,17 @@ restic_env() {   # the restic repository from the settings (push)
   command -v restic >/dev/null || { log "restic isn't installed (scripts/install-host-backup.sh)"; exit 2; }
 }
 
+kept_at() {   # where the last backup went, for the Status page (sysmon): the target without a login (all before its last @) or
+              # query; a folder also says whether it's on the data's own filesystem
+  local t=$1 disk="" here data
+  case "$t" in
+    /*) disk=server; here=$(stat -c %d "$t" 2>/dev/null || true); data=$(stat -c %d "$VOL" 2>/dev/null || true)
+        if [ -n "$here" ] && [ "$here" = "$data" ]; then disk=same; fi ;;
+    *) t=$(printf '%s' "$t" | sed -E 's#^(([a-z0-9]+:)?[a-z0-9]+://|[a-z0-9]+:).*@#\1#; s/[?#].*$//') ;;
+  esac
+  printf '%s\n%s\n' "$t" "$disk" > "$B/kept-at"; chmod 644 "$B/kept-at"
+}
+
 run() {   # push: prepare, a restic snapshot, retention; alerts once when it fails, and once more when it works again
   local id t0 keep h
   t0=$(date +%s)
@@ -391,6 +404,7 @@ Check on $(hostname): journalctl -u poldrix-backup.service -n 50" || true
   id=$(date -u +%Y%m%dT%H%M%SZ)
   echo "$id" > "$B/last-ok"
   echo "$STALE_AFTER" > "$B/stale-after"; chmod 644 "$B/last-ok" "$B/stale-after"     # (the Status page reads them: sysmon)
+  kept_at "$RESTIC_REPOSITORY"
   [ -e "$B/run-failed" ] && { rm -f "$B/run-failed"; alert "poldrix: backups work again" "The backup to $RESTIC_REPOSITORY on $(hostname) completed ($id)." || true; }
   keep=$(conf BACKUP_KEEP); keep=${keep:---keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12}
   # shellcheck disable=SC2086  # (the flags are words)
@@ -445,7 +459,8 @@ case "$cmd" in
   status) cat "$S/BACKUP_INFO" 2>/dev/null; echo "last_stored=$(cat "$B/last-ok" 2>/dev/null || echo never)" ;;
   "done "*) id=${cmd#done }
             [[ "$id" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || { log "bad snapshot id"; exit 2; }
-            echo "$id" > "$B/last-ok" ;;
+            echo "$id" > "$B/last-ok"
+            printf 'a backup server that fetches it from here\n\n' > "$B/kept-at"; chmod 644 "$B/kept-at" ;;
   "rsync --server --sender "*) SSH_ORIGINAL_COMMAND=$cmd exec /usr/bin/rrsync -ro "$B" ;;
   *) log "usage: poldrix-backup run|list|last-id|fetch|prepare|check|status|test-alert (or, from a pull key: rsync ..., done <id>)"; exit 2 ;;
 esac

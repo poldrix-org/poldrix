@@ -149,7 +149,7 @@ async def admin_capacity(request: Request, range: str = "", tests: str = "", use
     total, disk0 = (now.get("mem") or {}).get("total"), (now.get("fs") or [{}])[0]
     fs = disk0.get("total")
     return await page(request, "capacity.html", user, range=range, ranges=capacity.RANGES, days=capacity.KEEP_DAYS, names=names, mine=mine, known=known,
-                      room=capacity.growth(disk, fs, disk0.get("free")), cpu=capacity.chart(host, "cpu", 100), mem=capacity.chart(host, "mem", total), disk=capacity.chart(disk, "mem", fs),
+                      room=capacity.growth(disk, fs, disk0.get("free")), fills=await asyncio.to_thread(capacity.fills, days), cpu=capacity.chart(host, "cpu", 100), mem=capacity.chart(host, "mem", total), disk=capacity.chart(disk, "mem", fs),
                       mem_total=total, disk_total=fs, workspaces=await asyncio.to_thread(capacity.workspaces, days, names, None, bool(tests), deleted, known),
                       services=await asyncio.to_thread(capacity.services, days), items=await asyncio.to_thread(capacity.items, days, names, None, bool(tests)), tests=bool(tests))
 

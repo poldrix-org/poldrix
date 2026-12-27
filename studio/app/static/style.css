@@ -2055,3 +2055,18 @@ a.after { color: inherit; text-decoration: none; } a.after:hover, a.after:focus-
 .hand-over .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .hand-over-to { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 0 0 6px; } .hand-over-to .people-pick { flex: 1 1 260px; } .hand-over-to button { margin: 0; }
 .hand-over-no { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13.5px; } .hand-over-no ul { margin: 6px 0; }
+/* (Status: the groups that are fine, a line each; can it be restored) */
+.st-folds { padding: 0 16px; margin: 16px 0 0; }
+details.st-fold { border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 0; margin: 0; background: none; } details.st-fold:first-child { border-top: 0; }
+details.st-fold > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 12px 0; list-style: none; } details.st-fold > summary::-webkit-details-marker { display: none; }
+details.st-fold > summary small { font-weight: 500; }
+details.st-fold[open] > summary { margin-bottom: 0; } details.st-fold[open] { padding-bottom: 12px; }
+.st-more { margin-left: auto; color: var(--accent); font-weight: 400; font-size: 13px; }
+details.st-fold:not([open]) .when-open, details.st-fold[open] .when-shut { display: none; }
+.st-restore { padding: 14px 18px; margin: 0 0 16px; } .st-restore p { margin: 6px 0 0; }
+.st-restore .st-needs-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.st-restore .gov-facts { border: 0; padding: 0; margin: 12px 0 0; background: none; } .st-restore dd { overflow-wrap: anywhere; }
+/* (Capacity: what fills the disk) */
+.cap-fills { margin: 14px 0 0; padding: 14px 18px; } .cap-fills h3 { margin: 0 0 8px; } .cap-fills table { margin: 0; } .cap-fills > p { margin: 8px 0 0; }
+.cap-most { color: var(--warn); font-weight: 600; }
+.cap-fills th:last-child { width: 52%; }

@@ -83,7 +83,16 @@ stored files and the tables' metadata with what the backup counted. It needs fre
 
 `PASS` (exit 0) means every check was made and passed. `PARTIAL` (exit 2): nothing failed, but something wasn't verified,
 such as an encrypted `env.age` without `--age-key <file>`. `FAIL` is exit 1. `--out <file>` keeps the result as JSON; its
-SHA-256 shows damage to the file, it isn't a signature. The drill doesn't start the platform on the restored data: rehearse
+SHA-256 shows damage to the file, it isn't a signature.
+
+Run on the platform's own server, on its own backup, the drill also leaves its result in
+`/var/backups/poldrix/restore-test` (when, of which backup, passed or not, and the names of the checks that weren't: no
+details), and **Status › Status** shows it under *Can it be restored?*. A snapshot that can't be fetched counts as a
+failed test. Next to it, `poldrix-backup` writes where the last backup went (`kept-at`, without a login) and the size of
+the copy here (`size`). On a server set up before this, both are there after `sudo scripts/install-host-backup.sh` and the
+next backup.
+
+The drill doesn't start the platform on the restored data: rehearse
 `restore.sh` on a spare server for that.
 
 **On the same server:**

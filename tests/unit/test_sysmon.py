@@ -55,7 +55,8 @@ class FakeDocker:
         self.calls = []
         self.tick = 0
 
-    def get(self, url):
+    def get(self, url, **slow):
+        assert not slow or url.endswith("/system/df")
         self.calls.append(("GET", url))
         path = url.removeprefix("http://docker")
         if path == "/containers/json?all=1":
@@ -259,3 +260,29 @@ def test_backup_stale_after_is_read_and_bounded(tmp_path):
     for bad in ("5", "abc", str(90 * 86400), "-1"):
         f.write_text(bad)
         assert sysmon.backup_stale_after(str(f)) is None
+
+
+def test_the_backups_place_size_and_last_restore_test(tmp_path, monkeypatch):
+    monkeypatch.setattr(sysmon, "BACKUP_MARK", str(tmp_path / "last-ok"))
+    assert (sysmon.backup_kept(), sysmon.backup_size(), sysmon.restore_test()) == (None, None, None)          # (nothing there: not known)
+    (tmp_path / "kept-at").write_text("/mnt/backup/poldrix\nsame\n")
+    (tmp_path / "size").write_text("123456\n")
+    assert sysmon.backup_kept() == {"where": "/mnt/backup/poldrix", "disk": "same"} and sysmon.backup_size() == 123456
+    (tmp_path / "kept-at").write_text("s3:https://store.example.com/b\x07" + "x" * 500 + "\n; rm\n")
+    k = sysmon.backup_kept()
+    assert k["disk"] == "" and len(k["where"]) == 200 and k["where"].isprintable()
+    (tmp_path / "size").write_text("-5")
+    assert sysmon.backup_size() is None
+    good = {"verified_at": "2026-12-26T04:00:00Z", "prepared_at": "2026-12-26T03:00:00Z", "status": "PARTIAL", "passed": 4, "total": 5, "open": ["config"], "secret": "no"}
+    (tmp_path / "restore-test").write_text(json.dumps(good))
+    r = sysmon.restore_test()
+    assert r["at"] - r["of"] == 3600 and (r["status"], r["passed"], r["total"], r["open"]) == ("PARTIAL", 4, 5, ["config"]) and "secret" not in r
+    for bad in ("{", "[]", json.dumps({**good, "status": "GREAT"}), json.dumps({**good, "verified_at": "soon"})):
+        (tmp_path / "restore-test").write_text(bad)
+        assert sysmon.restore_test()["status"] == "" and sysmon.restore_test()["at"] is None, bad
+
+
+def test_what_unused_images_take_by_themselves():
+    images = [{"Size": 100, "SharedSize": 60, "Containers": 1}, {"Size": 90, "SharedSize": 60, "Containers": 0}, {"Size": 50, "SharedSize": -1, "Containers": 0}, {"Size": 40, "Containers": 0}]
+    d = sysmon.summarize_df({"Images": images, "LayersSize": 200})["images"]
+    assert d["size"] == 200 and d["unused"] == 180 and d["unused_own"] == 30         # (what isn't known isn't counted)

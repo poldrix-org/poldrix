@@ -233,13 +233,13 @@ def test_all_good_when_nothing_waits(web, monkeypatch):
     assert "all good" in box and "Needs you (" not in box
 
 
-def test_the_alerts_card_starts_with_what_is_open_and_folds_the_names(web):
+def test_the_alerts_card_leaves_what_is_open_to_needs_you_and_folds_the_names(web):
     now = time.time()
     alert("backup", "warn", now - 3600)
     for i in range(3):
         db.x("insert into platform_admins (sub, email, name, seen) values (?,?,?,?)", f"a{i}", f"a{i}@corp.example.org", f"Admin {i}", now)
     html = web.get("/admin/status/alerts").text
-    assert html.index("<b>check</b>") < html.index("Email isn't set up") < html.index("Would go to 3 platform admins")
+    assert "<b>check</b>" not in html and "Email isn't set up" not in html and "Would go to 3 platform admins" in html and "st-alert-test" in html
     assert "Admin 1" in html[html.index("<details>"):]
 
 
@@ -695,3 +695,71 @@ def test_handing_over_shows_first_changes_what_it_may_and_says_what_not(leaver):
 def test_only_platform_admins_hand_over(leaver, monkeypatch):
     leaver.as_("u1")
     assert leaver.get(f"/admin/people/{LEFT}/hand-over").status_code == 403 and leaver.post(f"/admin/people/{LEFT}/hand-over", data={"to": "x", "mark": "x"}).status_code == 403
+
+
+# ── Services that are fine fold; can it be restored ─────────────────────────────────────────────────────────────────
+def test_groups_that_are_fine_are_a_line_and_the_others_come_first(web, monkeypatch):
+    from app import status as st
+    row = {"name": "x", "label": "svc", "state": "running", "level": "ok", "note": "healthy", "image": "", "up_since": time.time() - 60, "finished_at": None, "restarts": 0, "startup": False,
+           "cpu": 1.0, "mem": 1, "mem_pct": 1, "mem_limit": 2, "net_rx_bps": None, "net_tx_bps": None, "blk_read_bps": None, "blk_write_bps": None}
+    g = lambda key, level, n: {"key": key, "title": key.title(), "level": level, "rows": [{**row, "level": level}] * n, "running": n, "count": n, "cpu": 1, "mem": 1}   # noqa: E731
+    monkeypatch.setattr(st, "groups", lambda *a, **k: [g("edge", "ok", 3), g("query", "bad", 1), g("studio", "info", 1)])
+    for path in ("/admin/status", "/admin/status/live"):
+        html = web.get(path).text
+        assert html.index('<section class="st-group lvl-bad" id="st-query">') < html.index('<details class="st-fold" id="st-edge">') < html.index('<details class="st-fold" id="st-studio">')
+        assert "Show 3 services" in html and "Show 1 service<" in html and html.count("<table class=\"items panel st-ctr\"") == 3
+
+
+def test_can_it_be_restored_is_yes_only_after_a_recent_test(web):
+    from app import status as st
+    now = time.time()
+    test = {"at": now - 86400, "of": now - 90000, "status": "PASS", "passed": 5, "total": 5, "open": []}
+    good = {"backup": now - 7200, "backup_kept": {"where": "s3:https://store.example.com/b", "disk": ""}, "restore_test": test}
+    word = lambda **k: st.restorable({**good, **k}, now)["word"]                 # noqa: E731
+    assert word() == "yes"
+    assert word(restore_test=None) == "not tested" and word(restore_test={**test, "at": now - 100 * 86400}) == "not tested lately" == word(restore_test={**test, "of": now - 200 * 86400})
+    assert word(restore_test={**test, "status": "FAIL"}) == "no" == word(backup=None) and word(restore_test={**test, "status": "PARTIAL"}) == "partly tested"
+    assert word(backup_kept={"where": "/x", "disk": "same"}) == "not if the disk dies" and word(restore_test={**test, "status": "", "at": None}) == "not known"
+    assert st.restorable(None)["word"] == "not known" and st.restorable({"backup": now})["word"] == "not known"        # (an older sysmon doesn't say)
+    part = lambda h: h[h.index('id="status-restore"'):h.index("</section>", h.index('id="status-restore"'))]           # noqa: E731
+    html = part(web.get("/admin/status").text)
+    assert ">no<" in html and "none recorded" in html and "everything since the start" in html and "nothing stored yet" in html
+    web.host.update(good)
+    html = part(web.get("/admin/status/live").text)
+    assert 'hx-swap-oob="true"' in html and ">yes<" in html and "s3:https://store.example.com/b" in html and "5 of 5 checks" in html and "what changed in the last 2 h" in html
+    del web.host["backup_kept"]
+    assert "not known" in part(web.get("/admin/status").text)
+
+
+# ── What fills the disk ─────────────────────────────────────────────────────────────────────────────────────────────
+def test_what_fills_the_disk_is_measured_once_and_kept(web, monkeypatch):
+    from app import capacity as cap, status as st
+    G = 1 << 30
+    host = {"fs": [{"paths": ["/", "/var/lib/docker", "/var/backups/poldrix"], "used": 150 * G, "total": 193 * G, "free": 43 * G}], "backup_size": 5 * G}
+    df = {"images": {"count": 9, "size": 90 * G, "unused": 80 * G, "unused_own": 60 * G}, "build_cache": 0, "volumes_other": 1 * G,
+          "volumes": [{"name": "poldrix_poldrix-db", "size": 10 * G}, {"name": "poldrix_kafka-data", "size": 2 * G}, {"name": "poldrix_seaweed-volume", "size": 20 * G}, {"name": "poldrix-nb-ann", "size": 3 * G}]}
+    k = cap.disk_kinds(host, df)
+    assert {x: v // G for x, v in k.items()} == {"images": 90, "cache": 0, "objects": 20, "databases": 12, "volumes": 4, "backups": 5, "other": 19, "images_unused": 60}
+    assert "backups" not in cap.disk_kinds({**host, "fs": [{**host["fs"][0], "paths": ["/var/lib/docker"]}]}, df) and cap.disk_kinds({"fs": []}, df) == {}
+    db.x("delete from cap_disk")
+    assert "Not measured yet" in web.get("/admin/capacity").text
+    asked = []
+
+    async def collector(path, timeout=None):
+        asked.append((path, timeout))
+        return host if path == "/v1/host" else df
+    with monkeypatch.context() as m:
+        m.setattr(st, "collector", collector)
+        day = lambda n: dt.date.fromtimestamp(time.time() - n * 86400).isoformat()        # noqa: E731
+        asyncio.run(cap.disk(day(0)))
+        assert ("/v1/docker-df", cap.DF_WAIT) in asked
+    html = web.get("/admin/capacity?range=7d").text
+    assert "Container images" in html and "90.0 GiB" in html and "At least 60.0 GiB belongs to images no container uses." in html and "shows after the second day" in html and "cap-most" not in html
+    db.x("insert into cap_disk values (?, 'images', ?)", day(5), 50 * G); db.x("insert into cap_disk values (?, 'databases', ?)", day(5), 13 * G)
+    html = web.get("/admin/capacity?range=7d").text
+    assert "In 5 days" in html and re.search(r'class="cap-most"[^>]*>\+40.0 GiB', html) and "−1.0 GiB" in html
+    f = cap.fills(1)
+    assert f["over"] is None and f["rows"][-1]["kind"] == "other" and [r["kind"] for r in f["rows"]][:2] == ["images", "objects"]
+    db.x("insert into cap_disk values ('2020-01-01', 'images', 1)"); cap.prune()
+    assert not db.q("select 1 from cap_disk where day='2020-01-01'")
+    db.x("delete from cap_disk")

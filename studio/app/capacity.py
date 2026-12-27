@@ -4,6 +4,7 @@
   5-minute averages and peaks for a week and hourly ones for KEEP_DAYS.
 * Once a day (and after a start): storage per lakehouse (everything under its prefix: tables with
   their history and dropped ones, and Files).
+* Once a day too: what fills the disk, by kind, from sysmon's figures (Docker's own, the backup's size, the filesystem).
 * SQL time comes from query insights and pipeline time from finished runs, which are noted hourly.
 Containers are shared by workspaces, so memory is per service; what workspaces use is their SQL's CPU
 time, their runs' duration and their storage."""
@@ -21,6 +22,7 @@ create table if not exists cap_samples (step integer, at integer, key text, n in
   primary key (step, key, at));
 create table if not exists cap_range (sub text primary key, value text);
 create table if not exists cap_storage (day text, catalog text, project_id text, bytes integer, files integer, primary key (day, catalog));
+create table if not exists cap_disk (day text, kind text, bytes integer, primary key (day, kind));
 create table if not exists cap_runs (run_id text primary key, project_id text, pipeline_id integer, name text, start real, secs real, ok integer);
 create index if not exists ix_cap_runs_start on cap_runs(start);
 """
@@ -84,6 +86,43 @@ async def storage(day: str):
         db.x("insert or replace into cap_storage values (?,?,?,?,?)", day, r["catalog"], r["project_id"], sum(f["size"] for f in files), len(files))
 
 
+# what fills the disk Docker is on: kind -> (what it's called, the stack's volumes that are it)
+KINDS = {"images": ("Container images", ()), "cache": ("Build cache", ()), "objects": ("Lakehouse files", ("seaweed-",)),
+         "databases": ("Databases and streams", ("poldrix-db", "sqldb-data", "studio-data", "kafka-data", "risingwave-data", "openmetadata-opensearch")),
+         "volumes": ("Notebooks and other volumes", ()), "backups": ("Backups on this server", ()), "other": ("System, logs and other", ())}
+UNUSED = "images_unused"                  # (part of "images": what no container uses, and no used image shares)
+DF_WAIT = 130                             # seconds: Docker adds up every volume
+
+
+def disk_kinds(host: dict, df: dict) -> dict[str, int]:
+    """{kind: bytes} of the filesystem Docker is on, from sysmon's answers; what no kind explains is "other". {}: can't be told."""
+    fs = next((f for f in host.get("fs") or [] if "/var/lib/docker" in f["paths"]), None)
+    if not fs or "images" not in df:
+        return {}
+    out = {"images": df["images"]["size"], "cache": df["build_cache"], "objects": 0, "databases": 0, "volumes": df.get("volumes_other") or 0}
+    for v in df["volumes"]:
+        name = v["name"].split("_", 1)[-1]
+        out[next((k for k, (_, starts) in KINDS.items() if starts and name.startswith(starts)), "volumes")] += v["size"]
+    if "/var/backups/poldrix" in fs["paths"] and host.get("backup_size"):
+        out["backups"] = host["backup_size"]
+    out["other"] = max(0, fs["used"] - sum(out.values()))
+    if "unused_own" in df["images"]:
+        out[UNUSED] = df["images"]["unused_own"]
+    return {k: int(v) for k, v in out.items()}
+
+
+async def disk(day: str):
+    """What fills the disk today; an answer that says nothing is an error, so it's asked again later."""
+    from . import status as st
+    df = await st.collector("/v1/docker-df", DF_WAIT)
+    got = disk_kinds(await st.collector("/v1/host"), df)
+    if not got:
+        raise RuntimeError("no disk figures")
+    with db.conn() as c:
+        c.execute("delete from cap_disk where day=?", (day,))
+        c.executemany("insert into cap_disk values (?,?,?)", [(day, k, v) for k, v in got.items()])
+
+
 async def runs(since: float):
     """Finished runs, with their duration."""
     from . import runs as rq
@@ -101,11 +140,12 @@ def prune(now: float | None = None):
     db.x("delete from cap_samples where step=? and at < ?", FINE, now - FINE_DAYS * 86400)
     db.x("delete from cap_samples where at < ?", now - KEEP_DAYS * 86400)
     db.x("delete from cap_runs where start < ?", now - KEEP_DAYS * 86400)
+    db.x("delete from cap_disk where day < ?", dt.date.fromtimestamp(now - KEEP_DAYS * 86400).isoformat())
     db.x("delete from cap_storage where day < ?", dt.date.fromtimestamp(now - KEEP_DAYS * 86400).isoformat())
 
 
 async def loop():
-    n, stored = 0, ""
+    n, stored, measured, again = 0, "", "", 0           # (again: the round the disk is asked about next, after a failure)
     await asyncio.sleep(20)
     while True:
         jobs = [("sample", sample())]
@@ -115,13 +155,19 @@ async def loop():
         day = dt.date.today().isoformat()
         if day != stored:
             jobs.append(("storage", storage(day)))
+        if day != measured and n >= again:
+            jobs.append(("disk", disk(day)))
         for what, job in jobs:
             try:
                 await job
                 if what == "storage":
                     stored = day
                     prune()
+                if what == "disk":
+                    measured = day
             except Exception as e:                        # noqa: BLE001
+                if what == "disk":
+                    again = n + 60
                 log.info("capacity %s: %s", what, e)
         n += 1
         await asyncio.sleep(60)
@@ -184,6 +230,23 @@ def growth(rows: list[dict], total: float | None, free: float | None = None) -> 
     grew = (rows[-1]["mem"] or 0) - (rows[0]["mem"] or 0)
     n, unit = (round(secs / 86400), "day") if secs >= 86400 else (round(secs / 3600), "hour")
     return {"free": left, "total": total, "grew": grew if n else None, "over": f"{n} {unit}{'s' if n != 1 else ''}", "short": grew > left}
+
+
+def fills(days: int, now: float | None = None) -> dict | None:
+    """What fills the disk, as last measured, with how much each kind grew since the first measurement in this time (`over`; None
+    with one only): the biggest first, the rest last; `most`: the kind that grew most. None: not measured yet."""
+    since = dt.date.fromtimestamp((now or time.time()) - days * 86400).isoformat()
+    last = db.q("select max(day) d from cap_disk")[0]["d"]
+    if not last:
+        return None
+    first = db.q("select min(day) d from cap_disk where day >= ?", since)[0]["d"] or last
+    of = lambda day: {r["kind"]: r["bytes"] for r in db.q("select kind, bytes from cap_disk where day=?", day)}        # noqa: E731
+    now_, before = of(last), of(first) if first < last else {}
+    rows = [{"kind": k, "name": KINDS[k][0], "bytes": b, "grew": b - before[k] if k in before else None} for k, b in now_.items() if k in KINDS and b]
+    rows.sort(key=lambda r: (r["kind"] == "other", -r["bytes"]))
+    most = max((r for r in rows if (r["grew"] or 0) > 0), key=lambda r: r["grew"], default=None)
+    n = (dt.date.fromisoformat(last) - dt.date.fromisoformat(first)).days
+    return {"day": last, "rows": rows, "over": f"{n} day{'s' if n != 1 else ''}" if n else None, "most": most["kind"] if most else None, "unused": now_.get(UNUSED)}
 
 
 def workspaces(days: int, names: dict[str, str], now: float | None = None, tests: bool = True, deleted: set[str] = frozenset(), known: bool = True) -> list[dict]:

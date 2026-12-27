@@ -150,3 +150,40 @@ def test_compressed_table_metadata_is_read(mod, tmp_path):
     f.with_name("00002-abc.gz.metadata.json").write_bytes(gzip.compress(f.read_bytes()))
     f.unlink()
     assert mod.check_iceberg_storage(snap)["ok"] is True
+
+
+def test_the_result_is_left_for_the_status_page_on_the_platforms_own_server(mod, tmp_path, monkeypatch, capsys):
+    live, snap = tmp_path / "live", _make_healthy_snapshot(tmp_path / "snap")
+    live.mkdir()
+    monkeypatch.setattr(mod, "LIVE", live)
+    monkeypatch.setattr(mod.socket, "gethostname", lambda: "here")
+    info = snap / "stage/BACKUP_INFO"
+    info.write_text(info.read_text() + "host=here\n")
+    assert mod.main(["--from-dir", str(snap)]) == 0 and not (live / "restore-test").exists()              # (no backup was ever stored here)
+    (live / "last-ok").write_text("20261226T040000Z\n")
+    assert mod.main(["--from-dir", str(snap)]) == 0 and "Status page shows this" in capsys.readouterr().out
+    r = json.loads((live / "restore-test").read_text())
+    assert r["status"] == "PASS" and r["prepared_at"] == "2026-12-26T04:00:00Z" and r["open"] == [] and (live / "restore-test").stat().st_mode & 0o777 == 0o644
+    assert "detail" not in json.dumps(r) and [p.name for p in live.iterdir() if p.name.endswith(".tmp")] == []
+    (snap / "stage/db/lakekeeper.dump").unlink()
+    assert mod.main(["--from-dir", str(snap)]) == 1
+    r = json.loads((live / "restore-test").read_text())
+    assert r["status"] == "FAIL" and r["open"]
+    info.write_text(info.read_text().replace("host=here", "host=elsewhere"))
+    (live / "restore-test").unlink()
+    assert mod.main(["--from-dir", str(snap)]) == 1 and not (live / "restore-test").exists()              # (another installation's backup says nothing of this one's)
+
+
+def test_a_snapshot_that_doesnt_come_back_is_a_failed_test_no_target_isnt(mod, tmp_path, monkeypatch):
+    live = tmp_path / "live"
+    live.mkdir()
+    (live / "last-ok").write_text("20261226T040000Z\n")
+    monkeypatch.setattr(mod, "LIVE", live)
+    monkeypatch.setattr(mod, "room_for", lambda work: "")
+    code = {"n": 2}
+    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: mod.subprocess.CompletedProcess(a, code["n"], "", "nothing there"))
+    assert mod.main(["--work-dir", str(tmp_path)]) == 1 and not (live / "restore-test").exists()
+    code["n"] = 1
+    assert mod.main(["--work-dir", str(tmp_path)]) == 1
+    r = json.loads((live / "restore-test").read_text())
+    assert r["status"] == "FAIL" and r["open"] == ["Fetch the snapshot"] and "nothing there" not in json.dumps(r)

@@ -907,8 +907,8 @@ services:
   # that one serves JupyterHub and Studio's runs and refuses everything else, and should stay that way.
   # The socket's `:ro` only keeps the socket file from being replaced (the API isn't read-only):
   # the code is the guarantee. Filesystem mounts are for statvfs only: a harmless file or directory
-  # on each filesystem to report; /var/backups/poldrix for its `last-ok` (when a backup was last
-  # stored).
+  # on each filesystem to report; /var/backups/poldrix for the small files next to `last-ok` (when a
+  # backup was last stored, where, how big, the last restore test's result).
   sysmon:
     logging: *logging
     image: ghcr.io/poldrix-org/poldrix-sysmon:${STUDIO_TAG:-latest}

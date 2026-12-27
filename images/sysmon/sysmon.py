@@ -21,10 +21,13 @@ API behind it is not read-only, so the guarantee is this code (GET only, see doc
 Host numbers come from the host's /proc mounted read-only (stat, loadavg, meminfo, uptime,
 diskstats, the host network namespace's 1/net/dev), filesystem usage from statvfs on read-only
 mounts (one per filesystem to report: a harmless file or directory on it, never read), and the
-time of the last backup the NAS stored from /var/backups/poldrix/last-ok (a snapshot id).
+time of the last backup the NAS stored from /var/backups/poldrix/last-ok (a snapshot id). Next to it, and read the same way:
+where backups are kept (kept-at) and how big the local copy is (size), written by poldrix-backup, and the last restore
+test's result (restore-test), left by scripts/dr_verify_drill.py; each is checked and reduced here.
 """
 import asyncio
 import hmac
+import json
 import os
 import re
 import sys
@@ -47,6 +50,7 @@ INTERVAL = 5                                   # host sampling, seconds
 HISTORY = 720                                  # one hour at INTERVAL
 CONTAINERS_TTL = 3                             # several viewers share one Docker round
 DF_TTL = 300                                   # `system df` walks every volume: rarely
+DF_TIMEOUT = 120                               # ... and takes its time on a full disk (Capacity waits for it, once a day)
 LABELS = ("com.docker.compose.project", "com.docker.compose.service", "com.docker.compose.oneoff",
           "poldrix.role", "poldrix.guard", "poldrix.run_id")      # (a pipeline run's: Studio's Observatory heats its pipeline)
 ROLES = ("pipeline-run", "test-source")
@@ -173,6 +177,60 @@ def backup_stale_after(path: str = "") -> int | None:
     return int(n) if n.isdigit() and 600 <= int(n) <= 31 * 86400 else None
 
 
+def _beside(name: str, limit: int) -> str:
+    """A small file next to last-ok; "" when it isn't there."""
+    try:
+        return read(os.path.join(os.path.dirname(BACKUP_MARK), name), limit)
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _plain(v, n: int) -> str:
+    return "".join(ch for ch in str(v or "") if ch.isprintable()).strip()[:n]
+
+
+def backup_kept() -> dict | None:
+    """Where the last backup went, as poldrix-backup wrote it when it stored it: {"where", "disk": "same" (as the data), "server"
+    (another filesystem of this server) or ""}; None: not known."""
+    lines = _beside("kept-at", 1000).splitlines()
+    where = _plain(lines[0], 200) if lines else ""
+    disk = lines[1].strip() if len(lines) > 1 else ""
+    return {"where": where, "disk": disk if disk in ("same", "server") else ""} if where else None
+
+
+def backup_size() -> int | None:
+    """The bytes of the local copy, as poldrix-backup measured them last."""
+    n = _beside("size", 32).strip()
+    return int(n) if n.isdigit() and len(n) < 19 else None
+
+
+def _when(v) -> float | None:
+    import datetime as dt
+    try:
+        d = dt.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)).timestamp()
+
+
+def restore_test() -> dict | None:
+    """The last restore test (dr_verify_drill.py): when, of a backup of when, PASS, PARTIAL or FAIL, how many checks passed and
+    the names of those that didn't. None: none is recorded, or what's there can't be read (status "")."""
+    text = _beside("restore-test", 20000)
+    if not text:
+        return None
+    try:
+        r = json.loads(text)
+        at, status = _when(r.get("verified_at")), r.get("status")
+        if at is None or status not in ("PASS", "PARTIAL", "FAIL"):
+            raise ValueError
+        count = lambda k: r[k] if isinstance(r.get(k), int) and 0 <= r[k] < 1000 else 0          # noqa: E731
+        return {"at": at, "of": _when(r.get("prepared_at")), "status": status, "passed": count("passed"), "total": count("total"),
+                "open": [_plain(x, 80) for x in (r.get("open") or [])[:10] if isinstance(x, str)]}
+    except (ValueError, AttributeError, TypeError):
+        return {"at": None, "of": None, "status": "", "passed": 0, "total": 0, "open": []}
+
+
 def hostname(path: str = "") -> str:
     try:
         name = read(path or HOSTNAME_FILE, 256).strip().split("\n")[0]
@@ -219,7 +277,8 @@ class Host:
             "uptime": float(read(f"{p}/uptime").split()[0]),
             "cpu": {"pct": busy, "iowait": iowait, "cores": cores, "n": len(cores)},
             "load": [float(x) for x in load[:3]], "mem": mem, "disks": disks, "net": nets,
-            "fs": filesystems(), "backup": last_backup(), "backup_stale": backup_stale_after()}
+            "fs": filesystems(), "backup": last_backup(), "backup_stale": backup_stale_after(),
+            "backup_kept": backup_kept(), "backup_size": backup_size(), "restore_test": restore_test()}
         self.prev = cur
         if busy is not None:
             self.history.append({
@@ -241,7 +300,8 @@ async def docker_get(app, path: str):
     """The only way this service talks to Docker: GET, and only the paths in DOCKER_PATHS."""
     if not any(rx.match(path) for rx in DOCKER_PATHS):
         raise ValueError(f"not an allowed Docker call: {path}")
-    async with app["docker"].get(f"http://docker{path}") as r:
+    slow = {"timeout": ClientTimeout(total=DF_TIMEOUT)} if path == "/system/df" else {}
+    async with app["docker"].get(f"http://docker{path}", **slow) as r:
         if r.status != 200:
             return None
         return await r.json()
@@ -345,7 +405,10 @@ def summarize_df(df: dict, project: str = PROJECT) -> dict:
             other += size
     mine.sort(key=lambda v: -v["size"])
     return {"images": {"count": len(images), "size": df.get("LayersSize") or sum(i.get("Size", 0) for i in images),
-                       "unused": sum(i.get("Size", 0) for i in images if not i.get("Containers"))},
+                       "unused": sum(i.get("Size", 0) for i in images if not i.get("Containers")),
+                       # (what removing the unused ones frees at least: layers another image has too aren't counted)
+                       "unused_own": sum(max(0, i.get("Size", 0) - i["SharedSize"]) for i in images if not i.get("Containers") and (i.get("SharedSize") or 0) >= 0
+                                         and "SharedSize" in i)},
             "containers": {"count": len(ctrs), "size": sum(c.get("SizeRw") or 0 for c in ctrs)},
             "volumes": mine, "volumes_other": other,
             "build_cache": sum(b.get("Size", 0) for b in cache if not b.get("Shared"))}

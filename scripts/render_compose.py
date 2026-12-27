@@ -46,6 +46,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sizes  # noqa: E402  (what follows the server's memory and CPUs)
+
 ROOT = Path(__file__).resolve().parent.parent
 FILE_RE = re.compile(r"^(?P<ind>\s+)file:\s+(?P<path>deploy/\S+)\s*$")
 MARK_RE = re.compile(r"\s+# tls:(?P<modes>[a-z,]+)\s*$")
@@ -296,13 +299,17 @@ def local_ca_trust(text: str, env: dict | None) -> str:
     return "\n".join(out)
 
 
-def render(text: str, root: Path = ROOT, env: dict | None = None, cpus=None, tag: str | None = None) -> str:
+def render(text: str, root: Path = ROOT, env: dict | None = None, cpus=None, tag: str | None = None,
+           memory: float | None = None) -> str:
     """cpus: the CPU ids of the host the stack runs on (None: leave RisingWave's default); tag: the default tag of
-    Poldrix's images (None: the release this checkout is)."""
+    Poldrix's images (None: the release this checkout is); memory: the host's, in GB (with cpus: the sizes that follow
+    the server, scripts/sizes.py; None: compose.yaml's own, a 16 GB server's)."""
     env = dotenv(root) if env is None else env
     vals = {"STUDIO_TAG": tag or release(root)}
     if cpus is not None:
         vals["RISINGWAVE_CPUSET"] = cpuset(cpus)
+        if memory:
+            vals.update(sizes.defaults(memory, len(list(cpus))))
     text = local_ca_trust(edge(tls(defaults(text, vals), env), env), env)
     out, in_configs, names, current = [], False, {}, None
     for line in text.split("\n"):
@@ -316,7 +323,7 @@ def render(text: str, root: Path = ROOT, env: dict | None = None, cpus=None, tag
             out.append(line)
             continue
         ind, path = m.group("ind"), m.group("path")
-        body = edge(tls((root / path).read_text(), env), env)
+        body = edge(tls(defaults((root / path).read_text(), vals), env), env)
         if path.endswith(".sh"):
             body = body.replace("$", "$$")
         elif re.search(r"(?<!\$)\$(?![{$])", body.replace("$$", "")):
@@ -342,7 +349,7 @@ if __name__ == "__main__":
     env = None
     if args[:1] == ["--env-file"] and len(args) >= 2:
         env, args = dotenv(path=Path(args[1])), args[2:]
-    rendered = render((ROOT / "compose.yaml").read_text(), env=env, cpus=os.sched_getaffinity(0))
+    rendered = render((ROOT / "compose.yaml").read_text(), env=env, cpus=os.sched_getaffinity(0), memory=sizes.host()[0])
     if len(args) == 2 and args[0] == "-o":
         Path(args[1]).write_text(rendered)
     else:

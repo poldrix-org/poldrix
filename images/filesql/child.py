@@ -10,6 +10,16 @@ import sys
 CHUNK = 1 << 20
 
 
+def memory_mb(limit="/sys/fs/cgroup/memory.max", slots=None) -> int:
+    """What one query may use: its share of the container's memory, beside ~200 MB for the runner and Python."""
+    try:
+        with open(limit) as f:
+            total = int(f.read()) >> 20
+    except (OSError, ValueError):                        # ("max": no limit)
+        total = 2048
+    return max(512, (total - 200) // (slots or int(os.environ.get("SQL_SLOTS", "2"))) - 24)
+
+
 def connect(req):
     import duckdb
     c = duckdb.connect(":memory:", config={"extension_directory": "/opt/sql/ext", "autoinstall_known_extensions": False, "autoload_known_extensions": False})
@@ -21,7 +31,7 @@ def connect(req):
     s = req["s3"]
     c.execute(f"create secret poldrix (type s3, key_id {q(s['key'])}, secret {q(s['secret'])}, session_token {q(s['token'])}, region 'us-east-1', "
               f"endpoint {q(s['endpoint'])}, use_ssl false, url_style 'path', scope {q(s['scope'])})")
-    for k, v in (("TimeZone", "'UTC'"), ("threads", "2"), ("memory_limit", "'900MB'"), ("temp_directory", "''"), ("http_timeout", "30"),
+    for k, v in (("TimeZone", "'UTC'"), ("threads", "2"), ("memory_limit", f"'{memory_mb()}MB'"), ("temp_directory", "''"), ("http_timeout", "30"),
                  ("preserve_insertion_order", "true"), ("allowed_directories", "[" + ", ".join(q(d) for d in req["allowed"]) + "]"),
                  ("enable_external_access", "false"), ("allow_community_extensions", "false"), ("lock_configuration", "true")):
         c.execute(f"set {k} = {v}")

@@ -56,6 +56,9 @@ LIMITS = {"runs": _env_int("POLDRIX_RUNS_AT_ONCE", 4),
 LANES = {"poldrix/lane-1": 1, "poldrix/lane-2": 2}
 # What the batch runs going at once may ask for together (a pipeline may ask more than the default: settings memory_gb).
 MEMORY_BUDGET = _env_int("POLDRIX_RUNS_MEMORY_MB", 3 * 3584) * 2**20
+# The server's own memory: a batch run also waits until what it's likely to use is free (short_of_memory), TIGHT_WAIT at most
+# (a run may be waiting for this one: a pipeline that runs a pipeline).
+KEEP_FREE, TIGHT_WAIT = 2**30, 10 * 60
 PAUSED = os.environ.get("POLDRIX_RUNS_PAUSED", "").lower() in ("1", "true", "yes")   # runs queue, none starts (a restore)
 START_WAIT = 300              # seconds a started container has to redeem its run code
 STOP_AFTER_END = 60           # an ended run's container still running after this long is stopped
@@ -278,12 +281,57 @@ def run_memory(tags: dict) -> int:
     return min(mb * 2**20, launcher.MAX_MEMORY) if mb > 0 else launcher.MEMORY
 
 
+def available() -> int | None:
+    """The server's free memory (bytes, the page cache counted as free); None when /proc doesn't say."""
+    try:
+        with open("/proc/meminfo") as f:
+            return next(int(line.split()[1]) * 1024 for line in f if line.startswith("MemAvailable:"))
+    except (OSError, StopIteration, ValueError, IndexError):
+        return None
+
+
+def likely(tags: dict) -> int:
+    """What a batch run is likely to use: all of the memory its pipeline asks for, half of the platform's default (most
+    runs stay well under it)."""
+    return run_memory(tags) if tags.get("poldrix/memory-mb") else run_memory(tags) // 2
+
+
+def short_of_memory(tags: dict, active: list[dict], free: int | None, used: dict[str, int]) -> str:
+    """Why the server hasn't the memory for this run now ("" when it has). `active`: the going runs' tags; (with their
+    ids as _run); `used`: what their containers use, by run id: what they're still likely to take isn't free."""
+    if free is None or "poldrix/batch" not in tags:
+        return ""
+    coming = sum(max(0, likely(a) - used.get(a.get("_run", ""), 0)) for a in active if "poldrix/batch" in a)
+    if likely(tags) + coming + KEEP_FREE <= free:
+        return ""
+    return (f"the server has {free / 2**30:.1f} GB of memory free"
+            + (f", {coming / 2**30:.1f} of it for the runs going" if coming else "")
+            + f"; this one is likely to use {likely(tags) / 2**30:.1f} (it starts within {TIGHT_WAIT // 60} minutes all the same)")
+
+
+_tight: dict[str, tuple[float, str]] = {}            # runs waiting for memory: since when, why
+
+
+async def _used(active: list[dict]) -> dict[str, int]:
+    """What the going runs' containers use (bytes, by run id), from sysmon; {} when it doesn't answer."""
+    if not active:
+        return {}
+    from . import launcher, status as platform_status
+    try:
+        got = await asyncio.wait_for(platform_status._cached("runs-memory", 5, lambda: platform_status.collector("/v1/containers")), 5)
+    except Exception as e:                                           # noqa: BLE001 — the queue goes on without
+        log.info("sysmon didn't say what runs use: %r", e)
+        return {}
+    mem = {c.get("name"): c.get("mem") or 0 for c in got.get("containers", [])}
+    return {a["_run"]: mem.get(launcher.name(a["_run"]), 0) for a in active if a.get("_run")}
+
+
 def why_waiting() -> dict[str, str]:
     """Each queued run: why it waits (the admin Runs page)."""
     active = [r["tags"] for r in find(statuses=ACTIVE, limit=1000)]
     out = {}
     for r in reversed(find(statuses=["QUEUED"], limit=1000)):            # (oldest first, as dispatch takes them)
-        why = "runs are paused (POLDRIX_RUNS_PAUSED)" if PAUSED else _held() or blocked(r["tags"], active)
+        why = "runs are paused (POLDRIX_RUNS_PAUSED)" if PAUSED else _held() or blocked(r["tags"], active) or _tight.get(r["id"], (0, ""))[1]
         out[r["id"]] = why or "starts in a moment"
         if not why:
             active.append(r["tags"])
@@ -335,7 +383,11 @@ async def dispatch() -> list[str]:
     waiting = [_row(r) for r in db.q("select * from runs where status='QUEUED' order by created")]
     if not waiting:
         return []
-    active = [_row(r)["tags"] for r in db.q(f"select tags from runs where status in ({','.join('?' * len(ACTIVE))})", *ACTIVE)]
+    active = [{**_row(r)["tags"], "_run": r["id"]} for r in db.q(f"select id, tags from runs where status in ({','.join('?' * len(ACTIVE))})", *ACTIVE)]
+    for gone in set(_tight) - {r["id"] for r in waiting}:
+        del _tight[gone]
+    used = await _used(active)
+    free = available()
     for r in waiting:
         if why := too_big(r["tags"]):                            # (it would wait for ever: it fails, saying why)
             add_log(r["id"], [{"level": "ERROR", "message": f"error: the run didn't start: {why}"}])
@@ -343,6 +395,13 @@ async def dispatch() -> list[str]:
             continue
         if blocked(r["tags"], active):
             continue
+        if why := short_of_memory(r["tags"], active, free, used):
+            since = _tight.setdefault(r["id"], (time.time(), ""))[0]
+            if time.time() - since < TIGHT_WAIT:
+                _tight[r["id"]] = (since, why)
+                continue
+            add_log(r["id"], [{"level": "WARNING", "message": f"started after {TIGHT_WAIT // 60} minutes though memory is short: {why.split(' (it starts')[0]}"}])
+        _tight.pop(r["id"], None)
         name = launcher.name(r["id"])                            # (known before it exists: reap finds it whatever happens next)
         with db.conn() as c:
             if not c.execute("update runs set status='STARTING', started=null, container_id=? where id=? and status='QUEUED'",
@@ -370,7 +429,7 @@ async def dispatch() -> list[str]:
         _hold["n"] = 0
         _image["error"] = ""
         db.x("update runs set started=? where id=? and started is null", time.time(), r["id"])   # (START_WAIT counts from here)
-        active.append(r["tags"])
+        active.append({**r["tags"], "_run": r["id"]})
         started.append(r["id"])
         if status(r["id"]) in ENDED:                             # (canceled while its container started)
             await _quietly(launcher.stop(name))

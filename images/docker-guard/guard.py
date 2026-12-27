@@ -36,6 +36,7 @@ FORWARD_HEADERS = ("content-type", "x-registry-auth")
 BACK_HEADERS = ("content-type", "api-version", "docker-experimental", "ostype", "server")
 
 
+OOM_SCORE = 500
 PIDS_LIMIT = int(os.environ.get("GUARD_PIDS_LIMIT", "4096"))
 
 
@@ -131,6 +132,8 @@ def check_create(body: dict) -> dict:
     pids = hc.get("PidsLimit")
     if not isinstance(pids, int) or isinstance(pids, bool) or not 0 < pids <= PIDS_LIMIT:   # (none, 0, -1 unlimited, or too many)
         body["HostConfig"] = {**hc, "PidsLimit": PIDS_LIMIT}  # a fork bomb in user code stays in its container
+    # when the server itself runs out of memory, the kernel ends a notebook or a run before the database or the storage
+    body["HostConfig"] = {**body["HostConfig"], "OomScoreAdj": OOM_SCORE}
     body.setdefault("Labels", {})
     body["Labels"] = {**(body["Labels"] or {}), LABEL: "1"}
     return body

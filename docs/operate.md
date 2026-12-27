@@ -180,6 +180,19 @@ The platform needs about 10 GB of memory when idle and settles there; notebooks,
 more while they run (each person's notebook server up to a few GB). 16 GB is comfortable for a team; more for heavy
 Spark work. Disk: the lakehouses' files plus about 20 GB for the images.
 
+The memory and CPU settings follow the server: every deploy works them out (`scripts/sizes.py`), and `./poldrix size` shows
+them with the reason for each. For example:
+
+| Server | SQL engine | Per notebook server | A run (at most) | All runs together |
+|---|---|---|---|---|
+| 16 GB, 4 cores | 3 GB | 2 GB | 3.5 GB (7) | 10.5 GB |
+| 32 GB, 8 cores | 6 GB | 4 GB | 4 GB (8) | 19 GB |
+| 64 GB, 16 cores | 12 GB | 8 GB | 8 GB (16) | 45 GB |
+
+A value in `.env` wins. Installations from before 2027.01 have the 16 GB values written there: `./poldrix size --apply`
+empties the ones that differ, so they follow the server from the next deploy on. After adding memory to the server,
+deploy again (`scripts/deploy.py`).
+
 **At least 4 CPU cores**: `./poldrix setup` and `./poldrix check` refuse fewer. RisingWave (the eventhouse) is held to
 four of them, because beyond 4 cores and 20 GiB its free licence no longer covers the features Poldrix uses (its
 secret storage; [THIRD-PARTY.md](../THIRD-PARTY.md)). Which four: the first four the host lets Docker use, found at

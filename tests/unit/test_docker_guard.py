@@ -84,6 +84,8 @@ def test_root_user_refused_and_pids_limited():
             guard.check_create({**spawner_body(), "User": user})
     assert guard.check_create(spawner_body())["HostConfig"]["PidsLimit"] == guard.PIDS_LIMIT
     assert guard.check_create(spawner_body(PidsLimit=100))["HostConfig"]["PidsLimit"] == 100
+    for asked in ({}, {"OomScoreAdj": -1000}, {"PidsLimit": 100, "OomScoreAdj": 0}):     # (they go before the database does)
+        assert guard.check_create(spawner_body(**asked))["HostConfig"]["OomScoreAdj"] == guard.OOM_SCORE == 500
 
 
 def test_hardening_allowed_but_nothing_more():

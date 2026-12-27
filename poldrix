@@ -6,6 +6,8 @@
 #                       host and DNS; put the user-code firewall in place (as ./poldrix harden); start the stack and wait
 #                       until it's ready. Rerun it to change mail or certificates: secrets and earlier answers are kept.
 #   ./poldrix check     only the checks (host, DNS, settings), changes nothing
+#   ./poldrix size      the memory and CPU settings that fit this server, next to yours in .env; --apply: yours that differ
+#                       are emptied in .env, so they follow the server from the next deploy on
 #   ./poldrix backups   setup (where to, how often; then the first backup) | now | list | fetch [<snapshot>] <dir>
 #   ./poldrix harden    the user-code firewall (notebooks and pipelines can't reach your network) and its check
 #   ./poldrix upgrade   [<version>] a backup, then that version (default: the newest release, else the newest code),
@@ -951,7 +953,22 @@ link_directory() {   # export | plan [<people.json>] | apply <check> [<people.js
   fi
 }
 
+size() {
+  [ -f .env ] || die "no .env here: run it in the installation's folder"
+  python3 scripts/sizes.py
+  local own k; own=$(python3 scripts/sizes.py --own)
+  if [ -z "$own" ]; then echo; good "nothing in .env differs from what fits this server"; return 0; fi
+  if [ "${1:-}" != --apply ]; then
+    echo; echo "* yours, which wins. ./poldrix size --apply empties these in .env, so they follow the server."; return 0
+  fi
+  echo
+  for k in $own; do echo "  $k was $(env_get "$k")"; env_set "$k" ""; done
+  env_commit
+  good "they follow the server from the next deploy on (scripts/deploy.py restarts the services concerned)"
+}
+
 case "${1:-help}" in
+  size) shift; size "$@" ;;
   setup) shift; setup "$@" ;;
   link-directory) shift; link_directory "$@" ;;
   backups) shift; backups "$@" ;;

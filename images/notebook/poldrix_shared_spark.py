@@ -87,10 +87,19 @@ def memory() -> tuple[int | None, int | None]:
     return used, (int(top) if top.isdigit() else None)
 
 
+def default_heap(limit: int | None = None) -> str:
+    """A driver's heap when nobody asked for one: half of what the container has beyond 1.5 GB (the other half is
+    pandas'), at least 1g: 1g in 3.5 GB or less, 3.2g in 8 GB."""
+    if own := os.environ.get("POLDRIX_SPARK_DRIVER_MEMORY"):
+        return own
+    limit = limit or memory()[1] or 0
+    return f"{max(1024, (limit - 1536 * 2**20) // 2 // 2**20)}m"
+
+
 def heap_for(asked: str | None, limit: int | None) -> str:
-    """The server's heap: what was asked (the environment's spark.driver.memory, else 1g), at most what the container
+    """The server's heap: what was asked (the environment's spark.driver.memory, else default_heap), at most what the container
     leaves after the JVM's overhead and ~400 MB for the kernels, at least 512m."""
-    want = bytes_of(asked or os.environ.get("POLDRIX_SPARK_DRIVER_MEMORY", "1g"))
+    want = bytes_of(asked or default_heap(limit))
     if limit:
         want = min(want, limit - OVERHEAD - 400 * 2**20)
     return f"{max(512, want // 2**20)}m"

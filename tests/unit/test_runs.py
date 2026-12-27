@@ -29,6 +29,8 @@ def clean(monkeypatch):
     monkeypatch.setitem(runs._image, "task", None)
     monkeypatch.setitem(runs._image, "error", "")
     monkeypatch.setitem(runs._image, "next", 0.0)
+    monkeypatch.setattr(runs, "available", lambda: None)              # (not this machine's memory)
+    monkeypatch.setattr(runs, "_tight", {})
     yield
     db.x("delete from runs")
     db.x("delete from run_logs")
@@ -789,3 +791,49 @@ def test_a_run_being_canceled_ends_canceled(redeemed):
     db.x("update runs set status='CANCELING' where id=?", rid)
     r = TestClient(app).post(f"/api/v1/pipelines/runs/{rid}/end", json={"status": "SUCCESS"}, headers={"x-poldrix-connection-key": key})
     assert r.json() == {"status": "CANCELED"} and runs.status(rid) == "CANCELED"
+
+
+# ── the server's memory ─────────────────────────────────────────────────────────────────────────────────────────────
+G = 2**30
+
+
+def test_a_run_waits_until_the_server_has_its_memory(started, monkeypatch):
+    free = {"n": 6 * G}
+    monkeypatch.setattr(runs, "MEMORY_BUDGET", 64 * G)
+    monkeypatch.setattr(runs, "available", lambda: free["n"])
+    using = {}
+
+    async def used(active):
+        return {a["_run"]: using.get(a["_run"], 0) for a in active}
+    monkeypatch.setattr(runs, "_used", used)
+    add("m1", created=1, **{"poldrix/batch": "1"})
+    add("m2", created=2, **{"poldrix/batch": "1", "poldrix/memory-mb": "6144"})      # (asks for 6 GB: counted in full)
+    add("m3", created=3, **{"poldrix/batch": "1"})
+    assert run(runs.dispatch()) == ["m1", "m3"]                                      # (m2 doesn't hold up m3)
+    assert "GB of memory free" in runs.why_waiting()["m2"]
+    using.update(m1=3 * G, m3=3 * G)                                                 # (more than expected: nothing more to come)
+    for r in ("m1", "m3"):
+        db.x("update runs set status='SUCCESS' where id=?", r)
+    free["n"] = 8 * G
+    assert run(runs.dispatch()) == ["m2"] and runs._tight == {}
+
+
+def test_a_run_short_of_memory_starts_after_a_while_all_the_same(started, monkeypatch):
+    monkeypatch.setattr(runs, "available", lambda: G)
+    add("w1", **{"poldrix/batch": "1"})
+    add("s1", **{"poldrix/streaming": "1"})
+    assert run(runs.dispatch()) == ["s1"]                                            # (streaming jobs have their own limit)
+    since, why = runs._tight["w1"]
+    runs._tight["w1"] = (since - runs.TIGHT_WAIT - 1, why)                           # (a pipeline may be waiting for it)
+    assert run(runs.dispatch()) == ["w1"]
+    assert "memory is short" in runs.events("w1")[0]["message"]
+
+
+def test_what_the_going_runs_are_likely_to_take_is_not_free():
+    a = {"poldrix/batch": "1", "_run": "x"}
+    half = launcher.MEMORY // 2
+    free = 2 * half + runs.KEEP_FREE
+    assert runs.short_of_memory(a, [], free, {}) == "" == runs.short_of_memory(a, [a], free, {})
+    assert runs.short_of_memory(a, [a, {**a, "_run": "y"}], free, {}) != ""
+    assert runs.short_of_memory(a, [a, {**a, "_run": "y"}], free, {"x": half}) == ""   # (x has it already)
+    assert runs.short_of_memory(a, [], None, {}) == ""                               # (unknown: as before)

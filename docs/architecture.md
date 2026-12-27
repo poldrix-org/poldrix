@@ -203,7 +203,8 @@ data functions**: [functions.md](functions.md). **Semantic models**: [semantic-m
 - **Tokens:** the hub keeps your offline refresh token and renews the access token when it has under an hour left;
   notebook code only ever gets the access token (`poldrix.token()`, from the hub's `/hub/api/poldrix/token`). A Spark
   session keeps the token it started with; `lh.spark(new=True)` starts one with a fresh token for longer work.
-- **Resources:** each server gets 2 GB and 4 CPUs (`NOTEBOOK_MEM_LIMIT`, `NOTEBOOK_CPU_LIMIT`) and stops after an hour
+- **Resources:** each server gets 2 GB and 4 CPUs on a 16 GB server, more on a bigger one (`NOTEBOOK_MEM_LIMIT`,
+  `NOTEBOOK_CPU_LIMIT`; [Sizing](operate.md#sizing)), and stops after an hour
   idle (`NOTEBOOK_IDLE_TIMEOUT`).
 - **Files that fit the readers:** a notebook that reads a Parquet file unpacks it a block (row group) at a time, so nightly
   table maintenance writes blocks that take, unpacked, at most a sixteenth of the smallest memory a notebook or pipeline
@@ -264,8 +265,12 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   lets runs queue without starting any (a restore that must finish first).
 - **Run sizes:** a batch run's container gets `PIPELINES_RUN_MEMORY_MB` (3584) and at most `PIPELINES_RUN_CPUS` CPUs (4;
   0 for no limit). The batch runs going at once may ask for `POLDRIX_RUNS_MEMORY_MB` together (three runs' worth by
-  default); a pipeline that asks for more than that on its own fails at once instead of waiting forever. `.env.example`
-  lists these.
+  default); a pipeline that asks for more than that on its own fails at once instead of waiting forever. On a bigger
+  server these are higher ([Sizing](operate.md#sizing)).
+- **Memory that's really free:** a batch run also waits while the server hasn't the memory it's likely to use: what its
+  pipeline asks for, else half of the default, beside what the going runs are still likely to take and 1 GB. It waits 10
+  minutes at most, because a pipeline may be waiting for it (`runs.short_of_memory`). If the server runs out all the
+  same, the kernel ends a notebook or a run before the database or the storage (docker-guard's `OomScoreAdj`).
 - **Schedules:** Studio fires them itself every 15 seconds, each due time once, in the schedule's time zone and within
   its first and last day. A due time missed while Studio was down fires once if it's less than 15 minutes late; older
   ones are skipped and noted on the schedule. Daylight saving time: a time in the hour skipped in spring runs once, an

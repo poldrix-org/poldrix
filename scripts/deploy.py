@@ -27,6 +27,7 @@ root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root / "scripts"))
 from poldrix_site import on_host, portainer_tls, site  # noqa: E402
 from render_compose import render  # noqa: E402  (inlines deploy/* files)
+import sizes  # noqa: E402
 
 
 def host_cpus(S):
@@ -42,9 +43,20 @@ def host_cpus(S):
     return [int(i) for i in ids] if r.returncode == 0 and ids and all(i.isdigit() for i in ids) else None
 
 
+def host_memory(S):
+    """The memory (GB) of the stack's host, for the sizes that follow it (sizes.py); None when that can't be asked."""
+    if (S.get("POLDRIX_DEPLOY") or "compose") != "compose":
+        return None
+    if not S.get("POLDRIX_HOST"):
+        return sizes.host()[0]
+    r = on_host(S, "cat /proc/meminfo", capture_output=True, text=True, timeout=60)
+    kb = [line.split()[1] for line in r.stdout.splitlines() if line.startswith("MemTotal:")]
+    return int(kb[0]) / 2**20 if r.returncode == 0 and kb and kb[0].isdigit() else None
+
+
 def build_stack_inputs(repo_root: Path, S: dict) -> tuple[str, list[dict], str]:
     """Render compose.yaml and filter .env down to only variables referenced by the rendered stack."""
-    compose = render((repo_root / "compose.yaml").read_text(), cpus=host_cpus(S))
+    compose = render((repo_root / "compose.yaml").read_text(), cpus=host_cpus(S), memory=host_memory(S))
     dotenv_text = (repo_root / ".env").read_text()
     used = set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)", compose))
     env = []

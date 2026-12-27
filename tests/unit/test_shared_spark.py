@@ -26,7 +26,9 @@ G = 2**30
 def test_the_heap_fits_the_container(css):
     assert css.heap_for("1g", 2 * G) == "1024m"
     assert css.heap_for("3g", 2 * G) == f"{(2 * G - css.OVERHEAD - 400 * 2**20) // 2**20}m"   # (capped below the limit)
-    assert css.heap_for(None, None) == "1024m"
+    assert css.heap_for(None, 2 * G) == "1024m"
+    assert css.default_heap(int(3.5 * G)) == "1024m" and css.default_heap(8 * G) == "3328m"  # (half of what's beyond 1.5 GB)
+    assert css.heap_for(None, 8 * G) == "3328m"
     assert css.heap_for("100m", 2 * G) == "512m"                                             # (at least 512m)
     assert css.bytes_of("1536m") == 1536 * 2**20 and css.bytes_of("2g") == 2 * G
 

@@ -739,6 +739,7 @@ services:
       POLDRIX_RUNS_MEMORY_MB: ${POLDRIX_RUNS_MEMORY_MB:-10752}    # total memory budget shared by concurrent batch runs
       PIPELINES_RUN_MEMORY_MB: ${PIPELINES_RUN_MEMORY_MB:-3584}   # each run's container at most
       NOTEBOOK_MEM_LIMIT: ${NOTEBOOK_MEM_LIMIT:-2G}               # (table maintenance: files whose blocks a notebook can unpack)
+      PIPELINES_RUN_MEMORY_MAX_MB: ${PIPELINES_RUN_MEMORY_MAX_MB:-7168}   # the most a pipeline may ask for
       PIPELINES_RUN_CPUS: ${PIPELINES_RUN_CPUS:-4}                # CPUs each run's container may use (0: no limit)
       STUDIO_ENCRYPTION_KEY: ${STUDIO_ENCRYPTION_KEY:?set STUDIO_ENCRYPTION_KEY (scripts/gen-env.sh)}
       STUDIO_LINEAGE_SIGNING_KEY: ${STUDIO_LINEAGE_SIGNING_KEY:?set STUDIO_LINEAGE_SIGNING_KEY (scripts/gen-env.sh)}   # Spark/PyIceberg lineage keys (openlineage.py)
@@ -1009,8 +1010,8 @@ services:
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, KILL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 2g
-    memswap_limit: 2g
+    mem_limit: ${FILESQL_MEM_LIMIT:-2g}
+    memswap_limit: ${FILESQL_MEM_LIMIT:-2g}
     pids_limit: 200
     cpus: 3
     init: true

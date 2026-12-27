@@ -119,6 +119,11 @@ def whoami() -> dict:
 _SPARK_RESERVED = re.compile(r"^spark\.(sql\.catalog\.|sql\.extensions$|sql\.defaultCatalog$|hadoop\.fs\.s3a\.|openlineage\.|extraListeners$|redaction\.|ui\.|sql\.execution\.arrow\.)")
 
 
+def _default_heap() -> str:
+    from poldrix_shared_spark import default_heap
+    return default_heap()
+
+
 def _workspace_spark_conf(project_id: str) -> dict:
     """The workspace environment's Spark settings (spark-defaults.conf: "key value" lines; Environment page), without the
     platform's own. {} when there are none."""
@@ -603,7 +608,7 @@ class Lakehouse:
             b = b.config(str(k), str(v))
         b = _openlineage(_spark_ui(b))
         b = (b
-                .config("spark.driver.memory", memory or os.environ.get("POLDRIX_SPARK_DRIVER_MEMORY", "1g"))
+                .config("spark.driver.memory", memory or _default_heap())
                 # pandas <-> Spark through Arrow batches (as on Fabric): toPandas() of a few hundred
                 # thousand rows no longer needs a Python object per value in the JVM's memory
                 .config("spark.sql.execution.arrow.pyspark.enabled", "true")

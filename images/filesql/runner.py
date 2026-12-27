@@ -16,7 +16,7 @@ import relay  # noqa: E402
 
 DIR, SOCK = "/run/poldrix-sql", "/run/poldrix-sql/runner.sock"
 SLOTS, FIRST_UID, MAX_LINE, MAX_FRAME = int(os.environ.get("SQL_SLOTS", "2")), 2000, 1 << 20, 2 << 20
-ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent", "PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "2"}
+ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent", "PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "2", "SQL_SLOTS": os.environ.get("SQL_SLOTS", "2")}
 
 
 def kill_all(uid: int):

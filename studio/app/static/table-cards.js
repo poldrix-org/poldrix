@@ -9,7 +9,11 @@
     if (el.querySelector("wbr")) return;
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), texts = [];
     while (walk.nextNode()) if (/[._]\w/.test(walk.currentNode.data)) texts.push(walk.currentNode);
-    for (const t of texts) t.replaceWith(...t.data.split(/(?<=[._])(?=\w)/).flatMap((x, i) => i ? [document.createElement("wbr"), x] : [x]));
+    for (const t of texts) {
+      const name = document.createElement("span");                     // (one element: loose pieces would be a flex box's items, with its gap)
+      name.append(...t.data.split(/(?<=[._])(?=\w)/).flatMap((x, i) => i ? [document.createElement("wbr"), x] : [x]));
+      t.replaceWith(name);
+    }
   };
   const phone = matchMedia("(max-width: 700px)");
   const mark = (table) => {

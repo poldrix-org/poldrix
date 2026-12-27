@@ -24,7 +24,9 @@ def _breakable(name) -> Markup:
     """A long dotted name (lakehouse.schema.table, pipeline_names) that may wrap at its dots and underscores."""
     text = str(escape("" if name is None else name))
     # (after each dot and underscore; a product view's version, __v1_3, stays in one piece)
-    return Markup(re.sub(r"__v\d+_\d+\b|[._]", lambda m: m[0] + "<wbr>" if len(m[0]) == 1 else "<wbr>" + m[0], text))
+    cut = re.sub(r"__v\d+_\d+\b|[._]", lambda m: m[0] + "<wbr>" if len(m[0]) == 1 else "<wbr>" + m[0], text)
+    # (in one element: in a flex box, such as a list's name with its icon, each piece would be an item, with the gap between them)
+    return Markup(f"<span>{cut}</span>" if cut != text else text)
 
 
 tpl.env.filters["breakable"] = _breakable

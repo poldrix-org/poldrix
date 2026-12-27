@@ -27,7 +27,7 @@ async def _agent_page(request, user, pid, a):
     cert_map = agents.certification_status(pid, tables or (a["tables"] if a else []))
     has_certified = any(v.get("certified") for v in cert_map.values())
     line = dataline.for_person(dataline.of(pid, [*a["tables"], *dataline.of_models(pid, [a["model_id"]])], await _member_of(user)), user.sub, f"agent:{pid}:{a['id']}") if a else None
-    return await page(request, "agent.html", user, ws=ws, a=a, line=line, can_write=can_write, tables=tables, models=models,
+    return await page(request, "agent.html", user, ws=ws, a=a, line=line, can_write=can_write, tables=agents.by_trust(tables, cert_map), models=models,
                       cert_map=cert_map, has_certified=has_certified, model=tpl.env.globals["ai_for"](user, "agents"))
 
 

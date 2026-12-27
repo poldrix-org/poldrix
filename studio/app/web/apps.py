@@ -4,7 +4,7 @@ import json
 import re
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
-from .. import aiconfig, apps, audit, dataline, db, nbstore
+from .. import agents, aiconfig, apps, audit, dataline, db, nbstore
 from ..auth import User, current_user
 from .. import writeback
 from ..services import ApiError
@@ -20,7 +20,8 @@ async def _app_page(request, user, pid, x, edit: bool = False):
     if x is None:
         from .. import appai
         try:
-            tables = sorted(await asyncio.wait_for(appai.tables(user, pid), 8))[:6]
+            found = list(await asyncio.wait_for(appai.tables(user, pid), 8))
+            tables = agents.by_trust(found, agents.certification_status(pid, found))[:6]          # (the ones to rely on first)
         except Exception:                                  # noqa: BLE001
             tables = []
         return await page(request, "app_new.html", user, ws=ws, ai_on=aiconfig.allowed(user) and aiconfig.default_model() is not None, tables=tables)

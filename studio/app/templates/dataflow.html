@@ -13,7 +13,7 @@
   {% if df_id %}
     <form method="post" action="/w/{{ P }}/dataflows/{{ df_id }}/run"><button type="submit" class="secondary">Run now</button></form>
     <form method="post" action="/w/{{ P }}/dataflows/{{ df_id }}/delete" data-confirm="Delete this dataflow? Its pipeline goes to the recycle bin; the table it wrote stays."><button type="submit" class="secondary">Delete</button></form>{% endif %}</div></div>
-{% if request.query_params.get('saved') %}<p class="notice" role="status">Saved: it runs {{ 'on its schedule' if pipeline and pipeline.schedule else 'with Run now (or a schedule, or another pipeline)' }}.</p>{% endif %}
+{% if request.query_params.get('saved') %}<p class="notice" role="status">Saved: it runs {{ 'on its schedule' if pipeline and pl_schedules(pipeline) and schedule_on(pl_schedules(pipeline)[0]) else 'with Run now (or a schedule, or another pipeline)' }}.</p>{% endif %}
 {% from "_qstudio.html" import qstudio %}
 {% from "_macros.html" import schedule_picker, schedule_switch, schedule_switch_form %}
 {# The dataflow's steps in Query Studio's editor (visualquery.py, the same engine), and where it writes, when. #}
@@ -27,8 +27,9 @@
     <label>Each run <select name="dst_mode" id="df-dst-mode"><option value="overwrite" {{ 'selected' if spec.destination.mode != 'append' }}>replaces it</option><option value="append" {{ 'selected' if spec.destination.mode == 'append' }}>adds to it</option></select></label>
     <h3>Runs</h3>
     <label>Name <input name="name" value="{{ name }}" required maxlength="120"></label>
-    {{ schedule_picker(schedule or "", allow_none=true, label="Run") }}
-    {% if pipeline %}{% set es = pl_schedules(pipeline) %}{% if es %}{{ schedule_switch(P, pipeline.id, 1, es[0], back='/w/' ~ P ~ '/dataflows/' ~ df_id, form_id='sched-sw') }}{% endif %}{% endif %}
+    {% set es = pl_schedules(pipeline) if pipeline else [] %}
+    {{ schedule_picker(schedule or "", allow_none=true, label="Run", off=es and not schedule_on(es[0])) }}
+    {% if es %}{{ schedule_switch(P, pipeline.id, 1, es[0], back='/w/' ~ P ~ '/dataflows/' ~ df_id, form_id='sched-sw') }}{% endif %}
     <input type="hidden" name="spec" id="df-spec"><input type="hidden" name="df_id" value="{{ df_id or '' }}">
     <div id="df-save-msg"></div>
   </form>

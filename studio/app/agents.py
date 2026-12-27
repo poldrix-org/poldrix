@@ -164,11 +164,17 @@ def certification_status(pid: str, tables: list[str], model: dict | None = None)
         except Exception:                                 # noqa: BLE001
             pass
 
+    owners: dict[str, str] = {}
+    marked: dict[str, dict] = {}                          # (a workspace's marks in one question, not one per table)
     for t in dict.fromkeys(tables):
         parts = t.split(".")
-        owner_pid = (lakefiles.project_of(parts[0]) if len(parts) == 3 else None) or pid
+        if parts[0] not in owners:
+            owners[parts[0]] = (lakefiles.project_of(parts[0]) if len(parts) == 3 else None) or pid
+        owner_pid = owners[parts[0]]
         try:
-            tm = marks.get(owner_pid, f"table:{t}")
+            if owner_pid not in marked:
+                marked[owner_pid] = marks.all_for(owner_pid)
+            tm = marked[owner_pid].get(f"table:{t}") or {}
         except Exception:                                 # noqa: BLE001
             tm = {}
         if tm.get("state") == "certified" and not tm.get("expired"):
@@ -181,6 +187,22 @@ def certification_status(pid: str, tables: list[str], model: dict | None = None)
         else:
             out[t] = {"certified": False, "source": "uncertified", "label": "Uncertified", "who": "", "until": ""}
     return out
+
+
+LAYERS = (("gold", 0), ("silver", 2), ("bronze", 3))      # (any other schema, a data product's too, comes after gold)
+
+
+def by_trust(tables: list[str], certs: dict[str, dict]) -> list[str]:
+    """Tables in the order to offer them: schemas with a certified one first, then gold, the rest, silver and bronze; in a schema its
+    certified ones first."""
+    ok = {t for t in tables if (certs.get(t) or {}).get("certified")}
+    good = {t.rpartition(".")[0] for t in ok}
+
+    def order(t):
+        group, _, name = t.rpartition(".")
+        schema = group.rpartition(".")[2].lower()
+        return group not in good, next((n for w, n in LAYERS if schema.startswith(w)), 1), group, t not in ok, name
+    return sorted(tables, key=order)
 
 
 def _split_and(expr) -> list[str]:

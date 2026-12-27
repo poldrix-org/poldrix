@@ -480,10 +480,10 @@ TOUR = Tour(
              fabric="Materialized lake views → Manage (lineage), Data quality report"),
         Step("schedule", "Schedule the refresh",
              "New raw files should flow up through silver and gold without anyone re-running the notebook. In "
-             "<b>Lake views → Schedule</b>, pick a time and <b>Schedule refresh</b>: that creates a <b>pipeline</b> with "
+             "<b>Lake views → Schedule</b>, open <b>Schedule refresh…</b>, pick a time and save it: that creates a <b>pipeline</b> with "
              "one SQL step, <code>REFRESH MATERIALIZED LAKE VIEWS</code>, run as the workspace identity (not as you), "
              "which refreshes every view in lineage order.",
-             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="#lv-schedule-form",
+             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="#lv-schedule-new",
              check=schedule_check, do=schedule_do, tools=("Pipeline", "Workspace identity"),
              fabric="Manage schedules → New schedule"),
         Step("refresh", "Run it and watch",

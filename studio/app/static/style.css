@@ -2071,3 +2071,9 @@ a.quiet { color: inherit; } a.quiet:hover { color: var(--accent); }
 button.dl-day { cursor: pointer; font-weight: 400; vertical-align: middle; margin-left: 8px; }
 .embed-bar { position: relative; } #report-numbers { position: static; } #report-numbers > summary { border: 1px solid var(--border-strong, var(--border)); } #report-numbers .rn-box { right: 18px; left: auto; }
 @media (max-width: 700px) { #report-numbers .rn-box { left: 12px; right: 12px; width: auto; } .rn-box table { min-width: 0; } }
+/* what an agent or a semantic model is built on: certified tables first */
+label.pick-sure { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; } label.pick-sure input { width: auto; margin: 0; flex: none; }
+.mb-list label .badge { margin-left: 6px; }
+/* lake views: whether anything refreshes them, the form on request */
+.lv-new { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 12px 14px; } .lv-new > p { margin: 0; flex: 1 1 320px; } .lv-new > details[open] { flex: 1 0 100%; } .lv-new form { margin-top: 10px; }
+.lv-new > details { border: 0; padding: 0; margin: 0; background: none; } .mb label.pick-sure { flex-direction: row; } .mb label.pick-sure input { width: auto; }

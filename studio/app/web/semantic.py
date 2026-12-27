@@ -1,7 +1,7 @@
 """Semantic models (semantic.py, ossie.py), sharing items, a workspace's monitoring and events."""
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, File, UploadFile
 from fastapi.responses import JSONResponse, HTMLResponse, Response
-from .. import datagov, itemshares, monitoring, wsevents, audit, modeling, sharing, ossie, items as itm, nbstore, semantic, services as svc
+from .. import agents, datagov, itemshares, monitoring, wsevents, audit, modeling, sharing, ossie, items as itm, nbstore, semantic, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _asked, _endpoints, _file_new, _workspace, _writer, flash_redirect, page, tpl
@@ -24,11 +24,13 @@ async def _model_page(request, user, pid, x):
             cols = {**cols, **(await semantic.columns(user, {"tables": more}) if more else {})}
     except ApiError as e:
         error = str(e)
+    certs = agents.certification_status(pid, tables)
+    tables = agents.by_trust(tables, certs)
     sharing_ = await _share_box(user, pid, "model", x["id"], [t.get("table", "") for t in x["definition"].get("tables", [])]) if x and not x.get("shared_from") else None
     shared_from = (await datagov.workspace_names(x["shared_from"])).get(x["shared_from"], "another workspace") if x and x.get("shared_from") else ""
     return await page(request, "semantic.html", user, ws=ws, x=x, can_write=can_write, tables=tables, error=error, sharing=sharing_, shared_from=shared_from,
                       excel=_excel(pid, x, cols) if x else None, data={
-        "pid": pid, "mid": x["id"] if x else 0, "name": x["name"] if x else "", "definition": x["definition"] if x else None, "base": x["updated_at"] if x else 0, "tables": tables, "columns": {t: list(c.items()) for t, c in cols.items()},          # (pairs: tojson sorts an object's names)
+        "pid": pid, "mid": x["id"] if x else 0, "name": x["name"] if x else "", "definition": x["definition"] if x else None, "base": x["updated_at"] if x else 0, "tables": tables, "certified": [t for t in tables if certs[t]["certified"]], "columns": {t: list(c.items()) for t, c in cols.items()},          # (pairs: tojson sorts an object's names)
 
         "draft": kept, "write": can_write, "yaml": modeling.to_yaml(x["definition"], x["name"]) if x and not can_write else "", "lakehouses": await _endpoints(user, pid), "times": list(semantic.TIMES.items()), "ops": list(semantic.OPS), "ai": can_write and bool(tpl.env.globals["ai_for"](user, "modeling")),
         "published": {"views": x["published"], "lakehouse": x["lakehouse"], "schema": x["schema_name"]} if x else {"views": [], "lakehouse": "", "schema": ""}})

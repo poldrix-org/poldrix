@@ -118,6 +118,7 @@
     const runs = cron ? nextRuns(cron, tz, 3) : [];
     q(box, "[data-sched-text]").textContent = text;
     q(box, "[data-sched-next]").textContent = runs === null ? "That isn't a cron expression Studio understands."
+      : runs.length && "off" in box.dataset ? "It's switched off: it won't run until somebody switches it on."
       : runs.length ? `Next: ${runs.map(fmt).join(" · ")} (${tz.split("/").pop().replace("_", " ")} time)` : "";
     box.dispatchEvent(new CustomEvent("schedule-change", {bubbles: true, detail: cron}));
   }

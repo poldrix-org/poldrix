@@ -72,25 +72,29 @@ AS SELECT * FROM bronze.orders</pre></div>
     Refresh when what they read changes <small class="muted">(checked every 2 minutes: the views that read a changed table, and theirs; as the workspace identity)</small></label>
   {% if watch.on_change and watch.last %}<small class="muted">last {{ watch.last | rel }}</small>{% endif %}
 </form>
-{% for p in schedules %}
+{% set run = namespace(on=false) %}
+{% for p in schedules %}{% set es = pl_schedules(p) %}{% set on = es and schedule_on(es[0]) %}{% if on %}{% set run.on = true %}{% endif %}
 <div class="lv-sched">
   <a href="/w/{{ pid }}/pipelines/{{ p.id }}">{{ p.name }}</a>: <b>{{ p.schedule | schedule }}</b>
-  {% set es = pl_schedules(p) %}{% if es %}{{ schedule_switch(pid, p.id, 1, es[0], back=base ~ '?pane=lakeviews', can_write=can_write) }}{% endif %}
+  {% if es %}{{ schedule_switch(pid, p.id, 1, es[0], back=base ~ '?pane=lakeviews', can_write=can_write) }}
+  <small class="muted">{% if not on %}It won't run until somebody switches it on.{% else %}{% set nx = schedule_next(es[0]) %}{% if nx %}Next: {{ nx | ts }}{% endif %}{% endif %}</small>{% endif %}
   {% if can_write %}<details class="lv-sched-edit"><summary><small>Change</small></summary>
     <form hx-post="{{ base }}/lakeviews/schedule/{{ p.id }}" hx-target="#pane">
-      {{ schedule_picker(p.schedule or "", allow_none=true) }}
+      {{ schedule_picker(p.schedule or "", allow_none=true, off=es and not on) }}
       <button type="submit" class="secondary small">Save schedule</button>
     </form></details>{% endif %}
 </div>
 {% endfor %}
-{% if can_write %}
-<form hx-post="{{ base }}/lakeviews/schedule" hx-target="#pane" id="lv-schedule-form">
-  {% if schedules %}<p class="muted"><small>Another schedule (a second pipeline):</small></p>{% endif %}
-  {{ schedule_picker("0 6 * * *", allow_none=true, label="Refresh all views") }}
-  <button type="submit" class="secondary">{{ 'Add a schedule' if schedules else 'Schedule refresh' }}</button>
-</form>
-<small class="muted">Creates a pipeline with one SQL step, <code>REFRESH MATERIALIZED LAKE VIEWS</code>, run as the workspace identity.</small>
-{% endif %}
+<div class="card lv-new" id="lv-schedule-new">
+  <p>{% if not run.on %}<b>{{ 'No schedule is on.' if schedules else 'No schedule.' }}</b> These views are refreshed only when {{ 'what they read changes, or ' if watch.on_change }}somebody or a pipeline does it.
+    {% if runs %}Last refresh: {{ runs[0].started | ts }}.{% else %}No refresh yet.{% endif %}{% elif runs %}Last refresh: {{ runs[0].started | ts }}.{% else %}No refresh yet.{% endif %}</p>
+  {% if can_write %}<details><summary role="button" class="btn small secondary">{{ 'Add another schedule…' if schedules else 'Schedule refresh…' }}</summary>
+    <form hx-post="{{ base }}/lakeviews/schedule" hx-target="#pane" id="lv-schedule-form">
+      {{ schedule_picker("0 6 * * *", label="Refresh all views") }}
+      <button type="submit" class="secondary">{{ 'Add a schedule' if schedules else 'Schedule refresh' }}</button>
+      <p class="muted"><small>Creates a pipeline with one SQL step, <code>REFRESH MATERIALIZED LAKE VIEWS</code>, run as the workspace identity.</small></p>
+    </form></details>{% endif %}
+</div>
 <script>
 (function () {
   const box = document.querySelector("[data-lineage]");

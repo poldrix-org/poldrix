@@ -104,8 +104,8 @@
   <small class="muted ai-state">{{ model }} gets {{ 'what failed and its message' if url else 'the steps and the log' }}; check its answer.</small></div><div class="ai-answer" hidden aria-live="polite"></div></div>
 {%- endmacro %}
 
-{% macro schedule_picker(value="0 6 * * *", allow_none=false, name="schedule", label="Repeat", form="") -%}
-<div class="sched" data-sched data-tz="{{ schedule_tz }}">
+{% macro schedule_picker(value="0 6 * * *", allow_none=false, name="schedule", label="Repeat", form="", off=false) -%}{# off: it is switched off, so no next runs are promised #}
+<div class="sched" data-sched data-tz="{{ schedule_tz }}"{{ ' data-off' if off }}>
   <input type="hidden" name="{{ name }}" value="{{ value or '' }}" data-sched-out{% if form %} form="{{ form }}"{% endif %}>
   <div class="sched-row">
     <span class="sched-label">{{ label }}</span>

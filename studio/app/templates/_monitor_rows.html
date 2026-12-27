@@ -18,7 +18,7 @@
       <td><small>{{ types.get(r.type, r.type) }}</small></td>
       <td>{% if open %}<a href="/w/{{ r.pid }}">{{ r.workspace }}</a>{% else %}{{ r.workspace }}<div><small class="muted">not your workspace</small></div>{% endif %}</td>
       <td><span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(r.status, r.status) }}">{% if fold %}{{ '{:,}'.format(fold.n) }} {% endif %}{{ statuses.get(r.status, r.status) | lower }}</span></td>
-      <td><small>{% if fold %}{% set a, b = fold.first | ts, fold.last | ts %}{{ a }} to {{ b[11:] if a[:10] == b[:10] else b }}{% else %}{{ r.start | ts if r.start else '' }}{% endif %}</small></td>
+      <td{% if fold %} class="run-span"{% endif %}><small>{% if fold %}{% set a, b = fold.first | ts, fold.last | ts %}{{ a }} to <span class="run-to">{{ b[11:] if a[:10] == b[:10] else b }}</span>{% else %}{{ r.start | ts if r.start else '' }}{% endif %}</small></td>
       <td><small>{% if fold %}{% if fold.took is not none %}about {{ fold.took | dur }}{% endif %}{% elif r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.status == 'running' and r.start %}{{ r.start | rel | replace(' ago', '') }} so far{% endif %}</small></td>
       <td><small>{% if fold and fold.mixed %}several{% elif r.trigger == 'schedule' %}schedule{% elif r.trigger == 'pipeline' %}after {{ r.by }}{% elif r.trigger == 'alert' %}alert {{ r.by }}{% elif r.trigger == 'stream' %}{{ r.by }}{% elif r.trigger == 'file' %}file arrival{% else %}{{ r.by }}{% endif %}</small></td>
       <td class="item-actions">{% if r.pid in writable and r.kind == 'pipeline' and r.exists %}

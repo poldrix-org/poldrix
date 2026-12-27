@@ -1,6 +1,7 @@
 """Copy jobs (copyjobs.py): the job as saved, the steps made from it, suggestions per table, each table's last result, the pages."""
 import asyncio
 import json
+import re
 
 import pytest
 
@@ -232,3 +233,39 @@ def test_the_first_checks_are_made_once_and_never_beside_others(conn, monkeypatc
     assert "couldn't be made: engine away" in run(cj.make_checks(None, "p", "sales", "copy.orders"))        # (said, not raised; tried again next time)
     assert not db.q("select 1 from copy_checks")
     pl.delete("p", i)
+
+
+def test_a_table_that_is_there_isnt_replaced_by_the_filled_in_schema(conn, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.auth import User, current_user
+    from app.web import sparkjobs as ws
+
+    async def writer(user, pid):
+        return {"project-id": "p", "project-name": "P"}
+
+    async def endpoints(user, pid):
+        return ["sales"]
+
+    async def there(user, lakehouse, schema):
+        return {"orders"} if schema == "bronze_crm" else set()
+    monkeypatch.setattr(ws, "_writer", writer)
+    monkeypatch.setattr(ws, "_endpoints", endpoints)
+    monkeypatch.setattr(ws, "_file_new", lambda *a: None)
+    monkeypatch.setattr(pl, "identity", lambda pid: {"x": 1})
+    monkeypatch.setattr(cj, "there", there)
+    main.app.dependency_overrides[current_user] = lambda: User(sid="", sub="a", username="ann", name="Ann", token="")
+    try:
+        c = TestClient(main.app)
+        assert 'value="pl_bronze_crm"' in (page := c.get("/w/p/copyjobs/new").text) and 'value="bronze_crm"' in page and re.search(r'name="checks" value="1" checked', page)
+        form = {"name": "pl_bronze_crm", "connection": "crm", "lakehouse": "sales", "schema": "bronze_crm", "checks": "1", "schedule": "", "table": ["public.orders", "public.lines"],
+                "t.public.orders.target": "orders", "t.public.lines.target": "lines", "t.public.lines.pk": "id"}
+        page = c.post("/w/p/copyjobs", data=form).text
+        assert "bronze_crm has orders already" in page and 'name="into_existing"' in page and not pl.same_name("p", "pl_bronze_crm", None)
+        r = c.post("/w/p/copyjobs", data={**form, "into_existing": "1"}, follow_redirects=False)
+        assert r.status_code == 303
+        made = pl.same_name("p", "pl_bronze_crm", None)
+        assert made["settings"]["copy_job"]["checks"] == {"lines": "id"} and [s["name"] for s in made["steps"]] == ["t_orders", "t_lines", "c_lines"]
+        pl.delete("p", made["id"])
+    finally:
+        main.app.dependency_overrides.clear()

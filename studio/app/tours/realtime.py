@@ -192,7 +192,7 @@ TOUR = Tour(
              check=lakehouse_check, do=lakehouse_do, fabric="(OneLake availability of the eventhouse)"),
         Step("eventstream", "An eventstream with sample data",
              "Create an eventstream called <code>bicycles</code> (+ New item → Eventstream), open it and start the "
-             "<b>Bicycles</b> sample: events start flowing; <b>peek</b> shows the latest ones.",
+             "<b>Bicycles</b> sample: events start flowing, and the stream's page shows the latest ones.",
              where="/w/{pid}/new/eventstream", highlight='form[action$="/realtime/topics"], form[action$="/sample"]',
              snippet="bicycles", snippet_label="Name", check=eventstream_check, do=eventstream_do,
              fabric="Eventstream → Use sample data → Bicycles"),

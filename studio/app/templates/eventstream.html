@@ -16,11 +16,8 @@
 <div class="card" hx-get="/w/{{ P }}/eventstreams/{{ short }}/flow" hx-trigger="load" id="stream-flow"><small class="muted">Counting…</small></div>
 <h2>Latest events {% if can_write %}<a href="#" hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-target="#peek" class="small" style="font-size:13px;font-weight:400">refresh</a>{% endif %}</h2>
 <div id="peek" {% if can_write %}hx-get="/w/{{ P }}/realtime/peek?topic={{ topic | urlencode }}" hx-trigger="load"{% endif %}>{% if not can_write %}<p class="muted">Viewers query streams through the eventhouse.</p>{% endif %}</div>
-<p id="feeds">{% if tables_from_topic %}<b>Feeds</b> {% for t in tables_from_topic %}<a href="/w/{{ P }}/eventhouse"><code>{{ t }}</code></a>{{ ', ' if not loop.last }}{% endfor %} in the eventhouse.{% else %}<span class="muted">No eventhouse table keeps its events yet.</span>{% endif %}</p>
+<p id="feeds">{% if tables_from_topic %}<b>Feeds</b> {% for t in tables_from_topic %}<a href="/w/{{ P }}/eventhouse"><code>{{ t }}</code></a>{{ ', ' if not loop.last }}{% endfor %} in the eventhouse.{% else %}<span class="muted">No eventhouse table keeps its events yet.</span>{% endif %}{% if not rules %} <span class="muted">No streaming alert listens yet.</span>{% endif %}</p>
 {% if fed_by %}<p class="notice">Fed by the eventhouse: {% for n, src in fed_by %}<code>{{ src }}</code> (sink <code>{{ n }}</code>){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
-<h2>Streaming alerts {% if can_write %}<a href="/w/{{ P }}/rules/new?stream={{ short | urlencode }}" class="small" style="font-size:13px;font-weight:400">new</a>{% endif %}</h2>
-{% if rules %}<table class="items panel"><tbody>{% for r in rules %}<tr><td class="name"><a href="/w/{{ P }}/rules/{{ r.id }}">{{ icon('streamrule', 'sm') }} {{ r.name }}</a></td><td><small>{{ r.text }}</small></td><td><span class="status {{ 'success' if r.enabled and not r.error else 'failure' if r.error else '' }}">{{ 'watching' if r.enabled and not r.error else 'trying again' if r.enabled else 'off' }}</span></td></tr>{% endfor %}</tbody></table>
-{% else %}<p class="muted">None yet: a streaming alert reacts to this stream's events within seconds.</p>{% endif %}
 {% if can_write %}
 {% set n_keys = kafka_keys | length + event_keys | length %}
 <details class="card fold-card" id="send"{{ ' open' if new_kafka or new_key }}><summary>Send events to it <small class="muted">addresses, {{ n_keys or 'no' }} key{{ 's' if n_keys != 1 }}, outside sources, sample data{% if sample %}</small> <small class="status started">sample running</small>{% else %}</small>{% endif %}</summary>
@@ -105,6 +102,9 @@ p.produce("{{ topic }}", b'{"id": 1, "item": "apple"}'); p.flush()</pre></div>{%
 {% endif %}
 
 
+<h2>Streaming alerts {% if can_write %}<a href="/w/{{ P }}/rules/new?stream={{ short | urlencode }}" class="small" style="font-size:13px;font-weight:400">new</a>{% endif %}</h2>
+{% if rules %}<table class="items panel"><tbody>{% for r in rules %}<tr><td class="name"><a href="/w/{{ P }}/rules/{{ r.id }}">{{ icon('streamrule', 'sm') }} {{ r.name }}</a></td><td><small>{{ r.text }}</small></td><td><span class="status {{ 'success' if r.enabled and not r.error else 'failure' if r.error else '' }}">{{ 'watching' if r.enabled and not r.error else 'trying again' if r.enabled else 'off' }}</span></td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">None yet: a streaming alert reacts to this stream's events within seconds.</p>{% endif %}
 <h2>Event schema</h2>
 <div hx-get="/w/{{ P }}/eventstreams/{{ short | urlencode }}/schema" hx-trigger="load" hx-swap="outerHTML"><small class="muted">…</small></div>
 <script>

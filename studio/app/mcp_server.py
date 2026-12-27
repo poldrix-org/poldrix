@@ -5476,15 +5476,18 @@ async def delete_streaming_alert(workspace: str, name: str) -> dict:
 
 @tool("reads")
 async def get_scorecard(workspace: str, name: str = "") -> dict:
-    """Scorecards: goals with targets, owners, due dates, and their values per day. Without `name`: the list of them."""
+    """Scorecards: goals with targets, owners, due dates, and their values per day. Without `name`: the list of them.
+    `changed`: how a value moved, or since which day it's the same (`stands_still`: for days, though it's measured); `newer_data`: data
+    came in after the goals were measured."""
     w = await _ws(workspace)
     if not name:
         return {"scorecards": [{"name": x["name"], "description": x["description"], "goals": [g["name"] for g in x["goals"]]} for x in scorecards.list_for(w["project-id"])]}
     x = scorecards.find(w["project-id"], name)
     goals, _, own = await scorecards.for_person(me(), w["project-id"], x)
     return {"name": x["name"], "description": x["description"], "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/scorecards/{x['id']}",
-            "measured_as": "you (a viewer: your row and column rules apply)" if own else "the workspace", "goals": [
-        {k: g[k] for k in ("name", "model", "measure", "filters", "target", "direction", "margin", "unit", "owner", "due", "value", "state", "overdue", "note", "error")} |
+            "measured_as": "you (a viewer: your row and column rules apply)" if own else "the workspace",
+            **({"newer_data": late} if (late := await scorecards.newer(me(), w["project-id"], goals)) else {}), "goals": [
+        {k: g[k] for k in ("name", "model", "measure", "filters", "target", "direction", "margin", "unit", "owner", "due", "value", "state", "overdue", "changed", "note", "error")} | ({"stands_still": True} if g["stands"] else {}) |
         {"history": [[h["day"], h["value"]] for h in g["history"][-60:]]} for g in goals]}
 
 

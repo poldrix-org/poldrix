@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 from .. import audit, dataline, scorecards, nbstore, pipelines as pl, semantic
 from ..auth import User, current_user
 from ..services import ApiError
-from .common import _file_new, _workspace, _writer, page
+from .common import _file_new, _part, _workspace, _writer, page
 from .governance import _member_of
 
 router = APIRouter()
@@ -33,6 +33,15 @@ async def new_scorecard(request: Request, pid: str, user: User = Depends(current
 async def scorecard_page(request: Request, pid: str, sid: int, user: User = Depends(current_user)):
     await _workspace(user, pid)
     return await _scorecard_page(request, user, pid, scorecards.get(pid, sid))
+
+
+@router.get("/w/{pid}/scorecards/{sid}/newer", response_class=HTMLResponse)
+async def scorecard_newer(request: Request, pid: str, sid: int, user: User = Depends(current_user)):
+    """Whether data came in after the goals were measured: it asks the engine, so the page loads it after itself."""
+    await _workspace(user, pid)
+    own = not (await nbstore.access(user, pid))[1]
+    text = await scorecards.newer(user, pid, scorecards.board(scorecards.get(pid, sid), user.sub if own else None))
+    return _part(request, "_scorecard_newer.html", pid=pid, sid=sid, text=text, own=own)
 
 
 @router.post("/w/{pid}/scorecards")

@@ -20,6 +20,7 @@ from .services import ApiError, Forbidden
 
 log = logging.getLogger("studio.scorecards")
 MAX_GOALS, KEEP_DAYS, HOUR = 50, 1100, 6
+STANDS, FRESH, WAIT = 3, 300, 6   # a goal stands still from so many days on; when tables last changed: kept so long, waited for so long (seconds)
 STATES = {"met": "on target", "risk": "at risk", "behind": "behind", "unknown": "no value yet"}
 
 SCHEMA = """
@@ -151,16 +152,24 @@ def _since(day: str) -> str:
 
 
 def words(g: dict, vals: list[dict], st: str) -> dict:
-    """What's still missing, how it changed and how long is left, in words ("" when there's nothing to say)."""
+    """What's still missing, how it changed (or since which day it's the same) and how long is left, in words ("" when there's nothing
+    to say). `stands`: a measured goal that shows the same value for STANDS days or more, and isn't met and due."""
     last = vals[-1]["value"] if vals else None
     gap = "" if last is None or st == "met" else f"{_amount(last - g['target'], g['unit'])} {'to go' if g['direction'] == 'higher' else 'above the target'}"
-    changed = ""
+    changed, days = "", 0
     if len(vals) > 1:
-        c = last - vals[-2]["value"]
-        same = c == 0 or show(last, g["unit"]) == show(vals[-2]["value"], g["unit"])
-        changed = ("unchanged" if same else ("+" if c > 0 else "−") + _amount(c, g["unit"])) + f" since {_since(vals[-2]['day'])}"
+        first = len(vals) - 1                              # (where the unbroken row of equal shown values begins)
+        while first and (vals[first - 1]["value"] == last or show(vals[first - 1]["value"], g["unit"]) == show(last, g["unit"])):
+            first -= 1
+        if first < len(vals) - 1:
+            changed = f"the same since {_since(vals[first]['day'])}"
+            days = (dt.date.fromisoformat(vals[-1]["day"]) - dt.date.fromisoformat(vals[first]["day"])).days
+        else:
+            c = last - vals[-2]["value"]
+            changed = ("+" if c > 0 else "−") + _amount(c, g["unit"]) + f" since {_since(vals[-2]['day'])}"
     left = (dt.date.fromisoformat(g["due"]) - dt.date.fromisoformat(today())).days if g["due"] else None
-    return {"gap": gap, "changed": changed, "days_left": left, "left": "" if left is None or left < 0 else "due today" if left == 0 else f"{left} day{'' if left == 1 else 's'} left"}
+    stands = bool(g.get("model_id")) and days >= STANDS and not (st == "met" and left is not None and left <= 0)
+    return {"gap": gap, "changed": changed, "stands": stands, "days_left": left, "left": "" if left is None or left < 0 else "due today" if left == 0 else f"{left} day{'' if left == 1 else 's'} left"}
 
 
 def _row(r: dict) -> dict:
@@ -234,7 +243,7 @@ def board(x: dict, sub: str | None = None) -> list[dict]:
         st = state(g, last)
         out.append({**g, "model": models.get(g["model_id"], "a deleted model" if g["model_id"] else ""), "history": h, "value": last, "state": st, "label": STATES[st],
                     "overdue": bool(g["due"] and g["due"] < today() and st != "met"), "text": show(last, g["unit"]), "target_text": show(g["target"], g["unit"]),
-                    "change": last - vals[-2]["value"] if len(vals) > 1 else None, "day": vals[-1]["day"] if vals else "", "error": h[-1]["error"] if h else "",
+                    "change": last - vals[-2]["value"] if len(vals) > 1 else None, "day": vals[-1]["day"] if vals else "", "at": vals[-1]["at"] if vals else None, "error": h[-1]["error"] if h else "",
                     "note": next((d["note"] for d in reversed(h) if d["note"]), ""), "spark": spark(g, vals[-90:]), **words(g, vals, st)})
     return out
 
@@ -254,10 +263,47 @@ def spark(g: dict, vals: list[dict], w: int = 160, h: int = 36, text=None) -> di
     return {"w": w, "h": h, "line": " ".join(f"{p['x']},{p['y']}" for p in pts), "points": pts, "target": y(g["target"])}
 
 
+# ── newer data than the numbers ───────────────────────────────────────────
+def _clock(at: float, beside: float | None = None) -> str:
+    """A time as people say it: "today at 06:03", "yesterday at 06:03", "on 12 Dec at 06:03"; only "at 08:37" on the day of `beside`."""
+    zone = ZoneInfo(schedules.TZ)
+    t = dt.datetime.fromtimestamp(at, zone)
+    if beside is not None and dt.datetime.fromtimestamp(beside, zone).date() == t.date():
+        return f"at {t:%H:%M}"
+    day = t.date().isoformat()
+    said = "today" if day == today() else _since(day)
+    return ("" if said in ("today", "yesterday") else "on ") + f"{said} at {t:%H:%M}"
+
+
+async def newer(user, pid: str, goals: list[dict]) -> str:
+    """That data came in after these goals (board) were measured, in words; "" when it didn't, or it isn't known. Only what this person
+    may read of the tables behind the models counts (tablestate reads them as them), and no table is named."""
+    from . import dataline, status, tablestate
+    measured: dict[int, float] = {}
+    for g in goals:
+        if g["model_id"] and g["at"]:
+            measured[g["model_id"]] = min(measured.get(g["model_id"], g["at"]), g["at"])
+    tables = {m: dataline.of_models(pid, [m]) for m in measured}
+    names = sorted({t for ts in tables.values() for t in ts})
+    if not names:
+        return ""
+    try:
+        times = await asyncio.wait_for(status._cached(f"scorecard:{user.sub}:{','.join(names)}", FRESH, lambda: tablestate.changed(user, names)), WAIT)
+    except (ApiError, asyncio.TimeoutError):
+        return ""
+    late = [(measured[m], max(got)) for m, ts in tables.items() if (got := [times[t] for t in ts if t in times]) and max(got) > measured[m]]
+    if not late:
+        return ""
+    at, changed = min(a for a, _ in late), max(c for _, c in late)
+    some = "These numbers were" if len(late) == len(measured) else "Some of these numbers were"
+    return f"{some} measured {_clock(at)}; the tables behind them changed {_clock(changed, at)}."
+
+
 # ── values ────────────────────────────────────────────────────────────────
 def _put(sid: int, goal: str, value, error: str, who: str, note=None):
     db.x("insert into scorecard_values (scorecard_id, goal, day, value, error, note, who, at) values (?,?,?,?,?,?,?,?) on conflict(scorecard_id, goal, day) do update "
-         "set value=coalesce(excluded.value, case when excluded.error <> '' then scorecard_values.value end), error=excluded.error, who=excluded.who, at=excluded.at, "
+         "set value=coalesce(excluded.value, case when excluded.error <> '' then scorecard_values.value end), error=excluded.error, who=excluded.who, "
+         "at=case when excluded.value is null and excluded.error <> '' and scorecard_values.value is not null then scorecard_values.at else excluded.at end, "   # (the value's)
          "note=case when ? then excluded.note else scorecard_values.note end",
          sid, goal, today(), value, error[:500], note or "", who, time.time(), note is not None)
 
@@ -335,6 +381,9 @@ async def check_in(user, pid: str, sid: int, goal: str, value="", note: str = ""
     if v is None and not note:
         raise ApiError("Give a value or a note.")
     r = db.q("select value, error from scorecard_values where scorecard_id=? and goal=? and day=?", sid, g["id"], today())
+    if g["model_id"] and r:                               # (a note isn't a measurement: when it was measured stays)
+        db.x("update scorecard_values set note=? where scorecard_id=? and goal=? and day=?", note, sid, g["id"], today())
+        return
     _put(sid, g["id"], v if v is not None else (r[0]["value"] if r else None), r[0]["error"] if r else "", user.username, note if note else None)
 
 

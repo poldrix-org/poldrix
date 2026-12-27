@@ -191,10 +191,55 @@ def test_the_gap_the_change_and_the_days_left_in_words(monkeypatch):
     g = lambda **k: {"target": 100, "direction": "higher", "margin": 5, "due": "2026-12-31", "unit": "$", **k}      # noqa: E731
     v = lambda *xs: [{"day": d, "value": x} for d, x in xs]                                                          # noqa: E731
     got = sc.words(g(target=54_000_000), v(("2026-12-25", 53_455_915), ("2026-12-26", 53_455_915)), "risk")
-    assert (got["gap"], got["changed"], got["left"]) == ("$544,085 to go", "unchanged since yesterday", "5 days left")
+    assert (got["gap"], got["changed"], got["left"]) == ("$544,085 to go", "the same since yesterday", "5 days left") and not got["stands"]
     got = sc.words(g(target=0.5, unit="ratio"), v(("2026-12-20", 0.484), ("2026-12-26", 0.494)), "risk")
     assert (got["gap"], got["changed"]) == ("0.6 points to go", "+1 point since 20 Dec")
     got = sc.words(g(direction="lower", unit="", due="2026-12-26"), v(("2026-12-26", 103)), "risk")
     assert (got["gap"], got["changed"], got["left"]) == ("3 above the target", "", "due today")
-    assert sc.words(g(due=None), v(("2025-12-01", 1), ("2026-12-26", 120)), "met") == {"gap": "", "changed": "+$119 since 1 Dec 2025", "days_left": None, "left": ""}
+    assert sc.words(g(due=None), v(("2025-12-01", 1), ("2026-12-26", 120)), "met") == {"gap": "", "changed": "+$119 since 1 Dec 2025", "stands": False, "days_left": None, "left": ""}
     assert sc.words(g(due="2026-12-01"), [], "unknown")["left"] == "" and sc.words(g(), [], "unknown")["gap"] == ""
+
+
+def test_a_goal_that_stands_still_says_since_when(monkeypatch):
+    monkeypatch.setattr(sc, "today", lambda: "2026-12-26")
+    g = lambda **k: {"target": 100, "direction": "higher", "margin": 5, "due": "2026-12-31", "unit": "", "model_id": 4, **k}      # noqa: E731
+    v = lambda *xs: [{"day": d, "value": x} for d, x in xs]                                                          # noqa: E731
+    vals = v(("2026-12-14", 80), ("2026-12-15", 90), ("2026-12-20", 90.0001), ("2026-12-26", 90))                    # (what shows the same is the same)
+    got = sc.words(g(), vals, "risk")
+    assert got["changed"] == "the same since 15 Dec" and got["stands"]
+    assert not sc.words(g(model_id=0), vals, "risk")["stands"]                                  # (typed in by hand: whoever types knows)
+    assert not sc.words(g(due="2026-12-26"), vals, "met")["stands"] and sc.words(g(), vals, "met")["stands"]        # (met and over: nothing to look into)
+    assert not sc.words(g(), v(("2026-12-24", 90), ("2026-12-26", 90)), "risk")["stands"]
+    assert sc.words(g(), v(("2026-12-15", 90), ("2026-12-20", 91), ("2026-12-26", 90)), "risk")["changed"] == "−1 since 20 Dec"
+
+
+def test_newer_data_than_the_numbers_is_said_as_far_as_the_person_may_read(w, monkeypatch):
+    from app import dataline, status, tablestate
+    zone, asked, times = ZoneInfo(__import__("app.schedules", fromlist=["TZ"]).TZ), [], {}
+    at = lambda h, m=0: dt.datetime.combine(dt.date.fromisoformat(sc.today()), dt.time(h, m), tzinfo=zone).timestamp()         # noqa: E731
+    i = sc.save("p", None, "Sales", "", [G, {"name": "NPS", "target": 50}], U)
+    run(sc.refresh("p", i, U, "u"))
+    db.x("update scorecard_values set at=?", at(6, 3))
+    monkeypatch.setattr(dataline, "of_models", lambda pid, ids: ["lh.gold.s"])
+
+    async def changed(user, names):
+        asked.append((user.token, names))
+        return dict(times)
+    monkeypatch.setattr(tablestate, "changed", changed)
+    said = lambda: (status._cache.clear(), run(sc.newer(U, "p", sc.board(sc.get("p", i)))))[1]                       # noqa: E731
+    assert said() == "" and asked == [("t", ["lh.gold.s"])]                                     # (not known, or not theirs to read)
+    times["lh.gold.s"] = at(5)
+    assert said() == ""
+    times["lh.gold.s"] = at(8, 37)
+    text = said()
+    assert text == "These numbers were measured today at 06:03; the tables behind them changed at 08:37." and "gold" not in text
+    run(sc.check_in(U, "p", i, "Revenue", "", "asked the shop"))                                # (a note isn't a measurement)
+    w["value"] = "fail"
+    run(sc.refresh("p", i, U, "u"))                                                             # (nor is one that failed: the value is the one of 06:03)
+    assert said() == text and sc.board(sc.get("p", i))[0]["note"] == "asked the shop"
+
+    async def busy(user, names):
+        raise ApiError("busy")
+    monkeypatch.setattr(tablestate, "changed", busy)
+    assert said() == ""
+    status._cache.clear()

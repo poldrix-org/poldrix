@@ -13,6 +13,7 @@
     {{ item_menu(P, 'scorecard:' ~ x.id, x.name, 'scorecard', can_rename=false, move=true, return_to=request.url.path) }}</div>{% endif %}</div>
 {% if message %}<p class="notice">{{ message }}</p>{% endif %}{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
 {% if x %}
+{% if goals | selectattr('model_id') | selectattr('at') | first %}<div hx-get="/w/{{ P }}/scorecards/{{ x.id }}/newer" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
 {% set reads = 'this scorecard' %}{% include "_data_line.html" %}
 <p>{% for s, l in states.items() %}{% set n = goals | selectattr('state', 'equalto', s) | list | length %}{% if n %}<span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(s, '') }}">{{ n }} {{ l }}</span> {% endif %}{% endfor %}</p>
 {% if goals %}
@@ -26,7 +27,7 @@
     {% if g.history %}<table class="panel" style="max-width:640px"><thead><tr><th>Day</th><th>Value</th><th>Note</th></tr></thead><tbody>{% for h in g.history[-30:] | reverse %}<tr><td>{{ h.day }}</td><td class="n">{{ show(h.value, g.unit) }}</td><td><small>{{ h.note }}{% if h.error %} <span class="error">{{ h.error }}</span>{% endif %}</small></td></tr>{% endfor %}</tbody></table>{% endif %}
     </details>{% if g.note %}<small class="muted">{{ g.note }}</small>{% endif %}{% if g.error %}<div><small class="error">{{ g.error }}</small></div>{% endif %}</td>
   <td>{{ g.owner }}</td>
-  <td class="n"><b>{{ g.text }}</b>{% if g.changed %}<div><small class="muted">{{ g.changed }}</small></div>{% endif %}</td>
+  <td class="n"><b>{{ g.text }}</b>{% if g.changed %}<div><small class="{{ 'goal-still' if g.stands else 'muted' }}">{{ g.changed }}</small></div>{% endif %}</td>
   <td class="n">{{ '≥' if g.direction == 'higher' else '≤' }}&nbsp;{{ g.target_text }}</td>
   <td><span class="status {{ {'met': 'success', 'risk': 'started', 'behind': 'failure'}.get(g.state, '') }}">{{ g.label }}</span>{% if g.gap %}<div><small class="muted">{{ g.gap }}</small></div>{% endif %}</td>
   <td>{% if g.spark %}<svg class="goal-line" width="{{ g.spark.w }}" height="{{ g.spark.h }}" viewBox="0 0 {{ g.spark.w }} {{ g.spark.h }}" role="img" aria-label="{{ g.name }}: {{ g.spark.points[0].text }} on {{ g.spark.points[0].day }} to {{ g.spark.points[-1].text }} on {{ g.spark.points[-1].day }}; target {{ g.target_text }}">

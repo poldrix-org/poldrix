@@ -2875,6 +2875,13 @@
 ],
 [
 [
+"GET"
+],
+"/w/{pid}/scorecards/{sid}/newer",
+"scorecard_newer"
+],
+[
+[
 "POST"
 ],
 "/w/{pid}/scorecards/{sid}",

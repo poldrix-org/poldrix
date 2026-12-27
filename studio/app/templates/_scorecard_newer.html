@@ -1,0 +1,2 @@
+{# Above a scorecard, loaded after the page: data came in after its goals were measured (scorecards.newer); nothing when it didn't. #}
+{% if text %}<form class="notice warning goal-newer" role="status" method="post" action="/w/{{ pid }}/scorecards/{{ sid }}/refresh"><b>Newer data has come in.</b> {{ text }} <button type="submit" class="as-link">{{ 'Measure again' if own else 'Measure now' }}</button></form>{% endif %}

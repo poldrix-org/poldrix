@@ -520,8 +520,8 @@ tr.drop-over td, body.drag-active tr.drop-over td { background: var(--accent-sof
   font: inherit; font-size: 12.5px; color: var(--danger, #b42318); font-weight: 550; }
 .monitor-runs .why-toggle::before { content: "▸ "; } .monitor-runs .why-toggle[aria-expanded="true"]::before { content: "▾ "; }
 .monitor-runs .why-toggle:hover { text-decoration: underline; }
-.monitor-runs tr.why-row > td { padding: 12px 16px 14px; background: var(--panel-2); box-shadow: inset 3px 0 0 var(--danger, #b42318); white-space: normal; }
-.monitor-runs tr.why-row > td { border-top: 0; }
+:is(.monitor-runs, .monitor-still) tr.why-row > td { padding: 12px 16px 14px; background: var(--panel-2); box-shadow: inset 3px 0 0 var(--danger, #b42318); white-space: normal; }
+:is(.monitor-runs, .monitor-still) tr.why-row > td { border-top: 0; }
 .why-panel { font-size: 12.5px; }
 .why-head { display: flex; gap: 8px; align-items: baseline; } .why-head .why-close { margin-left: auto; }
 .why-panel pre.run-error { max-width: none; max-height: 320px; overflow: auto; background: var(--panel); }
@@ -1845,7 +1845,8 @@ form fieldset + div.grid { margin-top: 14px; }
   /* what somebody taps in a list is 40 px high */
   .cards-phone > tbody > tr > td > :is(a, details:not(.item-menu)) { min-height: 40px; }
   .cards-phone > tbody > tr > td > a { display: inline-flex; align-items: center; }
-  :where(.cards-phone > tbody > tr > td) :where(summary) { min-height: 40px; display: inline-flex; align-items: center; }
+  :where(.cards-phone > tbody > tr > td) :where(summary) { min-height: 40px; padding-block: calc((40px - 1lh) / 2); }       /* (a list item still: its triangle and the spaces in it stay) */
+  :where(.cards-phone > tbody > tr > td) :where(summary[role=button]) { display: inline-flex; align-items: center; padding-block: 0; }
   .cards-phone > tbody > tr > td.tc-menu summary { min-width: 40px; justify-content: center; }
   .content .cards-phone button.star { min-width: 40px; min-height: 40px; margin: -6px 0; }
 }
@@ -2517,8 +2518,8 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
 }
 /* ── round 4: work ── */
 /* a workspace's list: details get the room, a day is enough of when something changed */
-@media (min-width: 701px) { .ws-items.has-runs th:nth-child(1) { width: 30%; } .ws-items.has-runs th:nth-child(2) { width: 12%; } .ws-items.has-runs th:nth-child(3) { width: auto; } .ws-items.has-runs th:nth-child(4) { width: 220px; }
-  .ws-items.has-runs th:nth-child(5) { width: 108px; } .ws-items.has-runs th:nth-child(6) { width: 50px; } }
+@media (min-width: 701px) { .ws-items.has-runs th:nth-child(1) { width: 25%; } .ws-items.has-runs th:nth-child(2) { width: 11%; } .ws-items.has-runs th:nth-child(3) { width: auto; } .ws-items.has-runs th:nth-child(4) { width: 196px; }
+  .ws-items.has-runs th:nth-child(5) { width: 96px; } .ws-items.has-runs th:nth-child(6) { width: 50px; } }
 .content button.fold-rows:disabled { opacity: 1; cursor: default; }
 .home-about { font-size: 12.5px; }
 /* a run: a step's log over the full width, what the step does in a line under it */
@@ -2547,3 +2548,20 @@ details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--
 .uses-line { border: 0; background: none; padding: 0; margin: 0 0 10px; font-size: 13.5px; } .uses-line > summary { font-weight: 400; color: var(--muted); } .uses-line > .pipe-uses { margin: 8px 0 0; }
 .series-days { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
 #diff:not(:empty) { margin: 14px 0; }
+/* ── round 5 ── */
+/* a scorecard: newer data than its numbers, and a value that stands still */
+table.items td small.goal-still:not(.menu-list *) { color: var(--warn); font-weight: 600; }
+.goal-newer { display: block; margin: 0 0 12px; border-radius: 8px; font-size: 14px; } .goal-newer button.as-link { color: var(--accent-2); text-decoration: underline; text-underline-offset: 2px; }
+/* what still fails: the day on one line, the engine's own message under the row */
+@media (min-width: 1100px) { .monitor-still td.still-when { min-width: 190px; } } .still-when span { white-space: nowrap; font-size: 13px; } .monitor-still button.still-full { font-size: 13px; color: var(--accent-2); text-decoration: underline; text-underline-offset: 2px; margin-top: 3px; }
+.kv .mt-did { border: 0; padding: 0; margin: 2px 0 0; background: none; } .mt-did > small { overflow-wrap: anywhere; }
+/* a variable's note is as high as its text */
+#vl-table .vl-note { width: 100%; field-sizing: content; min-height: 52px; box-sizing: border-box; }
+/* a workspace's items, for who only reads and with no run in view: no column for it */
+.ws-items.no-runs .ws-run-col { display: none; } @media (min-width: 701px) { .ws-items.no-runs th:nth-child(1) { width: 38%; } .ws-items.no-runs th:nth-child(3) { width: auto; } .ws-items.no-runs th:nth-child(5) { width: 130px; } .ws-items.no-runs th:nth-child(6) { width: 60px; } }
+@media (max-width: 700px) {
+  .agent-tgroup > summary { flex-wrap: wrap; gap: 0 10px; } .agent-tgroup-name { flex: 1 0 100%; max-width: 100%; } .agent-tgroup-name { display: block; } .agent-tgroup-name code { overflow-wrap: anywhere; } .agent-tgroup-acts { margin-left: 14px; } .agent-tgroup-acts button.as-link { min-height: 40px; min-width: 40px; margin: 0; }
+  .cards-phone .rule-did a { display: inline-flex; align-items: center; min-height: 40px; }
+  .ai-fine button.linklike { display: block; width: 100%; min-height: 40px; } .ai-fine button.linklike small { display: block; margin: 2px 0 0 16px; }
+  .monitor-still button.still-full { display: flex; align-items: center; min-height: 40px; margin: 0; }
+}

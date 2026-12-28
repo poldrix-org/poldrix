@@ -9,6 +9,7 @@ more with the notebook assistant's read-only tools, as the person. It changes no
 Streams NDJSON events: {"t": "status", "v"} · {"t": "text", "v"} · {"t": "tool", "name", "args"} ·
 {"t": "code", "v", "test": {...}, "summary"} · {"t": "error", "v"} · {"t": "done"}.
 """
+import asyncio
 import json
 import logging
 import re
@@ -82,13 +83,18 @@ async def tables(user, pid: str) -> dict[str, list[str]]:
     """{lakehouse.schema.table: ["column type", ...]} of the workspace's lakehouses, read as the person."""
     from . import udf
     out: dict[str, list[str]] = {}
-    for lh in udf.lakehouses(pid):
-        try:
-            _, rows = await svc.run_sql(user, "SELECT table_schema, table_name, column_name, data_type FROM information_schema.columns "
-                                              "WHERE table_schema NOT IN ('information_schema', 'system') ORDER BY 1, 2, ordinal_position",
-                                        catalog=lh, limit=20_000)
-        except ApiError:
-            continue                                         # (one they can't read: the others still count)
+    gate = asyncio.Semaphore(3)                              # (the SQL engine runs six of a person's queries at once)
+
+    async def columns(lh):
+        async with gate:
+            try:
+                return (await svc.run_sql(user, "SELECT table_schema, table_name, column_name, data_type FROM information_schema.columns "
+                                                "WHERE table_schema NOT IN ('information_schema', 'system') ORDER BY 1, 2, ordinal_position",
+                                          catalog=lh, limit=20_000))[1]
+            except ApiError:
+                return []                                    # (one they can't read: the others still count)
+    lhs = list(udf.lakehouses(pid))
+    for lh, rows in zip(lhs, await asyncio.gather(*(columns(lh) for lh in lhs))):
         for s, t, c, typ in rows:
             if not str(t).startswith("_upsert_"):
                 out.setdefault(f"{lh}.{s}.{t}", []).append(f"{c} {typ}")

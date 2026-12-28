@@ -174,10 +174,14 @@ def still_failing(wss: dict[str, str], days: int = 7) -> dict:
     canceled says nothing either way."""
     now = time.time()
     args = {"mine": json.dumps(list(wss)), "since": now - WINDOW, "from": now - days * 86400}
+    # (what recovered comes on every row, and alone on one without a run where nothing fails: the runs are read once)
     got = _named(f"with d as materialized ({_DECIDED}), s as (select what, count(*) times, sum({_NIGHTLY}) nights, min(start) first from d "
                  "where status='failed' and (ok_at is null or start > ok_at) group by what) "
-                 "select d.*, s.times, s.nights, s.first from d join s on s.what=d.what where nth=1 and status='failed' and start >= :from order by start desc, id desc", **args)
-    fine = {r["pid"]: r["n"] for r in _named(f"select pid, count(*) n from ({_DECIDED}) where status='failed' and start >= :from and start <= ok_at group by pid", **args)}
+                 "select f.*, r.fine from (select json_group_object(pid, n) fine from (select pid, count(*) n from d where status='failed' and start >= :from "
+                 "and start <= ok_at group by pid)) r left join (select d.*, s.times, s.nights, s.first from d join s on s.what=d.what "
+                 "where nth=1 and status='failed' and start >= :from) f on 1 order by f.start desc, f.id desc", **args)
+    fine = json.loads(got[0]["fine"])
+    got = [r for r in got if r["id"] is not None]
     pipes = {p["id"]: p for pid in {r["pid"] for r in got} for p in pl.list_for(pid)}
     return {"failing": [{**row, "id": r["id"], "times": r["times"], "nights": r["nights"] or 0, "since": r["first"]} for r, row in zip(got, _rows(got, pipes, wss))], "recovered": fine}
 

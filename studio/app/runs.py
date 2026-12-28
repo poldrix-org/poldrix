@@ -154,7 +154,7 @@ def latest(workspace_ids, per: int = 1, pipeline_ids=None) -> dict[int, list[dic
         return {}
     only = "" if pipeline_ids is None else f" and p.id in ({','.join('?' * len(pipeline_ids))})"
     out: dict[int, list[dict]] = {}
-    for r in db.q(f"select r.* from pipelines p join runs r on r.id in (select id from runs where pipeline_id=p.id order by created desc limit ?) "
+    for r in db.q(f"select r.* from pipelines p join runs r on r.rowid in (select rowid from runs where pipeline_id=p.id order by created desc limit ?) "
                   f"where p.project_id in ({','.join('?' * len(pids))}) and r.workspace_id=p.project_id{only} order by r.created desc",
                   int(per), *pids, *(int(i) for i in pipeline_ids or [])):
         out.setdefault(r["pipeline_id"], []).append(_row(r))

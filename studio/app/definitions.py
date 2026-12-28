@@ -26,6 +26,7 @@ recycle bin. A lakehouse's part is applied by making what's missing: schemas, ta
 shortcuts; quality checks and descriptions are set as the files say; nothing with data is dropped or changed, and what
 differs (a column's type, a lake view's query) is reported, not applied."""
 import difflib
+import asyncio
 import json
 import re
 import urllib.parse
@@ -256,6 +257,14 @@ async def tables_out(user, pid: str) -> list[tuple[str, bytes | None, str | None
     (table shortcuts are in the lakehouse's own file), and lakehouses/<name>.json."""
     from . import lakeviews, shortcuts
     out = []
+    gate = asyncio.Semaphore(4)                            # (the SQL engine runs six of a person's queries at once)
+
+    async def ddl_of(*table):
+        async with gate:
+            try:
+                return await _show_create(user, *table)
+            except (ApiError, IndexError) as e:
+                return e
     for lh in await svc.lakehouses(user, pid):
         cat = lh.get("sql_endpoint")
         if not cat:
@@ -269,6 +278,9 @@ async def tables_out(user, pid: str) -> list[tuple[str, bytes | None, str | None
             out.append(("", None, f"Tables of {cat}: {e}"))
             continue
         out.append((f"lakehouses/{safe(cat)}.json", dump(lakehouse_definition(pid, cat, schemas)), None))
+        asked = [(sch["schema"], t["name"], t["kind"]) for sch in schemas for t in sch["tables"]
+                 if f"{sch['schema']}.{t['name']}" not in cuts and (sch["schema"], t["name"]) not in lvs]
+        ddls = dict(zip([a[:2] for a in asked], await asyncio.gather(*(ddl_of(cat, *a) for a in asked))))
         for sch in schemas:
             for t in sch["tables"]:
                 if f"{sch['schema']}.{t['name']}" in cuts:
@@ -280,10 +292,9 @@ async def tables_out(user, pid: str) -> list[tuple[str, bytes | None, str | None
                     dialect = f"-- dialect: {lv['dialect']}\n" if lv.get("dialect") else ""   # how its select is written
                     out.append((path, ("-- materialized lake view\n" + dialect + lv["source"].strip().rstrip(";") + "\n").encode(), None))
                     continue
-                try:
-                    ddl = await _show_create(user, cat, sch["schema"], t["name"], t["kind"])
-                except (ApiError, IndexError) as e:
-                    out.append((path, None, f"Table {cat}.{sch['schema']}.{t['name']}: {str(e)[:120]}"))
+                ddl = ddls[(sch["schema"], t["name"])]
+                if isinstance(ddl, Exception):
+                    out.append((path, None, f"Table {cat}.{sch['schema']}.{t['name']}: {str(ddl)[:120]}"))
                     continue
                 out.append((path, (("-- view\n" if t["kind"] == "view" else "-- table\n") + ddl).encode(), None))
     return out

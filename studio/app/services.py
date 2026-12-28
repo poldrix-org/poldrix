@@ -980,13 +980,14 @@ async def is_member(user, project) -> bool:
 
 async def explore(user, catalog):
     """Schemas with their tables and views (kind), as the user."""
-    _, schemas = await run_sql(user, f"SHOW SCHEMAS FROM {_q(catalog)}")
-    try:
-        _, rows = await run_sql(user, f"SELECT table_schema, table_name, table_type FROM "
-                                      f"{_q(catalog)}.information_schema.tables "
-                                      f"WHERE table_schema NOT IN ('information_schema', 'system')")
-    except ApiError:
-        rows = []
+    async def tables():
+        try:
+            return (await run_sql(user, f"SELECT table_schema, table_name, table_type FROM "
+                                        f"{_q(catalog)}.information_schema.tables "
+                                        f"WHERE table_schema NOT IN ('information_schema', 'system')"))[1]
+        except ApiError:
+            return []
+    (_, schemas), rows = await asyncio.gather(run_sql(user, f"SHOW SCHEMAS FROM {_q(catalog)}"), tables())      # (side by side: every lakehouse page waits for both)
     by_schema: dict[str, list] = {s_: [] for (s_,) in schemas if s_ not in ("information_schema", "system")}
     for sch, name, ttype in rows:
         if name.startswith("_upsert_"):           # a running copy's temporary table

@@ -102,3 +102,21 @@ def test_health_is_over_all_runs_of_the_month(pipes):
     assert night["rate"] == 50 and night["typical"] == 60 and [r["status"] for r in night["recent"]] == ["failed", "success"]
     assert h["Ops load"]["rate"] is None and h["Ops load"]["last"] is None
     assert mon.health(WSS)[0]["name"] == "Every five minutes" and [x["name"] for x in mon.health(WSS, "mc-b")] == ["Ops load"]
+
+
+def test_what_recovered_is_told_also_where_nothing_fails_any_more(pipes):
+    """still_failing reads the runs once: the failures a success followed come through with, and without, a pipeline that still fails."""
+    now = time.time()
+    pid = "ws-recovered"
+    for i, (status, ago) in enumerate((("failed", 3000), ("failed", 2000), ("success", 1000))):
+        db.x("insert into jobs(id, project_id, title, who, status, started, finished) values(?,?,?,?,?,?,?)",
+             990001 + i, pid, "Copy it", "ann", status, now - ago, now - ago + 5)
+    try:
+        assert mon.still_failing({pid: "W"}) == {"failing": [], "recovered": {pid: 2}}
+        db.x("insert into jobs(id, project_id, title, who, status, started, finished) values(?,?,?,?,?,?,?)",
+             990009, pid, "Copy it", "ann", "failed", now - 100, now - 90)
+        got = mon.still_failing({pid: "W"})
+        assert [r["id"] for r in got["failing"]] == [990009] and got["failing"][0]["times"] == 1 and got["recovered"] == {pid: 2}
+        assert mon.still_failing({"ws-none": "N"}) == {"failing": [], "recovered": {}}
+    finally:
+        db.x("delete from jobs where project_id=?", pid)

@@ -7,7 +7,7 @@
 {% from "_macros.html" import people_pick, uncertified_badge %}
 {% set base = '/governance/t/' ~ pid ~ '/' ~ catalog ~ '/' ~ schema ~ '/' ~ table %}
 {% set certifiers = (facts.certifiers | join(', ')) if facts.certifiers else '' %}
-{% macro hx(part, also='') %}hx-target="#gov-{{ part }}" hx-select="#gov-{{ part }}" hx-swap="outerHTML" hx-select-oob="#gov-facts,#gov-said-sr:innerHTML{{ also }}{{ ',#gov-evidence' if evidence and part != 'endorse' }}"{% endmacro %}
+{% macro hx(part, also='') %}hx-target="#gov-{{ part }}" hx-select="#gov-{{ part }}" hx-swap="outerHTML" hx-select-oob="#gov-facts,#gov-said-sr:innerHTML{{ also }}{{ ',#gov-asked' if part == 'endorse' else ',#gov-evidence' if evidence }}"{% endmacro %}
 {% macro said(part) %}<span class="gov-said{{ ' error' if saved == part and error }}">{% if saved == part %}{% if error %}{{ error }}{% elif message %}{{ message }}{% if note %} <small class="muted">({{ note }})</small>{% endif %}{% endif %}{% endif %}</span>{% endmacro %}
 {# a fact's action, its form's own buttons #}
 {% macro opens(form, word, what, missing=false) %}<button type="button" class="as-link"{{ ' data-missing' if missing }} data-opens="#{{ form }}" aria-expanded="false" aria-controls="{{ form }}" aria-label="{{ what }}">{{ word }}</button>{% endmacro %}
@@ -87,8 +87,9 @@
   {% endset %}
   {% if not split %}<section role="tabpanel" id="tab-about" aria-label="About">{% endif %}
 
-  {# a request for certification comes before everything else: somebody waits for an answer #}
-  <div id="gov-asked">{% if req %}
+  {# a request for certification comes before everything else: somebody waits for an answer. Every certification form swaps this
+     box too; a refused one finds no #gov-asked in what it gets, so the box stays, with what was typed in it #}
+  <div{% if not (saved == 'endorse' and error) %} id="gov-asked"{% endif %}>{% if req %}
     <section class="gov-request" id="gov-request" data-tour="gov-request">
       <p><b>{{ req.by_name }}</b> asked for certification {{ req.at | rel }}{% if req.note %}: “{{ req.note }}”{% endif %}</p>
       {% if may_assign %}

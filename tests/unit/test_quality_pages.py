@@ -141,6 +141,26 @@ def test_what_speaks_against_certifying_comes_first(web):  # noqa: F811
     assert 'id="gov-answer-certify"' in page and 'id="gov-evidence"' not in web.as_("bob").get(GOV).text
 
 
+def test_the_request_box_follows_every_answer(web, monkeypatch):  # noqa: F811
+    async def nobody(*a, **k):
+        return False
+    monkeypatch.setattr(datagov, "tell_requester", nobody)
+    base = GOV.split("?")[0].split("#")[0]
+
+    def box(page):                                               # (what the page's own box would be swapped for: None = left alone)
+        return page.split('id="gov-asked">')[1].split("</div>\n\n  <div class=\"gov-card\">")[0] if 'id="gov-asked"' in page else None
+    page = web.as_("ann").get(GOV).text
+    forms = {m[1]: m[0] for m in re.findall(r'(<form[^>]*hx-post="[^"]*/(\w+)"[^>]*>)', page)}
+    assert "#gov-asked" in forms["certify"] and "#gov-asked" not in forms["people"]
+    ask()
+    page = web.as_("ann").get(GOV).text
+    assert "Bob Lind" in box(page) and re.search(r'hx-post="[^"]*/answer"[^>]*hx-select-oob="[^"]*#gov-asked"', page)
+    refused = web.post(base + "/answer", data={"answer": "decline", "reason": ""}).text
+    assert box(refused) is None and "gov-said error" in refused        # (the typed answer stays on the page)
+    done = web.post(base + "/answer", data={"answer": "decline", "reason": "no owner yet"}).text
+    assert box(done) is not None and "Bob Lind" not in box(done)
+
+
 def test_what_is_in_order_is_said_from_the_tables_own_state(web):  # noqa: F811
     ask()
     datagov.save_info(SALES, REF, "x", description="Sales per line", owner_member=True, owner={"sub": "bob", "name": "Bob Lind"}, steward={"sub": "cleo", "name": "Cleo Diaz"})

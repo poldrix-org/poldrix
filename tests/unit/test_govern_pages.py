@@ -461,3 +461,10 @@ def test_a_finding_keeps_its_text_and_says_what_its_about():
     c = bestpractice._check("k", "Label", 0, 1, ["lh.dbo.t has no contract"], [bestpractice._table_item("w1", "lh.dbo.t", "gov-contract")], "No contract")
     assert c["findings"] == ["lh.dbo.t has no contract"]
     assert (c["items"][0]["kind"], c["items"][0]["id"], c["items"][0]["url"]) == ("table", "lh.dbo.t", "/governance/t/w1/lh/dbo/t#gov-contract")
+
+
+def test_certification_request_grammar_matches_singular_and_plural():
+    from app.web.governance import _asked_todo_msg
+    assert _asked_todo_msg({"stewards": [{"name": "Marcus Bell"}], "owners": []}) == "Asked: Marcus Bell sees it in their to-do."
+    assert _asked_todo_msg({"stewards": [{"name": "Marcus Bell"}, {"name": "Elena Varga"}], "owners": []}) == "Asked: Marcus Bell, Elena Varga see it in their to-do."
+    assert _asked_todo_msg(None) == "Asked: the workspace admins see it in their to-do."

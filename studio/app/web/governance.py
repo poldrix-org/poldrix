@@ -315,6 +315,14 @@ async def gov_table_copies(request: Request, pid: str, catalog: str, schema: str
     return await _gov_change(request, user, pid, catalog, schema, table, work, "copies")
 
 
+def _asked_todo_msg(domain: dict | None) -> str:
+    people = [x["name"] for x in ((domain["stewards"] or domain["owners"]) if domain else [])]
+    if len(people) == 1:
+        return f"Asked: {people[0]} sees it in their to-do."
+    who = ", ".join(people) or "the workspace admins"
+    return f"Asked: {who} see it in their to-do."
+
+
 @router.post("/governance/t/{pid}/{catalog}/{schema}/{table}/ask", response_class=HTMLResponse)
 async def gov_table_ask(request: Request, pid: str, catalog: str, schema: str, table: str, note: str = Form(""), user: User = Depends(current_user)):
     """Ask for a table to be certified (its owner or steward, or a contributor); the domain's stewards and workspace admins answer."""
@@ -322,9 +330,7 @@ async def gov_table_ask(request: Request, pid: str, catalog: str, schema: str, t
         if not datagov.may_describe(p, info, user.sub):
             raise ApiError("The table's owner and steward, and the workspace's contributors, ask for certification.")
         datagov.ask_certification(pid, ref, user, note)
-        d = p["domain"]
-        who = ", ".join(x["name"] for x in ((d["stewards"] or d["owners"]) if d else [])) or "the workspace admins"
-        return f"Asked: {who} see it in their to-do.", ""
+        return _asked_todo_msg(p["domain"]), ""
     return await _gov_change(request, user, pid, catalog, schema, table, work, "endorse")
 
 

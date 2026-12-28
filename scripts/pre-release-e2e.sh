@@ -52,7 +52,7 @@ echo "── 2/4 governance_check.py"
 uv run tests/governance_check.py
 
 echo "── 3/4 studio_e2e.py (core + high-risk sections)"
-uv run tests/studio_e2e.py --only "notebooks,tokens,isolation,reports,pipelines,realtime,sharing,${EXTRA_SECTIONS}"
+uv run tests/studio_e2e.py --only "notebooks,tokens,isolation,reports,pipelines,realtime,${EXTRA_SECTIONS},sharing"
 
 if [ "$WITH_UI" -eq 1 ]; then
   echo "── 4/4 ui_flows.py (Playwright)"

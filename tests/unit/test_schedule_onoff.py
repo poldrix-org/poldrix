@@ -140,6 +140,33 @@ def test_admin_runs_lists_off_schedules_as_off():
     assert [s["pipeline"] for s in q["schedules"]] == ["on one", "off one"]
 
 
+def test_admin_runs_shows_the_latest_run_however_it_started():
+    p = make([{"cron": "0 6 * * *"}], name="nightly one")
+    key = runs.schedule_key({"cron": "0 6 * * *"})
+
+    def run(rid, status_, at, trigger):
+        db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, started, ended) values (?,?,?,?,?,?,?,?)",
+             rid, p, "w1", status_, json.dumps({"poldrix/trigger": trigger}), at, at, at + 5)
+
+    def note(at, outcome):
+        db.x("insert or replace into schedule_ticks (pipeline_id, schedule, tick, at, outcome) values (?,?,?,?,?)", p, key, at, at, outcome)
+
+    def row():
+        return next(s for s in status.run_queue({})["schedules"] if s["pipeline"] == "nightly one")
+    assert row()["last"] is None and not row()["failed"]
+    run("aaaaaaaa-1", "FAILURE", 1000.0, "schedule")
+    note(999.0, "started run aaaaaaaa")
+    assert row()["failed"] and row()["last"]["id"] == "aaaaaaaa-1"
+    run("bbbbbbbb-1", "SUCCESS", 2000.0, "manual")                       # (rerun by hand: that's the last run)
+    assert not row()["failed"] and row()["last"]["id"] == "bbbbbbbb-1" and row()["last"]["trigger"] == "manual"
+    run("cccccccc-1", "STARTED", 2500.0, "manual")                       # (still running: in the list above it)
+    assert row()["last"]["id"] == "bbbbbbbb-1"
+    note(3000.0, "not started: the queue is full")                       # (a later due time that started nothing)
+    assert row()["failed"] and row()["last"] is None
+    run("dddddddd-1", "SUCCESS", 4000.0, "pipeline")
+    assert not row()["failed"] and row()["last"]["id"] == "dddddddd-1"
+
+
 # ── the pages ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 @pytest.fixture
 def client(monkeypatch):

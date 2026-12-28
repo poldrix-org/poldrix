@@ -334,17 +334,16 @@ def runs_activity(names: dict[str, str], now: float | None = None) -> dict:
 _STARTED = re.compile(r"started run ([0-9a-f]{8})$")
 
 
-def _scheduled_runs(notes: list[tuple[int, str]]) -> dict[tuple[int, str], dict]:
-    """The runs that schedules' notes name, by (pipeline id, first 8 characters of the run's id), in one query."""
-    from . import approvals
-    want = {(p, m[1]) for p, note in notes if (m := _STARTED.search(note))}
-    if not want:
-        return {}
-    rows = db.q("select id, pipeline_id, status, created, started, ended from runs where pipeline_id in (select value from json_each(?)) "
-                "and substr(id, 1, 8) in (select value from json_each(?))", json.dumps(sorted({p for p, _ in want})), json.dumps(sorted({r for _, r in want})))
+def _last_runs(pipeline_ids: list[int]) -> dict[int, dict]:
+    """Each pipeline's latest run that ended, however it started, by pipeline id."""
+    from . import approvals, runs as rq
+    rows = db.q("select r.id, r.pipeline_id, r.status, r.tags, r.created, r.started, r.ended from json_each(?) p join runs r on r.id = "
+                f"(select id from runs where pipeline_id = p.value and status in ({','.join('?' * len(rq.ENDED))}) order by created desc limit 1)",
+                json.dumps(sorted(set(pipeline_ids))), *rq.ENDED)
     paused = approvals.paused_runs([r["id"] for r in rows if r["status"] == "FAILURE"])          # (waits for an answer: not failed)
-    return {(r["pipeline_id"], r["id"][:8]): {"id": r["id"], "status": paused.get(r["id"], r["status"]), "at": r["ended"] or r["started"] or r["created"]}
-            for r in rows if (r["pipeline_id"], r["id"][:8]) in want}
+    return {r["pipeline_id"]: {"id": r["id"], "status": paused.get(r["id"], r["status"]), "created": r["created"],
+                               "at": r["ended"] or r["started"] or r["created"], "trigger": json.loads(r["tags"] or "{}").get("poldrix/trigger", "")}
+            for r in rows}
 
 
 def run_queue(names: dict[str, str], now: float | None = None) -> dict:
@@ -388,11 +387,12 @@ def run_queue(names: dict[str, str], now: float | None = None) -> dict:
                               "pipeline": p["name"], "when": schedules.describe_entry({**e, "on": True}), "on": schedules.is_on(e),
                               "next": nxt[0].timestamp() if nxt else None,
                               "note": note["outcome"] if note and note["outcome"] != "due" else "", "noted": note["at"] if note else None})
-    last = _scheduled_runs([(s["pipeline_id"], s["note"]) for s in scheduled])
+    last = _last_runs([s["pipeline_id"] for s in scheduled])
     for s in scheduled:
-        m = _STARTED.search(s["note"])
-        s["last"] = last.get((s["pipeline_id"], m[1])) if m else None
-        s["failed"] = bool(s["last"] and s["last"]["status"] == "FAILURE") or "not started:" in s["note"]
+        r = last.get(s["pipeline_id"])
+        # a due time that started nothing (skipped, not started) is the news, until a later run ends
+        s["last"] = r if r and (not s["note"] or _STARTED.search(s["note"]) or r["created"] >= (s["noted"] or 0)) else None
+        s["failed"] = s["last"]["status"] == "FAILURE" if s["last"] else "not started:" in s["note"]
     scheduled.sort(key=lambda x: (not x["on"], not x["failed"], x["next"] is None, x["next"] or 0))
     return {"rows": rows, "limits": limits, "lanes": sorted(lanes.values(), key=lambda x: x["workspace"] or x["pid"]),
             "schedules": scheduled, "paused": rq.PAUSED, "launcher": launcher.describe(), "start_wait": rq.START_WAIT,

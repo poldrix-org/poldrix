@@ -299,8 +299,8 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   of the workspaces a person belongs to (platform admins: all). Monitor's counts cover every run of the chosen period
   (counted in the database); the list shows them 100 at a time.
 - **Admin view:** Status › Runs (`/admin/runs`) shows the running and queued runs of every workspace, how full each
-  lane is, the schedules with their next run and the last outcome of each (started, not started and why, coalesced,
-  missed), and cancels runs; Status › Status counts running, queued and failed runs.
+  lane is, the schedules with their next run and the pipeline's latest run, however it started (or why a later due time
+  started none), and cancels runs; Status › Status counts running, queued and failed runs.
 - **The pipelines image** has no long-running service: a one-shot compose service (`pipelines-image`) pulls it at
   deploy, and Studio pulls it through docker-guard if it's missing.
 - **Built on pipelines:** copy jobs (`studio/app/copyjobs.py`: chosen tables of a Postgres, MySQL/MariaDB or SQL

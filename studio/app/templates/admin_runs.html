@@ -12,8 +12,8 @@
   <td><small>{% if s.workspace %}<a href="/w/{{ s.pid }}">{{ s.workspace }}</a>{% else %}<span class="muted">…{{ (s.pid or '')[-8:] }}</span>{% endif %}</small></td>
   <td><small>{{ s.when }}</small></td>
   <td><small>{% if off %}<span class="status idle">Off</span>{% elif s.next %}<span title="{{ s.next | ts }}">{{ s.next | rel }}</span>{% else %}<span class="muted">none (past its last day)</span>{% endif %}</small></td>
-  <td><small>{% if s.last %}<span class="status {{ s.last.status | lower }}">{{ s.last.status | run_word }}</span> <span title="{{ s.last.at | ts }}">{{ s.last.at | rel }}</span>{% if s.last.status != 'SUCCESS' %} <a class="open-run" href="/w/{{ s.pid }}/pipelines/{{ s.pipeline_id }}/runs/{{ s.last.id }}">Open the run</a>{% endif %}
-    {% elif s.note %}{% if s.failed %}<span class="status failure">not started</span> {% endif %}{{ s.note }}{% if s.noted %} <span class="muted">· {{ s.noted | rel }}</span>{% endif %}{% elif not off %}<span class="muted">no scheduled run yet</span>{% endif %}</small></td></tr>
+  <td><small>{% if s.last %}<span class="status {{ s.last.status | lower }}">{{ s.last.status | run_word }}</span> <span title="{{ s.last.at | ts }}">{{ s.last.at | rel }}</span>{% if s.last.trigger and s.last.trigger != 'schedule' %} <span class="muted">· {{ 'by hand' if s.last.trigger in by_person else {'pipeline': 'after another pipeline', 'file': 'after a new file', 'stream': 'after an event'}.get(s.last.trigger, s.last.trigger) }}</span>{% endif %}{% if s.last.status != 'SUCCESS' %} <a class="open-run" href="/w/{{ s.pid }}/pipelines/{{ s.pipeline_id }}/runs/{{ s.last.id }}">Open the run</a>{% endif %}
+    {% elif s.note %}{% if s.failed %}<span class="status failure">not started</span> {% endif %}{{ s.note }}{% if s.noted %} <span class="muted">· {{ s.noted | rel }}</span>{% endif %}{% elif not off %}<span class="muted">no run yet</span>{% endif %}</small></td></tr>
 {% endfor %}</tbody></table></div>{% endmacro %}
 <h2>Running and waiting <small class="muted">{{ q.rows | selectattr('status', 'ne', 'QUEUED') | list | length }} running · {{ q.rows | selectattr('status', 'eq', 'QUEUED') | list | length }} waiting · {{ q.limits[0].used }} of {{ q.limits[0].limit }} slots in use</small></h2>
 {% if q.rows %}
@@ -36,7 +36,7 @@
 {% if on %}{{ schedules(on) }}{% else %}<div class="empty">Every schedule is switched off.</div>{% endif %}
 {% if off %}<details class="card runs-off"><summary>{{ off | length }} schedule{{ 's' if off | length != 1 }} switched off</summary>{{ schedules(off, true) }}</details>{% endif %}
 <p class="muted"><small>Each schedule runs once per due time, in its time zone. A run due while Studio was away starts if it's less than 15 minutes late; older ones are skipped and noted here. No new run starts while one of the same pipeline still waits in the queue.
-  A schedule that's off runs nothing; switched on again (on its pipeline's page), it runs from then on.</small></p>
+  A schedule that's off runs nothing; switched on again (on its pipeline's page), it runs from then on. Last run is the pipeline's latest, however it started.</small></p>
 {% else %}<div class="empty">No pipeline has a schedule.</div>{% endif %}
 
 {% set full = (q.limits + q.lanes) | list %}

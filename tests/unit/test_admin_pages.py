@@ -259,7 +259,7 @@ def test_schedules_show_how_their_last_run_went_failures_first(web):
         rq._note(spec["id"], rq.schedule_key(spec["schedules"][0]), now, note)
     run("aaaa1111-x", ids["a_fine"], "w-sales", "SUCCESS", now - 60)
     run("bbbb2222-x", ids["b_broken"], "w-sales", "FAILURE", now - 60)
-    run("bbbb2222-y", ids["a_fine"], "w-sales", "FAILURE", now - 60)                                  # (another pipeline's run with the same start)
+    run("bbbb2222-y", ids["a_fine"], "w-sales", "FAILURE", now - 120)                                 # (an older run: the latest one counts)
     html = web.get("/admin/runs").text
     assert "2 failed · 3 on · 1 off" in html and "1 schedule switched off" in html
     assert html.index("b_broken") < html.index("a_fine") and html.index("c_refused") < html.index("a_fine") < html.index("d_off")

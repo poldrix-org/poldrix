@@ -109,8 +109,9 @@ async def _names(user: User) -> dict[str, str]:
 @router.get("/admin/runs", response_class=HTMLResponse)
 async def runs_page(request: Request, user: User = Depends(current_user)):
     """The runs that run and wait across workspaces, the limits, the schedules (platform admins; read-only like Status)."""
+    from .pipelines import BY_PERSON
     platform_status.require_admin(user)
-    return await page(request, "admin_runs.html", user, q=platform_status.run_queue(await _names(user)))
+    return await page(request, "admin_runs.html", user, q=platform_status.run_queue(await _names(user)), by_person=BY_PERSON)
 
 
 @router.post("/admin/runs/{run_id}/cancel")

@@ -272,6 +272,10 @@ def test_the_runs_page_shows_the_queue_limits_and_schedules(client, monkeypatch)
         assert f"/w/w-runs/pipelines/{pid}/runs/aaaaaaaa-run" in html and "its workspace runs 1 at once" in html
         assert "batch, its workspace&#39;s 1 at once" in html and "POLDRIX_BATCH_RUNS" in html
         assert "Every day at 06:00" in html or "06:00" in html                       # (the schedule, with its next run)
+        assert "no run yet" in html and "by hand" not in html
+        db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, started, ended) values (?,?,?,?,?,?,?,?)", "dddddddd-run", pid,
+             "w-runs", "SUCCESS", _json.dumps({**tags, "poldrix/trigger": "manual", "poldrix/by": "me"}), time.time() - 90, time.time() - 90, time.time() - 60)
+        assert "· by hand</span>" in c.get("/admin/runs").text
         q = st.run_queue({"w-runs": "Logistics"})
         assert [(x["name"], x["used"]) for x in q["limits"]] == [("All runs", 1), ("Batch runs", 1), ("Streaming jobs", 0)]
         assert q["lanes"] == [{"pid": "w-runs", "workspace": "Logistics", "used": 1, "limit": 1}]

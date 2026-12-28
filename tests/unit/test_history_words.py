@@ -153,3 +153,11 @@ def test_a_difference_is_a_row_with_its_first_lines(h):
     assert 'colspan="5"' in h.get(f"/w/{SALES}/history/{sha}/diff?to=now&path=queries/orders.json").text
     page = h.get(f"/w/{SALES}/history/{sha}").text
     assert "Try it apart" in page and "Back to this…" not in page                 # (nothing differs from it)
+
+
+def test_history_opens_at_once_in_a_browser_and_asks_for_the_rest(web):  # noqa: F811
+    url = f"/w/{SALES}/history"
+    first = web.get(url + "?q=orders", headers={"sec-fetch-dest": "document"}).text
+    assert "Loading…" in first and f'hx-get="{url}?q=orders"' in first and 'id="commits"' not in first and "whole=1" in first
+    assert "Loading…" not in web.get(url, headers={"hx-request": "true"}).text and 'id="content"' in web.get(url, headers={"hx-request": "true"}).text
+    assert 'hx-select="#content"' not in web.get(url + "?whole=1", headers={"sec-fetch-dest": "document"}).text

@@ -176,3 +176,10 @@ def _product_views_made_like_the_rest(request, monkeypatch):
     async def run(p, sqls):
         return await products._run(p, None, sqls)
     monkeypatch.setattr(productdefiner, "_run", run)
+
+
+@pytest.fixture(autouse=True)
+def nothing_kept():
+    """No test sees a list another one asked for (listcache.py)."""
+    from app import listcache
+    listcache.forget()

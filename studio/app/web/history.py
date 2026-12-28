@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse
 from .. import audit, gitsync, historywords, jobs, branch, gitcmd, gitserve, localgit, definitions, db, nbstore, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
-from .common import _part, _workspace, _writer, flash_redirect, page, tpl
+from .common import _part, _workspace, _writer, flash_redirect, later, page, tpl
 
 router = APIRouter()
 log = logging.getLogger("studio.history")
@@ -70,6 +70,8 @@ async def workspace_history(request: Request, pid: str, path: str = "", kind: st
         path = localgit.path_of(kind, item)
     if path and not definitions.split(path)[0]:
         raise ApiError("This kind of item has no history.")
+    if wait := await later(request, user, await _workspace(user, pid), f"History of {definitions.split(path)[1]}" if path else "History"):
+        return wait
     return await _history_page(request, user, pid, path, max(0, skip), q="" if path else " ".join(q.split())[:100])
 
 
@@ -147,6 +149,10 @@ async def _history_admin(request, user, pid, **extra):
 
 @router.get("/w/{pid}/settings/history", response_class=HTMLResponse)
 async def history_admin(request: Request, pid: str, path: str = "", user: User = Depends(current_user)):
+    ws = await _workspace(user, pid)
+    await svc.require(user, pid, "delete", "take things out of the history")
+    if wait := await later(request, user, ws, "Take things out of the history"):
+        return wait
     return await _history_admin(request, user, pid, path=path)
 
 

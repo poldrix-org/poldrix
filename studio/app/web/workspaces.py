@@ -3,7 +3,7 @@ import asyncio
 import re
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
-from .. import bundle, datagov, dataroles, folders, finder, monitor as mon, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
+from .. import listcache, bundle, datagov, dataroles, folders, finder, monitor as mon, items as itm, nbstore, overview, pipelines as pl, realtime as rt, recycle, services as svc
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import FOLDER_COOKIE, _asked, _workspace, _writer, flash_redirect, page, tpl
@@ -63,7 +63,9 @@ async def home(request: Request, user: User = Depends(current_user)):
 async def _contents(user, pid: str, name: str) -> list[str]:
     """What's in a workspace, counted as its own page lists it. `user` may be the platform (All workspaces: numbers only, no names)."""
     try:
-        return itm.contents(itm.listed(await asyncio.wait_for(itm.workspace_items(user, pid, name), 8)))
+        async def ask():
+            return itm.contents(itm.listed(await asyncio.wait_for(itm.workspace_items(user, pid, name), 8)))
+        return await listcache.kept(("contents", user.sub, pid), listcache.COUNTS, ask)
     except Exception:                              # noqa: BLE001 — (not theirs to list, as for a platform admin, or a store that's away)
         books = [f["name"] for f in await nbstore.list_files(pid)]
         return itm.counts(pid, sum(n.endswith(".ipynb") for n in books))

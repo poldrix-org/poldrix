@@ -2940,6 +2940,13 @@
 [
 "GET"
 ],
+"/w/{pid}/apps/new/ideas",
+"new_app_ideas"
+],
+[
+[
+"GET"
+],
 "/w/{pid}/apps/{aid}",
 "app_page"
 ],

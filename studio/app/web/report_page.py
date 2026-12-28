@@ -82,7 +82,7 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
     tables = []
     if can_write:
         try:
-            tables = sorted(f"{t['lakehouse']}.{t['schema']}.{t['name']}" for t in await itm.catalog(user)
+            tables = sorted(f"{t['lakehouse']}.{t['schema']}.{t['name']}" for t in await itm.catalog_shown(user)
                             if t["pid"] == pid)
         except ApiError:
             tables = []

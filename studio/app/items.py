@@ -10,7 +10,7 @@ import asyncio
 import urllib.parse
 from datetime import datetime, timezone
 
-from . import config, db, folders, nbstore, pipelines as pl, realtime as rt, reports as rpt, services as svc
+from . import config, db, folders, listcache, nbstore, pipelines as pl, realtime as rt, reports as rpt, services as svc
 from .auth import User
 from .services import ApiError
 
@@ -471,9 +471,24 @@ async def run_query(user, pid, target, sql, can_write, limit: int = 500):
 
 
 # ── catalog (everything you can see, across workspaces) ─────────────────
-async def catalog(user: User, pid: str = "") -> list[dict]:
+async def catalog_shown(user: User) -> list[dict]:
+    """catalog() for a page: at most listcache.LISTS seconds old, where nothing changed in Studio."""
+    async def ask():
+        away: list = []
+        got = await catalog(user, away=away)
+        return listcache.Partial(got) if away else got
+    return await listcache.kept(("catalog", user.sub), listcache.LISTS, ask)
+
+
+REFUSED = re.compile(r": 40[134] ")                        # (a service's answer that will be the same a moment later)
+
+
+async def catalog(user: User, pid: str = "", away: list | None = None) -> list[dict]:
     """Every table and view the person can see, across workspaces (or in one), lakehouses and schemas. Lakekeeper's listings are
-    asked side by side (at most 16 at once), not one after the other: the same rows, in the same order."""
+    asked side by side (at most 16 at once), not one after the other: the same rows, in the same order. away: gets what didn't answer."""
+    def missed(e):
+        if away is not None and not REFUSED.search(str(e)):
+            away.append(str(e))
     wss = [w for w in await svc.workspaces(user) if not pid or w["project-id"] == pid]
     gate = asyncio.Semaphore(16)
 
@@ -491,7 +506,8 @@ async def catalog(user: User, pid: str = "") -> list[dict]:
     async def lakehouse(w, lh):
         try:
             top = await rest(f"/{lh['id']}/namespaces")
-        except ApiError:
+        except ApiError as e:
+            missed(e)
             return []
         parts = await asyncio.gather(*(schema(w, lh, ns) for ns in top.get("namespaces", [])))
         return [r for p in parts for r in p]
@@ -499,7 +515,8 @@ async def catalog(user: User, pid: str = "") -> list[dict]:
     async def one(w):
         try:
             lhs = await svc.lakehouses(user, w["project-id"])
-        except ApiError:
+        except ApiError as e:
+            missed(e)
             return []
         parts = await asyncio.gather(*(lakehouse(w, lh) for lh in lhs))
         return [r for p in parts for r in p]

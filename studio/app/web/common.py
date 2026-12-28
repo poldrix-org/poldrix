@@ -169,6 +169,16 @@ def flash_redirect(url: str, text: str, kind: str = "ok") -> RedirectResponse:
 WS_TAB = re.compile(r"^/w/([0-9a-f-]{36})(?:/(quality|history|storage|report-usage|settings|git|audit|insights|recycle|best-practices)(?:/.*)?)?/?$")
 
 
+async def later(request, user, ws, heading: str):
+    """A page that takes a second or more opens at once with its heading, and asks for itself when it's there (later.html). None:
+    this request wants the whole page (anything but a browser opening it, or ?whole=1, where an error shows as a page)."""
+    if request.headers.get("sec-fetch-dest") != "document" or request.query_params.get("whole"):
+        return None
+    query = request.url.query
+    return await page(request, "later.html", user, ws=ws, heading=heading, url=request.url.path + ("?" + query if query else ""),
+                      again=request.url.path + "?" + (query + "&" if query else "") + "whole=1")
+
+
 async def page(request, template, user, **ctx):
     try:
         nav = await svc.my_workspaces(user) if user else []

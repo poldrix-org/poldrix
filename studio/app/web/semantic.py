@@ -16,9 +16,9 @@ async def _model_page(request, user, pid, x):
     tables, cols, error = [], {}, ""
     kept = modeling.draft(pid, x["id"] if x else 0, user.sub) if can_write else None
     try:
-        tables = sorted({f"{t['endpoint'] or t['lakehouse']}.{t['schema']}.{t['name']}".lower() for t in await itm.catalog(user) if t["pid"] == pid}
+        tables = sorted({f"{t['endpoint'] or t['lakehouse']}.{t['schema']}.{t['name']}".lower() for t in await itm.catalog_shown(user) if t["pid"] == pid}
                         | sharing.refs_shared_with(pid)) if can_write else []
-        cols = await semantic.columns(user, x["definition"]) if x else {}
+        cols = await semantic.columns_shown(user, x["definition"]) if x else {}
         if kept and isinstance(kept["definition"].get("tables"), list):        # (tables only the draft has)
             more = [t for t in kept["definition"]["tables"] if isinstance(t, dict) and semantic.TABLE.match(str(t.get("table"))) and t["table"] in tables and t.get("name") not in cols]
             cols = {**cols, **(await semantic.columns(user, {"tables": more}) if more else {})}

@@ -8,7 +8,7 @@ from .. import agents, aiconfig, apps, audit, dataline, db, nbstore
 from ..auth import User, current_user
 from .. import writeback
 from ..services import ApiError
-from .common import _file_new, _json_error, _workspace, _writer, flash_redirect, page
+from .common import _part, _file_new, _json_error, _workspace, _writer, flash_redirect, page
 from .governance import _member_of
 
 router = APIRouter()
@@ -18,13 +18,7 @@ router = APIRouter()
 async def _app_page(request, user, pid, x, edit: bool = False):
     ws = await _workspace(user, pid)
     if x is None:
-        from .. import appai
-        try:
-            found = list(await asyncio.wait_for(appai.tables(user, pid), 8))
-            tables = agents.by_trust(found, agents.certification_status(pid, found))[:6]          # (the ones to rely on first)
-        except Exception:                                  # noqa: BLE001
-            tables = []
-        return await page(request, "app_new.html", user, ws=ws, ai_on=aiconfig.allowed(user) and aiconfig.default_model() is not None, tables=tables)
+        return await page(request, "app_new.html", user, ws=ws, ai_on=aiconfig.allowed(user) and aiconfig.default_model() is not None)
     if edit and (await nbstore.access(user, pid))[1]:
         from .. import appai
         try:                                               # (for starting suggestions: the workspace's tables, as the person)
@@ -83,6 +77,19 @@ async def app_rules(request: Request, pid: str, user: User = Depends(current_use
 async def new_app(request: Request, pid: str, user: User = Depends(current_user)):
     await _writer(user, pid)
     return await _app_page(request, user, pid, None)
+
+
+@router.get("/w/{pid}/apps/new/ideas", response_class=HTMLResponse)
+async def new_app_ideas(request: Request, pid: str, user: User = Depends(current_user)):
+    """What a new app could show, from the workspace's tables (their columns take the SQL engine a second)."""
+    await _writer(user, pid)
+    from .. import appai
+    try:
+        found = list(await asyncio.wait_for(appai.tables(user, pid), 8))
+        tables = agents.by_trust(found, agents.certification_status(pid, found))[:6]              # (the ones to rely on first)
+    except Exception:                                      # noqa: BLE001
+        tables = []
+    return _part(request, "_app_ideas.html", user, tables=tables)
 
 
 @router.get("/w/{pid}/apps/{aid}", response_class=HTMLResponse)

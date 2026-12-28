@@ -66,7 +66,7 @@ def members(monkeypatch):
         return [{"project-id": p, "project-name": n} for p, n in ((P, "Sales"), (F, "Finance")) if user.lakekeeper_id in who[p]]
     monkeypatch.setattr(svc, "my_workspaces", mine)
 
-    async def no_tables(user):
+    async def no_tables(user, **_):
         return []
     monkeypatch.setattr(items, "catalog", no_tables)
     return who

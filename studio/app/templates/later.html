@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% set P = ws['project-id'] %}
+{% block title %}{{ heading }}{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ P }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">{{ heading }}</span>{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ heading }}</h1></div></div>
+<div id="later" hx-get="{{ url }}" hx-trigger="load" hx-target="#content" hx-select="#content" hx-swap="outerHTML" role="status"><p class="muted">Loading…</p></div>
+<script>
+document.getElementById("later").addEventListener("htmx:afterRequest", (e) => {
+  if (e.detail.successful && !e.detail.xhr.getResponseHeader("HX-Reswap")) return;
+  e.currentTarget.innerHTML = '<p class="notice error">This didn\'t load. <a href="{{ again }}">Try again</a></p>';
+});
+</script>
+{% endblock %}

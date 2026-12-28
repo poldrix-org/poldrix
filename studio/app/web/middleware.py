@@ -1,7 +1,7 @@
 """Studio's own ASGI middleware: cross-site requests and framing (Guard), a lakehouse in its own workspace's URLs (LakehouseScope), apps' own addresses (AppHosts)."""
 import re
 import urllib.parse
-from .. import apps, config, lakefiles
+from .. import apps, config, lakefiles, listcache
 from ..services import ApiError
 
 
@@ -40,7 +40,12 @@ class Guard:
                             (b"referrer-policy", b"strict-origin-when-cross-origin")]
                 message = {**message, "headers": headers}
             await send(message)
-        return await self.app(scope, receive, send_with_headers)
+        if scope["method"] in self.SAFE or scope["path"].startswith("/mcp"):        # (what an assistant changes goes through services, which says so)
+            return await self.app(scope, receive, send_with_headers)
+        try:
+            return await self.app(scope, receive, send_with_headers)
+        finally:
+            listcache.forget()
 
 
 class LakehouseScope:

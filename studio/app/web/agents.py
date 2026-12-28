@@ -19,7 +19,7 @@ async def _agent_page(request, user, pid, a):
     tables = []
     if can_write:
         try:
-            tables = sorted(f"{t['lakehouse']}.{t['schema']}.{t['name']}" for t in await itm.catalog(user) if t["pid"] == pid)
+            tables = sorted(f"{t['lakehouse']}.{t['schema']}.{t['name']}" for t in await itm.catalog_shown(user) if t["pid"] == pid)
         except ApiError:
             pass
         tables = sorted({*tables, *sharing.refs_shared_with(pid), *(a["tables"] if a else [])})      # (shared with it: named directly)

@@ -1,0 +1,3 @@
+{% if tables %}{% set t = tables[0].split('.')[-1].replace('_', ' ') %}
+{% for s in ['A dashboard of ' ~ t ~ ': the key numbers on top and a chart over time', 'Let people filter ' ~ t ~ ' and see the matching rows'] %}
+    <button type="button" class="chip" data-s="{{ s }}">{{ s }}</button>{% endfor %}{% endif %}

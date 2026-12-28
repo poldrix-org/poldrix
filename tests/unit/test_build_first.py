@@ -24,7 +24,7 @@ def test_of_a_products_views_only_the_newest_version_is_offered():
 
 @pytest.fixture
 def lake(web, monkeypatch):  # noqa: F811
-    async def catalog(user):
+    async def catalog(user, **_):
         return [{"lakehouse": "sales", "endpoint": "", "schema": s, "name": n, "pid": SALES, "kind": "table"} for s, n in
                 (("bronze_erp", "sales"), ("silver", "orders"), ("gold", "fact_sales"), ("gold", "draft"))]
     monkeypatch.setattr(items, "catalog", catalog)
@@ -47,7 +47,7 @@ def test_a_new_agent_is_offered_certified_tables(lake):
 
 def test_a_new_model_knows_which_versions_are_older(lake, monkeypatch):
     """All are in the page (one can still be picked); the builder folds the older ones."""
-    async def catalog(user):
+    async def catalog(user, **_):
         return [{"lakehouse": "sales", "endpoint": "", "schema": "product_ref", "name": n, "pid": SALES, "kind": "table"} for n in ("codes__v1_9", "codes__v1_10", "geo__v1_2")]
     monkeypatch.setattr(items, "catalog", catalog)
     data = json.loads(re.search(r'id="mb-data">(.*?)</script>', lake.get(f"/w/{SALES}/models/new").text, re.S)[1])

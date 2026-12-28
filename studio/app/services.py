@@ -11,7 +11,7 @@ import time
 import httpx
 import trino
 
-from . import background, config, db
+from . import background, config, db, listcache
 from . import trinotoken  # noqa: E402
 from .auth import User
 
@@ -120,6 +120,7 @@ def _remember(key, value):
 
 def forget_access():
     _access_cache.clear()
+    listcache.forget()
 
 
 def _who(user):
@@ -449,6 +450,8 @@ async def _rest(user, method, path, **kw):
     await keep_fresh(user)
     r = await shared_client().request(method, f"{config.LAKEKEEPER}/catalog/v1{path}",
                                       headers={"Authorization": f"Bearer {user.token}"}, timeout=120, **kw)
+    if method not in ("GET", "HEAD"):
+        listcache.forget()
     if r.status_code >= 400 and r.status_code != 404:
         raise ApiError(f"{method} {path}: {r.status_code} {r.text[:200]}")
     return r.json() if r.content and r.status_code < 300 else None
@@ -702,6 +705,8 @@ def _run_sql(token, query, catalog, schema, limit, session=None):
             types[:] = [str(d[1] or "") for d in cur.description] if cur.description else []
         return cols, rows
     finally:
+        if listcache.CHANGES.search(query):
+            listcache.forget()
         if run and run in _RUNNING:
             _RUNNING[run].discard(cur)
             if not _RUNNING[run]:
@@ -976,6 +981,14 @@ async def is_member(user, project) -> bool:
         return bool(await dataroles.role_of(user, project))      # (the workspace's roles, cached for 30 s; its identity counts)
     except ApiError:
         return True
+
+
+async def explore_shown(user, catalog):
+    """explore() for a page: at most listcache.LISTS seconds old, where nothing changed in Studio."""
+    async def ask():
+        got = await explore(user, catalog)
+        return got if any(s["tables"] for s in got) else listcache.Partial(got)       # (none at all: maybe the engine's answer didn't come)
+    return await listcache.kept(("explore", user.sub, catalog), listcache.LISTS, ask)
 
 
 async def explore(user, catalog):

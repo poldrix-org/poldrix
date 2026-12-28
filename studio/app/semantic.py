@@ -23,7 +23,7 @@ import json
 import re
 import time
 
-from . import db, lakefiles, services as svc
+from . import db, lakefiles, listcache, services as svc
 from .services import ApiError
 
 SCHEMA = """
@@ -641,6 +641,11 @@ async def calendar(user, x: dict, cols: dict) -> dict:
     day, table, _ = m._dates(cols)
     _, rows = await svc.run_sql(user, f"SELECT count({day}) = count(DISTINCT {day}) {m._from(table, {table})}", catalog=x["definition"]["tables"][0]["table"].split(".")[0])
     return {**x, "types": {**x["types"], "@calendar": "yes" if str(rows[0][0]).lower() == "true" else "no"}}
+
+
+async def columns_shown(user, d: dict) -> dict[str, dict[str, str]]:
+    """columns() for a page: at most listcache.LISTS seconds old, where nothing changed in Studio."""
+    return await listcache.kept(("columns", user.sub, json.dumps([[t["name"], t["table"]] for t in d["tables"]])), listcache.LISTS, lambda: columns(user, d))
 
 
 async def columns(user, d: dict) -> dict[str, dict[str, str]]:

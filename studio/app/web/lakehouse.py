@@ -88,7 +88,7 @@ def _layer(schema: str) -> str:
 
 async def _lh_tree(user, catalog: str):
     """A lakehouse's schemas with their tables and views, as the explorer lists them."""
-    tree, bin_ = await asyncio.gather(svc.explore(user, catalog), _lh_dropped(user, catalog))
+    tree, bin_ = await asyncio.gather(svc.explore_shown(user, catalog), _lh_dropped(user, catalog))
     mlv = {(v["schema"], v["name"]) for v in lakeviews.list_for(catalog)}
     sc = {s["path"]: s["source"]["table"] for s in shortcuts.list_for(catalog, "table")}
     for s_ in tree:

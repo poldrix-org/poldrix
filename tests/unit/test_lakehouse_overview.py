@@ -2,6 +2,7 @@
 import pytest
 
 from app import db, quality
+from app.auth import User
 from app.web import lakehouse
 
 
@@ -66,7 +67,7 @@ def test_the_tree_puts_gold_first(monkeypatch, checked):
         return []
     monkeypatch.setattr(lakehouse.svc, "explore", explore)
     monkeypatch.setattr(lakehouse, "_lh_dropped", none)
-    tree, _, _ = asyncio.run(lakehouse._lh_tree(None, "lh"))
+    tree, _, _ = asyncio.run(lakehouse._lh_tree(User(sid="", sub="u", username="u", name="U", token=""), "lh"))
     assert [(s["schema"], s["folded"]) for s in tree] == [("gold_core", False), ("silver", False), ("stage", False), ("dbo", False), ("bronze_erp", True), ("monitoring", True)]
 
 

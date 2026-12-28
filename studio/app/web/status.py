@@ -235,7 +235,7 @@ def _not_yet(q: str, domain: str, mine: set[str]) -> list[dict]:
 @router.get("/catalog", response_class=HTMLResponse)
 async def catalog_page(request: Request, q: str = "", mark: str = "", tag: str = "", quality_: str = Query("", alias="quality"), limited: str = "", private: str = "",
                        domain: str = "", owner: str = "", described: str = "", user: User = Depends(current_user)):
-    tables = await itm.catalog(user)
+    tables = await itm.catalog_shown(user)
     mine = {w["project-id"] for w in await svc.my_workspaces(user)}     # (others' tables, seen through a share: not linked)
     for t in tables:
         t["open"] = t["pid"] in mine

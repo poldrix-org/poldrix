@@ -776,7 +776,11 @@ upgrade() {
     if [ -n "$backup" ]; then
       [ -n "$(env_get BACKUP_TARGET)" ] || die "backups aren't set up here (./poldrix backups setup), so a failed upgrade can't be undone: set them up, or --no-backup"
       say "a backup first"
-      sudo poldrix-backup run || die "the backup failed: not upgrading (journalctl -u poldrix-backup.service -n 50)"
+      if grep -q -- '--keep-tag pre-upgrade' /usr/local/sbin/poldrix-backup 2>/dev/null; then
+        sudo poldrix-backup run --tag pre-upgrade || die "the backup failed: not upgrading (journalctl -u poldrix-backup.service -n 50)"
+      else
+        sudo poldrix-backup run || die "the backup failed: not upgrading (journalctl -u poldrix-backup.service -n 50)"
+      fi
       snap=$(sudo poldrix-backup last-id)
       good "backup $snap"
     fi
@@ -791,9 +795,9 @@ upgrade() {
     [ "$snap" = - ] || cat <<EOF
 
 The data is as the newer version left it. If this version can't work with it, restore the backup taken before the
-upgrade (this deletes the current data):
-  docker compose -p poldrix down -v
+upgrade (fetch first, then remove the current data and restore):
   ./poldrix backups fetch $snap /var/tmp/poldrix-restore
+  docker compose -p poldrix down -v
   sudo scripts/restore.sh /var/tmp/poldrix-restore/var/backups/poldrix
 EOF
     return
@@ -850,7 +854,24 @@ test_secrets() {   # test_secrets <1 on a test site, else empty>
 }
 
 upgrade_continue() {   # from snap start [rollback]
-  local from=$1 snap=$2 start=$3 t0
+  local from=$1 snap=$2 start=$3 t0 new_snap
+  # Refresh host backup helper and protect the pre-upgrade snapshot (even when upgrading from an older version)
+  if [ -n "$(env_get BACKUP_TARGET)" ] && [ -x /usr/local/sbin/poldrix-backup ]; then
+    if ! cmp -s deploy/host/poldrix-backup.sh /usr/local/sbin/poldrix-backup 2>/dev/null; then
+      sudo install -m 755 deploy/host/poldrix-backup.sh /usr/local/sbin/poldrix-backup || warn "couldn't update /usr/local/sbin/poldrix-backup"
+    fi
+    if [ -z "${4:-}" ] && [ -n "$snap" ] && [ "$snap" != - ]; then
+      new_snap=$(sudo poldrix-backup protect "$snap" || true)
+      if [[ $new_snap =~ ^[0-9a-fA-F]{6,64}$ ]] && [ "$new_snap" != "$snap" ]; then
+        if [ -f "$UPLOG" ]; then
+          sed -i "\$s/ ${snap}\$/ ${new_snap}/" "$UPLOG"
+        fi
+        snap=$new_snap
+      elif [ -z "$new_snap" ]; then
+        warn "couldn't tag pre-upgrade snapshot $snap"
+      fi
+    fi
+  fi
   scripts/gen-env.sh >/dev/null                                   # (settings this version adds, with fresh secrets)
   test_secrets "$(env_get POLDRIX_TEST_SITE)"; admin_sources ""; env_commit
   [ -n "${4:-}" ] || upgrade_steps before "$from" "$snap"

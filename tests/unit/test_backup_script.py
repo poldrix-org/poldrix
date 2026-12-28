@@ -24,7 +24,7 @@ exit 0
 '''
 
 
-def _run(tmp_path, **env):
+def _run(tmp_path, args=("run",), **env):
     b, etc, repo, binp = tmp_path / "b", tmp_path / "etc", tmp_path / "repo", tmp_path / "bin"
     for d in (b / "stage/db", etc, repo, binp, tmp_path / "vol"):
         d.mkdir(parents=True, exist_ok=True)
@@ -33,7 +33,7 @@ def _run(tmp_path, **env):
     (etc / "stack.env").write_text("DOMAIN=x\nBACKUP_TARGET=/old-target\nBACKUP_PASSWORD=old\n")  # (a restore left it)
     stubs = {
         "docker": DOCKER,
-        "restic": '#!/bin/sh\necho "restic $* repo=$RESTIC_REPOSITORY" >> "$LOG"\ncase "$1" in snapshots) echo "[]" ;; esac\nexit 0\n',
+        "restic": '#!/bin/sh\necho "restic $* repo=$RESTIC_REPOSITORY" >> "$LOG"\ncase "$1" in snapshots) echo "[{\\"short_id\\":\\"d261daae\\"}]" ;; esac\nexit 0\n',
         "runuser": '#!/bin/sh\necho "runuser $*" >> "$LOG"\necho "services: {}"\n',
         "rsync": '#!/bin/sh\necho "rsync $*" >> "$LOG"\n',
         "chown": '#!/bin/sh\n',
@@ -44,9 +44,27 @@ def _run(tmp_path, **env):
     e = {**os.environ, "PATH": f"{binp}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"),
          "POLDRIX_BACKUP_DIR": str(b), "POLDRIX_BACKUP_VOLUMES": str(tmp_path / "vol"), "POLDRIX_BACKUP_ETC": str(etc), **env}
     e.pop("POLDRIX_BACKUP_ENV", None)
-    p = subprocess.run(["bash", str(SCRIPT), "run"], env=e, capture_output=True, text=True, timeout=60)
+    p = subprocess.run(["bash", str(SCRIPT), *args], env=e, capture_output=True, text=True, timeout=60)
     log = (tmp_path / "log").read_text().splitlines() if (tmp_path / "log").exists() else []
     return p, log, b, etc
+
+
+def test_pre_upgrade_snapshots_are_tagged_and_never_pruned(tmp_path):
+    p, log, _, _ = _run(tmp_path, args=("run", "--tag", "pre-upgrade"))
+    assert p.returncode == 0, p.stderr
+    assert any(ln.startswith("restic backup") and "--tag poldrix --tag pre-upgrade" in ln for ln in log)
+    assert any(ln.startswith("restic forget") and "--keep-tag pre-upgrade" in ln for ln in log)
+
+    p2, log2, _, _ = _run(tmp_path, args=("protect", "57a8763f"))
+    assert p2.returncode == 0, p2.stderr
+    assert p2.stdout.strip() == "d261daae"
+    assert any(ln.startswith("restic tag") and "--add pre-upgrade 57a8763f" in ln for ln in log2)
+    assert any(ln.startswith("restic snapshots") and "--tag pre-upgrade" in ln for ln in log2)
+
+    poldrix_cli = (SCRIPT.parents[2] / "poldrix").read_text()
+    fetch_idx = poldrix_cli.index("./poldrix backups fetch $snap /var/tmp/poldrix-restore")
+    down_idx = poldrix_cli.index("docker compose -p poldrix down -v", fetch_idx)
+    assert fetch_idx < down_idx
 
 
 def test_a_good_run_is_stored_to_the_repositorys_target_under_its_own_name(tmp_path):

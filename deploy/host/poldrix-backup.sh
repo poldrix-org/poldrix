@@ -385,13 +385,22 @@ kept_at() {   # where the last backup went, for the Status page (sysmon): the ta
 }
 
 run() {   # push: prepare, a restic snapshot, retention; alerts once when it fails, and once more when it works again
-  local id t0 keep h
+  local id t0 keep h extra_tags=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --tag)
+        [[ ${2:-} =~ ^[a-zA-Z0-9._-]+$ ]] || { log "bad tag: ${2:-}"; exit 2; }
+        extra_tags+=(--tag "$2"); shift ;;
+      *) log "usage: poldrix-backup run [--tag <name>]"; exit 2 ;;
+    esac
+    shift
+  done
   t0=$(date +%s)
   restic_env
   h=$(rhost)
   # (prepare as a process of its own: inside a condition bash ignores set -e, so a failed dump would go on to be stored)
   if ! { "${BASH:-bash}" "$SELF" prepare && { restic cat config >/dev/null 2>&1 || restic init >/dev/null; } &&
-         restic backup --quiet --host "$h" --tag poldrix "$S" "$B/seaweed" "$B/config"; }; then
+         restic backup --quiet --host "$h" --tag poldrix "${extra_tags[@]}" "$S" "$B/seaweed" "$B/config"; }; then
     log "FAIL: the backup to $RESTIC_REPOSITORY didn't complete"
     if [ ! -e "$B/run-failed" ]; then
       alert "poldrix: a backup failed" "The backup to $RESTIC_REPOSITORY on $(hostname) failed. It is tried again at the next run.
@@ -407,9 +416,19 @@ Check on $(hostname): journalctl -u poldrix-backup.service -n 50" || true
   kept_at "$RESTIC_REPOSITORY"
   [ -e "$B/run-failed" ] && { rm -f "$B/run-failed"; alert "poldrix: backups work again" "The backup to $RESTIC_REPOSITORY on $(hostname) completed ($id)." || true; }
   keep=$(conf BACKUP_KEEP); keep=${keep:---keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12}
-  # shellcheck disable=SC2086  # (the flags are words)
-  restic forget --quiet --host "$h" --tag poldrix --prune $keep || log "warning: forget/prune failed (the backup itself is stored)"
+  # shellcheck disable=SC2086  # (the flags are words; pre-upgrade snapshots are never pruned by hourly/daily retention)
+  restic forget --quiet --host "$h" --tag poldrix --prune --keep-tag pre-upgrade $keep || log "warning: forget/prune failed (the backup itself is stored)"
   log "stored $id in $(( $(date +%s) - t0 ))s to $RESTIC_REPOSITORY"
+}
+
+protect() {   # protect <snapshot>: tag an existing snapshot pre-upgrade so retention never prunes it; prints its new id
+  local snap=${1:?usage: poldrix-backup protect <snapshot>}
+  [[ $snap =~ ^[0-9a-fA-F]{6,64}$ ]] || { log "bad snapshot id: $snap"; exit 2; }
+  restic_env
+  # restic snapshots are immutable: adding a tag writes a new snapshot id and removes the old one
+  restic tag --quiet --add pre-upgrade "$snap" >&2
+  restic snapshots --host "$(rhost)" --tag poldrix --tag pre-upgrade --latest 1 --json |
+    python3 -c 'import json, sys; s = json.load(sys.stdin); print(s[-1]["short_id"] if s else "")'
 }
 
 fetch() {   # fetch [<snapshot>|latest] <dir>: a snapshot into <dir>; scripts/restore.sh then takes <dir>/var/backups/poldrix
@@ -449,7 +468,8 @@ Check on $(hostname): sudo poldrix-backup status$( [ -n "$(conf BACKUP_TARGET)" 
 cmd=${1:-}
 case "$cmd" in
   prepare) prepare ;;
-  run) run ;;
+  run) shift; run "$@" ;;
+  protect) shift; protect "$@" ;;
   list) restic_env; echo "this installation: $(rhost)"; restic snapshots --tag poldrix ;;
   last-id) restic_env; restic snapshots --host "$(rhost)" --tag poldrix --latest 1 --json |
              python3 -c 'import json, sys; s = json.load(sys.stdin); print(s[-1]["short_id"] if s else "")' ;;

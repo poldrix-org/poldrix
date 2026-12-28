@@ -88,6 +88,8 @@ async def lk(user: User, method: str, path: str, project: str | None = None, **k
             break
         await asyncio.sleep(wait)
         r = await shared_client().request(method, f"{config.MGMT}{path}", headers=headers, timeout=60, **kw)
+    if method != "GET" and not path.endswith("/task/list"):          # (that one only asks, and every lakehouse page does)
+        listcache.forget()
     if r.status_code >= 400:
         try:
             msg = r.json()["error"]["message"]

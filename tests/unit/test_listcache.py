@@ -113,7 +113,21 @@ def test_statements_that_change_tables_end_it(sql, ends, monkeypatch):
     assert (listcache._turn != before) is ends
 
 
-@pytest.mark.parametrize("method, path, ends", [("POST", "/w/p/items", True), ("GET", "/w/p", False), ("POST", "/mcp", False)])
+@pytest.mark.parametrize("method, path, ends", [("POST", "/warehouse", True), ("DELETE", "/warehouse/w", True), ("POST", "/warehouse/w/task/list", False), ("GET", "/project", False)])
+def test_a_change_in_lakekeeper_ends_it_and_a_question_doesnt(method, path, ends, monkeypatch):
+    class Client:
+        async def request(self, *a, **k):
+            return type("R", (), {"status_code": 200, "content": b""})()
+    monkeypatch.setattr(svc, "shared_client", lambda: Client())
+    before = listcache._turn
+    asyncio.run(svc.lk(ANN, method, path))
+    assert (listcache._turn != before) is ends
+
+
+@pytest.mark.parametrize("method, path, ends", [("POST", "/w/p/items", True), ("GET", "/w/p", False), ("POST", "/mcp", False),
+                                                ("POST", "/recent/gone", False), ("POST", "/api/v1/trino-events", False), ("POST", "/api/v1/pipelines/runs/r1/log", False),
+                                                ("POST", "/w/p/sql-explain", False), ("POST", "/w/p/lh/c/sql", True), ("POST", "/w/p/lh/c/new-table", True),
+                                                ("POST", "/w/p/items/rename", True), ("POST", "/w/p/agents", True), ("DELETE", "/w/p/x", True)])
 def test_a_change_through_studio_ends_it(method, path, ends):
     from app.web.middleware import Guard
 

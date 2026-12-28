@@ -11,6 +11,11 @@ class Guard:
     such requests, and a forged one carries the other site's. Bearer-token API calls are not
     cookie-authenticated and pass. Every response may only be framed by Studio itself."""
     SAFE = {"GET", "HEAD", "OPTIONS"}
+    # sent as a change, but no list a page keeps (listcache.py) changes with it: what every page asks as it opens, the engine's and
+    # runs' reports, questions with a body. (What an assistant changes at /mcp goes through services, which says so.)
+    QUIET = re.compile(r"/(mcp|recent/gone$|data-line$|find/star$|me/|account/theme$|mlflow/|git/[^/]+/git-upload-pack$|tours/run/[^/]+/(check|panel|step)$|"
+                       r"api/v1/(internal|openlineage|trino-events|events|pipelines/runs|ai)\b|w/[^/]+/(sql-(ai|download|explain|format|profile|refine|stop)$|"
+                       r"qs/(ask|check|counts|from-sql|preview)$|nb/[^/]+/(ai|complete)$|(agents|models)/[^/]+/ask$|storage/count$))")
 
     def __init__(self, app):
         self.app = app
@@ -40,7 +45,7 @@ class Guard:
                             (b"referrer-policy", b"strict-origin-when-cross-origin")]
                 message = {**message, "headers": headers}
             await send(message)
-        if scope["method"] in self.SAFE or scope["path"].startswith("/mcp"):        # (what an assistant changes goes through services, which says so)
+        if scope["method"] in self.SAFE or self.QUIET.match(scope["path"]):
             return await self.app(scope, receive, send_with_headers)
         try:
             return await self.app(scope, receive, send_with_headers)

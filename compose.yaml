@@ -1031,7 +1031,7 @@ services:
     volumes: ["filesql-s3:/run/poldrix-s3"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 96m
+    mem_limit: 128m
     pids_limit: 50
     init: true
 

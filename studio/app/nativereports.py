@@ -1066,6 +1066,94 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
     return f"{safe_name}.csv", buf.getvalue().encode("utf-8")
 
 
+async def convert_from_superset(user: User, pid: str, dash_id: int, replace: bool = False) -> dict:
+    """Convert a legacy Superset report in this workspace to a Native Report.
+
+    - `replace=False` (default): creates a side-by-side "<Title> (Native)" copy so users can compare safely.
+    - `replace=True`: converts `dash_id` in-place (preserving exact URL, shares, folders, marks & subscriptions).
+    """
+    from . import reportdefs as rd, reports as rpt
+    row = next((r for r in rpt.linked(pid) if r["dashboard_id"] == int(dash_id)), None)
+    if row is None:
+        raise ApiError("This report isn't part of the workspace.")
+    if is_native(dash_id):
+        raise ApiError("This report is already a Native Report.")
+    got = await rpt._sync_answer({"report_export": [int(dash_id)]})
+    raw = ((got or {}).get("reports") or {}).get(str(dash_id))
+    if not raw:
+        raise ApiError("Could not read this report from Superset right now.")
+    defn = rd.text_of(raw)
+    for cname, spec in (defn.get("charts") or {}).items():
+        compile_chart_sql(spec.get("table") or "", spec.get("type") or "table", spec.get("params") or {})
+
+    _ensure_tables()
+    now = db.now()
+    base_title = row["title"]
+    if replace:
+        new_id = int(dash_id)
+        new_title = base_title
+    else:
+        with db.conn() as c:
+            new_id = _next_dashboard_id(c)
+        # Avoid colliding titles if converted more than once
+        existing_titles = {r["title"].lower() for r in rpt.linked(pid)}
+        cand = f"{base_title} (Native)"
+        k = 2
+        while cand.lower() in existing_titles:
+            cand = f"{base_title} (Native {k})"
+            k += 1
+        new_title = cand
+
+    with db.conn() as c:
+        c.execute(
+            "insert or replace into native_reports "
+            "(dashboard_id, project_id, title, settings_json, layout_json, css, created_by, created_at, updated_at) "
+            "values (?,?,?,?,?,?,?,?,?)",
+            (new_id, pid, new_title, "{}", "{}", "", user.username, row.get("created_at") or now, now),
+        )
+        if not replace:
+            c.execute(
+                "insert or ignore into reports (project_id, dashboard_id, title, created_by, created_at) values (?,?,?,?,?)",
+                (pid, new_id, new_title, user.username, now),
+            )
+
+    db.x("delete from native_charts where dashboard_id=?", new_id)
+    chart_ids_by_name: dict[str, int] = {}
+    for cname, spec in (defn.get("charts") or {}).items():
+        viz = str(spec.get("type") or "table")
+        table_ref = str(spec.get("table") or "")
+        params = _clean_params(viz, spec.get("params") or {})
+        cid = int(db.x(
+            "insert into native_charts (dashboard_id, name, viz_type, table_ref, params_json, created_at, updated_at) "
+            "values (?,?,?,?,?,?,?)",
+            new_id, cname, viz, table_ref, json.dumps(params), now, now,
+        ))
+        chart_ids_by_name[cname] = cid
+
+    raw_layout = json.loads(json.dumps(defn.get("layout") or {}))
+    for k, n in list(raw_layout.items()):
+        if not isinstance(n, dict):
+            continue
+        if n.get("type") == "CHART":
+            m = n.get("meta") or {}
+            cname = m.pop("chart", None)
+            if cname in chart_ids_by_name:
+                m["chartId"] = chart_ids_by_name[cname]
+                m["sliceName"] = cname
+                n["meta"] = m
+            else:
+                del raw_layout[k]
+        elif n.get("type") == "HEADER":
+            n.setdefault("meta", {})["text"] = new_title
+
+    settings = dict(defn.get("settings") or {})
+    css = str(settings.pop("css", "") or "")
+    db.x("update native_reports set settings_json=?, layout_json=?, css=?, updated_at=? where dashboard_id=?",
+         json.dumps(settings), json.dumps(raw_layout), css, db.now(), new_id)
+    place_charts(new_id)
+    return {"dashboard_id": new_id, "title": new_title, "charts": len(chart_ids_by_name), "replaced": replace}
+
+
 async def validate_chart_query(user: User, pid: str, table_ref: str, viz_type: str, params: dict) -> dict:
     """Run a chart's query once before keeping it (matches add_chart validation contract)."""
     dummy = {"viz_type": viz_type, "table_ref": table_ref, "params": params}

@@ -477,6 +477,21 @@ async def report_refresh(pid: str, dash_id: int, seconds: int = Form(0), user: U
     return RedirectResponse(f"/w/{pid}/report/{dash_id}", status_code=303)
 
 
+@router.post("/w/{pid}/report/{dash_id}/convert-native")
+async def report_convert_native(pid: str, dash_id: int, mode: str = Form("copy"), user: User = Depends(current_user)):
+    """Convert a legacy Superset report to a Poldrix Native Report (side-by-side copy or in-place replace)."""
+    await _writer(user, pid)
+    replace = mode.strip().lower() == "replace"
+    try:
+        res = await nr.convert_from_superset(user, pid, dash_id, replace=replace)
+    except ApiError as e:
+        return flash_redirect(f"/w/{pid}/report/{dash_id}", f"Couldn't convert report: {e}", "error")
+    msg = (f"Converted in place to Native Report ({res['charts']} chart{'s' if res['charts'] != 1 else ''})."
+           if replace else
+           f"Created native copy “{res['title']}” ({res['charts']} chart{'s' if res['charts'] != 1 else ''}) — compare side by side with the legacy report.")
+    return flash_redirect(f"/w/{pid}/report/{res['dashboard_id']}", msg)
+
+
 # ── Native report JSON/data/edit endpoints ──
 
 async def _native_read_access(user: User, pid: str, dash_id: int) -> tuple[str, bool]:

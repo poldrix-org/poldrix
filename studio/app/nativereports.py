@@ -952,6 +952,8 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
             order_sql = f" ORDER BY {idx} {'ASC' if asc else 'DESC'}"
         else:
             order_sql = f" ORDER BY {len(dims) + 1} {'ASC' if asc else 'DESC'}"
+    elif params.get("x_axis_sort_asc") and dims:
+        order_sql = " ORDER BY 1 ASC"
     elif params.get("order_desc", True) and compiled_metrics:
         order_sql = f" ORDER BY {len(dims) + 1} DESC"
     elif dims:

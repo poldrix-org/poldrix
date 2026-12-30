@@ -111,11 +111,25 @@
       if (!window.d3 || !d3.format) {
         fn = (v) => Number(v).toLocaleString();
       } else if (fmt === "SMART_NUMBER") {
-        fn = (v) => Math.abs(v) >= 1000 ? d3.format(".3~s")(v).replace("G", "B") : d3.format(",.3~f")(v);
+        fn = (v) => {
+          const a = Math.abs(v);
+          if (a === 0) return "0";
+          if (a >= 1000) return d3.format(".3~s")(v).replace("G", "B");
+          if (a >= 1) return d3.format(",.2~f")(v);
+          return d3.format(".3~g")(v);
+        };
       } else if (fmt === "EUR") {
-        return (v) => (v == null || isNaN(v)) ? "–" : "€ " + d3.format(",.2f")(Number(v));
+        return (v) => {
+          if (v == null || v === "" || isNaN(v)) return "–";
+          const n = Number(v);
+          return (n < 0 ? "-€ " : "€ ") + d3.format(",.2f")(Math.abs(n));
+        };
       } else if (fmt === "USD") {
-        return (v) => (v == null || isNaN(v)) ? "–" : "$ " + d3.format(",.2f")(Number(v));
+        return (v) => {
+          if (v == null || v === "" || isNaN(v)) return "–";
+          const n = Number(v);
+          return (n < 0 ? "-$ " : "$ ") + d3.format(",.2f")(Math.abs(n));
+        };
       } else {
         const rawFn = d3.format(fmt);
         fn = (v) => rawFn(v).replace(/G\b/, "B");
@@ -127,6 +141,7 @@
       if (v == null || v === "") return "–";
       const n = Number(v);
       if (isNaN(n)) return String(v);
+      if (prefix && n < 0) return "-" + prefix + fn(Math.abs(n)) + suffix;
       return prefix + fn(n) + suffix;
     };
   }
@@ -1060,13 +1075,27 @@
 
     const isNum = cols.map((_, i) => allRows.some((r) => typeof r[i] === "number"));
     const maxNum = cols.map((_, i) => isNum[i] ? Math.max(...allRows.map((r) => Math.abs(Number(r[i] || 0))), 1) : 1);
+    const smartFmt = makeFormatter("SMART_NUMBER");
+    const plainColRe = /^(year|yr|id|.*_id|.*_order|order|rank|port|hour|day|month)$/i;
     const fmts = cols.map((c, i) => {
       const cc = colCfg[c] || {};
       const mFmt = cc.d3NumberFormat || (i >= dims.length ? p.y_axis_format : null) || (data.measure_formats && data.measure_formats[c]);
       if (mFmt || cc.currencyFormat || (i >= dims.length && p.currency_format)) {
         return makeFormatter(mFmt, cc.currencyFormat || p.currency_format);
       }
-      return isNum[i] ? (v) => (v == null ? "–" : Number(v).toLocaleString()) : (v) => (v == null ? "" : String(v));
+      if (!isNum[i]) return (v) => (v == null ? "" : String(v));
+      // Aggregate table metric columns default to SMART_NUMBER (matches Superset: 1.85T, 450B, 19.8M, 62.4k)
+      if (dims.length > 0 && i >= dims.length) return smartFmt;
+      // Dimension integers (year, order, rank) stay un-abbreviated; huge raw numbers (>= 100k) compact cleanly
+      if (plainColRe.test(c) || (dims.length > 0 && i < dims.length)) {
+        return (v) => (v == null ? "–" : Number(v).toLocaleString());
+      }
+      return (v) => {
+        if (v == null) return "–";
+        const n = Number(v);
+        if (isNaN(n)) return String(v);
+        return Math.abs(n) >= 100000 ? smartFmt(n) : (Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
+      };
     });
 
     let sortCol = -1, sortAsc = true, query = "";
@@ -1102,11 +1131,12 @@
       tbody.innerHTML = view.map((r, ri) => `<tr class="${dims.length ? "is-clickable" : ""}" data-ri="${ri}">${
         r.map((v, ci) => {
           const txt = esc(fmts[ci](v));
+          const fullTitle = (isNum[ci] && typeof v === "number") ? ` title="${esc(v.toLocaleString(undefined, { maximumFractionDigits: 4 }))}"` : "";
           if (showBars && isNum[ci] && typeof v === "number") {
             const pct = Math.min(100, Math.round((Math.abs(v) / maxNum[ci]) * 100));
-            return `<td class="num"><div class="nr-bar-cell"><span class="nr-bar-fill" style="width:${pct}%"></span><span class="nr-bar-txt">${txt}</span></div></td>`;
+            return `<td class="num"${fullTitle}><div class="nr-bar-cell"><span class="nr-bar-fill" style="width:${pct}%"></span><span class="nr-bar-txt">${txt}</span></div></td>`;
           }
-          return `<td class="${isNum[ci] ? "num" : ""}">${txt}</td>`;
+          return `<td class="${isNum[ci] ? "num" : ""}"${fullTitle}>${txt}</td>`;
         }).join("")
       }</tr>`).join("");
 

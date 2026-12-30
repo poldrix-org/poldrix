@@ -227,3 +227,10 @@ def test_temporal_helper_and_ilike_filter_compilation():
     )
     assert 'LOWER(CAST("customer" AS VARCHAR)) LIKE LOWER(\'%acme%\')' in c["sql"]
     assert '"amount" > 1000' in c["sql"]
+
+    # x_axis_sort_asc without explicit x_axis_sort sorts X ascending (e.g. cost-basis buckets)
+    c_hist = nr.compile_chart_sql(
+        "chain.gold.utxo", "echarts_timeseries_bar",
+        {"x_axis": "cost_from_usd", "metrics": ["count"], "x_axis_sort_asc": True},
+    )
+    assert "ORDER BY 1 ASC" in c_hist["sql"]

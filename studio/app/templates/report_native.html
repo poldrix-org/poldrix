@@ -114,6 +114,12 @@
       <form id="nr-chart-form" class="nr-drawer-body" autocomplete="off">
         <input type="hidden" id="nr-f-id" value="">
         <div class="nr-form-error notice error" id="nr-form-error" hidden></div>
+        {% if spec.brand and spec.brand.rules %}
+        <details class="nr-fold" id="nr-brand-rules">
+          <summary>{{ spec.brand.name or 'Brand' }} guidelines</summary>
+          <div class="nr-fold-body"><pre style="margin:0;white-space:pre-wrap;font-size:12px;font-family:inherit">{{ spec.brand.rules }}</pre></div>
+        </details>
+        {% endif %}
 
         <label class="nr-field">
           <span>Chart type</span>

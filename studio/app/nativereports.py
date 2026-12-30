@@ -445,22 +445,39 @@ def forms_and_tables(dash_id: int) -> tuple[list[dict], dict[int, str]]:
 
 
 def report_spec_for_ui(dash_id: int, pid: str) -> dict:
-    """Full client-side spec for report_native.html."""
-    from . import brands
+    """Full client-side spec for report_native.html, following the exact same brand cascade as Apps:
+    workspace domain brand (brands.of_workspace) -> platform company theme (appguides.theme)."""
+    from . import appguides, brands
     r = get_report(dash_id)
     if r is None:
         raise ApiError("Report not found.")
     rows = layout_rows(dash_id)
-    b = brands.of_workspace(pid) or {}
-    brand_info = {
-        "name": b.get("name") or "",
-        "primary": b.get("primary") or "",
-        "background": b.get("background") or "",
-        "secondary_background": b.get("secondary_background") or "",
-        "text": b.get("text") or "",
-        "font": brands.CSS_FONTS.get(b.get("font") or "", "") if b.get("font") else "",
-        "palette": b.get("palette") or [],
-    }
+    b = brands.of_workspace(pid)
+    if b is not None:
+        brand_info = {
+            "name": b.get("name") or "",
+            "primary": b.get("primary") or "",
+            "background": b.get("background") or "",
+            "secondary_background": b.get("secondary_background") or "",
+            "text": b.get("text") or "",
+            "base": b.get("base") or "",
+            "font": brands.CSS_FONTS.get(b.get("font") or "", "") if b.get("font") else "",
+            "palette": b.get("palette") or [],
+            "rules": (b.get("rules") or "").strip(),
+        }
+    else:
+        t = appguides.theme()
+        brand_info = {
+            "name": "",
+            "primary": t.get("primaryColor") or "",
+            "background": "",
+            "secondary_background": "",
+            "text": "",
+            "base": t.get("base") or "",
+            "font": brands.CSS_FONTS.get(t.get("font") or "", "") if t.get("font") else "",
+            "palette": [],
+            "rules": "",
+        }
     return {
         "id": r["dashboard_id"],
         "project_id": r["project_id"],

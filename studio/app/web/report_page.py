@@ -120,7 +120,7 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
             chart_of=request.query_params.get("chart") if request.query_params.get("chart") in tables else "",
             added=request.query_params.get("added"), member=await svc.is_member(user, pid),
             sharing=None if shared else await _share_box(user, pid, "report", dash_id, rpt_tables),
-            logo=brands.data_uri(brand["logo"]) if brand.get("logo") else "", brand=brand.get("name") or "",
+            logo=brands.data_uri(brand["logo"] or brand["icon"]) if (brand.get("logo") or brand.get("icon")) else "", brand=brand.get("name") or "",
             public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
             shared_from=(await datagov.workspace_names(shared["project_id"])).get(shared["project_id"], "another workspace") if shared else "",
         )
@@ -153,7 +153,7 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
                       chart_of=request.query_params.get("chart") if request.query_params.get("chart") in tables else "", added=request.query_params.get("added"),
                       member=await svc.is_member(user, pid),
                       sharing=None if shared else await _share_box(user, pid, "report", dash_id, rpt_tables),
-                      logo=brands.data_uri(brand["logo"]) if brand.get("logo") else "", brand=brand.get("name") or "", public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
+                      logo=brands.data_uri(brand["logo"] or brand["icon"]) if (brand.get("logo") or brand.get("icon")) else "", brand=brand.get("name") or "", public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
                       shared_from=(await datagov.workspace_names(shared["project_id"])).get(shared["project_id"], "another workspace") if shared else "")
 
 

@@ -6006,9 +6006,12 @@ async def create_report(workspace: str, title: str) -> dict:
     if any(r["title"].lower() == title.lower() for r in rpt.linked(w["project-id"])):
         raise ToolError(f"this workspace already has a report called {title!r}")
     if nr.use_native():
+        from . import brands
         dash_id = nr.create_report(w["project-id"], title, me())
+        b = brands.of_workspace(w["project-id"])
+        extra = {"brand": {"name": b["name"], "palette": b["palette"], "rules": b["rules"]}} if b else {}
         return {"report_id": dash_id, "title": title,
-                "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{dash_id}", "viz_help": VIZ_HELP}
+                "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{dash_id}", "viz_help": VIZ_HELP, **extra}
     async with rpt.Superset(me()) as sc:
         dash_id = await sc.create_dashboard(title)
     rpt.link(w["project-id"], dash_id, title, me())

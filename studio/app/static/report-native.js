@@ -42,6 +42,9 @@
   }
 
   function isDark() {
+    const base = spec.brand && spec.brand.base;
+    if (base === "dark") return true;
+    if (base === "light") return false;
     const t = document.documentElement.dataset.theme;
     if (t === "dark") return true;
     if (t === "light") return false;
@@ -56,16 +59,17 @@
 
   function applyBrand() {
     const b = spec.brand || {};
+    if (b.base === "dark" || b.base === "light") {
+      shell.dataset.brandBase = b.base;
+    }
     if (b.primary) {
       shell.classList.add("has-brand");
       shell.style.setProperty("--nr-primary", b.primary);
     }
     if (b.font) shell.style.setProperty("--nr-font", b.font);
-    if (!isDark()) {
-      if (b.background) shell.style.setProperty("--nr-bg", b.background);
-      if (b.secondary_background) shell.style.setProperty("--nr-surface", b.secondary_background);
-      if (b.text) shell.style.setProperty("--nr-text", b.text);
-    }
+    if (b.background) shell.style.setProperty("--nr-bg", b.background);
+    if (b.secondary_background) shell.style.setProperty("--nr-surface", b.secondary_background);
+    if (b.text) shell.style.setProperty("--nr-text", b.text);
   }
 
   function makeFormatter(fmtSpec, currency) {

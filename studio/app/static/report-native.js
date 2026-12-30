@@ -444,14 +444,77 @@
     const cols = data.columns || [];
 
     if (viz.startsWith("big_number")) {
-      disposeChart(chart.id);
-      const val = rows.length && rows[0].length ? rows[0][0] : null;
-      const mFmt = (data.measure_formats && cols[0] && data.measure_formats[cols[0]]) || p.y_axis_format;
+      const hasTrend = viz === "big_number" && cols.length >= 2 && rows.length > 0;
+      const val = hasTrend ? rows[rows.length - 1][1] : (rows.length && rows[0].length ? rows[0][0] : null);
+      const valCol = hasTrend ? cols[1] : cols[0];
+      const mFmt = (data.measure_formats && valCol && data.measure_formats[valCol]) || p.y_axis_format;
       const fmt = makeFormatter(mFmt, p.currency_format);
-      body.innerHTML = `<div class="nr-kpi">
-        <div class="nr-kpi-val" title="${esc(val)}">${esc(fmt(val))}</div>
+
+      // Optional conditional formatting color
+      let valColor = "";
+      if (val != null && Array.isArray(p.conditional_formatting)) {
+        const n = Number(val);
+        for (const rule of p.conditional_formatting) {
+          const t = Number(rule.targetValue);
+          const op = rule.operator;
+          const hit = (op === ">" && n > t) || (op === ">=" && n >= t) || (op === "<" && n < t) ||
+                      (op === "<=" && n <= t) || ((op === "==" || op === "=") && n === t);
+          if (hit && rule.colorScheme) { valColor = rule.colorScheme; break; }
+        }
+      }
+
+      // Optional compare_lag delta vs earlier period
+      let deltaHtml = "";
+      const lag = Number(p.compare_lag || 0);
+      if (hasTrend && lag > 0 && rows.length > lag) {
+        const prev = Number(rows[rows.length - 1 - lag][1]);
+        const cur = Number(val);
+        if (!isNaN(prev) && !isNaN(cur) && prev !== 0) {
+          const pct = ((cur - prev) / Math.abs(prev)) * 100;
+          const sign = pct >= 0 ? "+" : "";
+          deltaHtml = `<div class="nr-kpi-delta ${pct >= 0 ? "up" : "down"}">${sign}${pct.toFixed(1)}% ${esc(p.compare_suffix || "")}</div>`;
+        }
+      }
+
+      disposeChart(chart.id);
+      body.innerHTML = `<div class="nr-kpi${hasTrend ? " has-spark" : ""}">
+        <div class="nr-kpi-val" title="${esc(val)}"${valColor ? ` style="color:${esc(valColor)}"` : ""}>${esc(fmt(val))}</div>
+        ${deltaHtml}
         ${p.subheader ? `<div class="nr-kpi-sub">${esc(p.subheader)}</div>` : ""}
+        ${hasTrend && rows.length > 1 ? `<div class="nr-spark"></div>` : ""}
       </div>`;
+
+      if (hasTrend && rows.length > 1) {
+        const sparkEl = body.querySelector(".nr-spark");
+        const inst = echarts.init(sparkEl, null, { renderer: "canvas" });
+        echartsById.set(String(chart.id), inst);
+        const grain = p.time_grain_sqla || "";
+        const color = valColor || palette()[0];
+        inst.setOption({
+          tooltip: {
+            trigger: "axis",
+            formatter: (items) => {
+              const it = items[0];
+              return it ? `${esc(it.axisValueLabel)}<br><b>${esc(fmt(it.value))}</b>` : "";
+            },
+          },
+          grid: { left: 2, right: 2, top: 4, bottom: 2 },
+          xAxis: { type: "category", show: false, data: rows.map((r) => fmtDateLabel(r[0], grain)) },
+          yAxis: { type: "value", show: false, scale: true },
+          series: [{
+            type: "line", showSymbol: false, smooth: 0.2,
+            lineStyle: { width: 2, color },
+            areaStyle: { color, opacity: 0.14 },
+            data: rows.map((r) => r[1] == null ? null : Number(r[1])),
+          }],
+        });
+      }
+      return;
+    }
+
+    if (viz === "pivot_table_v2") {
+      disposeChart(chart.id);
+      renderPivotTable(body, chart, data);
       return;
     }
 
@@ -697,6 +760,40 @@
       yAxis: isHoriz ? catAxis : valAxis,
       series: seriesList,
     };
+  }
+
+  function renderPivotTable(body, chart, data) {
+    const p = chart.params || {};
+    const cols = data.columns || [];
+    const rows = data.rows || [];
+    const rowCols = (p.groupbyRows || []).map((c) => (typeof c === "string" ? c : c.column_name));
+    const colCols = (p.groupbyColumns || []).map((c) => (typeof c === "string" ? c : c.column_name));
+    const fmt = makeFormatter(p.valueFormat || p.y_axis_format, p.currency_format);
+    if (!rows.length) {
+      body.innerHTML = `<div class="nr-nodata">No data</div>`;
+      return;
+    }
+    const rIdxs = rowCols.map((n) => cols.indexOf(n)).filter((i) => i >= 0);
+    const cIdxs = colCols.map((n) => cols.indexOf(n)).filter((i) => i >= 0);
+    const mIdx = cols.length - 1;
+    const rowKeys = [], rowSet = new Set();
+    const colKeys = [], colSet = new Set();
+    const grid = new Map();
+    for (const r of rows) {
+      const rk = rIdxs.map((i) => r[i] == null ? "" : String(r[i])).join(" · ");
+      const ck = cIdxs.length ? cIdxs.map((i) => r[i] == null ? "" : String(r[i])).join(" · ") : cols[mIdx];
+      if (!rowSet.has(rk)) { rowSet.add(rk); rowKeys.push(rk); }
+      if (!colSet.has(ck)) { colSet.add(ck); colKeys.push(ck); }
+      grid.set(`${rk}|||${ck}`, r[mIdx]);
+    }
+    const headTitle = rowCols.join(" / ") || "Row";
+    body.innerHTML = `<div class="nr-tbl-wrap"><table class="nr-tbl">
+      <thead><tr><th>${esc(headTitle)}</th>${colKeys.map((ck) => `<th class="num">${esc(ck)}</th>`).join("")}</tr></thead>
+      <tbody>${rowKeys.map((rk) => `<tr><td><b>${esc(rk)}</b></td>${colKeys.map((ck) => {
+        const v = grid.get(`${rk}|||${ck}`);
+        return `<td class="num">${v == null ? "–" : esc(fmt(v))}</td>`;
+      }).join("")}</tr>`).join("")}</tbody>
+    </table></div>`;
   }
 
   function renderTable(body, chart, data) {

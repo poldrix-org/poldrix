@@ -807,20 +807,38 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
                 "dimensions": cols, "metrics": [], "measure_formats": {}}
 
-    # 2. Big Number / KPI
+    # 2. Big Number / KPI (scalar OR trendline sparkline when x_axis / granularity_sqla present)
     if rpt.is_kpi(viz_type):
         raw_m = params.get("metric") or (params.get("metrics") or [None])[0]
         if not raw_m:
             raw_m = "count"
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
+        x_col = params.get("x_axis") or params.get("granularity_sqla")
+        if viz_type == "big_number" and x_col:
+            grain = params.get("time_grain_sqla") or None
+            x_expr, x_lbl = _compile_dim(x_col, grain=grain)
+            sql = (f"SELECT {x_expr} AS {_q(x_lbl)}, {m_expr} AS {_q(m_lbl)} "
+                   f"FROM {from_sql}{where_sql} GROUP BY 1 ORDER BY 1 ASC LIMIT {limit}")
+            return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+                    "dimensions": [x_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
         sql = f"SELECT {m_expr} AS {_q(m_lbl)} FROM {from_sql}{where_sql} LIMIT 1"
         return {"sql": sql, "catalog": catalog, "live": is_live, "limit": 1,
                 "dimensions": [], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
 
-    # 3. Heatmap (2 dimensions + 1 metric)
+    # 3. Heatmap (2 dimensions + 1 metric; supports both all_columns_x/y and x_axis + groupby[0])
     if viz_type == "heatmap_v2":
-        x_col = params.get("all_columns_x") or params.get("x_axis") or (params.get("groupby") or [None])[0]
-        y_col = params.get("all_columns_y") or (params.get("groupby") or [None, None])[1] if len(params.get("groupby") or []) > 1 else params.get("all_columns_y") or params.get("y_axis")
+        gb = list(params.get("groupby") or [])
+        x_col = params.get("all_columns_x") or params.get("x_axis") or (gb[0] if gb else None)
+        if params.get("all_columns_y"):
+            y_col = params["all_columns_y"]
+        elif params.get("y_axis"):
+            y_col = params["y_axis"]
+        elif (params.get("all_columns_x") or params.get("x_axis")) and gb:
+            y_col = gb[0]
+        elif len(gb) > 1:
+            y_col = gb[1]
+        else:
+            y_col = None
         if not x_col or not y_col:
             raise ApiError("Heatmap needs both an X column and a Y column.")
         raw_m = params.get("metric") or (params.get("metrics") or [None])[0] or "count"
@@ -831,6 +849,22 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
                f"FROM {from_sql}{where_sql} GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC LIMIT {limit}")
         return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
                 "dimensions": [x_lbl, y_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+
+    # 3b. Pivot Table (groupbyRows x groupbyColumns + metrics)
+    if viz_type == "pivot_table_v2":
+        row_dims = [_compile_dim(c) for c in (params.get("groupbyRows") or [])]
+        col_dims = [_compile_dim(c) for c in (params.get("groupbyColumns") or [])]
+        dims = row_dims + [d for d in col_dims if all(d[1] != r[1] for r in row_dims)]
+        raw_metrics = list(params.get("metrics") or []) or ([params["metric"]] if params.get("metric") else ["count"])
+        compiled_metrics = [_compile_metric(m, measures) for m in raw_metrics]
+        measure_formats = {lbl: fmt for _, lbl, fmt in compiled_metrics if fmt}
+        sel_parts = [f"{e} AS {_q(lbl)}" for e, lbl in dims] + [f"{e} AS {_q(lbl)}" for e, lbl, _ in compiled_metrics]
+        group_sql = (" GROUP BY " + ", ".join(str(i) for i in range(1, len(dims) + 1))) if dims else ""
+        order_sql = (" ORDER BY " + ", ".join(f"{i} ASC" for i in range(1, len(dims) + 1))) if dims else ""
+        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql}{order_sql} LIMIT {limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+                "dimensions": [lbl for _, lbl in dims], "metrics": [lbl for _, lbl, _ in compiled_metrics],
+                "measure_formats": measure_formats}
 
     # 4. Pie / Donut
     if viz_type == "pie":
@@ -856,6 +890,19 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
     dims: list[tuple[str, str]] = []
     if params.get("x_axis"):
         dims.append(_compile_dim(params["x_axis"], grain=grain))
+    elif viz_type == "table" and not params.get("groupby") and params.get("all_columns"):
+        # Legacy Superset table saved with all_columns but query_mode omitted
+        cols = [str(c).strip() for c in params["all_columns"] if str(c).strip()]
+        sel = ", ".join(_q(c) for c in cols) if cols else "*"
+        orders = []
+        for o in params.get("order_by_cols") or []:
+            parsed = _parse_order_by_col(o)
+            if parsed:
+                orders.append(f"{_q(parsed[0])} {'ASC' if parsed[1] else 'DESC'}")
+        order_sql = (" ORDER BY " + ", ".join(orders)) if orders else ""
+        sql = f"SELECT {sel} FROM {from_sql}{where_sql}{order_sql} LIMIT {limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+                "dimensions": cols, "metrics": [], "measure_formats": {}}
     for g in params.get("groupby") or []:
         g_name = g.get("column_name") if isinstance(g, dict) else str(g)
         if any(lbl == g_name for _, lbl in dims):

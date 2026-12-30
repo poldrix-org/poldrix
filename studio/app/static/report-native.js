@@ -769,6 +769,16 @@
         value: Number(r[1] || 0),
         _rawX: r[0],
       }));
+      const showLbls = p.show_labels !== false && p.show_values !== false;
+      const lblType = p.label_type || "key_percent";
+      const lblFmt = (d) => {
+        if (lblType === "key") return d.name;
+        if (lblType === "value") return fmt(d.value);
+        if (lblType === "percent") return `${d.percent}%`;
+        if (lblType === "key_value") return `${d.name}: ${fmt(d.value)}`;
+        if (lblType === "key_value_percent") return `${d.name}: ${fmt(d.value)} (${d.percent}%)`;
+        return `${d.name}: ${d.percent}%`;
+      };
       return {
         color: colors,
         tooltip: {
@@ -776,13 +786,17 @@
           trigger: "item",
           formatter: (d) => `<b>${esc(d.name)}</b><br>${esc(firstMetric || "Value")}: <b>${esc(fmt(d.value))}</b> (${d.percent}%)`,
         },
-        legend: { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 } },
+        legend: p.show_legend === false
+          ? { show: false }
+          : { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 } },
         series: [{
           type: "pie",
-          radius: ["42%", "72%"],
+          radius: ["40%", "68%"],
           center: ["50%", "45%"],
+          avoidLabelOverlap: true,
           itemStyle: { borderRadius: 4, borderColor: dark ? "#111827" : "#fff", borderWidth: 2 },
-          label: { show: rows.length <= 8, color: textCol, fontSize: 11.5, formatter: "{b}: {d}%" },
+          label: { show: showLbls, color: textCol, fontSize: 11.5, formatter: lblFmt },
+          labelLayout: { hideOverlap: true },
           data: seriesData,
         }],
       };
@@ -2017,7 +2031,7 @@
     document.getElementById("nr-wrap-bar-style").hidden = v !== "bar";
     document.getElementById("nr-wrap-subheader").hidden = !isKpi;
     document.getElementById("nr-wrap-bounds").hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
-    document.getElementById("nr-wrap-values").hidden = !(v === "bar" || v === "line" || v === "area" || v === "heatmap_v2");
+    document.getElementById("nr-wrap-values").hidden = !(v === "bar" || v === "line" || v === "area" || v === "heatmap_v2" || v === "pie");
     const logWrap = document.getElementById("nr-wrap-logaxis");
     if (logWrap) logWrap.hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
     document.getElementById("nr-wrap-bars").hidden = !isTable;
@@ -2202,6 +2216,9 @@
     } else if (short === "pie") {
       params.groupby = dim ? [dim] : [];
       params.metric = firstMetric;
+      const showLbls = document.getElementById("nr-f-values").checked;
+      params.show_labels = showLbls;
+      params.show_values = showLbls;
       delete params.metrics;
       delete params.x_axis;
       delete params.time_grain_sqla;
@@ -2612,7 +2629,9 @@
       const ymax = p.y_max != null ? p.y_max : bounds[1];
       document.getElementById("nr-f-ymin").value = ymin != null ? String(ymin) : "";
       document.getElementById("nr-f-ymax").value = ymax != null ? String(ymax) : "";
-      document.getElementById("nr-f-values").checked = !!(p.show_values || p.show_value);
+      document.getElementById("nr-f-values").checked = short === "pie"
+        ? (p.show_labels !== false && p.show_values !== false)
+        : !!(p.show_values || p.show_value);
       const logCb = document.getElementById("nr-f-logaxis");
       if (logCb) logCb.checked = !!(p.logAxis || p.log_axis);
       document.getElementById("nr-f-cellbars").checked = !!p.show_cell_bars;

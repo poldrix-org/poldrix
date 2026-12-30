@@ -1,4 +1,5 @@
 # package  advisory  why it stays (scripts/check-vulnerabilities.py; a line that isn't needed any more is named by it)
+bleach  GHSA-g75f-g53v-794x  moderate, no fixed version yet; transitive dep, Poldrix never calls bleach.linkify(parse_email=True)
 flask  GHSA-68rp-wp8r-4726  low; Superset 6.1's own version, a major version behind the fixed one
 lightgbm  GHSA-fhjh-xqqj-cjf5  no fixed version yet; reached by loading a crafted model file
 orjson  GHSA-8w9h-qcf8-jg86  no fixed version yet; Trino's client needs it, Poldrix's own code doesn't use it

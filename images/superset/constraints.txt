@@ -102,7 +102,7 @@ polyline==2.0.2
 prison==0.2.1
 prompt-toolkit==3.0.51
 psycopg2-binary==2.9.13
-pyarrow==23.0.1
+pyarrow==26.0.1
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
 pycparser==2.22

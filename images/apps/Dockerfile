@@ -10,7 +10,7 @@ ARG PIP_CONSTRAINT=/tmp/constraints.txt
 # Streamlit stays at 1.56: later versions can't listen on a Unix socket, which is how an app is kept to itself (runner.py).
 # It asks for Pillow <13, whose image decoders have critical vulnerabilities: 13 goes in after it, without that check.
 RUN grep -v '^pillow==' /tmp/constraints.txt > /tmp/constraints-first.txt \
- && PIP_CONSTRAINT=/tmp/constraints-first.txt pip install --no-cache-dir "streamlit==1.56.0" "plotly==5.24.1" "pyarrow==23.0.1" \
+ && PIP_CONSTRAINT=/tmp/constraints-first.txt pip install --no-cache-dir "streamlit==1.56.0" "plotly==5.24.1" "pyarrow==26.0.1" \
  && pip install --no-cache-dir --no-deps "pillow==13.0.0" \
  && python -c "import streamlit, plotly, pandas, altair"
 COPY runner.py sandbox.py compat.py theme.py /opt/apps/

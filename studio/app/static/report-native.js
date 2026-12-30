@@ -844,6 +844,9 @@
       rawCats = rows.map((r) => dimCount ? r[0] : "");
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
       const mIndices = cols.map((c, idx) => ({ name: c, idx })).slice(dimCount);
+      const rowTotals = isPercent ? rows.map((r) =>
+        mIndices.reduce((acc, m) => acc + Math.abs(Number(r[m.idx] || 0)), 0) || 1
+      ) : null;
       seriesList = mIndices.map((m) => ({
         name: m.name,
         type: eType,
@@ -853,8 +856,12 @@
         smooth: eType === "line" ? 0.15 : false,
         barMaxWidth: 42,
         symbolSize: eType === "scatter" ? 10 : 6,
-        label: showVal ? { show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11, formatter: (d) => fmt(d.value) } : undefined,
-        data: rows.map((r, i) => ({ value: r[m.idx] == null ? null : Number(r[m.idx]), _rawX: rawCats[i] })),
+        label: showVal ? { show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11, formatter: (d) => isPercent ? `${Math.round(d.value)}%` : fmt(d.value) } : undefined,
+        data: rows.map((r, i) => {
+          const v = r[m.idx];
+          if (v == null) return { value: null, _rawX: rawCats[i] };
+          return { value: isPercent ? (Number(v) / rowTotals[i]) * 100 : Number(v), _rawX: rawCats[i] };
+        }),
       }));
     }
 
@@ -2473,9 +2480,9 @@
         await populateColumns(existingChart.table_ref, {
           dim, dim2, kpiX: p.x_axis || p.granularity_sqla || "", rawCols: p.all_columns || [], rawSort,
         });
-        // Update baseline signature after column defaults settle
-        editState.lastQuerySig = querySignature(existingChart);
       }
+      // Match baseline query signature against the settled form so pure Format edits are 0ms Instant!
+      editState.lastQuerySig = querySignature(buildDraftChart());
     } else {
       const defSize = defaultSizeForViz("bar");
       editState = {
@@ -2532,7 +2539,26 @@
       }
     }
 
-    requestAnimationFrame(() => echartsById.forEach((inst) => inst.resize()));
+    syncDrawerHeight();
+    requestAnimationFrame(() => {
+      syncDrawerHeight();
+      echartsById.forEach((inst) => inst.resize());
+    });
+  }
+
+  function syncDrawerHeight() {
+    if (window.innerWidth <= 699) {
+      if (drawer) { drawer.style.height = ""; drawer.style.maxHeight = ""; }
+      if (slicerDrawer) { slicerDrawer.style.height = ""; slicerDrawer.style.maxHeight = ""; }
+      return;
+    }
+    [drawer, slicerDrawer].forEach((el) => {
+      if (!el || el.hidden) return;
+      const top = Math.max(0, Math.round(el.getBoundingClientRect().top));
+      const h = Math.max(320, window.innerHeight - top);
+      el.style.height = `${h}px`;
+      el.style.maxHeight = `${h}px`;
+    });
   }
 
   function closeDrawers(revert = true) {
@@ -2599,6 +2625,11 @@
         col: nextNum ? nextNum.name : "",
         origLabel: "",
       });
+      // When adding a 2nd series measure on a chart with Split-by set, clear Split-by so series stay unambiguous
+      const dim2Sel = document.getElementById("nr-f-dim2");
+      if (editState.metricRows.length > 1 && dim2Sel && dim2Sel.value && document.getElementById("nr-f-viz").value !== "table") {
+        dim2Sel.value = "";
+      }
       renderMetricRows();
       triggerLivePreview();
     });
@@ -2842,7 +2873,8 @@
     renderSlicerList();
     const tbl = document.getElementById("nr-sf-table").value;
     if (tbl) await populateSlicerCols(tbl);
-    requestAnimationFrame(() => echartsById.forEach((inst) => inst.resize()));
+    syncDrawerHeight();
+    requestAnimationFrame(() => { syncDrawerHeight(); echartsById.forEach((inst) => inst.resize()); });
   }
 
   async function populateSlicerCols(table) {
@@ -2951,7 +2983,11 @@
     });
     ro.observe(document.getElementById("nr-canvas"));
   }
-  window.addEventListener("resize", () => echartsById.forEach((inst) => { try { inst.resize(); } catch (_e) {} }));
+  window.addEventListener("resize", () => {
+    syncDrawerHeight();
+    echartsById.forEach((inst) => { try { inst.resize(); } catch (_e) {} });
+  });
+  window.addEventListener("scroll", syncDrawerHeight, { passive: true });
 
   document.querySelectorAll(".bar-buttons details.menu").forEach((d) => {
     d.addEventListener("toggle", () => {

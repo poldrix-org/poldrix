@@ -54,20 +54,23 @@
   }
 
   // ── draft and published ────────────────────────────────────────────────
-  let saved = D.draft || "", published = D.published || "", timer = null, saving = null, works = null;
-  const pub = $("ide-publish");
+  let saved = D.draft || "", published = D.published || "", timer = null, saving = null, works = null, ranOnce = false;
+  const pub = $("ide-publish"), cue = $("ide-code-cue");
   function state() {
     const s = $("ide-state"), v = ed.getValue();
     s.className = "ide-state";
-    if (v !== saved) s.textContent = "Saving…";
-    else if (!published) { s.textContent = "Draft · not published yet"; s.classList.add("draft"); }
-    else if (v === published) { s.textContent = "Published · up to date"; s.classList.add("ok"); }
-    else { s.textContent = "Draft · changes not published"; s.classList.add("draft"); }
+    if (v !== saved) { s.textContent = "Saving…"; if (cue) cue.textContent = "Saving draft…"; }
+    else {
+      if (!published) { s.textContent = "Draft · not published yet"; s.classList.add("draft"); }
+      else if (v === published) { s.textContent = "Published · up to date"; s.classList.add("ok"); }
+      else { s.textContent = "Draft · changes not published"; s.classList.add("draft"); }
+      if (cue) cue.textContent = "✓ Draft auto-saved · Ctrl+Enter to Run";
+    }
     // the one button that matters: what Publish would do
     const nothing = !v.trim() || isExample();
     pub.disabled = nothing || (!!published && v === published);
     pub.textContent = nothing || !published ? "Publish" : v === published ? "Published ✓" : "Publish changes";
-    pub.title = nothing ? "Nothing to publish yet" : v === published ? "Everyone who opens the app gets this version" : "Everyone who opens the app will get this version";
+    pub.title = nothing ? "Edit app.py or build with AI to enable Publish" : v === published ? "Everyone who opens the app gets this version" : "Everyone who opens the app will get this version";
     pub.classList.toggle("ready", !pub.disabled && works === v);
   }
   $("ide-state").addEventListener("click", () => {
@@ -93,7 +96,12 @@
       t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1;
       $(t.getAttribute("aria-controls")).hidden = !on;
     }
-    if (which === "code") { codeTab.classList.remove("changed"); ed.resize(); ed.focus(); }
+    if (cue) cue.hidden = which !== "code";
+    if (which === "code") {
+      codeTab.classList.remove("changed");
+      if (document.body.classList.contains("has-tour") && !document.body.classList.contains("tour-min") && !$("ide-body").classList.contains("no-chat")) fold(true, false);
+      ed.resize(); ed.focus();
+    }
   }
   tabs.forEach((t, i) => {
     t.addEventListener("click", () => show(t.id.slice(4)));
@@ -110,9 +118,9 @@
   frame.addEventListener("load", () => pane.classList.remove("loading"));
   function waiting(text) { frame.hidden = true; empty.hidden = false; $("ide-empty-text").textContent = text; }
   function preview() {
-    if (!ed.getValue().trim() || (isExample() && D.ai)) {
+    if (!ed.getValue().trim() || (isExample() && D.ai && !ranOnce)) {
       $("ide-phases").hidden = true; $("ide-elapsed").textContent = "";
-      waiting(D.ai ? "Tell the chat what the app should show. It appears here once it has run." : "Write the app in Code, then Run.");
+      waiting(D.ai ? "Tell the chat what the app should show, or switch to Code and press ▶ Run." : "Write the app in Code, then press ▶ Run.");
       return;
     }
     empty.hidden = true; frame.hidden = false; pane.classList.add("loading");
@@ -149,6 +157,7 @@
     problems.replaceChildren(...row);
   }
   async function run() {
+    ranOnce = true;
     await saveDraft(); if (saving) await saving;
     show("preview"); preview(); if (ed.getValue().trim()) check();
   }
@@ -219,6 +228,8 @@
   }
   const meta = (who, at) => el("div", `${who} · ${at}`, "ide-meta");
   function said(role, text, at) {
+    // Auto-hide the starter suggestion chips once a real conversation begins so chat stays clean
+    log.querySelectorAll(".ide-msg.intro .chips").forEach((c) => c.remove());
     const m = el("div", "", "ide-msg " + (role === "user" ? "me" : "ai"));
     const when = at ? new Date(at * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : clock();
     if (role === "user") { m.append(el("p", text), meta("You", when)); }
@@ -379,8 +390,10 @@
 
   // ── start ──────────────────────────────────────────────────────────────
   state(); lines(false); placeholder();
+  const startCode = new URLSearchParams(location.search).get("tab") === "code";
   let first = "";
   try { first = sessionStorage.getItem("app-ask:" + location.pathname) || ""; sessionStorage.removeItem("app-ask:" + location.pathname); } catch {}
-  if (first && form) ask(first);
+  if (startCode) { show("code"); preview(); }
+  else if (first && form) ask(first);
   else { preview(); if (ed.getValue().trim() && !(isExample() && D.ai)) check(); }
 })();

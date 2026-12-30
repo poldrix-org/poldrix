@@ -1,8 +1,14 @@
 /* The app builder (app_ide.html) and the app's page for viewers (app_view.html). */
 .ide { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; height: calc(100vh - 57px); height: calc(100dvh - 57px); position: relative; }
-.ide-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
-.ide-head .btn, .ide-head button { margin: 0; }
-.ide-name { field-sizing: content; font-weight: 650; font-size: 15px; border: 1px solid transparent; background: transparent; padding: 3px 6px; margin: 0; width: auto; min-width: 8ch; max-width: 32ch; }
+.ide-head { display: flex; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+.ide-head .btn, .ide-head button { margin: 0; white-space: nowrap; }
+.ide-name { field-sizing: content; font-weight: 650; font-size: 15px; border: 1px solid transparent; background: transparent; padding: 3px 6px; margin: 0; width: auto; min-width: 8ch; max-width: 24ch; }
+@media (min-width: 1280px) {
+  body.has-tour:not(.tour-min) .ide-head { gap: 5px; padding: 8px 10px; }
+  body.has-tour:not(.tour-min) .ide-head .ide-name { max-width: 15ch; font-size: 14px; }
+  body.has-tour:not(.tour-min) .ide-head .btn, body.has-tour:not(.tour-min) .ide-head button, body.has-tour:not(.tour-min) .ide-head summary.btn { padding: 3px 8px; font-size: 12.5px; }
+  body.has-tour:not(.tour-min) .ide-head .act-link { font-size: 12.5px; white-space: nowrap; }
+}
 .ide-name:hover { border-color: var(--border); background: var(--panel-2); } .ide-name:focus { border-color: var(--accent); background: var(--bg); }
 .ide-state { margin: 0; cursor: help; background: transparent; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
 .ide-state.draft { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
@@ -63,7 +69,8 @@
 .btn.ghost:hover, button.ghost:hover { background: var(--panel-2); color: var(--text); }
 .ide-help { left: 16px; right: auto; top: 46px; width: min(380px, 90vw); font-size: 13px; line-height: 1.45; padding: 10px 12px; }
 #ide-publish.ready { box-shadow: 0 0 0 3px var(--accent-soft); }
-#ide-publish:disabled { opacity: .65; }
+#ide-publish:disabled { background: var(--panel-2); color: var(--muted); border-color: var(--border); opacity: .85; cursor: not-allowed; }
+.ide-code-cue { font-size: 12px; margin-right: 6px; white-space: nowrap; }
 .badge.live { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
 .ide-meta { font-size: 11.5px; color: var(--muted); margin-top: 3px; } .ide-msg.ai .ide-meta { margin: 0 0 3px; }
 .ide-msg .chips { margin: 8px 0 0; } .ide-msg .chip { text-align: left; white-space: normal; }

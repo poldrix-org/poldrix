@@ -165,9 +165,12 @@ async def app_check(ctx: Ctx):
     x = _app(ctx)
     if not x:
         return False, "no app yet"
-    code = x["draft"] or x["code"]
-    ok = "poldrix_app.sql" in code
-    return ok, f"app “{x['name']}” reads your data" if ok else f"app “{x['name']}” doesn't read data with poldrix_app.sql yet"
+    code = x["draft"] or x["code"] or ""
+    if "poldrix_app.sql" not in code:
+        return False, f"app “{x['name']}” doesn't read data with poldrix_app.sql yet"
+    if "orders" not in code.lower():
+        return False, f"app “{x['name']}” is still on the starter example — wait for AI or paste the code into the Code tab"
+    return True, f"app “{x['name']}” reads sales.orders"
 
 
 async def app_do(ctx: Ctx):
@@ -182,8 +185,11 @@ def _reads(ctx: Ctx) -> int:
 
 
 async def open_check(ctx: Ctx):
+    ok_app, msg = await app_check(ctx)
+    if not ok_app:
+        return False, msg
     n = _reads(ctx)
-    return n > 0, f"the app read data as you {n} time{'s' if n != 1 else ''}" if n else "not opened yet: press Open the app ↗"
+    return n > 0, f"the app read data as you {n} time{'s' if n != 1 else ''}" if n else "not opened yet: press ▶ Run or Open draft ↗"
 
 
 async def open_do(ctx: Ctx):
@@ -287,17 +293,17 @@ TOUR = Tour(
         Step("app", "Describe the app",
              "<b>+ New item → App</b>. Call it <code>Sales explorer</code> and describe what it should show (below), then <b>Build it</b>.<br>"
              "The AI reads this workspace's tables, writes the app in Python (Streamlit), <b>tries it out as you</b>, fixes what fails, and puts it in "
-             "the preview. (No AI for you? Paste the code below into the <b>Code</b> tab.)",
-             where=app_page, highlight="#an-name, #an-ask, #an-go, #ide-prompt", snippet=lambda ctx: [("Name", APP), ("Description", ASK_FIRST), ("Or the code", first_code(ctx.vars["lh"]))],
-             check=app_check, do=app_do, fabric="Create an app (Rayfin: describe it)"),
+             "the preview. (Prefer code? Press <b>Start from code</b> and paste the code below into the <b>Code</b> tab.)",
+             where=app_page, highlight="#an-name, #an-ask, #an-go, #an-code, #ide-prompt", snippet=lambda ctx: [("Name", APP), ("Description", ASK_FIRST), ("Or the code", first_code(ctx.vars["lh"]))],
+             check=app_check, do=app_do, fabric="Create a data app"),
         Step("open", "Look at it",
              "The <b>Preview</b> is the app, live, <b>as you</b>: it reads with your rights. The strip under it says what trying it out showed. "
-             "<b>Code</b> has the app.py the AI wrote; change it and press <b>▶ Run</b> (Ctrl+Enter).",
-             where=app_page, highlight="#ide-frame, #ide-problems, #tab-code, #ide-run", check=open_check, do=open_do, fabric="Preview the app"),
+             "<b>Code</b> has the app.py; change it and press <b>▶ Run</b> (Ctrl+Enter).",
+             where=app_page, highlight="#tab-preview, #ide-frame, #ide-problems, #tab-code, #ide-run", check=open_check, do=open_do, fabric="Preview the app"),
         Step("interactive", "Change it by asking",
-             "In the chat, ask for more (below). The AI changes the app, keeps what you didn't ask to change, and tries it again. "
+             "In the chat, ask for more (below) — or paste the code below into the <b>Code</b> tab and press <b>▶ Run</b> (Ctrl+Enter). "
              "<code>st.cache_data</code> keeps each person's data for five minutes, so filters are instant.",
-             where=app_page, highlight="#ide-prompt, #ide-send", snippet=lambda ctx: [("Ask", ASK_MORE), ("Or the code", second_code(ctx.vars["lh"]))],
+             where=app_page, highlight="#ide-prompt, #ide-send, #tab-code, #ide-run", snippet=lambda ctx: [("Ask", ASK_MORE), ("Or the code", second_code(ctx.vars["lh"]))],
              check=interactive_check, do=interactive_do, fabric="Iterate on the app"),
         Step("publish", "Publish",
              "So far it's a <b>draft</b>: only builders see it, in the preview. <b>Publish</b> gives this version to everyone in the workspace: viewers "

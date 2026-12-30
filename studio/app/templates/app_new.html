@@ -18,25 +18,31 @@
   {% endif %}
   <p class="notice error" id="an-error" role="alert" hidden></p>
   <div class="actions" style="justify-content:flex-start;align-items:center"><button type="submit" id="an-go">{{ 'Build it' if ai_on else 'Create' }}</button>
-    {% if ai_on %}<small class="muted">It takes 1 to 4 minutes. You can change anything after.</small>{% endif %}</div>
+    {% if ai_on %}<button type="button" class="secondary" id="an-code">Start from code</button><small class="muted">Build with AI takes 1 to 4 minutes, or start directly in the Code tab.</small>{% endif %}</div>
 </form>
 <script>
 (() => {
   const $ = (i) => document.getElementById(i), form = $("app-new"), err = $("an-error");
   form.addEventListener("click", (e) => { const c = e.target.closest(".chip"), a = $("an-ask"); if (c && a) { a.value = c.dataset.s; a.focus(); } });
   form.addEventListener("htmx:afterRequest", (e) => { if (!e.detail.successful) $("an-ideas").replaceChildren(); });      // (only suggestions)
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault(); err.hidden = true; $("an-go").disabled = true;
+  async function createApp(withAi) {
+    err.hidden = true;
+    const nameEl = $("an-name");
+    if (!nameEl.reportValidity()) return;
+    $("an-go").disabled = true;
+    if ($("an-code")) $("an-code").disabled = true;
     try {
-      const r = await fetch(form.dataset.base, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: $("an-name").value})});
+      const r = await fetch(form.dataset.base, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: nameEl.value})});
       const b = await r.json().catch(() => ({error: `Studio answered ${r.status}.`}));
       if (!r.ok) { err.textContent = b.error; err.hidden = false; return; }
-      const ask = ($("an-ask") || {}).value || "";
+      const ask = withAi ? (($("an-ask") || {}).value || "") : "";
       try { if (ask.trim()) sessionStorage.setItem("app-ask:" + b.url, ask.trim()); } catch {}
-      location.href = b.url;
+      location.href = withAi ? b.url : b.url + (b.url.includes("?") ? "&" : "?") + "tab=code";
     } catch { err.textContent = "Studio can't be reached."; err.hidden = false; }
-    finally { $("an-go").disabled = false; }
-  });
+    finally { $("an-go").disabled = false; if ($("an-code")) $("an-code").disabled = false; }
+  }
+  form.addEventListener("submit", (e) => { e.preventDefault(); createApp(true); });
+  $("an-code")?.addEventListener("click", () => createApp(false));
 })();
 </script>
 {% endblock %}

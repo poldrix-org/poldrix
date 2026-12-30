@@ -45,8 +45,9 @@
         <button type="button" role="tab" id="tab-preview" aria-controls="pane-preview" aria-selected="true">Preview</button>
         <button type="button" role="tab" id="tab-code" aria-controls="pane-code" aria-selected="false" tabindex="-1">Code</button>
         <span style="flex:1"></span>
+        <small class="ide-code-cue muted" id="ide-code-cue" hidden>Draft auto-saved · Ctrl+Enter to Run</small>
         <a class="btn secondary small" id="ide-open-draft" href="/w/{{ P }}/apps/{{ x.id }}/open?draft=1" target="_blank" rel="noopener" title="The draft in a tab of its own">Open draft ↗</a>
-        <button type="button" class="secondary small" id="ide-run" title="Run the draft again and check it works (Ctrl+Enter)">↻ Run</button>
+        <button type="button" class="secondary small" id="ide-run" title="Save and run the draft (Ctrl+Enter)">▶ Run</button>
       </div>
       <div class="ide-pane" id="pane-preview" role="tabpanel" aria-labelledby="tab-preview">
         <iframe id="ide-frame" class="app-frame" title="Preview of the draft" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"></iframe>

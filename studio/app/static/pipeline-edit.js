@@ -1068,7 +1068,7 @@
     pane.append(el("div", {class: "pe-body"}, main, side));
   }
   function triggerPane() {
-    const n = el("input", {placeholder: "nightly refresh", required: true}); n.value = name;
+    const n = el("input", {id: "pe-name", placeholder: "nightly refresh", required: true}); n.value = name;
     n.addEventListener("input", () => { name = n.value; });
     const sched = (e0, k) => {
       const sc = document.getElementById("pe-sched").content.firstElementChild.cloneNode(true);

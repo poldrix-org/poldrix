@@ -81,7 +81,7 @@ def nb2(lh):
 
 
 def code_of(pairs):
-    return "\n\n# ── next cell ──\n".join(s for k, s in pairs[2:] if k == "code")
+    return "\n\n# ── next cell ──\n".join(s for k, s in pairs[1:] if k == "code")
 
 
 async def lakehouse_check(ctx: Ctx):
@@ -268,19 +268,24 @@ TOUR = Tour(
              check=load_check, do=load_do, fabric="… → Load to Tables → New table"),
         Step("notebooks", "Two notebooks",
              "Fabric's tutorial imports two notebooks: one turns the raw parquet into tables, one builds the "
-             "aggregates. Create both (+ New item → Notebook, on <code>{lh}</code>) named "
-             "<code>01 - Create Delta Tables</code> and <code>02 - Data Transformation - Business Aggregates</code>, "
-             "and paste each one's code from below (or let the tour write both for you). The only change from Fabric "
+             "aggregates. Create both (+ New item → Notebook, on <code>{lh}</code>) using the exact names below, "
+             "and paste each one's code (or let the tour write both for you). The only change from Fabric "
              "is the first cell, which attaches the lakehouse. They can't run yet: the raw data comes next.",
              where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]',
-             snippet=lambda ctx: [("Notebook 01 (PySpark)", code_of(nb1(ctx.vars["lh"]))), ("Notebook 02 (PySpark)", code_of(nb2(ctx.vars["lh"])))],
+             snippet=lambda ctx: [
+                 ("Notebook 01: Name", NB1[:-6]),
+                 ("Notebook 01: Code (PySpark)", code_of(nb1(ctx.vars["lh"]))),
+                 ("Notebook 02: Name", NB2[:-6]),
+                 ("Notebook 02: Code (PySpark + %%sql cell)", code_of(nb2(ctx.vars["lh"]))),
+             ],
              check=notebooks_check, do=notebooks_do, fabric="Import notebook ×2"),
         Step("pipeline", "A pipeline: copy, then the notebooks",
-             "A <b>pipeline</b> chains the work. Create one (+ New item → Pipeline) called <code>WWI end-to-end</code> "
-             "with three steps: <b>Copy data</b> from <code>" + RAW + "</code> to <code>Files/wwi-raw-data/full</code> "
-             "on <code>{lh}</code>, then <b>Notebook</b> 01, then <b>Notebook</b> 02. It runs as the workspace's own "
-             "identity, so it can be scheduled.",
-             where="/w/{pid}/pipelines/new", highlight="#pe-canvas, #pe-save",
+             "A <b>pipeline</b> chains the work. Name it <code>WWI end-to-end</code>, then click <b>+ Add step</b> "
+             "to add three steps in order: <b>Copy data</b> (from the Azure Blob URL below to <code>Files/wwi-raw-data/full</code> "
+             "on <code>{lh}</code>), then <b>Notebook</b> 01, then <b>Notebook</b> 02, and press <b>Create pipeline</b>. "
+             "It runs as the workspace's own identity, so it can be scheduled.",
+             where="/w/{pid}/pipelines/new", highlight=".pl-add, #pe-name",
+             snippet=[("Pipeline name", PIPELINE), ("Copy source URL", RAW), ("Copy target folder", "Files/wwi-raw-data/full")],
              check=pipeline_check, do=pipeline_do, fabric="Data pipeline: Copy data (Azure Blob) + Notebook activities"),
         Step("run", "Run the pipeline",
              "Open the pipeline and <b>Run now</b>. Each step's state shows live in the list of steps; click one for its "
@@ -288,14 +293,17 @@ TOUR = Tour(
              where=lambda ctx: f"/w/{{pid}}/pipelines/{ctx.state['pipeline']}" if ctx.state.get("pipeline") else "/w/{pid}",
              highlight='form[action$="/run"] button', check=run_check, do=run_do, fabric="Run, Monitor"),
         Step("sql", "Ask with SQL",
-             "Open the lakehouse's <b>SQL</b> pane, run the query below (profit per state), and <b>Save as query…</b>.",
-             where="/w/{pid}/lh/{lh}?pane=sql&lens=sql", highlight=LH_SQL_SAVE, snippet=QUERY_SQL, snippet_label="SQL",
+             "Open the lakehouse's <b>SQL</b> pane, run the query below (profit per state), and click <b>Save as query…</b> "
+             "(e.g. <code>Profit by state</code>).",
+             where="/w/{pid}/lh/{lh}?pane=sql&lens=sql", highlight=LH_SQL_SAVE,
+             snippet=[("Query name", QUERY), ("SQL", QUERY_SQL)],
              check=query_check, do=query_do, fabric="SQL analytics endpoint → New SQL query"),
         Step("report", "Build the report",
-             "Create a report called <code>WWI sales</code> and <b>+ Add chart</b> on "
-             "<code>dbo.aggregate_sale_by_date_city</code>: profit by month (line), by state (bar), sales by territory (pie).",
+             "Create a report called <code>WWI sales</code>, then press <b>+ Add chart</b> (top bar) to add at least <b>2 charts</b> "
+             "on <code>dbo.aggregate_sale_by_date_city</code> (e.g. line chart of <code>sumofprofit</code> by <code>date</code>, "
+             "bar chart by <code>stateprovince</code>, or pie by <code>salesterritory</code>).",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart, form[action$="/reports"]', check=report_check, do=report_do,
-             fabric="Power BI report (semantic model → report)"),
+             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title",
+             check=report_check, do=report_do, fabric="Power BI report (semantic model → report)"),
     ],
 )

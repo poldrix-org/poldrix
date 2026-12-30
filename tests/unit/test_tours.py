@@ -102,9 +102,9 @@ def test_every_notebook_a_step_asks_for_is_shown():
     from app.tours import datascience as ds, lakehouse as lhs
     for tour, names in ((lhs, ["Notebook 01", "Notebook 02"]), (ds, None)):
         ctx = type("C", (), {"vars": {"lh": "mylh"}, "ws": "W", "pid": "p", "state": {}, "fmt": lambda self, x: x})()
-        got = tours.snippets(ctx, next(s for s in tour.TOUR.steps if s.id == "notebooks"))
+        got = [(a, code) for a, code in tours.snippets(ctx, next(s for s in tour.TOUR.steps if s.id == "notebooks")) if len(code) > 100]
         want = names or [n.removesuffix(".ipynb") for n in ds._nbs(ctx)]
-        assert len(got) == len(want) > 1 and all(a.startswith(w) and len(code) > 100 for (a, code), w in zip(got, want))
+        assert len(got) == len(want) > 1 and all(a.startswith(w) for (a, _), w in zip(got, want))
 
 
 def test_semantic_model_parts():

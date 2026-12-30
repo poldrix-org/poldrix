@@ -71,7 +71,7 @@
   })();</script>
 </div>
 {% endif %}
-<table class="items panel">
+<table class="items panel files-table">
   <thead><tr><th>Name</th><th class="num">Size</th><th>Modified</th><th></th></tr></thead>
   <tbody>{% for f in files if f.name != '.keep' %}
     <tr><td class="name">{% if f.dir %}<a href="#" hx-get="{{ base }}/files?path={{ f.path | urlencode }}" hx-target="#pane">{{ icon('folder', 'sm') }} {{ f.name }}</a>{% if f.shortcut %} <span class="badge" title="Shortcut to {{ f.shortcut }}">↗ {{ f.shortcut }}</span>{% endif %}

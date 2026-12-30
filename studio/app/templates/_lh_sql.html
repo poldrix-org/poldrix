@@ -9,8 +9,8 @@
       <div class="menu-list"><form method="post" action="/w/{{ P }}/queries" id="lhq-save">
         <label>Name <input name="name" required maxlength="100" placeholder="e.g. Revenue per month"></label>
         <input type="hidden" name="target" value="lakehouse:{{ catalog }}"><input type="hidden" name="mode" id="lhq-mode" value="sql"><input type="hidden" name="spec" id="lhq-spec">
-        <small class="muted">A query item of the workspace, with what's in the editor (blocks or SQL).</small>
-        <button type="submit" class="secondary">Save</button></form></div></details>
+        <small class="muted" style="display:block;margin:4px 0 10px">A query item of the workspace, with what's in the editor (blocks or SQL).</small>
+        <button type="submit">Save</button></form></div></details>
     <details class="menu item-menu"><summary role="button" class="btn secondary" aria-label="More actions for this query" title="More actions">⋯</summary>
       <div class="menu-list"><button type="button" class="small secondary" id="lh-sql-link">Copy link</button>
         <small class="muted">Opens this editor on {{ catalog }} with this SQL, for people who can open this workspace. Nothing runs until Run.</small></div></details>

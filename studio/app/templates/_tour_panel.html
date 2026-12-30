@@ -12,6 +12,7 @@
       <button type="button" class="icon-btn" title="Leave the tour (resume it any time from Tours)" hx-post="{{ R }}/exit">×</button>
     </div>
   </div>
+  <div class="tour-scroll">
   {% if i == 0 and t.intro %}<p class="tour-intro">{{ t.intro | tourhtml }}</p>{% endif %}
   <h3 class="tour-title"><small class="muted">{{ i + 1 }}.</small> {{ step.title }}</h3>
   <div class="tour-body">{{ body | tourhtml }}</div>
@@ -50,15 +51,16 @@
     <small>{{ '✓ ' if result.ok else ('⏳ ' if running else '') }}{{ result.detail | tourhtml }}</small>
   </div>
   {% endif %}
+  {% if i + 1 == n and t.outro and step.id in done %}<p class="tour-intro">{{ t.outro | tourhtml }}</p>{% endif %}
+  </div>
   <div class="tour-nav">
     {% if i > 0 %}<button type="button" class="small secondary" hx-post="{{ R }}/step" hx-vals='{{ {"step": i - 1} | tojson }}' hx-target="#tour-dock">← Back</button>{% else %}<span></span>{% endif %}
     {% if i + 1 < n %}
     <button type="button" class="small{{ '' if step.id in done or not step.check else ' secondary' }}" hx-post="{{ R }}/step" hx-vals='{{ {"step": i + 1} | tojson }}' hx-target="#tour-dock">{{ 'Next →' if step.id in done or not step.check else 'Skip →' }}</button>
     {% else %}
-    <button type="button" class="small" hx-post="{{ R }}/exit" hx-vals='{"finished": "1"}'>Finish tour</button>
+    <button type="button" class="small{{ '' if step.id in done or not step.check else ' secondary' }}" hx-post="{{ R }}/exit" hx-vals='{"finished": "1"}'>Finish tour</button>
     {% endif %}
   </div>
-  {% if i + 1 == n and t.outro and step.id in done %}<p class="tour-intro">{{ t.outro | tourhtml }}</p>{% endif %}
   <details class="tour-steps"><summary><small>All steps ({{ done | length }}/{{ n }} done)</small></summary>
     <ol>{% for s in t.steps %}<li class="{{ 'ok' if s.id in done }}{{ ' here' if loop.index0 == i }}">
       <a href="#" hx-post="{{ R }}/step" hx-vals='{{ {"step": loop.index0} | tojson }}' hx-target="#tour-dock">{{ s.title }}</a>{% if s.id in done %} ✓{% endif %}</li>{% endfor %}</ol>

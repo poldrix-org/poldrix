@@ -40,7 +40,7 @@
     </form>
   {% elif type == 'report' %}
     <form method="post" action="/w/{{ P }}/reports">
-      <label>Dashboard title <input name="title" required autofocus placeholder="Sales overview"></label>
+      <label>Report title <input name="title" required autofocus placeholder="Sales overview"></label>
       <button type="submit">Create and open</button>
     </form>
     {% if my_dashboards %}

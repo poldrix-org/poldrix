@@ -302,8 +302,9 @@
     card.dataset.height = String(slot.height);
     card.dataset.row = String(rIdx);
     const pxH = unitHeightPx(slot.height, chart.viz_type);
+    const isKpi = String(chart.viz_type || "").startsWith("big_number");
     card.style.gridColumn = `span ${slot.width}`;
-    card.style.height = `${pxH}px`;
+    if (!isKpi) card.style.height = `${pxH}px`;
     card.style.minHeight = `${pxH}px`;
 
     const head = document.createElement("header");

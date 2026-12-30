@@ -301,8 +301,10 @@
     card.dataset.width = String(slot.width);
     card.dataset.height = String(slot.height);
     card.dataset.row = String(rIdx);
+    const pxH = unitHeightPx(slot.height, chart.viz_type);
     card.style.gridColumn = `span ${slot.width}`;
-    card.style.minHeight = `${unitHeightPx(slot.height, chart.viz_type)}px`;
+    card.style.height = `${pxH}px`;
+    card.style.minHeight = `${pxH}px`;
 
     const head = document.createElement("header");
     head.className = "nr-card-head";
@@ -647,7 +649,7 @@
     const eType = viz === "echarts_timeseries_bar" ? "bar"
       : (viz === "echarts_timeseries_scatter" || viz === "scatter") ? "scatter" : "line";
     const isArea = viz === "echarts_area";
-    const showVal = !!p.show_values;
+    const showVal = !!(p.show_values || p.show_value);
 
     // Pivot if we have 2 dimensions (x + series split) and 1 metric
     let categories = [];
@@ -728,10 +730,15 @@
         formatter: (v) => String(v).length > 22 ? String(v).slice(0, 20) + "…" : v,
       },
     };
+    const bounds = Array.isArray(p.y_axis_bounds) ? p.y_axis_bounds : [null, null];
+    const yMinRaw = (p.y_min !== undefined && p.y_min !== "" && p.y_min !== null) ? p.y_min : bounds[0];
+    const yMaxRaw = (p.y_max !== undefined && p.y_max !== "" && p.y_max !== null) ? p.y_max : bounds[1];
+    const truncY = !!(p.truncateYAxis || p.truncate_y_axis) || (eType === "line" && yMinRaw == null && !isStacked && !isArea);
     const valAxis = {
       type: "value",
-      min: p.y_min !== undefined && p.y_min !== "" && p.y_min !== null ? Number(p.y_min) : (isPercent ? 0 : undefined),
-      max: p.y_max !== undefined && p.y_max !== "" && p.y_max !== null ? Number(p.y_max) : (isPercent ? 100 : undefined),
+      scale: truncY && yMinRaw == null && !isPercent,
+      min: yMinRaw != null && yMinRaw !== "" ? Number(yMinRaw) : (isPercent ? 0 : undefined),
+      max: yMaxRaw != null && yMaxRaw !== "" ? Number(yMaxRaw) : (isPercent ? 100 : undefined),
       splitLine: { lineStyle: { color: gridLine } },
       axisLabel: { color: mutedCol, fontSize: 11.5, formatter: (v) => isPercent ? `${v}%` : fmt(v) },
     };
@@ -1044,6 +1051,7 @@
         const newPx = Math.max(110, startPxH + dy);
         curH = Math.max(14, Math.min(140, Math.round(newPx / 6.4)));
         card.style.gridColumn = `span ${curCols}`;
+        card.style.height = `${newPx}px`;
         card.style.minHeight = `${newPx}px`;
         const inst = echartsById.get(String(cid));
         if (inst) inst.resize();

@@ -203,14 +203,14 @@ TOUR = Tour(
              where="/w/{pid}", check=nb_check, do=nb_do,
              fabric="Open the AIsample - Fraud Detection notebook"),
         Step("train", "Run it: data, training, registration",
-             "<b>All the data</b> (recommended, about 5 minutes): press <b>Run as a job</b>, or <b>Do this step for me</b>. It runs on the platform with 3.5 GB of memory.<br>"
-             "<b>A sample, cell by cell</b>: set <code>IS_SAMPLE = True</code> under Step 2, save, and press <b>▶ Run all</b>. That uses 50,000 rows, "
-             "as your own notebook server has 2 GB.<br>The notebook downloads "
+             "Press <b>Run as a job</b>, or <b>Do this step for me</b>: it runs on the platform with 3.5 GB of memory, in about 5 minutes. "
+             "(<b>▶ Run all</b> runs it on your own notebook server, which has 2 GB on a small installation: too little for this one, even with "
+             "<code>IS_SAMPLE = True</code>. With 4 GB or more it works.)<br>The notebook downloads "
              "<code>creditcard.csv</code> (150 MB) into <code>Files/fraud-detection/raw</code>, explores it, splits it, "
              "applies SMOTE to the training part, trains two LightGBM models in MLflow runs <code>raw_data</code> and "
              "<code>smote_data</code>, logs AUROC/AUPRC and confusion matrices, and registers both as "
              "<code>" + fc.MODEL + "</code> (versions 1 and 2; a later run adds two more).",
-             where=nb_url, highlight='#nb-run-now button, [data-nb="run-all"]', check=train_check, do=train_do, fabric="Steps 2–5: load, EDA, train and evaluate, register"),
+             where=nb_url, highlight='#nb-run-now button', check=train_check, do=train_do, fabric="Steps 2–5: load, EDA, train and evaluate, register"),
         Step("compare", "Compare the runs in MLflow",
              "When the run of the previous step is done, open the experiment <code>" + fc.EXPERIMENT + "</code> from the workspace: both runs side "
              "by side, each with its <code>ConfusionMatrix.png</code>. The ML model <code>" + fc.MODEL + "</code> has a version from each. "

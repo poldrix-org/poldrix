@@ -28,7 +28,7 @@ report.
 | 1 | Workspace, lakehouse attached to the notebook | **+ New item → Lakehouse** |
 | 2 | `%pip install imblearn` | **+ New item → Environment** → *The workspace's own* → **Edit**: `lightgbm>=4.5`, `imbalanced-learn>=0.13` |
 | 3 | Open the *AIsample - Fraud Detection* notebook | **+ New item → Notebook** (the tour writes it) |
-| 4 | Steps 2–5: load, EDA, train (raw + SMOTE), evaluate, register | the notebook page's **Run as a job** (all the data, about 5 minutes), or **Run all** on a sample (`IS_SAMPLE = True`) |
+| 4 | Steps 2–5: load, EDA, train (raw + SMOTE), evaluate, register | the notebook page's **Run as a job** (all the data, about 5 minutes) |
 | 5 | Experiment → compare runs | the experiment item opens MLflow inside Studio |
 | 6 | Step 6: PREDICT, save to the lakehouse | the notebook's last cells |
 | 7 | (schedule) | notebook page → **Schedule…** |
@@ -58,8 +58,10 @@ mlflow = poldrix.mlflow(workspace="Fraud detection tutorial")   # Fabric: MLflow
 - `write.format("delta").save("Files/…/batch_predictions")` writes Parquet (no Delta here). One
   cell is added so the report has a table: `save("Tables/fraud_predictions")` → `dbo.fraud_predictions`.
 - The run needs about 3 GB of memory (the whole dataset in pandas, and SMOTE doubles the training
-  set). On a small server, or in an interactive notebook, set `IS_SAMPLE = True` in the
-  cell under "Step 2: Load the data": it takes 50,000 rows (about 85 frauds: enough for SMOTE; Fabric's 5,000 has too few).
+  set). **Run as a job** gives it 3.5 GB. Your own notebook
+  server has 2 GB on a 16 GB installation: too little, also for a sample (measured: Spark is stopped partway).
+  With `NOTEBOOK_MEM_LIMIT=4G` or more, `IS_SAMPLE = True` under "Step 2: Load the data" runs 50,000 rows
+  cell by cell (about 85 frauds: enough for SMOTE; Fabric's 5,000 has too few).
 
 ## Check it
 

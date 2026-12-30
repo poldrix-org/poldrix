@@ -737,6 +737,8 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
                 vals = [v for v in vals if v is not None and v != ""]
                 if vals:
                     clauses.append(f"{_q(subj)} {op} ({', '.join(_lit(v) for v in vals)})")
+            elif op == "ILIKE":
+                clauses.append(f"LOWER(CAST({_q(subj)} AS VARCHAR)) LIKE LOWER({_lit(comp)})")
             else:
                 sql_op = "=" if op == "==" else op
                 clauses.append(f"{_q(subj)} {sql_op} {_lit(comp)}")
@@ -773,6 +775,8 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             elif grain in GRAIN_TO_UNIT and isinstance(val, str):
                 # Compare truncated timestamp/date cleanly via CAST
                 clauses.append(f"CAST({lhs} AS VARCHAR) LIKE {_lit(val[:19] + '%')}")
+            elif op == "ILIKE":
+                clauses.append(f"LOWER(CAST({lhs} AS VARCHAR)) LIKE LOWER({_lit(val)})")
             else:
                 clauses.append(f"{lhs} {sql_op} {_lit(val)}")
 

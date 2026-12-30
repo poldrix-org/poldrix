@@ -204,3 +204,26 @@ def test_native_report_templates_compile():
     from app.web.common import tpl
     for name in ("report_native.html", "report_native_embed.html", "_report_native_body.html"):
         tpl.env.get_template(name)
+
+
+def test_temporal_helper_and_ilike_filter_compilation():
+    from app.web.report_page import _temporal
+    assert _temporal("date") is True
+    assert _temporal("timestamp(3) with time zone") is True
+    assert _temporal("timestamptz") is True
+    assert _temporal("varchar") is False
+    assert _temporal("decimal(13,2)") is False
+
+    c = nr.compile_chart_sql(
+        "lh.dbo.deals", "echarts_timeseries_bar",
+        {
+            "x_axis": "region",
+            "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Sum amount"}],
+            "adhoc_filters": [
+                {"expressionType": "SIMPLE", "subject": "customer", "operator": "ILIKE", "comparator": "%acme%", "clause": "WHERE"},
+                {"expressionType": "SIMPLE", "subject": "amount", "operator": ">", "comparator": 1000, "clause": "WHERE"},
+            ],
+        },
+    )
+    assert 'LOWER(CAST("customer" AS VARCHAR)) LIKE LOWER(\'%acme%\')' in c["sql"]
+    assert '"amount" > 1000' in c["sql"]

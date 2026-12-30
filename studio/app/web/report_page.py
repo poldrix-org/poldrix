@@ -352,7 +352,12 @@ async def report_columns(pid: str, dash_id: int, table: str, user: User = Depend
 
 
 def _numeric(trino_type: str) -> bool:
-    return trino_type.split("(")[0] in ("tinyint", "smallint", "integer", "bigint", "real", "double", "decimal", "numeric", "double precision")
+    return trino_type.split("(")[0].strip().lower() in ("tinyint", "smallint", "integer", "bigint", "real", "double", "decimal", "numeric", "double precision")
+
+
+def _temporal(trino_type: str) -> bool:
+    base = trino_type.split("(")[0].strip().lower()
+    return base in ("date", "timestamp", "timestamp with time zone", "timestamp without time zone", "timestamptz", "time", "time with time zone", "time without time zone")
 
 
 @router.post("/w/{pid}/report/{dash_id}/charts")
@@ -379,15 +384,17 @@ async def report_add_chart(request: Request, pid: str, dash_id: int, user: User 
                         raise ApiError(f"There's no {tbl} in this workspace's eventhouse.")
                 elif lakefiles.project_of(lh) is None:
                     raise ApiError(f"There's no lakehouse {lh[:80]}.")
-                check = await nr.validate_chart_query(user, pid, table_ref, viz_type, params)
-                if check.get("error"):
-                    raise ApiError("The chart's query failed, so it wasn't added: " + rpt.chart_error(str(check["error"])))
+                res = await nr.run_chart_query(user, pid, {"viz_type": viz_type, "table_ref": table_ref, "params": params})
+                if res.get("error"):
+                    raise ApiError("The chart's query failed, so it wasn't added: " + rpt.chart_error(str(res["error"])))
+                check = {"rows": res["rowcount"], "sample": [dict(zip(res["columns"], r)) for r in res["rows"][:5]], "error": None}
             else:
+                res = {"columns": [], "rows": [], "rowcount": 0, "sql": None, "dimensions": [], "metrics": [], "measure_formats": {}, "elapsed_ms": 0, "error": None}
                 check = {"rows": 0, "sample": [], "error": None}
             cid = nr.create_chart(dash_id, name, viz_type, table_ref, params)
             if body.get("width") or body.get("height"):
                 nr.resize_chart(dash_id, cid, int(body.get("width") or rpt.CHART_WIDTH), int(body.get("height") or 0))
-            return JSONResponse({"chart": nr.get_chart(dash_id, cid), "spec": nr.report_spec_for_ui(dash_id, pid), "check": check})
+            return JSONResponse({"chart": nr.get_chart(dash_id, cid), "spec": nr.report_spec_for_ui(dash_id, pid), "check": check, "data": res})
         except ApiError as e:
             return _json_error(e)
 
@@ -532,9 +539,38 @@ async def native_table_columns(pid: str, dash_id: int, table: str, user: User = 
             for m in semantic.measures_of(*parts)
         ]
         return JSONResponse({
-            "columns": [{"name": c["name"], "type": c["type"], "numeric": _numeric(c["type"])} for c in cols],
+            "columns": [{"name": c["name"], "type": c["type"], "numeric": _numeric(c["type"]), "temporal": _temporal(c["type"])} for c in cols],
             "measures": measures,
         })
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.post("/w/{pid}/report/{dash_id}/charts/preview")
+async def native_preview_chart(request: Request, pid: str, dash_id: int, user: User = Depends(current_user)):
+    """Non-destructive live preview query for the Chart Inspector (does not persist changes)."""
+    try:
+        await _writer(user, pid)
+        if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) or not nr.is_native(dash_id):
+            raise ApiError("This report isn't part of the workspace.")
+        body = await _asked(request)
+        viz_type = str(body.get("viz_type") or "echarts_timeseries_bar").strip()
+        table_ref = str(body.get("table_ref") or "").strip()
+        params = body.get("params") if isinstance(body.get("params"), dict) else {}
+        filters = body.get("filters") if isinstance(body.get("filters"), list) else None
+        if viz_type not in ("markdown", "note"):
+            if not table_ref or table_ref.count(".") != 2:
+                raise ApiError("Pick a table for this chart.")
+            lh, schema, tbl = table_ref.split(".")
+            if lh == rpt.LIVE:
+                if schema != "public" or tbl not in await rt.relations(pid):
+                    raise ApiError(f"There's no {tbl} in this workspace's eventhouse.")
+            elif lakefiles.project_of(lh) is None:
+                raise ApiError(f"There's no lakehouse {lh[:80]}.")
+        res = await nr.run_chart_query(user, pid, {"viz_type": viz_type, "table_ref": table_ref, "params": params}, extra_filters=filters)
+        if res.get("error"):
+            res = {**res, "error": rpt.chart_error(str(res["error"]))}
+        return JSONResponse(res)
     except ApiError as e:
         return _json_error(e)
 
@@ -562,17 +598,19 @@ async def native_update_chart(request: Request, pid: str, dash_id: int, chart_id
                     raise ApiError(f"There's no {tbl} in this workspace's eventhouse.")
             elif lakefiles.project_of(lh) is None:
                 raise ApiError(f"There's no lakehouse {lh[:80]}.")
-            check = await nr.validate_chart_query(user, pid, table_ref, viz_type, params)
-            if check.get("error"):
-                raise ApiError("The chart's query failed, so it wasn't saved: " + rpt.chart_error(str(check["error"])))
+            res = await nr.run_chart_query(user, pid, {"viz_type": viz_type, "table_ref": table_ref, "params": params})
+            if res.get("error"):
+                raise ApiError("The chart's query failed, so it wasn't saved: " + rpt.chart_error(str(res["error"])))
+            check = {"rows": res["rowcount"], "sample": [dict(zip(res["columns"], r)) for r in res["rows"][:5]], "error": None}
         else:
+            res = {"columns": [], "rows": [], "rowcount": 0, "sql": None, "dimensions": [], "metrics": [], "measure_formats": {}, "elapsed_ms": 0, "error": None}
             check = {"rows": 0, "sample": [], "error": None}
         updated = nr.update_chart(
             dash_id, chart_id, name=name, viz_type=viz_type, table_ref=table_ref, params=params,
             width=int(body["width"]) if body.get("width") else None,
             height=int(body["height"]) if body.get("height") else None,
         )
-        return JSONResponse({"chart": updated, "spec": nr.report_spec_for_ui(dash_id, pid), "check": check})
+        return JSONResponse({"chart": updated, "spec": nr.report_spec_for_ui(dash_id, pid), "check": check, "data": res})
     except ApiError as e:
         return _json_error(e)
 

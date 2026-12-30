@@ -485,6 +485,15 @@ async def notebook_exists(ctx: Ctx, name: str) -> bool:
     return any(f["name"] == n for f in await nbstore.list_files(ctx.pid))
 
 
+async def notebook_has(ctx: Ctx, name: str, *said: str) -> bool:
+    """Whether the notebook's code has each of these (one made by hand is empty until its code is pasted and saved)."""
+    from .. import nbstore
+    n = name if name.endswith(".ipynb") else name + ".ipynb"
+    raw = json.loads((await nbstore.read(ctx.pid, n))[0])
+    code = "\n".join("".join(c.get("source") or "") for c in raw.get("cells", [])).lower()
+    return all(s.lower() in code for s in said)
+
+
 async def write_notebook(ctx: Ctx, name: str, pairs: list[tuple[str, str]], lh: str) -> str:
     from .. import mcp_server as m
     r = await m.write_notebook(ctx.pid, name, nb_cells(pairs), lakehouse=lh)

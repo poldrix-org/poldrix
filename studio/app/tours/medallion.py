@@ -8,7 +8,7 @@ in lineage order by a scheduled pipeline, queried with SQL and shown in a report
 from urllib.parse import quote
 
 from . import (LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, last_run_ok, metric, nb_cells, notebook_exists,
-               pipeline_by_name, report_has_charts, run_calls, run_notebook_bg, run_state, table_rows, workspace_calls,
+               notebook_has, pipeline_by_name, report_has_charts, run_calls, run_notebook_bg, run_state, table_rows, workspace_calls,
                write_notebook)
 
 SRC = "https://raw.githubusercontent.com/microsoft/fabric-samples/main/docs-samples/data-engineering/MaterializedLakeViews/tutorial"
@@ -257,7 +257,9 @@ async def notebook_check(ctx: Ctx):
         return False, "no notebook with the lake views yet"
     ctx.state["notebook"] = NOTEBOOK
     ctx.save()
-    return True, f"notebook {NOTEBOOK[:-6]} is in the workspace"
+    if not await notebook_has(ctx, NOTEBOOK, "materialized lake view"):
+        return False, f"notebook {NOTEBOOK[:-6]} is there, without the lake views yet: paste the cell and save (Ctrl+S)"
+    return True, f"notebook {NOTEBOOK[:-6]} has the lake views"
 
 
 async def notebook_do(ctx: Ctx):

@@ -6,7 +6,7 @@ RandomForest/LightGBM tracked in MLflow, score), a pipeline running them, the re
 and a report on the predictions.
 """
 from . import (Ctx, Step, Tour, add_charts, call, chart_calls, has_item, in_order, last_run_ok, metric, nb_cells, notebook_exists,
-               pipeline_by_name, report_has_charts, run_calls, table_rows, workspace_calls, write_notebook)
+               notebook_has, pipeline_by_name, report_has_charts, run_calls, table_rows, workspace_calls, write_notebook)
 from .churn_content import notebooks
 
 EXP, MODEL = "bank-churn-experiment", "churn-model"
@@ -58,7 +58,10 @@ async def exp_do(ctx: Ctx):
 async def nb_check(ctx: Ctx):
     names = list(_nbs(ctx))
     have = [n for n in names if await notebook_exists(ctx, n)]
-    return len(have) == len(names), f"{len(have)} of {len(names)} notebooks in the workspace"
+    if len(have) < len(names):
+        return False, f"{len(have)} of {len(names)} notebooks in the workspace (missing {', '.join(n.removesuffix('.ipynb') for n in names if n not in have)})"
+    empty = [n.removesuffix(".ipynb") for n, code in zip(names, ("churn.csv", "df_clean", "smote", "spark_udf")) if not await notebook_has(ctx, n, code)]
+    return not empty, f"code still to paste (and save) in {', '.join(empty)}" if empty else "the four notebooks have their code"
 
 
 async def nb_do(ctx: Ctx):

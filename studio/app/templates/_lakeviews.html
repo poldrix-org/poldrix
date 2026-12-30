@@ -54,7 +54,7 @@ AS SELECT * FROM bronze.orders</pre></div>
   <button type="button" role="tab" aria-selected="false" aria-controls="lv-quality" data-part="lv-quality">Checks{% if gone.n %} <span class="badge">{{ '{:,}'.format(gone.n) }} dropped</span>{% endif %}{% if caught.n %} <span class="badge gov-issue">{{ caught.n }} fail{{ 's' if caught.n == 1 }}</span>{% endif %}</button>
   <button type="button" role="tab" aria-selected="false" aria-controls="lv-runs" data-part="lv-runs">Recent runs{% if lost %} <span class="badge gov-issue">last failed</span>{% endif %}</button></div>
 <section id="lv-lineage" role="tabpanel" aria-label="Lineage">
-<div class="lineage-bar" hidden><button type="button" class="small secondary" data-lin="fit" aria-pressed="true">Fit</button><button type="button" class="small secondary" data-lin="full" aria-pressed="false">100%</button></div>
+<div class="lineage-bar" hidden><button type="button" class="small secondary" data-lin="fit" aria-pressed="false">Fit</button><button type="button" class="small secondary" data-lin="full" aria-pressed="false">100%</button></div>
 <div class="lineage" data-lineage>
   <svg class="lineage-edges" aria-hidden="true"></svg>
   {% for col in lineage %}
@@ -109,15 +109,15 @@ AS SELECT * FROM bronze.orders</pre></div>
 (function () {
   const box = document.querySelector("[data-lineage]");
   if (!box) return;
-  // Fit: shrunk as far as its text can still be read (as a pipeline's diagram); then it scrolls
+  // shrunk as far as its text can still be read (as a pipeline's diagram), then it scrolls; Fit shows all of it, however small
   const bar = box.previousElementSibling, READABLE = 0.77;
-  let full = false;
+  let mode = '';
   const at = (n) => { let l = 0, t = 0; for (let e = n; e && e !== box; e = e.offsetParent) { l += e.offsetLeft; t += e.offsetTop; } return {l, r: l + n.offsetWidth, y: t + n.offsetHeight / 2}; };   // (by layout: the zoom doesn't count)
   const draw = () => {
     const svg = box.querySelector("svg");
     svg.setAttribute("width", 0); svg.setAttribute("height", 0); box.style.zoom = "";
     const fit = box.scrollWidth ? Math.min(1, box.clientWidth / box.scrollWidth) : 1;
-    if (!full && fit < 1) box.style.zoom = Math.max(READABLE, fit);
+    if (mode !== 'full' && fit < 1) box.style.zoom = mode === 'fit' ? fit : Math.max(READABLE, fit);
     bar.hidden = fit >= 1;
     svg.setAttribute("width", box.scrollWidth); svg.setAttribute("height", box.scrollHeight);
     svg.replaceChildren();
@@ -133,7 +133,7 @@ AS SELECT * FROM bronze.orders</pre></div>
       }
     }
   };
-  bar.addEventListener("click", (e) => { const b = e.target.closest("[data-lin]"); if (!b) return; full = b.dataset.lin === "full"; bar.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); draw(); });
+  bar.addEventListener("click", (e) => { const b = e.target.closest("[data-lin]"); if (!b) return; mode = b.dataset.lin; bar.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); draw(); });
   let wide = 0;
   new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w !== wide) { wide = w; draw(); } }).observe(box.parentElement);
   box.addEventListener("toggle", draw, true);              // (a definition opened: the boxes moved)

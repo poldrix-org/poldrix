@@ -79,8 +79,8 @@ AS SELECT * FROM bronze.orders</pre></div>
 
 </section>
 <section id="lv-quality" role="tabpanel" aria-label="Checks" hidden>
-<div class="table-scroll"><table class="items panel">
-  <thead><tr><th>View and constraint</th><th>On mismatch</th><th class="num" title="Rows that failed the check on the last refresh">Mismatching</th><th class="num">Kept</th></tr></thead>
+<div class="table-scroll"><table class="items panel lv-checks">
+  <thead><tr><th>View and constraint</th><th title="Action when a row fails the check">Action</th><th class="num" title="Rows that failed the check on the last refresh">Mismatching</th><th class="num">Kept</th></tr></thead>
   <tbody>{% for v in views %}{% for c in v.constraints %}
     {% set d = v.dropped.get(c.name, {}) %}
     <tr><td class="lv-check"><code>{{ v.schema }}.{{ v.name }}</code><br><code>{{ c.name }}</code> <small class="muted">CHECK ({{ c.check }})</small></td>

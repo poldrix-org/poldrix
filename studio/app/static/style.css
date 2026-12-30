@@ -2300,6 +2300,7 @@ table.items td.name a.status { display: inline; font-weight: 600; } table.items 
 /* lake views: state and schedule under the title, then tabs that switch */
 #lake-views .sub .status { margin-right: 4px; } #lv-schedule { margin: 0 0 14px; } details.lv-new { display: block; border: 0; padding: 0; margin: 6px 0 0; background: none; box-shadow: none; } .lv-new > summary { display: inline-flex; } .lv-new > .card { margin-top: 10px; }
 section[role=tabpanel] > .lineage { padding-top: 6px; }
+.lv-checks th, .lv-checks td { padding: 8px 8px; } .lv-checks .lv-check { overflow-wrap: anywhere; } .lv-checks td.num { white-space: nowrap; }
 @media (max-width: 700px) { .lineage { flex-direction: column; gap: 14px; overflow: visible; } .lineage-col { width: 100%; min-width: 0; } .lineage-edges { display: none; } }
 /* Use in Excel: the button, and beside it what to do */
 .xl-pane > h1 { margin: 0 0 10px; font-size: 18px; } .xl-schema { display: flex; align-items: center; gap: 10px; max-width: 420px; } .xl-schema select { margin: 0; }

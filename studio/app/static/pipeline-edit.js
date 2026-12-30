@@ -688,7 +688,7 @@
             },
             "Destination"
           ),
-          files ? field("Folder", el("span", {class: "pe-joined"}, el("span", {}, "Files/"), part("raw/sales", s.target.slice(6), (v) => { s.target = "Files/" + v; })), "files are copied as they are")
+          files ? field("Folder", el("span", {class: "pe-joined"}, el("span", {}, "Files/"), part("raw/sales", s.target.slice(6), (v) => { s.target = "Files/" + v.trim().replace(/^\/?(?:Files\/+)+/, ""); })), "files are copied as they are")
             : field("Table", el("span", {class: "pe-joined"}, part("schema", schema, (v) => { sc = v; join(); }), el("span", {}, "."), part("table", table, (v) => { tb = v; join(); }))),
           el("div", {class: "pe-f"}, el("span", {}, "If it already has data"),
             segmented(s.mode || "overwrite", [["overwrite", "Replace it"], ["append", "Add to it"]].concat(files ? [] : [["upsert", "Update rows"]]),

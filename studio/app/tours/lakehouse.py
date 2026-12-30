@@ -4,7 +4,7 @@ https://learn.microsoft.com/fabric/data-engineering/tutorial-lakehouse-introduct
 Upload a CSV and load it to a table, copy the raw parquet folder from Azure Blob with a pipeline,
 build tables with two Spark notebooks (Fabric's code), then SQL and a report on the aggregates.
 """
-from . import (LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, items, last_run_ok, metric,
+from . import (LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, in_order, items, last_run_ok, metric,
                nb_cells, notebook_exists, notebook_has, pipeline_by_name, report_has_charts, run_calls, table_rows, workspace_calls,
                write_notebook)
 
@@ -141,15 +141,31 @@ def steps_of(ctx):
             {"kind": "notebook", "notebook": NB1}, {"kind": "notebook", "notebook": NB2}]
 
 
+def pipeline_wrong(steps: list[dict]) -> str:
+    """What keeps these steps from working ("" when they're right): the copy, its folder, then notebook 01 and 02."""
+    copies = [s for s in steps if s.get("kind") == "copy"]
+    if not copies or [s.get("kind") for s in steps].count("notebook") < 2:
+        return "it needs a Copy step and the two notebooks"
+    want = "Files/wwi-raw-data/full"
+    if not any((s.get("target") or "").strip("/") == want for s in copies):
+        return f"the copy goes to {copies[0].get('target') or 'nowhere yet'}, but the notebooks read {want}"
+    if not in_order(steps, [lambda s: s.get("kind") == "copy"] + [lambda s, n=n: s.get("notebook") == n for n in (NB1, NB2)]):
+        return "the steps should run in this order: the copy, notebook 01, notebook 02"
+    return ""
+
+
 async def pipeline_check(ctx: Ctx):
     from .. import pipelines as pl
+    wrong = ""
     for p in pl.list_for(ctx.pid):
-        kinds = [s.get("kind") for s in p["steps"]]
-        if "copy" in kinds and kinds.count("notebook") >= 2:
+        why = pipeline_wrong(p["steps"])
+        if not why:
             ctx.state["pipeline"] = p["id"]
             ctx.save()
-            return True, f"pipeline “{p['name']}”: {len(kinds)} steps"
-    return False, "no pipeline with a Copy step and the two notebooks yet"
+            return True, f"pipeline “{p['name']}”: {len(p['steps'])} steps"
+        if any(s.get("kind") == "copy" for s in p["steps"]):
+            wrong = f"pipeline “{p['name']}”: {why}"
+    return False, wrong or "no pipeline with a Copy step and the two notebooks yet"
 
 
 async def pipeline_do(ctx: Ctx):
@@ -284,11 +300,11 @@ TOUR = Tour(
              check=notebooks_check, do=notebooks_do, fabric="Import notebook ×2"),
         Step("pipeline", "A pipeline: copy, then the notebooks",
              "A <b>pipeline</b> chains the work. Name it <code>WWI end-to-end</code>, then click <b>+ Add step</b> "
-             "to add three steps in order: <b>Copy data</b> (from the Azure Blob URL below to <code>Files/wwi-raw-data/full</code> "
-             "on <code>{lh}</code>), then <b>Notebook</b> 01, then <b>Notebook</b> 02, and press <b>Create pipeline</b>. "
+             "to add three steps in order: <b>Copy data</b> (from the Azure Blob URL below; as destination choose <b>Files</b>, folder "
+             "<code>wwi-raw-data/full</code>, on <code>{lh}</code>), then <b>Notebook</b> 01, then <b>Notebook</b> 02, and press <b>Create pipeline</b>. "
              "It runs as the workspace's own identity, so it can be scheduled.",
              where="/w/{pid}/pipelines/new", highlight=".pl-add, #pe-name",
-             snippet=[("Pipeline name", PIPELINE), ("Copy source URL", RAW), ("Copy target folder", "Files/wwi-raw-data/full")],
+             snippet=[("Pipeline name", PIPELINE), ("Copy source URL", RAW), ("Copy target folder, under Files", "wwi-raw-data/full")],
              check=pipeline_check, do=pipeline_do, fabric="Data pipeline: Copy data (Azure Blob) + Notebook activities"),
         Step("run", "Run the pipeline",
              "Open the pipeline and <b>Run now</b>. Each step's state shows live in the list of steps; click one for its "

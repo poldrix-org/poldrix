@@ -238,11 +238,12 @@ TOUR = Tour(
              fabric="Real-Time Dashboard"),
         Step("alert", "An alert",
              "Create an <b>Alert</b> (+ New item → Alert) on <code>{lh}</code> with the condition below: it fires when "
-             "a dock is empty. <b>Test condition</b> shows whether it would fire now. As the webhook you can use an "
-             "<a href=\"https://ntfy.sh/{topic}\" target=\"_blank\" rel=\"noopener\">ntfy.sh topic</a> and watch "
-             "notifications arrive in your browser (that sends the rows to ntfy.sh, a public service).",
+             "a dock is empty. <b>Test condition</b> shows whether it would fire now.<br>An alert needs something to do: open "
+             "<b>+ Call a webhook</b> and paste the address below, a page of your own on "
+             "<a href=\"https://ntfy.sh/{topic}\" target=\"_blank\" rel=\"noopener\">ntfy.sh</a> where you see the "
+             "notifications arrive (that sends the rows to ntfy.sh, a public service). An email or a pipeline works too.",
              where="/w/{pid}/new/alert", highlight='form[action$="/alerts"]',
-             snippet=ALERT_SQL, snippet_label="Condition (SQL)", check=alert_check, do=alert_do,
+             snippet=lambda ctx: [("Name", ALERT), ("Condition (SQL)", ALERT_SQL), ("Webhook address", f"https://ntfy.sh/{ctx.vars['topic']}")], check=alert_check, do=alert_do,
              fabric="Activator: alert when no_bikes = 0"),
     ],
 )

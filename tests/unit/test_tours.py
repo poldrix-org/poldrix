@@ -198,3 +198,12 @@ def test_a_failed_run_says_why_in_the_panel(monkeypatch):
     assert "does not exist" in tours.why_failed("r") and "again" not in tours.why_failed("r")
     said["error"] = None
     assert tours.why_failed("r") == ""
+
+
+def test_the_lakehouse_pipeline_has_to_work_not_just_exist():
+    from app.tours import lakehouse as L
+    copy = {"kind": "copy", "target": "Files/wwi-raw-data/full"}
+    one, two = {"kind": "notebook", "notebook": L.NB1}, {"kind": "notebook", "notebook": L.NB2}
+    assert L.pipeline_wrong([copy, one, two]) == ""
+    assert "goes to Files/Files/wwi-raw-data/full" in L.pipeline_wrong([{**copy, "target": "Files/Files/wwi-raw-data/full"}, one, two])
+    assert "in this order" in L.pipeline_wrong([copy, two, one]) and "needs a Copy step" in L.pipeline_wrong([copy, one])

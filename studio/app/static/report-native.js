@@ -793,24 +793,36 @@
       const ys = [...new Set(rows.map((r) => String(r[1] == null ? "" : r[1])))];
       const vals = rows.map((r) => Number(r[2] || 0));
       const vmin = Math.min(...vals), vmax = Math.max(...vals);
-      const points = rows.map((r) => [xs.indexOf(String(r[0] == null ? "" : r[0])), ys.indexOf(String(r[1] == null ? "" : r[1])), Number(r[2] || 0)]);
+      const span = vmax === vmin ? 1 : (vmax - vmin);
+      const showLbls = p.show_values === true || p.show_value === true || (p.show_values !== false && p.show_value !== false && rows.length <= 80);
+      const lblSize = xs.length > 16 ? 9.5 : 10.5;
+      const points = rows.map((r) => {
+        const v = Number(r[2] || 0);
+        const norm = (v - vmin) / span;
+        const txtCol = dark ? (norm > 0.65 ? "#0f172a" : "#f3f4f6") : (norm > 0.58 ? "#ffffff" : "#111827");
+        return {
+          value: [xs.indexOf(String(r[0] == null ? "" : r[0])), ys.indexOf(String(r[1] == null ? "" : r[1])), v],
+          label: showLbls ? { color: txtCol } : undefined,
+        };
+      });
       return {
         tooltip: {
           ...baseTooltip,
           position: "top",
           formatter: (d) => `${esc(xs[d.value[0]])} × ${esc(ys[d.value[1]])}<br><b>${esc(fmt(d.value[2]))}</b>`,
         },
-        grid: { left: 56, right: 20, top: 14, bottom: 52, containLabel: true },
+        grid: { left: 48, right: 16, top: 12, bottom: 52, containLabel: true },
         xAxis: { type: "category", data: xs, axisLabel: { color: mutedCol, fontSize: 11 }, splitArea: { show: true } },
         yAxis: { type: "category", data: ys, axisLabel: { color: mutedCol, fontSize: 11 }, splitArea: { show: true } },
         visualMap: {
           min: vmin, max: vmax === vmin ? vmin + 1 : vmax, calculable: false, orient: "horizontal", left: "center", bottom: 0,
           textStyle: { color: mutedCol, fontSize: 11 },
+          formatter: (v) => fmt(v),
           inRange: { color: dark ? ["#1e293b", "#0f7b6c", "#34d399"] : ["#ecfdf5", "#34d399", "#0f7b6c"] },
         },
         series: [{
           type: "heatmap", data: points,
-          label: { show: rows.length <= 80, fontSize: 10.5, formatter: (d) => fmt(d.value[2]) },
+          label: { show: showLbls, fontSize: lblSize, formatter: (d) => fmt(d.value[2]) },
         }],
       };
     }
@@ -2003,7 +2015,7 @@
     document.getElementById("nr-wrap-bar-style").hidden = v !== "bar";
     document.getElementById("nr-wrap-subheader").hidden = !isKpi;
     document.getElementById("nr-wrap-bounds").hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
-    document.getElementById("nr-wrap-values").hidden = !(v === "bar" || v === "line" || v === "area");
+    document.getElementById("nr-wrap-values").hidden = !(v === "bar" || v === "line" || v === "area" || v === "heatmap_v2");
     const logWrap = document.getElementById("nr-wrap-logaxis");
     if (logWrap) logWrap.hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
     document.getElementById("nr-wrap-bars").hidden = !isTable;
@@ -2196,6 +2208,9 @@
       params.all_columns_x = dim;
       params.all_columns_y = dim2;
       params.metric = firstMetric;
+      const showVals = document.getElementById("nr-f-values").checked;
+      params.show_values = showVals;
+      params.show_value = showVals;
       delete params.metrics;
       delete params.x_axis;
       delete params.groupby;

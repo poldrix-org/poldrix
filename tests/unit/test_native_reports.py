@@ -198,3 +198,9 @@ def test_reportdefs_roundtrip_and_usage_and_alerts(fresh_db, monkeypatch):
     reportusage.record_open(did, u)
     usage = asyncio.run(reportusage.report("ws-1", names=True))
     assert usage[0]["dash"] == did and usage[0]["opens"] == 2 and usage[0]["who"][0]["name"] == "Alice"
+
+
+def test_native_report_templates_compile():
+    from app.web.common import tpl
+    for name in ("report_native.html", "report_native_embed.html", "_report_native_body.html"):
+        tpl.env.get_template(name)

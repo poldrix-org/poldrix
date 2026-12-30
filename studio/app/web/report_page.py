@@ -38,7 +38,7 @@ async def embed_report(request: Request, pid: str, dash_id: int):
             spec = nr.report_spec_for_ui(dash_id, pid)
             from .. import brands
             brand = brands.of_workspace(pid) or {}
-            return tpl.TemplateResponse(request, "report_native.html", {
+            return tpl.TemplateResponse(request, "report_native_embed.html", {
                 "request": request, "user": user, "embedded": True,
                 "ws": {"project-id": pid, "project-name": ""}, "title": d["title"],
                 "dash_id": dash_id, "can_write": False, "can_download": tenant.on("downloads"),

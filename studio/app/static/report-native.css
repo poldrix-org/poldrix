@@ -36,14 +36,14 @@
 .nr-edit-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 8px 18px; font-size: 13px;
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel, #fff));
   border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
 }
 
 /* Interactive filter & cross-filter bar */
 .nr-filter-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
-  padding: 8px 18px; background: var(--surface); border-bottom: 1px solid var(--border);
+  padding: 8px 18px; background: var(--panel, #fff); border-bottom: 1px solid var(--border);
 }
 .nr-slicers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .nr-slicer {
@@ -61,7 +61,7 @@
 .nr-chip {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 500;
-  background: color-mix(in srgb, var(--nr-primary, var(--accent)) 14%, var(--surface));
+  background: color-mix(in srgb, var(--nr-primary, var(--accent)) 14%, var(--panel, #fff));
   color: var(--nr-primary, var(--accent));
   border: 1px solid color-mix(in srgb, var(--nr-primary, var(--accent)) 35%, transparent);
 }
@@ -91,7 +91,7 @@
 /* Chart card */
 .nr-card {
   position: relative; display: flex; flex-direction: column; min-width: 0;
-  background: var(--nr-surface, var(--surface));
+  background: var(--nr-surface, var(--panel, #fff));
   border: 1px solid var(--border); border-radius: 10px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
   overflow: hidden; transition: border-color .15s ease, box-shadow .15s ease, opacity .15s ease;
@@ -219,9 +219,9 @@
   width: 100%; border-collapse: collapse; font-size: 12.5px;
 }
 .nr-tbl th {
-  position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 600;
-  padding: 6px 8px; background: var(--nr-surface, var(--surface));
-  border-bottom: 1px solid var(--border); color: var(--muted);
+  position: sticky; top: 0; z-index: 3; text-align: left; font-weight: 600;
+  padding: 6px 8px; background: var(--nr-surface, var(--panel, #fff));
+  box-shadow: inset 0 -1px 0 var(--border); color: var(--muted);
   cursor: pointer; user-select: none; white-space: nowrap;
 }
 .nr-tbl th.num, .nr-tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -261,7 +261,7 @@
 @keyframes nr-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 .nr-err {
   padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel, #fff));
   color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
 }
 .nr-nodata {
@@ -275,7 +275,7 @@
 }
 .nr-empty-card {
   max-width: 460px; text-align: center; padding: 28px 24px;
-  background: var(--surface); border: 1px dashed var(--border); border-radius: 12px;
+  background: var(--panel, #fff); border: 1px dashed var(--border); border-radius: 12px;
 }
 .nr-empty-card h2 { margin: 0 0 8px; font-size: 18px; }
 .nr-empty-card p { margin: 0 0 18px; font-size: 13.5px; line-height: 1.5; }
@@ -283,7 +283,7 @@
 /* ── Sticky 3-Tab Chart Inspector Drawer ── */
 .nr-drawer {
   width: min(360px, 94vw); flex: 0 0 auto; display: flex; flex-direction: column;
-  background: var(--surface); border-left: 1px solid var(--border);
+  background: var(--panel, #fff); border-left: 1px solid var(--border);
   box-shadow: -8px 0 24px rgba(0, 0, 0, .08); z-index: 20;
   position: sticky; top: 0; height: calc(100dvh - 140px); max-height: calc(100dvh - 140px);
   overflow: hidden;
@@ -312,7 +312,7 @@
   display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;
 }
 .nr-drawer-chrome {
-  flex: 0 0 auto; background: var(--surface); border-bottom: 1px solid var(--border);
+  flex: 0 0 auto; background: var(--panel, #fff); border-bottom: 1px solid var(--border);
 }
 
 /* Single-row SVG visual strip */
@@ -440,12 +440,12 @@
 .nr-col-chip {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 3px 8px; border-radius: 999px; font-size: 11.5px; cursor: pointer;
-  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); background: var(--panel, #fff); color: var(--text);
   user-select: none;
 }
 .nr-col-chip input { display: none; }
 .nr-col-chip.checked {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel, #fff));
   border-color: var(--accent); color: var(--accent); font-weight: 600;
 }
 
@@ -508,10 +508,10 @@
 }
 .nr-fold-body input[type="text"] {
   width: 100%; box-sizing: border-box; font-size: 12px; padding: 6px 8px;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel, #fff); color: var(--text);
 }
 .nr-sql-pre {
-  margin: 0; padding: 8px; border-radius: 6px; background: var(--surface);
+  margin: 0; padding: 8px; border-radius: 6px; background: var(--panel, #fff);
   border: 1px solid var(--border); font-size: 11px; line-height: 1.45;
   white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto;
 }
@@ -523,7 +523,7 @@
 /* Always-pinned drawer footer */
 .nr-drawer-foot {
   flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 10px 14px; border-top: 1px solid var(--border); background: var(--surface);
+  padding: 10px 14px; border-top: 1px solid var(--border); background: var(--panel, #fff);
 }
 .nr-drawer-foot .btn { flex: 1 1 auto; }
 

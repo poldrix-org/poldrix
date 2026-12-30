@@ -356,7 +356,7 @@ TOUR = Tour(
         Step("ship", "Sales by ship date",
              "On <b>Diagram</b>, click the dashed line (or <code>factsales.shipdatekey → dimdate</code> under Relationships) and press <b>New measure that uses it</b>: for this measure only, dates are ship dates. "
              "Call it <code>sales_by_ship_date</code>, then <b>Save</b>.",
-             where=model_page, highlight="#r-m, #m-n, #mb-save", snippet=SHIPPED["name"], snippet_label="Name",
+             where=model_page, highlight="#mb-tab-model, #r-m, #m-n, #mb-save", snippet=SHIPPED["name"], snippet_label="Name",
              check=ship_check, do=ship_do, fabric="CALCULATE([Total Sales], USERELATIONSHIP(…))"),
         Step("ask", "Ask the model",
              "Press <b>Ask the model</b>, under the measures or the diagram: add the measures <b>total_sales</b> and <b>sales_by_ship_date</b> (or drag them there), <b>Growth on last year</b>, and by <code>dimdate.year</code>. "

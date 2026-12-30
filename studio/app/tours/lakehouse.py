@@ -5,7 +5,7 @@ Upload a CSV and load it to a table, copy the raw parquet folder from Azure Blob
 build tables with two Spark notebooks (Fabric's code), then SQL and a report on the aggregates.
 """
 from . import (LH_SQL_SAVE, Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, items, last_run_ok, metric,
-               nb_cells, notebook_exists, pipeline_by_name, report_has_charts, run_calls, table_rows, workspace_calls,
+               nb_cells, notebook_exists, notebook_has, pipeline_by_name, report_has_charts, run_calls, table_rows, workspace_calls,
                write_notebook)
 
 BLOB = "https://fabrictutorialdata.blob.core.windows.net/sampledata"
@@ -122,7 +122,10 @@ async def load_do(ctx: Ctx):
 
 async def notebooks_check(ctx: Ctx):
     have = [n for n in (NB1, NB2) if await notebook_exists(ctx, n)]
-    return len(have) == 2, f"{len(have)} of 2 notebooks in the workspace" + ("" if len(have) == 2 else f" (missing {', '.join(n[:-6] for n in (NB1, NB2) if n not in have)})")
+    if len(have) < 2:
+        return False, f"{len(have)} of 2 notebooks in the workspace (missing {', '.join(n[:-6] for n in (NB1, NB2) if n not in have)})"
+    empty = [n[:-6] for n, code in ((NB1, "fact_sale_1y_full"), (NB2, "aggregate_sale_by_date_city")) if not await notebook_has(ctx, n, code)]
+    return not empty, f"paste the code into {' and '.join(empty)}, and save" if empty else "both notebooks have their code"
 
 
 async def notebooks_do(ctx: Ctx):

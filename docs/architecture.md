@@ -206,6 +206,9 @@ data functions**: [functions.md](functions.md). **Semantic models**: [semantic-m
 - **Resources:** each server gets 2 GB and 4 CPUs on a 16 GB server, more on a bigger one (`NOTEBOOK_MEM_LIMIT`,
   `NOTEBOOK_CPU_LIMIT`; [Sizing](operate.md#sizing)), and stops after an hour
   idle (`NOTEBOOK_IDLE_TIMEOUT`).
+- **When memory runs out:** the notebook page warns when the server is over 85% full. If Spark is stopped for lack of
+  memory, the cell says so and the next one that uses `spark` starts a new session; what the old one held is gone.
+  A notebook run as a job has its own memory (`PIPELINES_RUN_MEMORY_MB`).
 - **Files that fit the readers:** a notebook that reads a Parquet file unpacks it a block (row group) at a time, so nightly
   table maintenance writes blocks that take, unpacked, at most a sixteenth of the smallest memory a notebook or pipeline
   run gets (`NOTEBOOK_MEM_LIMIT`, `PIPELINES_RUN_MEMORY_MB`): 128 MB with the defaults. How many rows that is follows from
@@ -242,6 +245,8 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   quarantine: failing rows moved to `<table>_quarantine`), delete data,
   eventhouse SQL and approval. A step runs after named earlier steps on success, failure or completion; steps that
   don't wait for each other run side by side. Each has retries, a retry wait and a time limit.
+  Reads over the network (a copy's downloads, a GET, an SFTP connection) are tried again by themselves for about a
+  minute; notebooks and scripts only when you set retries, as only you know whether they can safely run twice.
 - **Templates:** `{{ … }}` in step fields, with the pipeline's parameters, built-ins such as `run_date`, earlier
   steps' outputs and variable libraries.
 - **Starting a run:** Run now, schedules (each with a time zone and first and last day) and triggers

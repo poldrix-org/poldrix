@@ -287,7 +287,7 @@ async def workspace(request: Request, pid: str, folder: int = 0, user: User = De
     resp = await page(request, "workspace.html", user, ws=ws, can_write=can_write, items=here, groups=groups, builders=builders, builder_words=itm.contents(builders), failing=failing, failing_of=failing_of, failing_more=failing_more, last_runs=last_runs, all_count=len(items), starred_items=finder.starred_urls(user.sub),
                       subfolders=subs, folder=folder or None, tree=tree, crumbs_path=folders.path(pid, folder or None),
                       folder_counts=counts, move_targets=folders.tree(pid), item_types={**itm.TYPES, **itm.LIST_TYPES}, item_groups=itm.GROUPS, list_groups=itm.LIST_GROUPS if can_write else itm.READER_FILTERS, group_of=itm.GROUP_OF, binned=len(recycle.list_for(pid)),
-                      member=await svc.is_member(user, pid))
+                      has_realtime=rt.info(pid) is not None, member=await svc.is_member(user, pid))
     resp.set_cookie(FOLDER_COOKIE, f"{pid}:{folder or 0}", max_age=3600, path="/", secure=True, samesite="lax")
     return resp
 

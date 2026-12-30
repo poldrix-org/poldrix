@@ -9,8 +9,9 @@
 <div class="page-head">
   <div style="display:flex;gap:14px;align-items:center">{{ icon('folder' if crumbs_path else 'workspace', 'lg') }}
     <div><h1>{% if crumbs_path %}{{ crumbs_path[-1].name }}{% else %}{{ ws['project-name'] }}{% endif %}</h1>
-      <div class="sub">{% if crumbs_path %}Folder in {{ ws['project-name'] }} · {% endif %}{{ items | length }} item{{ '' if items | length == 1 else 's' }}{% if subfolders %}, {{ subfolders | length }} folder{{ '' if subfolders | length == 1 else 's' }}{% endif %} here{% if crumbs_path or subfolders %} · {{ all_count }} in the workspace{% endif %}{% if not can_write %} · you're a viewer here{% endif %}</div></div></div>
+      <div class="sub">{% if crumbs_path %}Folder in {{ ws['project-name'] }} · {% endif %}{{ items | length }} item{{ '' if items | length == 1 else 's' }}{% if subfolders %}, {{ subfolders | length }} folder{{ '' if subfolders | length == 1 else 's' }}{% endif %} here{% if crumbs_path or subfolders %} · {{ all_count }} in the workspace{% endif %}{% if has_realtime %} · real-time enabled{% endif %}{% if not can_write %} · you're a viewer here{% endif %}</div></div></div>
   <div class="actions">
+    {% if has_realtime %}<a role="button" class="secondary" href="/w/{{ ws['project-id'] }}/eventhouse">{{ icon('eventhouse', 'sm') }} Open eventhouse</a>{% endif %}
     {% if can_write %}
     <details class="menu new-menu" id="new-menu">
       <summary role="button">+ New item</summary>

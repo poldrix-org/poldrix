@@ -41,7 +41,13 @@ async def eventstream_check(ctx: Ctx):
     es = await _es(ctx)
     b = next((t for t in es["eventstreams"] if t["short"] == "bicycles"), None)
     if not b:
+        if ctx.state.get("es"):
+            ctx.state.pop("es", None)
+            ctx.save()
         return False, "no eventstream “bicycles” yet"
+    if ctx.state.get("es") != "bicycles":
+        ctx.state["es"] = "bicycles"
+        ctx.save()
     return bool(b["sample"]), "eventstream bicycles, sample " + ("running" if b["sample"] else "not started")
 
 
@@ -50,6 +56,9 @@ async def eventstream_do(ctx: Ctx):
     es = await _es(ctx)
     if not any(t["short"] == "bicycles" for t in es["eventstreams"]):
         await m.create_eventstream(ctx.pid, "bicycles")
+    if ctx.state.get("es") != "bicycles":
+        ctx.state["es"] = "bicycles"
+        ctx.save()
     b = next(t for t in (await _es(ctx))["eventstreams"] if t["short"] == "bicycles")
     if not b["sample"]:
         await m.start_sample(ctx.pid, "bicycles", "bicycles", 120)
@@ -191,16 +200,17 @@ TOUR = Tour(
              where="/w/{pid}/new/lakehouse", highlight='form[action$="/lakehouses"]', snippet="{lh}", snippet_label="Name",
              check=lakehouse_check, do=lakehouse_do, fabric="(OneLake availability of the eventhouse)"),
         Step("eventstream", "An eventstream with sample data",
-             "Create an eventstream called <code>bicycles</code> (+ New item → Eventstream), open it and start the "
-             "<b>Bicycles</b> sample: events start flowing, and the stream's page shows the latest ones.",
-             where="/w/{pid}/new/eventstream", highlight='form[action$="/realtime/topics"], form[action$="/sample"]',
+             "Create an eventstream called <code>bicycles</code> (+ New item → Eventstream), then open <b>Send events to it → Sample data</b> "
+             "and start the <b>Bicycles</b> sample: events start flowing, and the stream's page shows the latest ones.",
+             where=lambda ctx: "/w/{pid}/eventstreams/bicycles" if ctx.state.get("es") else "/w/{pid}/new/eventstream",
+             highlight='form[action$="/realtime/topics"], form[action$="/sample"]',
              snippet="bicycles", snippet_label="Name", check=eventstream_check, do=eventstream_do,
              fabric="Eventstream → Use sample data → Bicycles"),
         Step("table", "Catch it in the eventhouse",
-             "On the eventstream page, <b>Create streaming table</b> <code>tutorialtable</code> with these columns. "
+             "On the eventstream page, <b>Create streaming table</b> <code>tutorialtable</code> (replacing the prefilled <code>bicycles</code>) with these columns. "
              "From then on every event lands in the eventhouse as it arrives.",
              where="/w/{pid}/eventstreams/bicycles", highlight='form[action$="/realtime/ingest"]',
-             snippet=COLS, snippet_label="Columns", check=table_check, do=table_do,
+             snippet=[("Table (replace bicycles)", "tutorialtable"), ("Columns", COLS)], check=table_check, do=table_do,
              fabric="Eventstream destination: Eventhouse table"),
         Step("query", "Query the stream",
              "Open the <b>eventhouse</b> and run SQL over the live table: how many readings per neighbourhood "
@@ -219,10 +229,12 @@ TOUR = Tour(
              where="/w/{pid}/eventhouse", highlight='.lh-menu > summary, a[data-dialog="new-sink"], form[action$="/realtime/sink"]',
              check=sink_check, do=sink_do, fabric="Eventhouse OneLake availability"),
         Step("report", "A live dashboard",
-             "Create a report called <code>London bikes (real-time)</code>, add charts on <code>rt.bikes</code> "
-             "(bikes by neighbourhood, a table of bike points), then set its <b>auto-refresh</b> to 10 seconds.",
+             "Create a report called <code>London bikes (real-time)</code>, press <b>+ Add chart</b> (top bar) to add at least <b>2 charts</b> "
+             "on <code>rt.bikes</code> (e.g. a bar chart of <code>no_bikes</code> by <code>neighbourhood</code> and a table of bike points), "
+             "then open <b>⋯ → Auto-refresh → 10 s</b>.",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart, form[action$="/reports"], form[action$="/refresh"]', check=report_check, do=report_do,
+             highlight='#add-chart > summary, .bar-buttons details.item-menu > summary, form[action$="/reports"]',
+             snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do,
              fabric="Real-Time Dashboard"),
         Step("alert", "An alert",
              "Create an <b>Alert</b> (+ New item → Alert) on <code>{lh}</code> with the condition below: it fires when "

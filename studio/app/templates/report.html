@@ -169,6 +169,13 @@ document.getElementById("ac-name")?.addEventListener("input", (e) => {
   if (!acNamed) acName();
 });
 document.getElementById("ac-name")?.form.addEventListener("change", (e) => { if (e.target.id !== "ac-name") acName(); });
+// Toolbar popovers (+ Add chart, About these numbers, ⋯) are mutually exclusive so ⋯ never paints over + Add chart
+document.querySelectorAll(".bar-buttons details.menu").forEach((d) => {
+  d.addEventListener("toggle", () => {
+    if (!d.open) return;
+    document.querySelectorAll(".bar-buttons details.menu[open]").forEach((other) => { if (other !== d) other.open = false; });
+  });
+});
 </script>
 <iframe class="lab report-frame" title="{{ title }}" src="{{ src }}"></iframe>
 {% endblock %}

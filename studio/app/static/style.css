@@ -340,7 +340,7 @@ pre.code { background: var(--code); padding: 10px 12px; border-radius: var(--rad
 .tour-fabric { margin: 6px 0 0; color: var(--muted); }
 .tour-snippet { margin-top: 8px; }
 .tour-snippet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-.tour-snippet pre { max-height: 180px; margin: 0; white-space: pre; font-size: 11.5px; }
+.tour-snippet pre { max-height: 180px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; }
 .tour-mcp pre { max-height: 260px; }
 .tour-mcp > small { display: block; margin-top: 4px; line-height: 1.35; }
 .tour-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
@@ -2432,6 +2432,12 @@ details.item-menu.fsql-how .menu-list { width: min(760px, calc(100vw - 16px)); }
 @media (max-width: 860px) { .fsql { grid-template-columns: minmax(0, 1fr); } .fsql-list { max-height: 200px; } }
 #eh-tree a { display: flex; align-items: center; gap: 6px; min-width: 0; } #eh-tree .tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .eh-keep { margin-left: auto; }
 .eh-dialog table.items { margin-bottom: 14px; }
+dialog.agent-dialog { border: 1px solid var(--border-strong); border-radius: 12px; background: var(--panel); color: var(--text); padding: 0; max-width: min(580px, 92vw); width: 100%; box-shadow: 0 20px 54px rgba(10, 15, 20, .28); overflow: hidden; }
+dialog.agent-dialog::backdrop { background: rgba(10, 15, 20, .45); }
+dialog.agent-dialog .agent-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--panel-2); }
+dialog.agent-dialog .agent-dialog-head h2 { margin: 0; font-size: 16px; }
+dialog.agent-dialog .agent-dialog-head button { margin: 0; flex-shrink: 0; }
+dialog.agent-dialog .agent-dialog-body { padding: 16px 18px 18px; max-height: calc(85vh - 60px); overflow-y: auto; }
 details.item-menu.pop > summary.btn { border: 1px solid var(--border-strong); font-size: 14px; line-height: 1.5; font-weight: 600; letter-spacing: 0; padding: 7px 14px; } details.item-menu.pop > summary.btn.small { font-size: 13px; padding: 4px 10px; min-height: 0; }
 details.item-menu .im > details.q-copy { border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
 /* a dataflow: where it writes and when it runs on one line, its steps wrapping, their buttons under them, the rows over the full width */

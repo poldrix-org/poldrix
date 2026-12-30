@@ -321,7 +321,10 @@ async def realtime_sql(request: Request, pid: str, query: str = Form(...),
     await dataroles.no_eventhouse(user, pid)
     query = _editor_text(query, await request.form())
     cols, rows = await results.noted(user, pid, "eventhouse", query, rt.sql(pid, can_write, query))
-    return tpl.TemplateResponse(request, "_results.html", {"cols": cols, "rows": rows, "download": _download(pid, "eventhouse", query)})
+    resp = tpl.TemplateResponse(request, "_results.html", {"cols": cols, "rows": rows, "download": _download(pid, "eventhouse", query)})
+    if not cols or any(k in query.lower() for k in ("create ", "drop ", "alter ")):
+        resp.headers["HX-Trigger"] = "eh-changed"
+    return resp
 
 
 @router.post("/w/{pid}/realtime/ingest")

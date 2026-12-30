@@ -87,6 +87,7 @@ p.produce("{{ topic }}", b'{"id": 1, "item": "apple"}'); p.flush()</pre></div>{%
       <button class="secondary" type="submit">Start sample</button>
     </form>
     {% endif %}
+    <h4 style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">Or send a single test event</h4>
     <form hx-post="/w/{{ P }}/realtime/produce" hx-target="#sent" class="inline">
       <input type="hidden" name="topic" value="{{ topic }}">
       <input name="value" aria-label="Test event" placeholder='{"id": 1, "item": "apple"}' required>

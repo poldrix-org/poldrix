@@ -124,6 +124,23 @@
     if (o) { if (dialog(o.dataset.dialog)) e.preventDefault(); } else if (d && (e.target === d || e.target.closest("[data-close]"))) d.close();
   });
   if (location.hash) dialog(location.hash.slice(1));
+  // after DDL (CREATE/DROP/ALTER) in the SQL editor, refresh the sidebar tree, + New menu and sink/derive dialogs without losing editor text
+  document.body.addEventListener("eh-changed", async () => {
+    try {
+      const r = await fetch(location.pathname, { credentials: "same-origin" });
+      if (!r.ok) return;
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      for (const sel of ["#eh-tree", ".lh-menu .menu-list"]) {
+        const cur = document.querySelector(sel), nxt = doc.querySelector(sel);
+        if (cur && nxt) cur.replaceWith(nxt);
+      }
+      for (const id of ["new-sink", "send-on", "keep-rows"]) {
+        const cur = document.getElementById(id), nxt = doc.getElementById(id);
+        if (cur && nxt) cur.replaceWith(nxt);
+        else if (!cur && nxt) document.body.appendChild(nxt);
+      }
+    } catch (e) {}
+  });
 })();
 </script>
 {% endblock %}

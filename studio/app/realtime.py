@@ -103,10 +103,10 @@ async def rw(user, password, database, statements, fetch_last=False, limit=500):
 
 def rw_error(text: str) -> str:
     """The line of a RisingWave error that says what went wrong: its last cause, not the bug-report
-    trailer a panic ends with (only a GitHub link)."""
+    trailer a panic ends with (only a GitHub link) and not the SQL pointer trailer (`LINE N:` / `^`)."""
     lines = [x.strip() for x in text.strip().splitlines()]
-    cut = next((i for i, x in enumerate(lines) if x.startswith("This is a bug")), len(lines))
-    lines = [x for x in lines[:cut] if x and not re.match(r"^https?://\S+$", x)]
+    cut = next((i for i, x in enumerate(lines) if x.startswith("This is a bug") or re.match(r"^LINE\s+\d+:", x)), len(lines))
+    lines = [x for x in lines[:cut] if x and not re.match(r"^https?://\S+$", x) and not re.match(r"^\^+$", x)]
     panic = next((x for x in lines if "panicked" in x.lower()), "")
     if panic:
         return f"{panic} (a RisingWave bug: write the query another way)"

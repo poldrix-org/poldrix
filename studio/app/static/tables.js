@@ -15,7 +15,8 @@ document.addEventListener("click", (e) => {
   if (!b) return;
   for (const t of b.closest("[role=tablist]").querySelectorAll("[data-part]")) {
     t.classList.toggle("active", t === b); t.setAttribute("aria-selected", t === b); t.tabIndex = t === b ? 0 : -1;
-    document.getElementById(t.dataset.part).hidden = t !== b;
+    const part = document.getElementById(t.dataset.part);
+    if (part) part.hidden = t !== b;                     // (a query's results show their own)
   }
 });
 document.addEventListener("keydown", (e) => {

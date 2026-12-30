@@ -67,7 +67,7 @@ body.nav-resizing { cursor: col-resize; user-select: none; }
 .top { display: flex; align-items: center; gap: 16px; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
 .crumbs { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
 .crumbs a { color: var(--muted); } .crumbs .sep { color: var(--faint); }
-.crumbs > a:first-child { flex: 0 1 auto; } .crumbs > a:not(:first-child) { flex: 0 8 auto; } .crumbs > a { min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; } .crumbs > :is(.sep, .ico) { flex: none; }   /* (a long workspace name gives way first) */
+.crumbs > a:first-child { flex: none; } .crumbs > a:not(:first-child) { flex: 0 8 auto; } .crumbs > a { min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; } .crumbs > :is(.sep, .ico) { flex: none; }   /* (a long workspace name gives way first) */
 .crumbs .here { flex: 0 1 auto; min-width: 0; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .top form.search { margin: 0; }
 .top input.search { width: 260px; margin: 0; }
@@ -367,7 +367,7 @@ details.tour-snippet { border: 0; padding: 0; background: none; } details.tour-s
   body.has-tour .main { padding-right: 406px; } body.has-tour.tour-min .main { padding-right: 0; }
   body.has-tour:not(.tour-min) .tour-dock { top: 16px; bottom: auto; }   /* the reserved column, from the top */
   /* diagrams beside the tour: narrower boxes, so that a few steps fit and can still be read */
-  body.has-tour:not(.tour-min) .pl-graph { column-gap: 40px; } body.has-tour:not(.tour-min) .pl-graph .pl-node { width: 176px; }
+  body.has-tour:not(.tour-min) .pl-graph { column-gap: 28px; } body.has-tour:not(.tour-min) .pl-graph .pl-node { width: 160px; }
   body.has-tour:not(.tour-min) .pl-graph .pl-node:is(.trigger, .pl-add) { width: 112px; }
   body.has-tour:not(.tour-min) .lineage { gap: 30px; } body.has-tour:not(.tour-min) .lineage-col { min-width: 0; width: 158px; flex: none; }
 }

@@ -219,7 +219,7 @@ TOUR = Tour(
              highlight='form[action$="/run"] button', check=run_check, do=run_do, fabric="Run all"),
         Step("model", "Experiment runs and the model",
              "Once the run is done, open the experiment <b>" + EXP + "</b> from the workspace: compare the runs <code>rfc1_sm</code> (random forest) "
-             "and <code>lgbm_sm</code> (LightGBM) by <code>test_f1</code>. The better one is registered as the ML model <b>" + MODEL + "</b>, "
+             "and <code>lgbm_sm</code> (LightGBM) by <code>test_f1</code> (the chart button above the list shows it for both). The better one is registered as the ML model <b>" + MODEL + "</b>, "
              "an item in the workspace too.",
              where="/w/{pid}", highlight="#items", check=model_check, fabric="Experiment → compare runs; ML model"),
         Step("report", "Report on the predictions",

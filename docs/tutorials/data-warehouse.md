@@ -43,7 +43,7 @@ FROM dbo.fact_sale FS JOIN dbo.dimension_city DC ON FS.citykey = DC.citykey
 GROUP BY FS.invoicedatekey, DC.city, DC.stateprovince, DC.salesterritory
 ```
 
-Time travel (run the three statements together, so that 10 seconds ago is before the change):
+Time travel (run the three statements together with **Run**, so that 10 seconds ago is before the change):
 
 ```sql
 UPDATE dbo.dimension_city SET salesterritory = 'Tutorial' WHERE city = 'Bazemore';

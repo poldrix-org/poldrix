@@ -213,7 +213,7 @@ TOUR = Tour(
              "Fabric loads the tables with <code>COPY INTO</code> and builds an aggregate with a stored procedure. "
              "Here that's one <b>pipeline</b>. Give it the name below, then click <b>+ Add step</b> three times: two "
              "<b>Copy data</b> steps from the links below, into the tables <code>dbo</code> . <code>dimension_city</code> and "
-             "<code>dbo</code> . <code>fact_sale</code> (if the table exists: <b>Replace it</b>), then a <b>SQL</b> step with "
+             "<code>dbo</code> . <code>fact_sale</code> (<b>Replace it</b> is already chosen), then a <b>SQL</b> step with "
              "the aggregate. Press <b>Create pipeline</b>.",
              where="/w/{pid}/pipelines/new", highlight=".pl-add, #pe-name",
              snippet=[("Pipeline name", PIPELINE),
@@ -229,7 +229,7 @@ TOUR = Tour(
              highlight='form[action$="/run"] button', check=run_check, do=run_do, fabric="Run COPY INTO / EXEC the procedure"),
         Step("timetravel", "Time travel",
              "Iceberg keeps every version of a table. In the <b>SQL</b> pane, run the three statements "
-             "below together (paste them all, then <kbd>Ctrl</kbd>+<kbd>Enter</kbd>; each shows its own result): change a row, read the "
+             "below together (paste them all, then press <b>Run</b>, which runs them all; each has its own result): change a row, read the "
              "table as it was 10 seconds ago, change it back. Run one by one, 10 seconds may already be after your change. For an exact version, "
              "take its id from <code>dbo.\"dimension_city$snapshots\"</code> and use <code>FOR VERSION AS OF</code>.",
              where="/w/{pid}/lh/{lh}?pane=sql&lens=sql", highlight=LH_SQL, snippet=TT, snippet_label="SQL (a script of three statements)",

@@ -384,7 +384,9 @@ def with_format(viz_type: str, params: dict, label: str, fmt: str, currency: dic
 
 
 def chart_params(viz: str, dim: str, agg: str, measure: str, label: str, limit: int, grain: str, dim2: str = ""):
-    """(Superset viz_type, params) for the Add chart form: the shapes MCP's add_chart documents."""
+    """(viz_type, params) for the Add chart form: the shapes MCP's add_chart documents."""
+    if viz in ("markdown", "note"):
+        return "markdown", {"markdown": dim or ""}
     if measure.startswith("measure:"):                   # a semantic model's: the dataset's saved metric
         metric = measure[8:]
         label = metric
@@ -407,6 +409,15 @@ def chart_params(viz: str, dim: str, agg: str, measure: str, label: str, limit: 
     if viz == "line":
         return "echarts_timeseries_line", {"x_axis": dim, "time_grain_sqla": grain or "P1D", "metrics": [metric],
                                            **series}
+    if viz == "area":
+        return "echarts_area", {"x_axis": dim, "time_grain_sqla": grain or "P1D", "metrics": [metric],
+                                **series}
+    if viz == "scatter":
+        return "echarts_timeseries_scatter", {"x_axis": dim, "metrics": [metric], "row_limit": limit, **series}
+    if viz == "heatmap_v2":
+        if not dim2:
+            raise ApiError("Heatmap needs both an X column and a Y column.")
+        return "heatmap_v2", {"all_columns_x": dim, "all_columns_y": dim2, "metric": metric, "row_limit": max(limit, 500)}
     if viz == "pie":
         return "pie", {"groupby": [dim], "metric": metric, "row_limit": limit}
     if viz == "table":

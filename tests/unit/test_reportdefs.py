@@ -75,6 +75,8 @@ def test_in(monkeypatch):
         return {"applied": 5, "reports": {"5": dash(10, 3)}}
     monkeypatch.setattr(rpt, "Superset", S)
     monkeypatch.setattr(rpt, "_sync_answer", answer)
+    from app import config
+    monkeypatch.setattr(config, "REPORTS_ENGINE", "superset")
     monkeypatch.setattr(rd.lakefiles, "project_of", lambda c: "w" if c.startswith("sales") else None)
     from app import semantic
     semantic.init()

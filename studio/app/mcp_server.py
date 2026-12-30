@@ -5967,27 +5967,48 @@ async def _report(pid: str, report: str | int) -> dict:
 
 @tool("reads")
 async def list_reports(workspace: str) -> dict:
-    """Reports (Superset dashboards) of a workspace, with their charts."""
+    """Reports of a workspace, with their charts."""
+    from . import nativereports as nr
     w = await _ws(workspace)
+    linked = rpt.linked(w["project-id"])
+    has_superset = any(not nr.is_native(r["dashboard_id"]) for r in linked)
     out = []
-    async with rpt.Superset(me()) as sc:
-        for r in rpt.linked(w["project-id"]):
-            try:
-                charts = await sc.charts(r["dashboard_id"])
-            except ApiError:
-                charts = []
-            out.append({"report_id": r["dashboard_id"], "title": r["title"], "charts": charts,
-                        "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{r['dashboard_id']}"})
+    if has_superset:
+        async with rpt.Superset(me()) as sc:
+            for r in linked:
+                did = r["dashboard_id"]
+                if nr.is_native(did):
+                    charts = [{"id": c["id"], "name": c["name"], "viz_type": c["viz_type"], "table": c["table_ref"]}
+                              for c in nr.list_charts(did)]
+                else:
+                    try:
+                        charts = await sc.charts(did)
+                    except ApiError:
+                        charts = []
+                out.append({"report_id": did, "title": r["title"], "charts": charts,
+                            "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{did}"})
+    else:
+        for r in linked:
+            did = r["dashboard_id"]
+            charts = [{"id": c["id"], "name": c["name"], "viz_type": c["viz_type"], "table": c["table_ref"]}
+                      for c in nr.list_charts(did)]
+            out.append({"report_id": did, "title": r["title"], "charts": charts,
+                        "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{did}"})
     return {"reports": out, "viz_help": VIZ_HELP}
 
 
 @tool("adds")
 async def create_report(workspace: str, title: str) -> dict:
-    """Create a report (Superset dashboard) in the workspace; add charts with add_chart."""
+    """Create a report in the workspace; add charts with add_chart."""
+    from . import nativereports as nr
     w = await _writer(workspace)
     title = title.strip()
     if any(r["title"].lower() == title.lower() for r in rpt.linked(w["project-id"])):
         raise ToolError(f"this workspace already has a report called {title!r}")
+    if nr.use_native():
+        dash_id = nr.create_report(w["project-id"], title, me())
+        return {"report_id": dash_id, "title": title,
+                "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{dash_id}", "viz_help": VIZ_HELP}
     async with rpt.Superset(me()) as sc:
         dash_id = await sc.create_dashboard(title)
     rpt.link(w["project-id"], dash_id, title, me())
@@ -6004,15 +6025,30 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
     (the error says why and what to do, e.g. a wrong column, or a subquery in a filter: chart a view instead); one that
     runs returns check = rows and a sample (0 rows is fine). Live, straight on the workspace's eventhouse
     (seconds behind): lakehouse "eventhouse:live", schema "public", table = a table or materialized view there."""
+    from . import nativereports as nr
     if (sub := rpt.subquery_in(params)) is not None:
         raise ToolError(f"not added: {sub[:200]!r} has a subquery, and {rpt.SUBQUERY_HINT}")
     w = await _writer(workspace)
     r = await _report(w["project-id"], report)
     live = lakehouse == "eventhouse:live"
-    if not live:
-        await _lh(lakehouse)
-    elif schema != "public" or table not in await rt.relations(w["project-id"]):
-        raise ToolError(f"no {schema}.{table} in this workspace's eventhouse")
+    is_md = viz_type in ("markdown", "note")
+    if not is_md:
+        if not live:
+            await _lh(lakehouse)
+        elif schema != "public" or table not in await rt.relations(w["project-id"]):
+            raise ToolError(f"no {schema}.{table} in this workspace's eventhouse")
+    if nr.is_native(r["dashboard_id"]):
+        table_ref = "" if is_md else (f"{rpt.LIVE}.public.{table}" if live else f"{lakehouse}.{schema}.{table}")
+        params, note = _whole_time_axis(viz_type, params)
+        if not is_md:
+            check = await nr.validate_chart_query(me(), w["project-id"], table_ref, viz_type, params)
+            if check.get("error"):
+                raise ToolError(f"not added: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+        else:
+            check = {"rows": 0, "sample": [], "error": None}
+        chart_id = nr.create_chart(r["dashboard_id"], name, viz_type, table_ref, params)
+        return {"chart_id": chart_id, "report_id": r["dashboard_id"], "check": check,
+                **({"note": note} if note else {})}
     async with rpt.Superset(me()) as sc:
         ds = await sc.ensure_dataset(f"{rpt.LIVE}:{w['project-id']}" if live else lakehouse, schema, table)
         rpt.remember_dataset(w["project-id"], ds, lakehouse, schema, table)
@@ -6041,6 +6077,33 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
             **({"note": note} if note else {})}
 
 
+@tool("adds")
+async def update_chart(workspace: str, report: str | int, chart_id: int, name: str = "",
+                       viz_type: str = "", params: dict | None = None) -> dict:
+    """Update an existing chart on a native report in place (title, chart type, or params) without deleting and recreating it."""
+    from . import nativereports as nr
+    w = await _writer(workspace)
+    r = await _report(w["project-id"], report)
+    if not nr.is_native(r["dashboard_id"]):
+        raise ToolError("update_chart works on native reports; for legacy Superset reports delete and re-add the chart")
+    cur = nr.get_chart(r["dashboard_id"], chart_id)
+    if cur is None:
+        raise ToolError("that chart isn't on this report")
+    new_viz = viz_type.strip() or cur["viz_type"]
+    new_params = {**cur["params"], **params} if isinstance(params, dict) else cur["params"]
+    if (sub := rpt.subquery_in(new_params)) is not None:
+        raise ToolError(f"not updated: {sub[:200]!r} has a subquery, and {rpt.SUBQUERY_HINT}")
+    if new_viz not in ("markdown", "note") and cur["table_ref"]:
+        check = await nr.validate_chart_query(me(), w["project-id"], cur["table_ref"], new_viz, new_params)
+        if check.get("error"):
+            raise ToolError(f"not updated: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+    else:
+        check = {"rows": 0, "sample": [], "error": None}
+    updated = nr.update_chart(r["dashboard_id"], chart_id, name=name.strip() or None, viz_type=new_viz, params=new_params)
+    return {"chart_id": updated["id"], "report_id": r["dashboard_id"], "name": updated["name"],
+            "viz_type": updated["viz_type"], "check": check}
+
+
 TIME_LIMIT = 10000
 
 
@@ -6059,8 +6122,13 @@ def _whole_time_axis(viz_type: str, params: dict) -> tuple[dict, str]:
 @tool("destroys")
 async def delete_chart(workspace: str, report: str | int, chart_id: int) -> dict:
     """Delete a chart from a report."""
+    from . import nativereports as nr
     w = await _writer(workspace)
     r = await _report(w["project-id"], report)
+    if nr.is_native(r["dashboard_id"]):
+        if not nr.delete_chart(r["dashboard_id"], chart_id):
+            raise ToolError("that chart isn't on this report")
+        return {"deleted": chart_id}
     async with rpt.Superset(me()) as sc:
         if chart_id not in {c["id"] for c in await sc.charts(r["dashboard_id"])}:
             raise ToolError("that chart isn't on this report")
@@ -6073,15 +6141,24 @@ async def move_chart(workspace: str, report: str | int, chart_id: int, row: int,
     """Move a chart to another row of a report: row 1 = the top row of charts (one more than there are: a new row at the bottom),
     position = before the chart at that place in the row (1-based; 0 = at the end). Charts that no longer fit in the row's 12
     columns move to a new row just below it; a row left empty goes. With resize_chart: any layout."""
+    from . import nativereports as nr
     w = await _writer(workspace)
     r = await _report(w["project-id"], report)
-    async with rpt.Superset(me()) as sc:
-        if chart_id not in {c["id"] for c in await sc.charts(r["dashboard_id"])}:
+    if nr.is_native(r["dashboard_id"]):
+        if nr.get_chart(r["dashboard_id"], chart_id) is None:
             raise ToolError("that chart isn't on this report")
         try:
-            pos = await sc.move_chart(r["dashboard_id"], chart_id, row, position)
+            pos = nr.move_chart(r["dashboard_id"], chart_id, row, position)
         except ValueError as e:
             raise ToolError(str(e))
+    else:
+        async with rpt.Superset(me()) as sc:
+            if chart_id not in {c["id"] for c in await sc.charts(r["dashboard_id"])}:
+                raise ToolError("that chart isn't on this report")
+            try:
+                pos = await sc.move_chart(r["dashboard_id"], chart_id, row, position)
+            except ValueError as e:
+                raise ToolError(str(e))
     rows = [[pos[c]["meta"]["chartId"] for c in pos[k]["children"]] for k in pos["GRID_ID"]["children"] if pos.get(k, {}).get("type") == "ROW"]
     return {"report_id": r["dashboard_id"], "chart_id": chart_id, "rows": rows}
 
@@ -6090,15 +6167,24 @@ async def move_chart(workspace: str, report: str | int, chart_id: int, row: int,
 async def resize_chart(workspace: str, report: str | int, chart_id: int, width: int, height: int = 0) -> dict:
     """A chart's size on a report: width in columns of 12 (charts start at 4, three to a row), height in grid
     units (charts start at 50; 0 = unchanged). Charts after it that no longer fit move to a row just below."""
+    from . import nativereports as nr
     w = await _writer(workspace)
     r = await _report(w["project-id"], report)
-    async with rpt.Superset(me()) as sc:
-        if chart_id not in {c["id"] for c in await sc.charts(r["dashboard_id"])}:
+    if nr.is_native(r["dashboard_id"]):
+        if nr.get_chart(r["dashboard_id"], chart_id) is None:
             raise ToolError("that chart isn't on this report")
         try:
-            pos = await sc.resize_chart(r["dashboard_id"], chart_id, width, height)
+            pos = nr.resize_chart(r["dashboard_id"], chart_id, width, height)
         except ValueError as e:
             raise ToolError(str(e))
+    else:
+        async with rpt.Superset(me()) as sc:
+            if chart_id not in {c["id"] for c in await sc.charts(r["dashboard_id"])}:
+                raise ToolError("that chart isn't on this report")
+            try:
+                pos = await sc.resize_chart(r["dashboard_id"], chart_id, width, height)
+            except ValueError as e:
+                raise ToolError(str(e))
     rows = [[pos[c]["meta"]["chartId"] for c in pos[k]["children"]] for k in pos["GRID_ID"]["children"] if pos.get(k, {}).get("type") == "ROW"]
     return {"report_id": r["dashboard_id"], "chart_id": chart_id, "width": max(1, min(width, rpt.GRID_COLUMNS)), "rows": rows}
 
@@ -6106,8 +6192,12 @@ async def resize_chart(workspace: str, report: str | int, chart_id: int, width: 
 @tool("adds")
 async def set_report_refresh(workspace: str, report: str | int, seconds: int) -> dict:
     """Auto-refresh a report every N seconds (0 = off), for real-time dashboards: 2-5 s suits live charts (add_chart on "eventhouse:live")."""
+    from . import nativereports as nr
     w = await _writer(workspace)
     r = await _report(w["project-id"], report)
+    if nr.is_native(r["dashboard_id"]):
+        nr.set_refresh(r["dashboard_id"], seconds)
+        return {"report_id": r["dashboard_id"], "refresh_seconds": max(0, min(seconds, 86400))}
     async with rpt.Superset(me()) as sc:
         await sc.set_refresh(r["dashboard_id"], max(0, min(seconds, 86400)))
     return {"report_id": r["dashboard_id"], "refresh_seconds": seconds}

@@ -22,8 +22,27 @@ async def query(user, pid: str, dash_id: int, chart_id: int) -> dict:
 
 async def _query(user, pid: str, dash_id: int, chart_id: int) -> dict:
     """{"name", "sql", "lakehouse", "note"} of a chart on one of the workspace's reports."""
+    from . import nativereports as nr
     if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)):
         raise ApiError("This dashboard isn't part of the workspace.")
+    if nr.is_native(dash_id):
+        chart = nr.get_chart(dash_id, chart_id)
+        if chart is None:
+            raise ApiError("That chart isn't on this report.")
+        if chart["viz_type"] in ("markdown", "note") or not chart["table_ref"]:
+            raise ApiError("This chart has no query an alert could run.")
+        compiled = nr.compile_chart_sql(chart["table_ref"], chart["viz_type"], chart["params"])
+        if compiled["live"]:
+            raise ApiError("This chart is live (the eventhouse): make an alert on its stream instead.")
+        sql = str(compiled["sql"] or "").strip().rstrip(";").strip()
+        if not sql or len(svc.split_sql(sql)) != 1:
+            raise ApiError("This chart has no single query an alert could run.")
+        cat = compiled["catalog"]
+        if lakefiles.project_of(cat) is None:
+            raise ApiError("This chart's table isn't in a lakehouse any more.")
+        if lakefiles.project_of(cat) != pid:
+            raise ApiError(f"This chart is about {cat}, a lakehouse of another workspace: make the alert there.")
+        return {"name": chart["name"] or "Chart", "sql": sql, "lakehouse": cat, "note": ""}
     async with rpt.Superset(user) as sc:
         c = next((x for x in await sc.charts(dash_id) if x["id"] == chart_id), None)
         if c is None:

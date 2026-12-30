@@ -211,16 +211,22 @@ async def sql_report(request: Request, pid: str, query: str = Form(...), target:
     # (as whoever looks: a viewer sees what they may read of the tables underneath)
     await svc.run_sql(user, f"CREATE VIEW {svc._q(cat, *parts)} SECURITY INVOKER AS\n{sql}", catalog=cat)
     if report == "new":
-        try:
-            async with rpt.Superset(user) as sc:
-                dash = await sc.create_dashboard(parts[1].replace("_", " ").capitalize())
-        except Exception:                                # (nothing left behind: the same name can be tried again)
-            await svc.run_sql(user, f"DROP VIEW {svc._q(cat, *parts)}", catalog=cat)
-            raise
-        rpt.link(pid, dash, parts[1].replace("_", " ").capitalize(), user)
-        from .. import brands
-        await brands.brand_new_report(pid, dash)
-        _file_new(request, pid, f"report:{dash}")
+        from .. import nativereports as nr
+        rtitle = parts[1].replace("_", " ").capitalize()
+        if nr.use_native():
+            dash = nr.create_report(pid, rtitle, user)
+            _file_new(request, pid, f"report:{dash}")
+        else:
+            try:
+                async with rpt.Superset(user) as sc:
+                    dash = await sc.create_dashboard(rtitle)
+            except Exception:                                # (nothing left behind: the same name can be tried again)
+                await svc.run_sql(user, f"DROP VIEW {svc._q(cat, *parts)}", catalog=cat)
+                raise
+            rpt.link(pid, dash, rtitle, user)
+            from .. import brands
+            await brands.brand_new_report(pid, dash)
+            _file_new(request, pid, f"report:{dash}")
     else:
         dash = int(report)
     return RedirectResponse(f"/w/{pid}/report/{dash}?chart={urllib.parse.quote(f'{cat}.{parts[0]}.{parts[1]}')}", status_code=303)

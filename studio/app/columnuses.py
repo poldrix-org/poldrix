@@ -90,18 +90,36 @@ async def _products(user, hits: list[dict], carries: dict[str, set[str]]) -> lis
 
 async def _reports(user, carries: dict[str, set[str]], visible: set[str]) -> tuple[list[dict] | None, int]:
     """The reports with a chart on the column, and how many more are in workspaces the person isn't in; None when Superset didn't answer."""
-    from . import reports as rpt
+    from . import nativereports as nr, reports as rpt
+    known = {r["dashboard_id"]: r for r in db.q("select * from reports order by title")}
+    out, hidden = [], 0
+    seen_ids: set[int] = set()
+    # Native reports: read directly from SQLite in <1 ms
+    nr._ensure_tables()
+    for did, row in known.items():
+        if not nr.is_native(did):
+            continue
+        forms, tbls = nr.forms_and_tables(did)
+        hit = [c["name"] or "a chart" for c in forms
+               if (t := (tbls.get(reportnumbers.dataset_of(c["form"])) or "").lower()) in carries
+               and reportnumbers.columns(c["form"]) & carries[t]]
+        if not hit:
+            continue
+        seen_ids.add(did)
+        if row["project_id"] not in visible:
+            hidden += 1
+            continue
+        out.append({"name": row["title"], "how": f"report: {', '.join(hit[:3])}" + (f" and {len(hit) - 3} more" if len(hit) > 3 else ""), "url": f"/w/{row['project_id']}/report/{did}"})
+
     sets = {r["dataset_id"]: t for r in db.q("select distinct dataset_id, catalog, schema_name, table_name from datasets where lower(catalog || '.' || schema_name || '.' || table_name) "
                                              "in (select value from json_each(?))", json.dumps(sorted(carries)))
             if (t := f"{r['catalog']}.{r['schema_name']}.{r['table_name']}".lower()) in carries}
     if not sets:
-        return [], 0
-    known = {r["dashboard_id"]: r for r in db.q("select * from reports order by title")}
-    out, hidden = [], 0
+        return out, hidden
     try:
         async with asyncio.timeout(10), rpt.Superset(user) as sc:
             rel = await asyncio.gather(*(sc.call("GET", f"/api/v1/dataset/{d}/related_objects") for d in list(sets)[:REPORTS]))
-            ids = sorted({x["id"] for r in rel for x in ((r or {}).get("dashboards") or {}).get("result") or []} & set(known))[:REPORTS]
+            ids = sorted(({x["id"] for r in rel for x in ((r or {}).get("dashboards") or {}).get("result") or []} & set(known)) - seen_ids)[:REPORTS]
             for i, charts in zip(ids, await asyncio.gather(*(sc.forms(i) for i in ids))):
                 hit = [c["name"] or "a chart" for c in charts if (t := sets.get(reportnumbers.dataset_of(c["form"]))) and reportnumbers.columns(c["form"]) & carries[t]]
                 if not hit:
@@ -112,5 +130,5 @@ async def _reports(user, carries: dict[str, set[str]], visible: set[str]) -> tup
                 out.append({"name": known[i]["title"], "how": f"report: {', '.join(hit[:3])}" + (f" and {len(hit) - 3} more" if len(hit) > 3 else ""), "url": f"/w/{known[i]['project_id']}/report/{i}"})
     except Exception as e:                                    # noqa: BLE001 — the rest still shows
         log.info("reports on %s: %s", ", ".join(sorted(carries))[:200], e)
-        return None, 0
+        return (out, hidden) if out else (None, 0)
     return out, hidden

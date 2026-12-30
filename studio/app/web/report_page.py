@@ -1,14 +1,14 @@
 """A report's page: in other sites (embed.py), alerts from charts, subscriptions, charts added."""
 import json
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from html import escape
 from .. import (
-    apps, datagov, itemshares, auth, chartalerts, mailer, subs, config, items as itm, lakefiles, nbstore, pipelines as pl,
-    realtime as rt, recycle, reports as rpt, semantic, services as svc)
+    apps, datagov, itemshares, auth, chartalerts, mailer, nativereports as nr, reportusage, subs, config, items as itm,
+    lakefiles, nbstore, pipelines as pl, realtime as rt, recycle, reports as rpt, semantic, services as svc, tenant)
 from ..auth import User, current_user
 from ..services import ApiError, Forbidden
-from .common import _alert_ctx, _part, _workspace, _writer, chart_params, flash_redirect, number_format, page, tpl, with_format
+from .common import _alert_ctx, _asked, _json_error, _part, _workspace, _writer, chart_params, flash_redirect, number_format, page, tpl, with_format
 from .governance import _member_of
 from .semantic import _share_box
 
@@ -30,6 +30,24 @@ async def embed_report(request: Request, pid: str, dash_id: int):
         await _no_reader(user, pid)
         if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)):
             raise ApiError("This report isn't part of the workspace.")
+        if nr.is_native(dash_id):
+            d = nr.get_report(dash_id)
+            if d is None:
+                raise ApiError("You can't see this report.")
+            reportusage.record_open(dash_id, user)
+            spec = nr.report_spec_for_ui(dash_id, pid)
+            from .. import brands
+            brand = brands.of_workspace(pid) or {}
+            return tpl.TemplateResponse(request, "report_native.html", {
+                "request": request, "user": user, "embedded": True,
+                "ws": {"project-id": pid, "project-name": ""}, "title": d["title"],
+                "dash_id": dash_id, "can_write": False, "can_download": tenant.on("downloads"),
+                "spec": spec, "tables": [], "chart_types": nr.NATIVE_CHART_TYPES,
+                "refresh": d["refresh_frequency"], "edit": 0, "chart_of": "", "added": "",
+                "logo": brands.data_uri(brand["logo"]) if brand.get("logo") else "",
+                "brand": brand.get("name") or "", "public_url": config.PUBLIC_URL,
+                "embed_sites": [], "sharing": None, "shared_from": "", "member": True, "line": None,
+            }, headers=csp)
         async with rpt.Superset(user) as sc:
             d = await sc.dashboard(dash_id)
         if d is None:
@@ -69,7 +87,43 @@ async def report(request: Request, pid: str, dash_id: int, edit: int = 0,
         if not shared:
             raise ApiError("This dashboard isn't part of the workspace.")
         edit = 0
-        await rpt.sync_person(user, force=True)                      # (its Superset role sees the dashboard now)
+        if not nr.is_native(dash_id):
+            await rpt.sync_person(user, force=True)                  # (its Superset role sees the dashboard now)
+    if nr.is_native(dash_id):
+        d = nr.get_report(dash_id)
+        if d is None:
+            raise ApiError("Report not found.")
+        reportusage.record_open(dash_id, user)
+        _, can_write = await nbstore.access(user, pid)
+        can_write = can_write and not shared
+        tables = []
+        if can_write:
+            try:
+                tables = sorted(f"{t['lakehouse']}.{t['schema']}.{t['name']}" for t in await itm.catalog_shown(user)
+                                if t["pid"] == pid)
+            except ApiError:
+                tables = []
+            try:
+                tables += [f"{rpt.LIVE}.public.{n}" for n in await rt.relations(pid)]
+            except ApiError:
+                pass
+        from .. import brands, dataline
+        brand_pid = shared["project_id"] if shared else pid
+        brand = brands.of_workspace(brand_pid) or {}
+        rpt_tables = nr.tables_of(dash_id)
+        spec = nr.report_spec_for_ui(dash_id, brand_pid)
+        return await page(
+            request, "report_native.html", user, ws=ws, title=d["title"], embedded=False,
+            dash_id=dash_id, refresh=d["refresh_frequency"], edit=edit, can_write=can_write,
+            can_download=tenant.on("downloads"), tables=tables, chart_types=nr.NATIVE_CHART_TYPES,
+            spec=spec, line=dataline.for_person(dataline.of(pid, rpt_tables, await _member_of(user)), user.sub, f"report:{pid}:{dash_id}"),
+            chart_of=request.query_params.get("chart") if request.query_params.get("chart") in tables else "",
+            added=request.query_params.get("added"), member=await svc.is_member(user, pid),
+            sharing=None if shared else await _share_box(user, pid, "report", dash_id, rpt_tables),
+            logo=brands.data_uri(brand["logo"]) if brand.get("logo") else "", brand=brand.get("name") or "",
+            public_url=config.PUBLIC_URL, embed_sites=embed.sites(),
+            shared_from=(await datagov.workspace_names(shared["project_id"])).get(shared["project_id"], "another workspace") if shared else "",
+        )
     async with rpt.Superset(user) as sc:
         d = await sc.dashboard(dash_id)
     if d is None:
@@ -114,8 +168,11 @@ async def report_numbers(request: Request, pid: str, dash_id: int, user: User = 
     visible, got, line, error = await _member_of(user), None, None, ""
     editor = (await nbstore.access(user, pid))[1]
     try:
-        async with rpt.Superset(user) as sc:
-            charts, tables = await sc.forms(dash_id), await sc.datasets(dash_id)
+        if nr.is_native(dash_id):
+            charts, tables = nr.forms_and_tables(dash_id)
+        else:
+            async with rpt.Superset(user) as sc:
+                charts, tables = await sc.forms(dash_id), await sc.datasets(dash_id)
         got = reportnumbers.of(pid, charts, tables, visible, editor)
         line = dataline.of(pid, sorted(set(tables.values())), visible)
     except Exception as e:                                       # noqa: BLE001 — (Superset away, or not theirs to see)
@@ -142,8 +199,11 @@ async def chart_alert_menu(request: Request, pid: str, dash_id: int, chart: int 
     try:
         if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)):
             raise ApiError("This dashboard isn't part of the workspace.")
-        async with rpt.Superset(user) as sc:
-            charts = sorted(await sc.charts(dash_id), key=lambda c: (c["name"] or "").lower())
+        if nr.is_native(dash_id):
+            charts = sorted(nr.list_charts(dash_id), key=lambda c: (c["name"] or "").lower())
+        else:
+            async with rpt.Superset(user) as sc:
+                charts = sorted(await sc.charts(dash_id), key=lambda c: (c["name"] or "").lower())
         chart = chart or (charts[0]["id"] if charts else 0)
         if chart:
             columns = await chartalerts.columns(user, await chartalerts.query(user, pid, dash_id, chart))
@@ -296,17 +356,58 @@ def _numeric(trino_type: str) -> bool:
 
 
 @router.post("/w/{pid}/report/{dash_id}/charts")
-async def report_add_chart(request: Request, pid: str, dash_id: int, table: str = Form(...), viz: str = Form(...),
-                           name: str = Form(""), dim: str = Form(""), dim2: str = Form(""), agg: str = Form("SUM"),
-                           measure: str = Form(""), limit: int = Form(15), grain: str = Form("P1M"),
-                           fmt: str = Form("SMART_NUMBER"), fmt_custom: str = Form(""),
-                           user: User = Depends(current_user)):
+async def report_add_chart(request: Request, pid: str, dash_id: int, user: User = Depends(current_user)):
     from urllib.parse import quote as q
     await _writer(user, pid)
     if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)):
         raise ApiError("This dashboard isn't part of the workspace.")
     back = f"/w/{pid}/report/{dash_id}"
+    is_json = "application/json" in (request.headers.get("content-type") or "").lower()
+    if is_json and nr.is_native(dash_id):
+        try:
+            body = await _asked(request)
+            name = str(body.get("name") or "Chart").strip()
+            viz_type = str(body.get("viz_type") or "echarts_timeseries_bar").strip()
+            table_ref = str(body.get("table_ref") or "").strip()
+            params = body.get("params") if isinstance(body.get("params"), dict) else {}
+            if viz_type not in ("markdown", "note"):
+                if not table_ref or table_ref.count(".") != 2:
+                    raise ApiError("Pick a table for this chart.")
+                lh, schema, tbl = table_ref.split(".")
+                if lh == rpt.LIVE:
+                    if schema != "public" or tbl not in await rt.relations(pid):
+                        raise ApiError(f"There's no {tbl} in this workspace's eventhouse.")
+                elif lakefiles.project_of(lh) is None:
+                    raise ApiError(f"There's no lakehouse {lh[:80]}.")
+                check = await nr.validate_chart_query(user, pid, table_ref, viz_type, params)
+                if check.get("error"):
+                    raise ApiError("The chart's query failed, so it wasn't added: " + rpt.chart_error(str(check["error"])))
+            else:
+                check = {"rows": 0, "sample": [], "error": None}
+            cid = nr.create_chart(dash_id, name, viz_type, table_ref, params)
+            if body.get("width") or body.get("height"):
+                nr.resize_chart(dash_id, cid, int(body.get("width") or rpt.CHART_WIDTH), int(body.get("height") or 0))
+            return JSONResponse({"chart": nr.get_chart(dash_id, cid), "spec": nr.report_spec_for_ui(dash_id, pid), "check": check})
+        except ApiError as e:
+            return _json_error(e)
+
+    form = await request.form()
+    table = str(form.get("table") or "")
+    viz = str(form.get("viz") or "")
+    name = str(form.get("name") or "")
+    dim = str(form.get("dim") or "")
+    dim2 = str(form.get("dim2") or "")
+    agg = str(form.get("agg") or "SUM")
+    measure = str(form.get("measure") or "")
+    limit = int(form.get("limit") or 15)
+    grain = str(form.get("grain") or "P1M")
+    fmt = str(form.get("fmt") or "SMART_NUMBER")
+    fmt_custom = str(form.get("fmt_custom") or "")
     try:
+        if viz in ("markdown", "note") and nr.is_native(dash_id):
+            label = name.strip() or "Note"
+            cid = nr.create_chart(dash_id, label, "markdown", "", {"markdown": str(form.get("markdown") or dim or "")})
+            return RedirectResponse(f"{back}?added={q(label)}", status_code=303)
         lh, schema, tbl = table.split(".")
         if lh != rpt.LIVE and lakefiles.project_of(lh) is None:
             raise ApiError(f"There's no lakehouse {lh[:80]}.")
@@ -321,6 +422,14 @@ async def report_add_chart(request: Request, pid: str, dash_id: int, table: str 
             if measure in types and not _numeric(types[measure]):
                 raise ApiError(f"{agg} needs a number column, and {measure} is {types[measure]}. Use COUNT or "
                                f"COUNT_DISTINCT for it, or pick a number column to {agg.lower()}.")
+        if nr.is_native(dash_id):
+            if lh == rpt.LIVE and (schema != "public" or tbl not in await rt.relations(pid)):
+                raise ApiError(f"There's no {tbl} in this workspace's eventhouse.")
+            check = await nr.validate_chart_query(user, pid, table, viz_type, params)
+            if check.get("error"):
+                raise ApiError("The chart's query failed, so it wasn't added: " + rpt.chart_error(str(check["error"])))
+            nr.create_chart(dash_id, label, viz_type, table, params)
+            return RedirectResponse(f"{back}?added={q(label)}", status_code=303)
         async with rpt.Superset(user) as sc:
             if lh == rpt.LIVE and (schema != "public" or tbl not in await rt.relations(pid)):
                 raise ApiError(f"There's no {tbl} in this workspace's eventhouse.")
@@ -360,16 +469,236 @@ async def report_refresh(pid: str, dash_id: int, seconds: int = Form(0), user: U
     await _writer(user, pid)
     if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)):
         raise ApiError("This dashboard isn't part of the workspace.")
+    if nr.is_native(dash_id):
+        nr.set_refresh(dash_id, seconds)
+        return RedirectResponse(f"/w/{pid}/report/{dash_id}", status_code=303)
     async with rpt.Superset(user) as sc:
         await sc.set_refresh(dash_id, max(0, min(seconds, 86400)))
     return RedirectResponse(f"/w/{pid}/report/{dash_id}", status_code=303)
 
 
+# ── Native report JSON/data/edit endpoints ──
+
+async def _native_read_access(user: User, pid: str, dash_id: int) -> tuple[str, bool]:
+    """Verify viewer access to a native report (own or shared read-only). Returns (data_pid, can_write)."""
+    await _workspace(user, pid)
+    await _no_reader(user, pid)
+    if not nr.is_native(dash_id):
+        raise ApiError("Not a native report.")
+    shared = None
+    if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)):
+        shared = itemshares.is_shared("report", dash_id, pid)
+        if not shared:
+            raise ApiError("This report isn't part of the workspace.")
+    _, writer = await nbstore.access(user, pid)
+    return (shared["project_id"] if shared else pid), (writer and not shared)
+
+
+@router.get("/w/{pid}/report/{dash_id}/spec")
+async def native_report_spec(pid: str, dash_id: int, user: User = Depends(current_user)):
+    try:
+        data_pid, _ = await _native_read_access(user, pid, dash_id)
+        return JSONResponse(nr.report_spec_for_ui(dash_id, data_pid))
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.get("/w/{pid}/report/{dash_id}/table-columns")
+async def native_table_columns(pid: str, dash_id: int, table: str, user: User = Depends(current_user)):
+    """JSON columns + semantic measures for the native Chart Inspector drawer."""
+    try:
+        await _native_read_access(user, pid, dash_id)
+        parts = table.split(".")
+        if len(parts) != 3:
+            return JSONResponse({"columns": [], "measures": []})
+        cols = await (rt.columns(pid, parts[2]) if parts[0] == rpt.LIVE else svc.describe(user, *parts))
+        measures = [] if parts[0] == rpt.LIVE else [
+            {"name": m["name"], "format": m.get("format") or "", "description": m.get("description") or ""}
+            for m in semantic.measures_of(*parts)
+        ]
+        return JSONResponse({
+            "columns": [{"name": c["name"], "type": c["type"], "numeric": _numeric(c["type"])} for c in cols],
+            "measures": measures,
+        })
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.put("/w/{pid}/report/{dash_id}/charts/{chart_id}")
+async def native_update_chart(request: Request, pid: str, dash_id: int, chart_id: int, user: User = Depends(current_user)):
+    try:
+        await _writer(user, pid)
+        if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) or not nr.is_native(dash_id):
+            raise ApiError("This report isn't part of the workspace.")
+        existing = nr.get_chart(dash_id, chart_id)
+        if existing is None:
+            raise ApiError("That chart isn't on this report.")
+        body = await _asked(request)
+        name = str(body["name"]).strip() if "name" in body else existing["name"]
+        viz_type = str(body["viz_type"]).strip() if "viz_type" in body else existing["viz_type"]
+        table_ref = str(body["table_ref"]).strip() if "table_ref" in body else existing["table_ref"]
+        params = body["params"] if isinstance(body.get("params"), dict) else existing["params"]
+        if viz_type not in ("markdown", "note"):
+            if not table_ref or table_ref.count(".") != 2:
+                raise ApiError("Pick a table for this chart.")
+            lh, schema, tbl = table_ref.split(".")
+            if lh == rpt.LIVE:
+                if schema != "public" or tbl not in await rt.relations(pid):
+                    raise ApiError(f"There's no {tbl} in this workspace's eventhouse.")
+            elif lakefiles.project_of(lh) is None:
+                raise ApiError(f"There's no lakehouse {lh[:80]}.")
+            check = await nr.validate_chart_query(user, pid, table_ref, viz_type, params)
+            if check.get("error"):
+                raise ApiError("The chart's query failed, so it wasn't saved: " + rpt.chart_error(str(check["error"])))
+        else:
+            check = {"rows": 0, "sample": [], "error": None}
+        updated = nr.update_chart(
+            dash_id, chart_id, name=name, viz_type=viz_type, table_ref=table_ref, params=params,
+            width=int(body["width"]) if body.get("width") else None,
+            height=int(body["height"]) if body.get("height") else None,
+        )
+        return JSONResponse({"chart": updated, "spec": nr.report_spec_for_ui(dash_id, pid), "check": check})
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.post("/w/{pid}/report/{dash_id}/charts/{chart_id}/duplicate")
+async def native_duplicate_chart(pid: str, dash_id: int, chart_id: int, user: User = Depends(current_user)):
+    try:
+        await _writer(user, pid)
+        if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) or not nr.is_native(dash_id):
+            raise ApiError("This report isn't part of the workspace.")
+        c = nr.duplicate_chart(dash_id, chart_id)
+        return JSONResponse({"chart": c, "spec": nr.report_spec_for_ui(dash_id, pid)})
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.delete("/w/{pid}/report/{dash_id}/charts/{chart_id}")
+async def native_delete_chart(pid: str, dash_id: int, chart_id: int, user: User = Depends(current_user)):
+    try:
+        await _writer(user, pid)
+        if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) or not nr.is_native(dash_id):
+            raise ApiError("This report isn't part of the workspace.")
+        if not nr.delete_chart(dash_id, chart_id):
+            raise ApiError("That chart isn't on this report.")
+        return JSONResponse({"deleted": chart_id, "spec": nr.report_spec_for_ui(dash_id, pid)})
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.api_route("/w/{pid}/report/{dash_id}/charts/{chart_id}/data", methods=["GET", "POST"])
+async def native_chart_data(request: Request, pid: str, dash_id: int, chart_id: int, user: User = Depends(current_user)):
+    try:
+        data_pid, _ = await _native_read_access(user, pid, dash_id)
+        chart = nr.get_chart(dash_id, chart_id)
+        if chart is None:
+            raise ApiError("That chart isn't on this report.")
+        filters = None
+        if request.method == "POST":
+            body = await _asked(request)
+            if isinstance(body.get("filters"), list):
+                filters = body["filters"]
+        elif request.query_params.get("filters"):
+            try:
+                filters = json.loads(request.query_params["filters"])
+            except ValueError:
+                filters = None
+        res = await nr.run_chart_query(user, data_pid, chart, extra_filters=filters)
+        return JSONResponse(res)
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.get("/w/{pid}/report/{dash_id}/charts/{chart_id}/csv")
+async def native_chart_csv(request: Request, pid: str, dash_id: int, chart_id: int, user: User = Depends(current_user)):
+    data_pid, _ = await _native_read_access(user, pid, dash_id)
+    filters = None
+    if request.query_params.get("filters"):
+        try:
+            filters = json.loads(request.query_params["filters"])
+        except ValueError:
+            filters = None
+    filename, data = await nr.chart_csv(user, data_pid, dash_id, chart_id, extra_filters=filters)
+    return Response(content=data, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@router.put("/w/{pid}/report/{dash_id}/layout")
+async def native_save_layout(request: Request, pid: str, dash_id: int, user: User = Depends(current_user)):
+    """Save drag-and-drop / resize layout (`rows`) and/or dashboard `settings` (slicers, cross-filters, refresh)."""
+    try:
+        await _writer(user, pid)
+        if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) or not nr.is_native(dash_id):
+            raise ApiError("This report isn't part of the workspace.")
+        body = await _asked(request)
+        r = nr.get_report(dash_id)
+        if isinstance(body.get("rows"), list):
+            by_id = {c["id"]: c for c in r["charts"]}
+            pos = {
+                "DASHBOARD_VERSION_KEY": "v2",
+                "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+                "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": [], "parents": ["ROOT_ID"]},
+                "HEADER_ID": {"id": "HEADER_ID", "type": "HEADER", "meta": {"text": r["title"]}},
+            }
+            seen = set()
+            for idx, row in enumerate(body["rows"]):
+                if not isinstance(row, list):
+                    continue
+                rid = f"ROW-poldrix-{idx}"
+                kids = []
+                for item in row:
+                    if not isinstance(item, dict):
+                        continue
+                    cid = int(item.get("chart_id") or 0)
+                    if cid not in by_id or cid in seen:
+                        continue
+                    seen.add(cid)
+                    w = max(1, min(int(item.get("width") or rpt.CHART_WIDTH), rpt.GRID_COLUMNS))
+                    h = max(12, min(int(item.get("height") or rpt.CHART_HEIGHT), 200))
+                    ck = f"CHART-poldrix-{cid}"
+                    pos[ck] = {"type": "CHART", "id": ck, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid],
+                               "meta": {"chartId": cid, "width": w, "height": h, "sliceName": by_id[cid]["name"]}}
+                    kids.append(ck)
+                if kids:
+                    pos[rid] = {"type": "ROW", "id": rid, "children": kids, "parents": ["ROOT_ID", "GRID_ID"],
+                                "meta": {"background": "BACKGROUND_TRANSPARENT"}}
+                    pos["GRID_ID"]["children"].append(rid)
+            nr.set_layout(dash_id, pos)
+            nr.place_charts(dash_id)
+        if isinstance(body.get("settings"), dict):
+            allowed = {k: v for k, v in body["settings"].items()
+                       if k in ("refresh_frequency", "filters", "cross_filters_enabled", "filter_bar_orientation")}
+            if allowed:
+                nr.set_settings(dash_id, allowed)
+        return JSONResponse({"spec": nr.report_spec_for_ui(dash_id, pid)})
+    except ApiError as e:
+        return _json_error(e)
+
+
+@router.get("/w/{pid}/report/{dash_id}/filter-values")
+async def native_filter_values(pid: str, dash_id: int, table: str, column: str, user: User = Depends(current_user)):
+    try:
+        data_pid, _ = await _native_read_access(user, pid, dash_id)
+        vals = await nr.filter_values(user, data_pid, table, column)
+        return JSONResponse({"values": vals})
+    except ApiError as e:
+        return _json_error(e)
+
+
 @router.get("/w/{pid}/lh/{catalog}/visualize", response_class=HTMLResponse)
 async def visualize(request: Request, pid: str, catalog: str, schema: str, table: str,
                     user: User = Depends(current_user)):
-    """Table -> Superset dataset (created once, as the user) -> chart builder in Studio."""
+    """Table -> native report chart builder (or Superset Explore when REPORTS_ENGINE=superset)."""
+    from urllib.parse import quote as q
     ws = await _workspace(user, pid)
+    if nr.use_native():
+        _, can_write = await nbstore.access(user, pid)
+        if can_write:
+            title = f"{schema}.{table}"
+            have = next((r for r in rpt.linked(pid) if r["title"].lower() == title.lower() and nr.is_native(r["dashboard_id"])), None)
+            dash_id = have["dashboard_id"] if have else nr.create_report(pid, title, user)
+            return RedirectResponse(f"/w/{pid}/report/{dash_id}?chart={q(f'{catalog}.{schema}.{table}')}", status_code=303)
     try:
         async with rpt.Superset(user) as sc:
             ds = await sc.ensure_dataset(catalog, schema, table)

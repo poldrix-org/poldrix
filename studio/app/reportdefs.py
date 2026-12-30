@@ -131,15 +131,25 @@ async def _read(ids: list[int]) -> dict[int, dict]:
 
 async def export(pid: str) -> tuple[dict[str, dict], list[tuple[str, str]]]:
     """({title: definition}, [(title, why it isn't in there)]) of a workspace's reports."""
+    from . import nativereports as nr
     mine = rpt.linked(pid)
     if not mine:
         return {}, []
-    got, out, notes = await _read([r["dashboard_id"] for r in mine]), {}, []
+    native_rows = [r for r in mine if nr.is_native(r["dashboard_id"])]
+    superset_rows = [r for r in mine if not nr.is_native(r["dashboard_id"])]
+    got = await _read([r["dashboard_id"] for r in superset_rows]) if superset_rows else {}
+    out, notes = {}, []
     for r in mine:
-        if r["dashboard_id"] not in got:
-            continue
         if r["title"] in out:
             notes.append((r["title"], f"Report {r['title']}: there are two of that name; only one is included"))
+            continue
+        if nr.is_native(r["dashboard_id"]):
+            try:
+                out[r["title"]] = nr.export_definition(r["dashboard_id"])
+            except ApiError as e:
+                notes.append((r["title"], str(e)))
+            continue
+        if r["dashboard_id"] not in got:
             continue
         try:
             out[r["title"]] = text_of(got[r["dashboard_id"]])
@@ -164,10 +174,14 @@ def check(d: dict):
 
 
 async def apply(user, pid: str, title: str, d: dict) -> str:
+    from . import nativereports as nr
     check(d)
     have = [r for r in rpt.linked(pid) if r["title"] == title]
     if len(have) > 1:
         raise ApiError("there are two of that name here: rename one first")
+    if (have and nr.is_native(have[0]["dashboard_id"])) or (not have and nr.use_native()):
+        nr.apply_definition(user, pid, title, d)
+        return "updated" if have else "added"
     if have:
         old = (await _read([have[0]["dashboard_id"]])).get(have[0]["dashboard_id"])
         if old is None:

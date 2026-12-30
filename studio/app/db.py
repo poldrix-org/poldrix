@@ -26,6 +26,14 @@ create table if not exists lakehouses (
 create table if not exists reports (
   project_id text, dashboard_id integer, title text, created_by text, created_at real,
   primary key (project_id, dashboard_id));
+create table if not exists native_reports (
+  dashboard_id integer primary key, project_id text not null, title text not null,
+  settings_json text not null default '{}', layout_json text not null default '{}',
+  css text not null default '', created_by text, created_at real, updated_at real);
+create table if not exists native_charts (
+  id integer primary key autoincrement, dashboard_id integer not null, name text not null,
+  viz_type text not null, table_ref text not null default '',
+  params_json text not null default '{}', created_at real, updated_at real);
 create table if not exists datasets (
   project_id text, dataset_id integer, catalog text, schema_name text, table_name text,
   primary key (project_id, dataset_id));

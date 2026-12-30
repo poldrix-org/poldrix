@@ -340,7 +340,7 @@ TOUR = Tour(
              "<b>+ New item → Semantic model</b>. Call it <code>sales_model</code>, tick the four tables under <code>{lh}.dbo</code> and press <b>Make a draft</b>.<br>Look at the suggestions: "
              "each says why, proved on the data. Sales lead to dates, customers and products; the second date, by shipping, is <b>inactive</b>, because only one can be followed by itself. "
              "Then <b>Accept all</b> and <b>Save</b>.",
-             where=model_page, highlight="#mb-draft, #mb-accept, #mb-save", snippet=MODEL, snippet_label="Name", check=tables_check, do=tables_do,
+             where=model_page, highlight="#mb-name, #mb-draft, #mb-accept, #mb-save", snippet=MODEL, snippet_label="Name", check=tables_check, do=tables_do,
              fabric="New semantic model; Manage relationships (one not active)"),
         Step("measures", "Measures made of measures",
              "The draft has <b>total_sales</b> and <b>total_cost</b>. Press <b>+ New</b> beside Measures for each of these two, made of other measures in square brackets; its value shows as you "

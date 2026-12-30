@@ -207,3 +207,23 @@ def test_the_lakehouse_pipeline_has_to_work_not_just_exist():
     assert L.pipeline_wrong([copy, one, two]) == ""
     assert "goes to Files/Files/wwi-raw-data/full" in L.pipeline_wrong([{**copy, "target": "Files/Files/wwi-raw-data/full"}, one, two])
     assert "in this order" in L.pipeline_wrong([copy, two, one]) and "needs a Copy step" in L.pipeline_wrong([copy, one])
+
+
+def test_code_to_paste_runs_as_one_cell():
+    """Python snippets are pasted into one cell: a cell magic halfway would break them (after minutes of copying)."""
+    import ast
+    import types
+    from app import tours
+    seen = 0
+    for t in tours.all_tours():
+        ctx = types.SimpleNamespace(vars={**{k: f"{v}_x" for k, v in t.lakehouses.items()}, "topic": "t", "s": "x"}, state={}, ws="w", pid="p")
+        for s in t.steps:
+            try:
+                sn = s.snippet(ctx) if callable(s.snippet) else s.snippet
+            except (KeyError, AttributeError):
+                continue
+            for label, code in (sn if isinstance(sn, list) else []):
+                if "import " in code and "code" in label.lower() or "import poldrix" in code:
+                    ast.parse("\n".join("" if ln.lstrip().startswith(("%", "!")) and not ln.startswith("%%") else ln for ln in code.splitlines()))
+                    seen += 1
+    assert seen >= 4, seen

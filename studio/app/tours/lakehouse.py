@@ -81,7 +81,9 @@ def nb2(lh):
 
 
 def code_of(pairs):
-    return "\n\n# ── next cell ──\n".join(s for k, s in pairs[1:] if k == "code")
+    """A notebook's code as one block to paste, that also runs as one cell: a %%sql cell becomes spark.sql()."""
+    return "\n\n# ── next part (a cell of its own, if you like) ──\n".join(
+        f'spark.sql("""{s.removeprefix("%%sql").strip()}""")' if s.startswith("%%sql") else s for k, s in pairs[1:] if k == "code")
 
 
 async def lakehouse_check(ctx: Ctx):
@@ -288,14 +290,14 @@ TOUR = Tour(
         Step("notebooks", "Two notebooks",
              "Fabric's tutorial imports two notebooks: one turns the raw parquet into tables, one builds the "
              "aggregates. Create both (+ New item → Notebook, on <code>{lh}</code>) using the exact names below, "
-             "and paste each one's code (or let the tour write both for you). The only change from Fabric "
+             "and paste each one's code into one cell, then save (or let the tour write both for you). The only change from Fabric "
              "is the first cell, which attaches the lakehouse. They can't run yet: the raw data comes next.",
              where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]',
              snippet=lambda ctx: [
                  ("Notebook 01: Name", NB1[:-6]),
                  ("Notebook 01: Code (PySpark)", code_of(nb1(ctx.vars["lh"]))),
                  ("Notebook 02: Name", NB2[:-6]),
-                 ("Notebook 02: Code (PySpark + %%sql cell)", code_of(nb2(ctx.vars["lh"]))),
+                 ("Notebook 02: Code (PySpark and SQL)", code_of(nb2(ctx.vars["lh"]))),
              ],
              check=notebooks_check, do=notebooks_do, fabric="Import notebook ×2"),
         Step("pipeline", "A pipeline: copy, then the notebooks",

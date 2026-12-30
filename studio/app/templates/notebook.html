@@ -143,8 +143,24 @@
   }
   function setStatus(s, kernel) {
     chip.dataset.state = s || 'unknown';
+    busySince = s === 'busy' ? busySince || Date.now() : 0;
     chipText.textContent = (LABELS[s] || s || 'No kernel') + (kernel ? ' · ' + kernel : '');
   }
+  // leaving while a cell runs: the kernel goes on, but nobody is there to put its output in the notebook
+  let busySince = 0, leaving = false;
+  const running = () => ready && !leaving && busySince && Date.now() - busySince > 1500;     // (not for a blink)
+  const LEAVE = 'A cell is still running. If you leave, it goes on, but what it prints from now on isn\'t kept in the notebook. Run as a job keeps it.';
+  addEventListener('beforeunload', (e) => { if (running()) { e.preventDefault(); e.returnValue = ''; } });
+  document.addEventListener('click', (e) => {          // a link of the page: asked in our words, not the browser's
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || a.target === '_blank' || a.hasAttribute('download') || a.dataset.nb || !running()) return;
+    const u = new URL(a.href, location.href);
+    if (!/^https?:$/.test(u.protocol) || (u.pathname === location.pathname && u.search === location.search)) return;
+    e.preventDefault(); e.stopPropagation();
+    window.poldrixConfirm(LEAVE, 'Leave', 'Stay here').then((ok) => { if (ok) { leaving = true; location.href = a.href; } });
+  }, true);
+  document.addEventListener('submit', (e) => { if (e.target.id === 'nb-run-now' || e.target.classList.contains('nb-params')) leaving = true; }, true);   // (they chose the job)
+  addEventListener('pageshow', () => { leaving = false; });
   function setDirty(d) { dirty = !!d; dirtyEl.hidden = !dirty; }
   function setShared(on) {
     document.querySelectorAll('[data-nb="set-shared"]').forEach(a => a.classList.toggle('current', (a.dataset.on === '1') === !!on));

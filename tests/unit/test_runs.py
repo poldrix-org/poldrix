@@ -837,3 +837,47 @@ def test_what_the_going_runs_are_likely_to_take_is_not_free():
     assert runs.short_of_memory(a, [a, {**a, "_run": "y"}], free, {}) != ""
     assert runs.short_of_memory(a, [a, {**a, "_run": "y"}], free, {"x": half}) == ""   # (x has it already)
     assert runs.short_of_memory(a, [], None, {}) == ""                               # (unknown: as before)
+
+
+def test_a_pipeline_that_used_much_memory_before_is_counted_for_it():
+    from app import sparkadvice
+    sparkadvice.init()
+    db.x("delete from spark_advice")
+    tags, whole = {"poldrix/batch": "1", "poldrix/pipeline": "71"}, launcher.MEMORY
+
+    def ended(rid, created, peak, **more):
+        add(rid, "SUCCESS", created=created, pipeline_id=71)
+        db.x("insert into spark_advice (run_id, step, label, pipeline_id, at, measure, hints) values (?,?,?,?,?,?,?)",
+             rid, "s", "c", 71, created, json.dumps({"memory_peak_bytes": peak}), "[]")
+        for k, v in more.items():
+            db.x(f"update runs set {k}=? where id=?", v, rid)
+    assert runs.likely(tags) == whole // 2                                           # (nothing known: half, as before)
+    ended("k1", 1, int(whole * .2))
+    assert runs.likely(tags) == whole // 2                                           # (a light one isn't counted for less)
+    ended("k2", 2, int(whole * .8))
+    assert whole * .87 < runs.likely(tags) < whole * .89
+    ended("k3", 3, int(whole * .99))
+    assert runs.likely(tags) == whole                                                # (never more than its container gets)
+    for i in range(5):
+        ended(f"l{i}", 10 + i, int(whole * .3))
+    assert runs.likely(tags) == whole // 2                                           # (only the last runs count)
+    ended("oom", 20, 0, status="FAILURE", error="x failed: out of memory in cell 3")
+    assert runs.likely(tags) == whole
+    db.x("update runs set error=? where id='oom'", "the notebook's kernel died (not out of memory: a crash in a library?)")
+    assert runs.likely(tags) == whole // 2
+    assert runs.likely({"poldrix/batch": "1"}) == whole // 2                         # (no pipeline)
+
+
+def test_a_heavy_job_waits_and_its_page_says_why(started, monkeypatch):
+    from app import sparkadvice
+    sparkadvice.init()
+    db.x("delete from spark_advice")
+    add("before", "SUCCESS", created=1, pipeline_id=72)
+    db.x("insert into spark_advice (run_id, step, label, pipeline_id, at, measure, hints) values ('before','s','c',72,1,?,'[]')",
+         json.dumps({"memory_peak_bytes": int(launcher.MEMORY * .9)}))
+    monkeypatch.setattr(runs, "available", lambda: launcher.MEMORY // 2 + runs.KEEP_FREE + 2**20)     # (room for a light run)
+    add("heavy", created=2, pipeline_id=72, **{"poldrix/batch": "1"})
+    assert run(runs.dispatch()) == []
+    assert "GB of memory free" in runs.why_waiting()["heavy"]
+    add("light", created=3, pipeline_id=73, **{"poldrix/batch": "1"})
+    assert run(runs.dispatch()) == ["light"]                                         # (and doesn't hold up a light one)

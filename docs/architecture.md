@@ -272,10 +272,12 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   0 for no limit). The batch runs going at once may ask for `POLDRIX_RUNS_MEMORY_MB` together (three runs' worth by
   default); a pipeline that asks for more than that on its own fails at once instead of waiting forever. On a bigger
   server these are higher ([Sizing](operate.md#sizing)).
-- **Memory that's really free:** a batch run also waits while the server hasn't the memory it's likely to use: what its
-  pipeline asks for, else half of the default, beside what the going runs are still likely to take and 1 GB. It waits 10
-  minutes at most, because a pipeline may be waiting for it (`runs.short_of_memory`). If the server runs out all the
-  same, the kernel ends a notebook or a run before the database or the storage (docker-guard's `OomScoreAdj`).
+- **Memory that's really free:** a batch run also waits while the server hasn't the memory it's likely to use: what
+  its pipeline asks for, else the most its last five runs used (all of it when one ran out of memory; at least half of
+  the default), beside what the going runs are still likely to take and 1 GB. It waits 10 minutes at most, because a
+  pipeline may be waiting for it (`runs.short_of_memory`), and the run's page says why it waits. If the server runs
+  out all the same, the kernel ends a notebook or a run before the database or the storage (docker-guard's
+  `OomScoreAdj`).
 - **Schedules:** Studio fires them itself every 15 seconds, each due time once, in the schedule's time zone and within
   its first and last day. A due time missed while Studio was down fires once if it's less than 15 minutes late; older
   ones are skipped and noted on the schedule. Daylight saving time: a time in the hour skipped in spring runs once, an

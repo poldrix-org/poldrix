@@ -4554,9 +4554,11 @@ async def _run_info(pid: str, p: dict, run_id: str, wait_seconds: int = 0, log_l
     while status not in TERMINAL and time.time() < deadline:
         await asyncio.sleep(5)
         status = await pl.run_status(run_id)
+    from . import runs as rq
+    waits = {"waits_because": rq.why_waiting().get(run_id, "")} if status == "QUEUED" else {}
     if not full:
         info = await pl.run_info(run_id)
-        out = {"pipeline_id": p["id"], "pipeline": p["name"], "run_id": run_id, "status": status, "done": status in TERMINAL,
+        out = {"pipeline_id": p["id"], "pipeline": p["name"], "run_id": run_id, "status": status, "done": status in TERMINAL, **waits,
                "started": info.get("start"), "ended": info.get("end"), "trigger": info.get("trigger"), "by": info.get("by"),
                "url": f"{config.PUBLIC_URL}/w/{pid}/pipelines/{p['id']}/runs/{run_id}", "log_and_outputs": pl.OUTPUTS_HIDDEN}
         if status in ("FAILURE", "CANCELED"):
@@ -4566,7 +4568,7 @@ async def _run_info(pid: str, p: dict, run_id: str, wait_seconds: int = 0, log_l
         return out
     events = await pl.run_events(run_id)
     out = {"pipeline_id": p["id"], "pipeline": p["name"], "run_id": run_id, "status": status,
-           "done": status in TERMINAL,
+           "done": status in TERMINAL, **waits,
            "log": [f"{(e.get('level') or 'info').lower()}: {e.get('message', '')[:600]}" for e in events][-log_lines:],
            "url": f"{config.PUBLIC_URL}/w/{pid}/pipelines/{p['id']}/runs/{run_id}"}
     outputs = await pl.outputs(pid, p["id"], run_id)

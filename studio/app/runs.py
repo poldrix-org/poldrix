@@ -59,6 +59,7 @@ MEMORY_BUDGET = _env_int("POLDRIX_RUNS_MEMORY_MB", 3 * 3584) * 2**20
 # The server's own memory: a batch run also waits until what it's likely to use is free (short_of_memory), TIGHT_WAIT at most
 # (a run may be waiting for this one: a pipeline that runs a pipeline).
 KEEP_FREE, TIGHT_WAIT = 2**30, 10 * 60
+LEARN_FROM = 5                # a pipeline's last runs that say what its next one is likely to use (learned)
 PAUSED = os.environ.get("POLDRIX_RUNS_PAUSED", "").lower() in ("1", "true", "yes")   # runs queue, none starts (a restore)
 START_WAIT = 300              # seconds a started container has to redeem its run code
 STOP_AFTER_END = 60           # an ended run's container still running after this long is stopped
@@ -290,10 +291,28 @@ def available() -> int | None:
         return None
 
 
+def learned(pipeline_id) -> int:
+    """The most memory the pipeline's last LEARN_FROM ended runs used (bytes; sparkadvice.py: what their notebooks measured),
+    -1 when one of them ran out of memory, 0 when nothing was measured."""
+    try:
+        last = db.q("select id, exit_code, error from runs where pipeline_id=? and status in ('SUCCESS', 'FAILURE') order by created desc limit ?",
+                    int(pipeline_id), LEARN_FROM)
+    except (TypeError, ValueError):
+        return 0
+    if any(r["exit_code"] == 137 or "out of memory" in (r["error"] or "").replace("(not out of memory", "") for r in last):
+        return -1
+    from . import sparkadvice
+    return sparkadvice.peak([r["id"] for r in last])
+
+
 def likely(tags: dict) -> int:
-    """What a batch run is likely to use: all of the memory its pipeline asks for, half of the platform's default (most
-    runs stay well under it)."""
-    return run_memory(tags) if tags.get("poldrix/memory-mb") else run_memory(tags) // 2
+    """What a batch run is likely to use: all of the memory its pipeline asks for; else what its last runs used (a tenth on
+    top), all of it when one ran out, and never less than half of the platform's default (most runs stay well under it)."""
+    whole = run_memory(tags)
+    if tags.get("poldrix/memory-mb"):
+        return whole
+    used = learned(tags.get("poldrix/pipeline"))
+    return whole if used < 0 else min(whole, max(whole // 2, used * 11 // 10))
 
 
 def short_of_memory(tags: dict, active: list[dict], free: int | None, used: dict[str, int]) -> str:
@@ -327,7 +346,7 @@ async def _used(active: list[dict]) -> dict[str, int]:
 
 
 def why_waiting() -> dict[str, str]:
-    """Each queued run: why it waits (the admin Runs page)."""
+    """Each queued run: why it waits (the admin Runs page, the run's own page, get_run)."""
     active = [r["tags"] for r in find(statuses=ACTIVE, limit=1000)]
     out = {}
     for r in reversed(find(statuses=["QUEUED"], limit=1000)):            # (oldest first, as dispatch takes them)

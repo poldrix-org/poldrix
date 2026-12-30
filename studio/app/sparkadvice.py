@@ -91,6 +91,11 @@ def memory_peak(lines: list[dict]) -> dict | None:
     return best
 
 
+def peak(run_ids: list[str]) -> int:
+    """The highest memory peak these runs measured (bytes), 0 when none did."""
+    return max((json.loads(r["measure"] or "{}").get("memory_peak_bytes") or 0 for r in _rows(run_ids)), default=0)
+
+
 def for_run(run_id: str) -> dict | None:
     """What the run's Spark work did: per step and cell, its numbers and hints; the run's totals; None if nothing was measured."""
     rows = _rows([run_id])

@@ -7,6 +7,7 @@
       {% for k, v in info.params.items() %} · <code>{{ k }}={{ v }}</code>{% endfor %}
       {% if info.continues %} · continues run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ info.continues }}"><code>{{ info.continues[:8] }}</code></a>{% endif %}
       {% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %} · updates live{% endif %}</div>
+      {% if waits %}<p class="muted" id="run-waits"><small>Waiting to start: {{ waits }}.</small></p>{% endif %}
       {% if status == 'WAITING' %}<p class="muted"><small>It waits for an answer to its Approval step (below) without holding a place in the queue: once somebody answers, or the time is up, it goes on from that step as a new run.</small></p>{% endif %}
       {% if status == 'CONTINUED' and went_on %}<p class="muted"><small>It paused at its Approval step; after the answer it went on as run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ went_on }}"><code>{{ went_on[:8] }}</code></a>.</small></p>{% endif %}</div>
     {% if status in ('FAILURE', 'CANCELED') and can_write and can_resume %}<div class="actions">

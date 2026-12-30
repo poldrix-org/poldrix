@@ -67,6 +67,10 @@
     else { const r = document.createRange(); r.selectNodeContents(pre); getSelection().removeAllRanges(); getSelection().addRange(r); }
   });
   document.body.addEventListener("htmx:afterSettle", apply);
-  new MutationObserver(() => apply()).observe(document.getElementById("pane") || document.createElement("i"), { childList: true });
+  const obs = new MutationObserver(() => apply());
+  const pane = document.getElementById("pane");
+  if (pane) obs.observe(pane, { childList: true });
+  const mb = document.getElementById("mb");
+  if (mb) obs.observe(mb, { childList: true, subtree: true });
   apply();
 })();

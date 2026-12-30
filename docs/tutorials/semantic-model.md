@@ -24,9 +24,9 @@ relationships (one inactive), four measures and a fifth by ship date, time calcu
 | 2 | Import and run the notebook | **+ New item → Notebook**, the three cells, **Run all** |
 | 3 | New semantic model, Manage relationships | **+ New item → Semantic model** `sales_model`: tick four tables, **Make a draft**, **Accept all**, **Save** |
 | 4 | Measures (DAX) | **+ New** beside Measures: `[total_sales] - [total_cost]`, … with the value as you type, or described in words |
-| 5 | Calculation group *Time Calculations* | click `dimdate` in the diagram: which times to offer; **Field: its month** on `fulldate` |
-| 6 | `USERELATIONSHIP` measure | click the dashed line, **New measure that uses it** |
-| 7 | Validate | **Ask**, under the diagram |
+| 5 | Calculation group *Time Calculations* | on **Diagram**, click `dimdate`: which times to offer; **Field: its month** on `fulldate` |
+| 6 | `USERELATIONSHIP` measure | on **Diagram**, click the dashed line, **New measure that uses it** |
+| 7 | Validate | **Ask the model** tab |
 | 8 | (reports connect to the model) | **Keep as a view** twice, **Save and publish** |
 | 9 | Report | **+ New item → Report** → **+ Add chart** ×4 |
 

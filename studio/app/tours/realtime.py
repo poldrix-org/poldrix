@@ -216,7 +216,7 @@ TOUR = Tour(
              "In the eventhouse, choose <b>+ New → Stream into a table</b> and <b>Create sink</b>: source <code>bikes_latest</code> → lakehouse <code>{lh}</code>, "
              "table <code>rt.bikes</code>, mode <b>upsert</b> on <code>bikepointid</code>. Now the lakehouse holds the "
              "current state of every dock, readable by reports and SQL.",
-             where="/w/{pid}/eventhouse", highlight='form[action$="/realtime/sink"]',
+             where="/w/{pid}/eventhouse", highlight='.lh-menu > summary, a[data-dialog="new-sink"], form[action$="/realtime/sink"]',
              check=sink_check, do=sink_do, fabric="Eventhouse OneLake availability"),
         Step("report", "A live dashboard",
              "Create a report called <code>London bikes (real-time)</code>, add charts on <code>rt.bikes</code> "

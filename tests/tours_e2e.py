@@ -6,7 +6,7 @@
 tour (a fresh workspace), then for each step press "Do this step for me" and wait until its check
 passes. That proves the tutorials work on the platform and the tours can finish.
 
-    uv run tests/tours_e2e.py                    # all seven (~1 h: the WWI and DW loads are big)
+    uv run tests/tours_e2e.py                    # all eight (~1 h: the WWI and DW loads are big)
     uv run tests/tours_e2e.py medallion fraud    # some
     uv run tests/tours_e2e.py --keep             # leave the tour workspaces (default: delete them)
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from studio_e2e import STUDIO, Ctx, check  # noqa: E402
 
-ALL = ["lakehouse", "medallion", "warehouse", "realtime", "datascience", "fraud", "semanticmodel"]
+ALL = ["lakehouse", "medallion", "warehouse", "realtime", "datascience", "fraud", "semanticmodel", "apps"]
 STEP_MINUTES = 30
 T0 = time.time()
 

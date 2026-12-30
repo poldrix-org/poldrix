@@ -639,6 +639,7 @@ class Lakehouse:
         """Attach to the shared Spark session (poldrix_shared_spark), starting it if needed; this kernel's own Spark stops
         first, so the shared one replaces it rather than running beside it."""
         import poldrix_shared_spark as css
+        import poldrix_sparkwatch as watch
         st = None if restart else css.state()
         if st and st["lakehouse"] == self.name and conf:
             later = sorted(set(map(str, conf)) - set(st.get("conf_keys") or []))
@@ -652,6 +653,7 @@ class Lakehouse:
         from pyspark.sql import SparkSession
         session = SparkSession.builder.remote(f"sc://127.0.0.1:{st['port']}/;session_id={st['session_id']}").getOrCreate()
         css.register()
+        watch.stop_asking_when_gone(session._client, st)
         try:                                   # (at exit the client clears the session's ML cache, for every notebook on it,
             import atexit                      #  and retries for minutes when the server has stopped first)
             atexit.unregister(session._client._cleanup_ml_cache)

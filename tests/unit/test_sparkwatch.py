@@ -87,3 +87,19 @@ def test_a_session_that_likely_wont_fit_is_warned_about(watch):
     assert watch.tight("1024m", int(0.3 * G), 2 * G, []) == "" and watch.tight("1024m", None, None, []) == ""
     said = watch.tight("1024m", int(1.4 * G), 2 * G, [{"rss": G}])
     assert "0.6 GB of 2.0 GB is free" in said and "1 other Spark session in this server uses 1.0 GB" in said
+
+
+def test_sparks_own_full_heap_counts_as_out_of_memory(watch, monkeypatch):
+    jvm(monkeypatch, "sh", "-c", "exit 52").wait()
+    assert "ran out of memory" in watch.let_go(watch.gone())
+
+
+def test_a_shared_server_that_is_gone_is_not_asked_for_minutes(watch, monkeypatch):
+    import poldrix_shared_spark as css
+    policy = types.SimpleNamespace(can_retry=lambda e: e == "unavailable")
+    now = [{"pid": 7}]
+    monkeypatch.setattr(css, "state", lambda: now[0])
+    watch.stop_asking_when_gone(types.SimpleNamespace(_retry_policies=[policy]), {"pid": 7})
+    assert policy.can_retry("unavailable") and not policy.can_retry("other")
+    now[0] = None
+    assert not policy.can_retry("unavailable")

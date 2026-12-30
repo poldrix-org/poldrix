@@ -18,6 +18,9 @@ BROKEN = ("Py4JNetworkError", "Py4JError", "ConnectionRefusedError", "Connection
           "_InactiveRpcError", "_MultiThreadedRendezvous")
 
 
+HEAP_FULL = 52                 # Spark's own exit code when its heap is full (SparkExitCode.OOM)
+
+
 def oom_kills() -> int:
     """How often the system stopped a program here because the container was out of memory (cgroup v2)."""
     for line in css._read("memory.events").splitlines():
@@ -64,9 +67,20 @@ def gone(wait: float = 0) -> str:
     return ""
 
 
+def stop_asking_when_gone(client, st: dict) -> None:
+    """Spark Connect's client asks a server that doesn't answer again for minutes: not when its process is gone."""
+    def there() -> bool:
+        now = css.state()
+        return bool(now) and now.get("pid") == st.get("pid")
+    for p in getattr(client, "_retry_policies", None) or []:
+        was = p.can_retry
+        p.can_retry = lambda e, was=was: there() and was(e)
+
+
 def let_go(which: str, ns: dict | None = None) -> str:
     """Forget the dead session, so the next use starts a new one; what to tell the person."""
     import poldrix
+    code = getattr(_proc(), "returncode", None) if which == "own" else None
     noisy = logging.getLogger("py4j")
     was, noisy.disabled = noisy.disabled, True          # (stopping a session whose JVM is gone logs a page of errors)
     try:
@@ -86,7 +100,7 @@ def let_go(which: str, ns: dict | None = None) -> str:
         if type(v).__name__ == "SparkSession" and not k.startswith("_"):
             ns[k] = poldrix._Placeholder("spark")
     n = oom_kills()
-    oom, _oom[0] = n > _oom[0], n
+    oom, _oom[0] = n > _oom[0] or code == HEAP_FULL, n
     return message(oom, css.memory()[1], which == "shared", bool(os.environ.get("POLDRIX_RUN_ID")))
 
 

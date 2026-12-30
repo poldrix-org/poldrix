@@ -157,7 +157,14 @@
     const u = new URL(a.href, location.href);
     if (!/^https?:$/.test(u.protocol) || (u.pathname === location.pathname && u.search === location.search)) return;
     e.preventDefault(); e.stopPropagation();
-    window.poldrixConfirm(LEAVE, 'Leave', 'Stay here').then((ok) => { if (ok) { leaving = true; location.href = a.href; } });
+    window.poldrixConfirm(LEAVE, 'Leave', 'Stay here').then((ok) => {
+      if (!ok) return;
+      const go = () => { waitSaved = null; leaving = true; location.href = a.href; };
+      if (!dirty) return go();
+      waitSaved = go;                                  // saved first: what it printed so far stays, and JupyterLab doesn't ask too
+      setTimeout(() => { if (waitSaved === go) go(); }, 4000);
+      send({poldrix: 'save'});
+    });
   }, true);
   document.addEventListener('submit', (e) => { if (e.target.id === 'nb-run-now' || e.target.classList.contains('nb-params')) leaving = true; }, true);   // (they chose the job)
   addEventListener('pageshow', () => { leaving = false; });

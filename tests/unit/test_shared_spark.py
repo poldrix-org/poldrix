@@ -116,7 +116,8 @@ def test_the_shared_session_replaces_the_kernels_own(poldrix, css, monkeypatch):
     with pytest.raises(css.SharedSessionError):
         lh.spark(shared=True, conf={"spark.sql.shuffle.partitions": "4"})
     assert seen == ["stopped own", ("ensure", "sales", "1g", False, False)]
-    poldrix._shared_state[0] = {"lakehouse": "sales"}
+    poldrix._shared_state[0] = {"lakehouse": "sales", "pid": 1}
+    monkeypatch.setattr(css, "state", lambda: {"lakehouse": "sales", "pid": 1})            # (its server is running)
     with pytest.raises(RuntimeError, match="restart the kernel"):
         lh.spark(shared=False)
     poldrix._shared_state[0] = None

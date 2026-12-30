@@ -534,6 +534,10 @@ class Lakehouse:
         notebook that asks, attached in about a second by the next ones, with the same temp views and cache. None: as the
         notebook's "Shared Spark session" setting says (never in pipeline runs). restart (with shared): start it over, e.g.
         on another lakehouse or with a renewed token."""
+        import poldrix_shared_spark as css
+        import poldrix_sparkwatch as watch
+        if which := watch.gone():             # (its JVM stopped, in this very cell: a new one)
+            print(watch.let_go(which))
         if shared is None:
             shared = shared_default()
         if shared:
@@ -546,6 +550,9 @@ class Lakehouse:
         if active is not None and new:
             active.stop()
         pairs = self.spark_conf(app_name, conf)
+        if (active is None or new) and not os.environ.get("POLDRIX_RUN_ID"):
+            if said := watch.tight(pairs.get("spark.driver.memory") or _default_heap(), *css.memory(), css.spark_jvms()):
+                print(said)
         b = SparkSession.builder.appName(app_name)
         for k, v in pairs.items():
             b = b.config(k, v)
@@ -1705,6 +1712,11 @@ def kernel_defaults():
         poldrix_progress.register(ip)
     except Exception as e:                  # noqa: BLE001
         print(f"(Spark progress unavailable: {e})")
+    try:                                    # Spark's JVM stopped (out of memory): said, and a new session at the next use
+        import poldrix_sparkwatch
+        poldrix_sparkwatch.register(ip)
+    except Exception as e:                  # noqa: BLE001
+        print(f"(Spark watch unavailable: {e})")
     try:                                    # in pipeline runs: the Spark advisor's hints per cell, kept for the run page
         import poldrix_advisor
         poldrix_advisor.register(ip)

@@ -67,6 +67,12 @@
   <button type="button" class="small" data-nb="restart">↻ Restart kernel</button>
   <button type="button" class="small secondary" id="nb-restart-hint-close" aria-label="Dismiss">✕</button>
 </div>
+<div class="nb-hint" id="nb-mem-hint" hidden role="status">
+  <span id="nb-mem-hint-text"></span>
+  {% if can_write %}<button type="submit" form="nb-run-now" class="small">Run as a job</button>{% endif %}
+  <a class="btn small secondary" href="/monitor?view=sessions" target="_blank" rel="noopener">See what's running</a>
+  <button type="button" class="small secondary" id="nb-mem-hint-close" aria-label="Dismiss">✕</button>
+</div>
 <div class="nb-body{{ ' side-hidden' if side_empty }}" id="nb-body">
   <aside class="nb-side" aria-label="Lakehouses, snippets and comments">
     <div class="nb-side-tabs" role="tablist">
@@ -145,6 +151,23 @@
   }
   const sess = document.getElementById('nb-session'), sessText = document.getElementById('nb-session-text');
   const gb = (b) => (b / 1073741824).toFixed(1);
+  // almost full, or something was just stopped for lack of memory: said over the notebook (the chip's tooltip is easy to miss)
+  let oomSeen = null, memClosed = false;
+  const memHint = document.getElementById('nb-mem-hint');
+  function memoryHint(d, share) {
+    const n = d.oom_kills || 0, stopped = oomSeen !== null && n > oomSeen, others = (d.kernels || 0) - 1;
+    oomSeen = n;
+    if (stopped) memClosed = false;
+    else if (share < 0.7) { memClosed = false; if (!memHint.dataset.stopped) memHint.hidden = true; return; }
+    else if (share <= 0.85 || memClosed || memHint.dataset.stopped) return;
+    if (stopped) memHint.dataset.stopped = '1';
+    document.getElementById('nb-mem-hint-text').textContent = (stopped
+      ? 'Your notebook server ran out of memory, and a program was stopped: usually Spark, or a notebook\'s kernel.'
+      : `Your notebook server is almost full: ${gb(d.mem_used)} of ${gb(d.mem_limit)} GB. When it runs out, Spark stops.`) +
+      (others > 0 ? ` ${others} other notebook${others === 1 ? ' uses' : 's use'} the same memory.` : '') + ' A job has its own memory.';
+    memHint.hidden = false;
+  }
+  document.getElementById('nb-mem-hint-close').addEventListener('click', () => { memHint.hidden = true; memClosed = true; delete memHint.dataset.stopped; });
   function showSession(d) {
     // "Spark on · 1.3 GB" (this kernel, its Spark driver included); the server's total in the tooltip
     if (d.mem_used == null) return;
@@ -157,6 +180,7 @@
       (share > 0.85 ? '\nAlmost full: stop kernels you don\'t use (Monitor, or close their notebooks).' : '');
     sess.dataset.state = share > 0.85 ? 'dead' : share > 0.7 ? 'busy' : 'idle';
     sess.hidden = false;
+    memoryHint(d, share);
     const ui = document.getElementById('nb-sparkui');
     let ok = false;
     try { ok = d.spark_ui && new URL(d.spark_ui).origin === origin(frame()); } catch (e) {}

@@ -1,7 +1,7 @@
 """Jupyter server extension: GET <base>/poldrix/session for Studio's notebook shell (through
 poldrix-embed.js, same origin, the person's own login). Read-only numbers about this server:
 
-    {"mem_used", "mem_limit", "cull_idle_timeout",
+    {"mem_used", "mem_limit", "oom_kills", "cull_idle_timeout",
      "kernels": [{"id", "rss", "spark", "shared", "state", "last_activity"}],
      "shared": {"running", "lakehouse", "heap", "rss", "kernels", "spark_ui", …}}
 
@@ -31,6 +31,12 @@ def memory() -> tuple[int | None, int | None]:
     stat = dict(line.split() for line in _read("memory.stat").splitlines() if line.count(" ") == 1)
     used = int(cur) - int(stat.get("inactive_file", 0)) if cur.isdigit() else None
     return used, (int(top) if top.isdigit() else None)
+
+
+def oom_kills() -> int:
+    """How often a program here was stopped because the container was out of memory."""
+    events = dict(line.split() for line in _read("memory.events").splitlines() if line.count(" ") == 1)
+    return int(events.get("oom_kill", 0))
 
 
 UI_PORTS = range(4040, 4100)
@@ -85,7 +91,7 @@ class SessionHandler(APIHandler):
                             "last_activity": la.isoformat() if la else None})
         used, limit = memory()
         self.set_header("Cache-Control", "no-store")
-        self.finish(json.dumps({"mem_used": used, "mem_limit": limit, "kernels": kernels, "shared": shared,
+        self.finish(json.dumps({"mem_used": used, "mem_limit": limit, "oom_kills": oom_kills(), "kernels": kernels, "shared": shared,
                                 "cull_idle_timeout": getattr(km, "cull_idle_timeout", 0)}))
 
 

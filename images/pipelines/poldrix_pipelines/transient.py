@@ -98,3 +98,32 @@ def run(fn, *, engine: str, sql: str, idempotent=False, log=None, label: str = "
             if log:
                 log(f"{label + ': ' if label else ''}retried after: {redact(' '.join(_text(e).split()))[:300]} (attempt {attempt + 1} of {tries})")
             sleep(WAITS[attempt - 1])
+
+
+# ── fetching over the network ───────────────────────────────────────────────────────────────────────────────────────
+FETCH_WAITS = (2, 5, 10, 20, 30)          # seconds before the 2nd to the 6th try: a connection that's away for a minute
+
+
+def definite(e) -> bool:
+    """An error that another try won't change: the server said no (404, 403, …), the address isn't one, no permission."""
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    if isinstance(status, int):
+        return 400 <= status < 500 and status not in (408, 425, 429)
+    return isinstance(e, (ValueError, PermissionError))          # (requests' InvalidURL, MissingSchema: ValueErrors)
+
+
+def fetch(fn, *, log=None, label: str = "", again=lambda e: not definite(e), say=lambda e: f"{type(e).__name__}: {e}",
+          check=lambda: None, sleep=time.sleep):
+    """fn() (a read over the network, safe to repeat), tried again for about a minute while `again(error)` says it may help.
+    `check` raises when the step's time is up."""
+    for attempt, wait in enumerate((*FETCH_WAITS, None), start=1):
+        try:
+            return fn()
+        except Exception as e:                       # noqa: BLE001 — re-raised unless another try may help
+            check()
+            if wait is None or not again(e):
+                raise
+            if log:
+                log(f"{label + ': ' if label else ''}{' '.join(say(e).split())[:300]}; trying again in {wait} s "
+                    f"(attempt {attempt + 1} of {len(FETCH_WAITS) + 1})")
+            sleep(wait)

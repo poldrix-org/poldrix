@@ -1360,6 +1360,13 @@ def _status_name(code: int) -> str:
         return {1: "informational", 2: "success", 3: "redirect", 4: "client error", 5: "server error"}.get(code // 100, "status")
 
 
+def _fetch(context, label, fn, **kw):
+    """fn() (a read over the network) with transient.fetch's tries, logged without credentials."""
+    from poldrix_pipelines import transient
+    kw.setdefault("say", lambda e: _no_credentials(_redact(f"{type(e).__name__}: {e}")))
+    return transient.fetch(fn, log=context.log.warning, label=label, check=_time_limit.check, **kw)
+
+
 def _run_web(context, step, label, guard=None):
     """Fabric's Web activity: one HTTP request; an error status fails the step.
     Without a secret along, the start of the answer is logged (an error's in the failure too), secrets masked.
@@ -1388,9 +1395,14 @@ def _run_web(context, step, label, guard=None):
     else:
         context.log.info(f"{label}: {method} {_redact(step.source_url.split('?')[0])}")
     # with a secret along, no redirects: a redirect could carry it to another host
+    ask = lambda: requests.request(method, step.source_url, headers=headers, data=data,                          # noqa: E731
+                                   timeout=(15, max(60, min((step.timeout or 5) * 60, 3600))), allow_redirects=not secret)
     try:
-        r = requests.request(method, step.source_url, headers=headers, data=data,
-                             timeout=(15, max(60, min((step.timeout or 5) * 60, 3600))), allow_redirects=not secret)
+        if method in ("GET", "HEAD"):                    # (only a read is sent again, and only when no answer came at all)
+            r = _fetch(context, label, ask, again=lambda e: isinstance(e, requests.ConnectionError) and not isinstance(e, requests.exceptions.SSLError),
+                       **({"say": lambda e: type(e).__name__} if secret else {}))
+        else:
+            r = ask()
     except requests.RequestException as e:
         if not secret:
             raise
@@ -1495,6 +1507,7 @@ def _run_notebook(context, config, token, i, step, label, item=None):
                      "POLDRIX_NOTEBOOK_SHA": hashlib.sha256(r.content).hexdigest(),
                      "POLDRIX_EXIT_FILE": exit_file, "POLDRIX_ADVICE_FILE": advice})
         os.environ["POLDRIX_SANDBOX_DIR"] = d
+        memory = _memory_now()
         try:
             params = json.loads(step.parameters) if step.parameters else {}
             if params:
@@ -1522,7 +1535,7 @@ def _run_notebook(context, config, token, i, step, label, item=None):
         os.environ["POLDRIX_LINEAGE_SOURCE"] = f"pipeline:{config.pipeline_id}"
         _hand_advice(context, label if item is None else f"{label} ({item})", advice)
         if error:
-            raise Failure(f"{label}: " + (cell_error(error) or f"{step.notebook} failed: {error}"))
+            raise Failure(f"{label}: " + (spark_lost(error, memory, _memory_now()) or cell_error(error) or f"{step.notebook} failed: {error}"))
         return {"exit_value": exit_value}
 
 
@@ -1668,6 +1681,20 @@ def kernel_died(notebook: bytes | None, mem: dict) -> str:
                 "(del, then gc.collect()), write a result that fits in pandas with PyIceberg instead of starting Spark, work in "
                 "slices (a month at a time), or give the pipeline more memory (its settings)")
     return f"the notebook's kernel died{' in ' + where if where else ''} (not out of memory: a crash in a library?)"
+
+
+SPARK_LOST = ("Py4JNetworkError", "Py4JError", "ConnectionRefusedError", "ConnectionResetError")
+
+
+def spark_lost(error, before: dict, now: dict) -> str:
+    """Why a cell lost Spark, when that was memory: its JVM was stopped (an out-of-memory stop during this step), which the
+    notebook only sees as a refused connection. "" otherwise."""
+    if getattr(error, "ename", "") not in SPARK_LOST or now.get("oom_kills", 0) <= before.get("oom_kills", 0):
+        return ""
+    cell = getattr(error, "exec_count", None)
+    limit = f" (limit {now['limit'] / 2**30:.1f} GB)" if "limit" in now else ""
+    return (f"Spark ran out of memory and was stopped{f' in cell {cell}' if cell else ''}{limit}: work on fewer rows or in slices, "
+            "or give the pipeline more memory (its settings)")
 
 
 def _hand_advice(context, step: str, path: str):
@@ -2929,7 +2956,8 @@ def _copy_from_sftp(context, token, step, label, conn):
     known = _Copied(context, token, step, scope_now())
     hostkeys = _Copied(context, token, step, f"sftp-hostkey/{conn['host']}:{conn.get('port') or 22}")
     try:
-        t, sftp, fp = cs.sftp_open(conn, log, hostkeys.seen.get("key", ""))
+        t, sftp, fp = _fetch(context, label, lambda: cs.sftp_open(conn, log, hostkeys.seen.get("key", "")),
+                             again=lambda e: isinstance(e, OSError))      # (no connection; not a refused login or another key)
         if not hostkeys.seen.get("key"):
             hostkeys.add({"key": fp})                    # (trust on first use: from now on only this key, unless one is pinned)
     except cs.Problem as e:
@@ -3369,7 +3397,7 @@ def _copy_to_files(context, token, step, label):
     """Copy data into Files/<folder> (binary, as-is), like Fabric's copy into the lakehouse Files."""
     lh = _attach(step.lakehouse)
     fs, root = lh.fs, lh.files_root + step.target[len("Files/"):].strip("/")
-    files = _source_files(step.source_url)
+    files = _fetch(context, label, lambda: _source_files(step.source_url))
     if not files:
         raise Failure(f"{label}: nothing to copy at {step.source_url}")
     known, all_files = None, len(files)
@@ -3377,41 +3405,35 @@ def _copy_to_files(context, token, step, label):
         known = _Copied(context, token, step, f"{step.lakehouse}/{step.target.strip('/')}")
         stamps = {}
         for rel, url in files:
-            h = requests.head(url, timeout=(30, 60), allow_redirects=True)
+            h = _fetch(context, label, lambda url=url: requests.head(url, timeout=(30, 60), allow_redirects=True))
             stamps[rel] = _stamp(h.headers) if h.ok else ""
         files = [(rel, url) for rel, url in files if not stamps[rel] or known.seen.get(rel) != stamps[rel] or not fs.exists(f"{root}/{rel}")]
         context.log.info(f"{label}: {len(files)} new or changed of {all_files} file(s)")
     elif step.mode == "overwrite" and fs.exists(root):
         fs.rm(root, recursive=True)
     import threading
-    import time as _time
     from concurrent.futures import ThreadPoolExecutor, as_completed
     lock, done, total = threading.Lock(), [0], [0]
 
     def one(rel, url, tmp):
         local = os.path.join(tmp, f"{abs(hash(rel))}.part")
-        for attempt in range(1, 6):          # Fabric's copy retries too
-            try:
-                n = 0
-                with requests.get(url, stream=True, timeout=(30, 60)) as r:
-                    r.raise_for_status()
-                    with open(local, "wb") as f:
-                        for chunk in r.iter_content(1024 * 1024):
-                            f.write(chunk)
-                            n += len(chunk)
-                fs.put_file(local, f"{root}/{rel}")
-                os.remove(local)
-                if known is not None and stamps[rel]:
-                    known.add({rel: stamps[rel]})
-                with lock:
-                    done[0] += 1
-                    total[0] += n
-                return
-            except Exception as e:
-                if attempt == 5:
-                    raise
-                context.log.warning(f"{label}: {rel}: {e.__class__.__name__}: {e}; retry {attempt}")
-                _time.sleep(2 * attempt)
+        def once():                          # Fabric's copy retries too
+            n = 0
+            with requests.get(url, stream=True, timeout=(30, 60)) as r:
+                r.raise_for_status()
+                with open(local, "wb") as f:
+                    for chunk in r.iter_content(1024 * 1024):
+                        f.write(chunk)
+                        n += len(chunk)
+            fs.put_file(local, f"{root}/{rel}")
+            return n
+        n = _fetch(context, f"{label}: {rel}", once)
+        os.remove(local)
+        if known is not None and stamps[rel]:
+            known.add({rel: stamps[rel]})
+        with lock:
+            done[0] += 1
+            total[0] += n
 
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(4) as ex:
         futs = [ex.submit(one, rel, url, tmp) for rel, url in files]
@@ -3594,26 +3616,23 @@ def _load_file(context, token, step, label):
         known, new_stamp = None, ""
         if step.watermark and not from_files:
             known = _Copied(context, token, step, _table_scope(_attach(step.lakehouse), step))
-        for attempt in range(1, 6) if not from_files else ():          # download to disk (big files never sit in memory)
-            try:
-                context.log.info(f"{label}: downloading {step.source_url}")
-                with requests.get(step.source_url, stream=True, timeout=(30, 120)) as r:
-                    r.raise_for_status()
-                    ctype = r.headers.get("content-type", "")
-                    key = step.source_url.split("?")[0]
-                    if known is not None and _stamp(r.headers) and known.seen.get(key) == _stamp(r.headers):
-                        context.log.info(f"{label}: unchanged since the last copy")
-                        return {"rows": 0, "files": 0}
-                    head = dict(r.headers)
-                    with open(local, "wb") as f:
-                        for chunk in r.iter_content(4 * 1024 * 1024):
-                            f.write(chunk)
-                break
-            except Exception as e:
-                if attempt == 5:
-                    raise
-                context.log.warning(f"{label}: download failed ({e}); retry {attempt}")
-                time.sleep(3 * attempt)
+        def download():                          # to disk (big files never sit in memory): (type, headers), None when unchanged
+            context.log.info(f"{label}: downloading {step.source_url}")
+            with requests.get(step.source_url, stream=True, timeout=(30, 120)) as r:
+                r.raise_for_status()
+                if known is not None and _stamp(r.headers) and known.seen.get(key) == _stamp(r.headers):
+                    return None
+                with open(local, "wb") as f:
+                    for chunk in r.iter_content(4 * 1024 * 1024):
+                        f.write(chunk)
+                return r.headers.get("content-type", ""), dict(r.headers)
+        key = step.source_url.split("?")[0]
+        if not from_files:
+            got = _fetch(context, label, download)
+            if got is None:
+                context.log.info(f"{label}: unchanged since the last copy")
+                return {"rows": 0, "files": 0}
+            ctype, head = got
         size = os.path.getsize(local)
         if known is not None:
             new_stamp = _stamp({k.title() if k.lower() != "etag" else "ETag": v for k, v in head.items()}, local)

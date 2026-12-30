@@ -186,3 +186,15 @@ def test_notebooks_install_their_libraries_before_mlflow():
     assert first.index("import imblearn") < first.index("poldrix.mlflow(") and "'My space'" in first
     train = "\n".join(c[1] for c in churn_content.NOTEBOOKS["3 - Train churn models.ipynb"])
     assert train.index("import imblearn") < train.index("poldrix.mlflow(")
+
+
+def test_a_failed_run_says_why_in_the_panel(monkeypatch):
+    from app import runs, tours
+    said = {"error": "failed: step1\nstep1: ConnectionError: <script>host: Network is unreachable (cell 2, line 4: r = get())"}
+    monkeypatch.setattr(runs, "get", lambda rid: said)
+    out = tours.safe_html(tours.why_failed("r"))
+    assert "step1: ConnectionError: &lt;script&gt;host: Network is unreachable (cell 2, line 4" in out and "do this step again" in out
+    said["error"] = "failed: load\nload: Table 'a.b' does not exist"
+    assert "does not exist" in tours.why_failed("r") and "again" not in tours.why_failed("r")
+    said["error"] = None
+    assert tours.why_failed("r") == ""

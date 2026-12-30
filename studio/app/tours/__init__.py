@@ -509,6 +509,25 @@ async def run_notebook_bg(ctx: Ctx, key: str, notebook: str) -> str:
     return f"Started a run of {notebook}: the check below follows it (a few minutes)."
 
 
+NETWORK = re.compile(r"ConnectionError|ConnectTimeout|ReadTimeout|Network is unreachable|Name or service not known|name resolution|"
+                     r"Connection (?:reset|refused|aborted)|\b50[234] Server Error", re.I)
+
+
+def why_failed(run_id: str) -> str:
+    """Why a run failed, for the panel (safe_html escapes it): what it recorded (a step, its error, the cell), and what to try when it was the
+    network. "" when it recorded nothing."""
+    from .. import runs
+    text = ((runs.get(run_id) or {}).get("error") or "").strip()
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) > 1 and lines[0].startswith("failed: "):        # ("failed: step1", then each step's own line)
+        lines = lines[1:]
+    if not lines:
+        return ""
+    said = lines[0] if len(lines[0]) <= 400 else lines[0][:399] + "…"
+    return f"<br><small>{said}</small>" + (
+        "<br>That is a connection that failed, not your work: do this step again." if NETWORK.search(text) else "")
+
+
 async def run_state(ctx: Ctx, key: str) -> tuple[str | None, str]:
     """(status, short text) of a run started by the tour, or (None, '') if there's none."""
     from .. import pipelines as pl
@@ -521,7 +540,7 @@ async def run_state(ctx: Ctx, key: str) -> tuple[str | None, str]:
         if ctx.state.get("polling"):
             ctx.state["polling"] = []
             ctx.save()
-        return st, f'<a href="{url}">the run</a> ' + ("failed: open it to see the failing cell" if st == "FAILURE" else "was canceled")
+        return st, f'<a href="{url}">the run</a> ' + ("failed" + (why_failed(r["run"]) or ": open it to see the failing cell") if st == "FAILURE" else "was canceled")
     return st, f'<a href="{url}">the run</a> is {(st or "starting").lower()}'
 
 
@@ -544,7 +563,7 @@ async def last_run_ok(pipeline_id: int, ctx: Ctx | None = None) -> tuple[bool, s
         ctx.state["polling"] = []
         ctx.save()
     link = f'<a href="/w/{ctx.pid}/pipelines/{pipeline_id}/runs/{runs[0]["id"]}">last run</a>: {st.lower() or "starting"}'
-    return st == "SUCCESS", link + (" (open it to see the step that failed)" if st == "FAILURE" else "")
+    return st == "SUCCESS", link + ((why_failed(runs[0]["id"]) or " (open it to see the step that failed)") if st == "FAILURE" else "")
 
 
 def in_order(steps: list[dict], picks: list) -> bool:

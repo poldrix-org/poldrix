@@ -16,7 +16,7 @@
  *         comment-marks {marks: {cell id: n}} (a badge on each cell with comments) · go-cell {id}
  *    Out: {poldrix: "ready", path, kernel, status, dirty, lakehouse, lakehouses, params, shared} · status {status} · shared {on} ·
  *         dirty {dirty} · saved · lakehouse {lakehouse, lakehouses} · params {has} · error {message} ·
- *         session {mem_used, mem_limit, kernels, rss, spark, idle_timeout, spark_ui, shared, shared_rss, shared_kernels} ·
+ *         session {mem_used, mem_limit, oom_kills, kernels, rss, spark, idle_timeout, spark_ui, shared, shared_rss, shared_kernels} ·
  *         complete {id, before, after, cells, kernel} · exec-result {id, ok, text, error} · notebook {id, cells, active, kernel_name} ·
  *         cell {id, excerpt, kind} (the selected cell) · comment-open {id, excerpt} (its badge clicked)
  * Needs window.jupyterapp (the server runs with --LabApp.expose_app_in_browser=True).
@@ -167,7 +167,7 @@
           var s = panel.sessionContext.session, kid = s && s.kernel && s.kernel.id;
           var k = (j.kernels || []).filter(function (x) { return x.id === kid; })[0] || null;
           var sh = j.shared || {}, onShared = !!(k && k.shared && sh.running), ui = onShared ? sh.spark_ui : k && k.spark_ui;
-          post({type: "session", mem_used: j.mem_used, mem_limit: j.mem_limit, kernels: (j.kernels || []).length,
+          post({type: "session", mem_used: j.mem_used, mem_limit: j.mem_limit, oom_kills: j.oom_kills || 0, kernels: (j.kernels || []).length,
                 rss: k ? k.rss : null, spark: !!(k && k.spark), idle_timeout: j.cull_idle_timeout || 0,
                 shared: onShared, shared_rss: onShared ? sh.rss : null, shared_kernels: onShared ? sh.kernels : 0,
                 spark_ui: ui ? new URL("poldrix/sparkui/" + ui + "/jobs/", new URL(base, location.href)).href : null});

@@ -158,12 +158,25 @@ async def _json_or(fn):
         return JSONResponse({"error": "That isn't a model."}, status_code=400)
 
 
+def _mark_tour_asked(user: User, pid: str):
+    """Record that the user actually ran Ask in the UI so Step 9 of the semanticmodel tour can pass."""
+    from .. import tours
+    run = tours.active_run(user.sub)
+    if run and run["slug"] == "semanticmodel" and run["pid"] == pid and not run["state"].get("asked"):
+        ctx = tours.Ctx(user, run)
+        ctx.state["asked"] = True
+        ctx.save()
+
+
 @router.post("/w/{pid}/models/{mid}/ask")
 async def ask_model(request: Request, pid: str, mid: int, user: User = Depends(current_user)):
     """A saved model, for anybody in the workspace."""
     await _workspace(user, pid)
     x, b = semantic.readable(pid, mid), await _asked(request)
-    return await _json_or(lambda: modeling.run(user, x["project_id"], x["definition"], b.get("measures"), b.get("by"), b.get("filters"), b.get("order") or "", b.get("desc", True), b.get("limit") or 200))
+    res = await _json_or(lambda: modeling.run(user, x["project_id"], x["definition"], b.get("measures"), b.get("by"), b.get("filters"), b.get("order") or "", b.get("desc", True), b.get("limit") or 200))
+    if res.status_code < 400:
+        _mark_tour_asked(user, pid)
+    return res
 
 
 @router.post("/w/{pid}/modeling/{what}")
@@ -202,7 +215,10 @@ async def modeling_call(request: Request, pid: str, what: str, user: User = Depe
              "words": lambda: modeling.words(user, pid, d, str(b.get("words") or ""), str(b.get("name") or ""), str(b.get("current") or ""))}
     if what not in calls:
         raise HTTPException(404)
-    return await _json_or(calls[what])
+    res = await _json_or(calls[what])
+    if what == "run" and res.status_code < 400:
+        _mark_tour_asked(user, pid)
+    return res
 
 
 # ── semantic models as Apache Ossie (ossie.py) ──

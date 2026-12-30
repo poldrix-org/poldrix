@@ -200,8 +200,17 @@ async def measures_check(ctx: Ctx):
 
 async def time_check(ctx: Ctx):
     x = found(ctx)
-    date = ((x or {}).get("definition") or {}).get("time", {}).get("date")
-    return bool(date), f"the model's date is {date}" if date else "the model has no date yet (Time)"
+    d = (x or {}).get("definition") or {}
+    date = (d.get("time") or {}).get("date")
+    if not date:
+        return False, "the model has no date yet (Time)"
+    has_month = any(
+        dim.get("name") == "fulldate_month" or "month" in (dim.get("expression") or "").lower()
+        for dim in (d.get("dimensions") or [])
+    )
+    if not has_month:
+        return False, f"the model's date is {date} — still need fulldate_month (click fulldate → Field: its month, then Save)"
+    return True, f"the model's date is {date}, with fulldate_month"
 
 
 async def ship_check(ctx: Ctx):
@@ -218,6 +227,8 @@ async def answer(ctx: Ctx):
 async def ask_check(ctx: Ctx):
     if not found(ctx):
         return False, "no semantic model yet"
+    if not ctx.state.get("asked"):
+        return False, "press Ask the model and run a question (e.g. total_sales + sales_by_ship_date by dimdate.year)"
     r = await answer(ctx)
     years = [row for row in r["rows"] if (row["year"] if isinstance(row, dict) else row[0]) is not None]
     cell = lambda row, i, k: row[k] if isinstance(row, dict) else row[i]      # noqa: E731
@@ -227,6 +238,8 @@ async def ask_check(ctx: Ctx):
 
 async def ask_do(ctx: Ctx):
     r = await answer(ctx)
+    ctx.state["asked"] = True
+    ctx.save()
     return f"Asked: total sales, its growth and sales by ship date, per year ({len(r['rows'])} rows)."
 
 
@@ -314,10 +327,15 @@ TOUR = Tour(
         Step("notebook", "A notebook that makes the data",
              "Fabric's lab imports a notebook. Make one called <code>Create sales data</code> on <code>{lh}</code>, with the three code cells below. It makes a <b>star schema</b>: "
              "sales in the middle, and dates, products and customers around it.",
-             where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]', snippet=lambda ctx: [("Notebook Create sales data: cell 1", setup(ctx.vars["lh"])), ("Cell 2: the dimension tables", CODE_DIMS), ("Cell 3: the sales", CODE_FACT)],
+             where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]',
+             snippet=lambda ctx: [("Notebook name", NB), ("Cell 1: connect lakehouse", setup(ctx.vars["lh"])), ("Cell 2: the dimension tables", CODE_DIMS), ("Cell 3: the sales", CODE_FACT)],
              check=notebook_check, do=notebook_do, fabric="Import Create-Sales-Data.ipynb"),
-        Step("run", "Run it", "<b>Run as a job</b> (or <b>Run all</b>). Four tables appear: 5,000 sales, 1,096 days, 10 products and 8 customers.",
-             where=lambda ctx: "/w/{pid}/nb/Create%20sales%20data.ipynb", highlight='form[action$="/run"] button', check=run_check, do=run_do, fabric="Run all"),
+        Step("run", "Run it",
+             "Paste the three code cells below into the notebook (replacing the starter cells), click <b>Save</b>, then press <b>Run as a job</b> (or <b>Run all</b>). "
+             "Four tables appear: 5,000 sales, 1,096 days, 10 products and 8 customers.",
+             where=lambda ctx: "/w/{pid}/nb/Create%20sales%20data.ipynb", highlight='form[action$="/run"] button',
+             snippet=lambda ctx: [("Cell 1: connect lakehouse", setup(ctx.vars["lh"])), ("Cell 2: the dimension tables", CODE_DIMS), ("Cell 3: the sales", CODE_FACT)],
+             check=run_check, do=run_do, fabric="Run all"),
         Step("tables", "The model: tables and suggestions",
              "<b>+ New item → Semantic model</b>. Call it <code>sales_model</code>, tick the four tables under <code>{lh}.dbo</code> and press <b>Make a draft</b>.<br>Look at the suggestions: "
              "each says why, proved on the data. Sales lead to dates, customers and products; the second date, by shipping, is <b>inactive</b>, because only one can be followed by itself. "
@@ -327,17 +345,18 @@ TOUR = Tour(
         Step("measures", "Measures made of measures",
              "The draft has <b>total_sales</b> and <b>total_cost</b>. Press <b>+ New</b> beside Measures for each of these two, made of other measures in square brackets; its value shows as you "
              "type. (Or say it under <b>Describe it in words</b>.) Then <b>Save</b>.",
-             where=model_page, highlight="#mb-new-measure, #mb-fx, #mb-save",
+             where=model_page, highlight="#mb-new-measure, #m-n, #mb-save",
              snippet=[s for i, m in enumerate(MEASURES[2:], 1) for s in ((f"Measure {i}: Name", m["name"]), (f"Measure {i}: Formula", m["expression"]))] + [("Shown as, for profit_margin", "12.3%")],
              check=measures_check, do=measures_do, fabric="New measure (DAX): Total Sales, Total Cost, Profit, Profit Margin"),
         Step("time", "Time calculations",
              "Fabric makes a <b>calculation group</b>: six formulas that work on any measure. Here it's a switch: on <b>Diagram</b>, click the heading of <code>dimdate</code>. The draft made its dates the "
-             "model's dates; choose which times to offer.<br>Then click <code>fulldate</code> in that box and press <b>Field: its month</b>, to group by month. <b>Save</b>.",
-             where=model_page, highlight="#mb-tab-model, #mb-time, #mb-save", check=time_check, do=time_do, fabric="New calculation group: Time Calculations"),
+             "model's dates and turned on Year to date, Same period last year and Growth on last year.<br>Then click <code>fulldate</code> and press <b>Field: its month</b> (creates <code>fulldate_month</code> — "
+             "a year-month date, unlike calendar month 1–12), then <b>Save</b>.",
+             where=model_page, highlight="#mb-tab-model, #mb-time, #a-month, #mb-save", check=time_check, do=time_do, fabric="New calculation group: Time Calculations"),
         Step("ship", "Sales by ship date",
-             "On <b>Diagram</b>, click the dashed line (or <code>factsales.shipdatekey</code> under Relationships) and press <b>New measure that uses it</b>: for this measure only, dates are ship dates. "
+             "On <b>Diagram</b>, click the dashed line (or <code>factsales.shipdatekey → dimdate</code> under Relationships) and press <b>New measure that uses it</b>: for this measure only, dates are ship dates. "
              "Call it <code>sales_by_ship_date</code>, then <b>Save</b>.",
-             where=model_page, highlight="#r-m, #mb-save", snippet=[("Name", SHIPPED["name"]), ("Formula", SHIPPED["expression"])],
+             where=model_page, highlight="#r-m, #m-n, #mb-save", snippet=SHIPPED["name"], snippet_label="Name",
              check=ship_check, do=ship_do, fabric="CALCULATE([Total Sales], USERELATIONSHIP(…))"),
         Step("ask", "Ask the model",
              "Press <b>Ask the model</b>, under the measures or the diagram: add the measures <b>total_sales</b> and <b>sales_by_ship_date</b> (or drag them there), <b>Growth on last year</b>, and by <code>dimdate.year</code>. "
@@ -348,7 +367,7 @@ TOUR = Tour(
              "<b>Keep as a view</b>, and name it as below.<br><b>2.</b> Again: <b>total_sales</b> and <b>sales_by_ship_date</b>, by <code>dimdate.year</code>, only <b>As it is</b>. <b>Keep as a view</b>, "
              "second name.<br><b>3.</b> <b>Save and publish</b>, in <code>{lh}</code>, schema <code>model</code>.<br>You also get <code>sales_model_factsales</code>: every sale joined to its dates, "
              "customer and product, with the measures ready for reports.",
-             where=model_page, highlight="#mb-save-view, #v-n, #mb-publish", snippet=[("View 1: Name", VIEWS[0]["name"]), ("View 2: Name", VIEWS[1]["name"]), ("Schema", SCHEMA)],
+             where=model_page, highlight="#ask-c, #mb-save-view, #v-n, #mb-publish", snippet=[("View 1: Name", VIEWS[0]["name"]), ("View 2: Name", VIEWS[1]["name"]), ("Schema", SCHEMA)],
              check=publish_check, do=publish_do, fabric="(the model is what reports connect to)"),
         Step("report", "Report",
              "Create a report called <code>Sales model</code> and add charts on the views in schema <code>model</code>: total sales by category (the <b>measure</b>, under <i>Of column</i>), "

@@ -459,13 +459,17 @@ function head() {
     menus.used,
     h("span", {class: "mb-sp"}),
     h("span", {class: "mb-seg", role: "group", "aria-label": "How it's shown"}, tab("measures", "Measures"), tab("model", "Diagram"), tab("code", "Code")),
-    X.write ? [
-      h("button", {id: "mb-undo", disabled: !undo.length, onclick: undoOne}, "Undo"),
-      h("button", {id: "mb-save", onclick: () => save()}, "Save")
-    ] : null,
-    menus.share,
-    X.write ? h("button", {class: "mb-main", id: "mb-publish", onclick: publish}, "Save and publish") : null,
-    menus.more);
+    h(
+      "span",
+      {class: "mb-head-acts"},
+      X.write ? [
+        h("button", {id: "mb-undo", disabled: !undo.length, onclick: undoOne}, "Undo"),
+        h("button", {id: "mb-save", onclick: () => save()}, "Save")
+      ] : null,
+      menus.share,
+      X.write ? h("button", {class: "mb-main", id: "mb-publish", onclick: publish}, "Save and publish") : null,
+      menus.more
+    ));
   queueMicrotask(badge); return e;
 }
 const undoOne = () => { if (!undo.length) return; back(undo.pop()); draw(); later(); };
@@ -857,7 +861,11 @@ function tree() {
       ),
     h("h2", {}, "Relationships"),
       S.d.relationships.length ? S.d.relationships.map(
-        r => n({k: "r", id: r.from + ">" + r.to}, r.inactive ? "┄" : "—", `${r.from} → ${r.to.split(".")[0]}`)
+        r => {
+          const btn = n({k: "r", id: r.from + ">" + r.to}, r.inactive ? "┄" : "—", `${r.from} → ${r.to.split(".")[0]}`);
+          if (r.inactive) btn.append(h("span", {class: "mb-in-pill"}, "inactive"));
+          return btn;
+        }
       ) : h("small", {class: "muted"}, "None yet"),
     h("h2", {}, "Hierarchies", X.write ? h("button", {class: "mb-link", id: "mb-new-hier", onclick: newHier}, "+ New") : null),
     (S.d.hierarchies || []).length ? S.d.hierarchies.map(x => n({k: "hh", id: x.name}, "≡", x.name)) : h(
@@ -1042,7 +1050,7 @@ function fit() {
   const c = $(".mb-canvas");
   if (!c) return;
   const [w, hh] = bounds();
-  V.zoom = Math.max(.85, Math.min(1, (c.clientWidth - 6) / w, hh > 900 ? 1 : (c.clientHeight - 6) / hh));
+  V.zoom = Math.max(.55, Math.min(1, (c.clientWidth - 6) / w, hh > 900 ? 1 : (c.clientHeight - 6) / hh));
   drawNow();
 }
 function whole() {
@@ -1672,14 +1680,22 @@ function pCol(f) {
   const out = h("div", {}),
     ref = T(t).table,
     k = ref + "." + c,
-    say = (p) => out.replaceChildren(
-      h(
-        "small",
-        {class: "muted"},
-        `About ${p.distinct.toLocaleString("en-US")} different values in ${p.rows.toLocaleString("en-US")} rows${p.filled < p.rows ? `, ${(p.rows - p.filled).toLocaleString("en-US")} empty` : ""}.`
-      ),
-      h("div", {}, h("small", {class: "muted"}, "For example "), p.values.slice(0, 6).join(", "))
-    );
+    say = (p) => {
+      const dist = Math.min(p.distinct, p.rows);
+      out.replaceChildren(
+        h(
+          "small",
+          {class: "muted"},
+          `About ${dist.toLocaleString("en-US")} different values in ${p.rows.toLocaleString("en-US")} rows${p.filled < p.rows ? `, ${(p.rows - p.filled).toLocaleString("en-US")} empty` : ""}.`
+        ),
+        h(
+          "div",
+          {},
+          h("small", {class: "muted"}, "For example "),
+          ...p.values.slice(0, 6).flatMap((v, idx) => [idx ? ", " : "", h("span", {class: "mb-nowrap"}, String(v))])
+        )
+      );
+    };
   if (peeks[k]) say(peeks[k]);
   else if (X.write) post("peek", {table: ref, column: c}).then(p => say(peeks[k] = p)).catch(e => out.replaceChildren(ev(e.message, "b")));
   return [
@@ -1703,7 +1719,7 @@ function pCol(f) {
     h(
       "div",
       {class: "mb-row"},
-      acts(f).map(([l, fn], n) => h("button", {class: "mb-tiny", id: "a-" + n, onclick: fn}, l)),
+      acts(f).map(([l, fn], n) => h("button", {class: "mb-tiny", id: l === "Field: its month" ? "a-month" : "a-" + n, onclick: fn}, l)),
       h("button", {class: "mb-tiny", id: "a-by", onclick: () => addBy(f)}, "Group by it in Ask")
     ),
     lbl(
@@ -2146,10 +2162,20 @@ function pMeasure(id, wide) {      // (wide: in its row of the list, else beside
       ] : null,
     usedBy = used.length ? h("small", {class: "muted"}, "Used by " + used.join(", ")) : null,
     rm = used.length ? null : gone(d => { d.measures = d.measures.filter(x => x !== m); V.ask.m = V.ask.m.filter(x => x !== id); }),
+    useBadge = (m.use || []).length ? h(
+      "div",
+      {class: "mb-use-rel"},
+      "⤳ Uses inactive relationship: ",
+      ...m.use.map(u => {
+        const rel = S.d.relationships.find(r => r.from === u);
+        return h("code", {}, rel ? `${rel.from} → ${rel.to.split(".")[0]}` : u);
+      })
+    ) : null,
     formula = lbl("Formula", h("div", {class: "mb-fx"}, fx, ac));
   if (!wide) return [
     h("h2", {}, "Measure"),
     name,
+    useBadge,
     formula,
     out,
     settings,
@@ -2168,6 +2194,7 @@ function pMeasure(id, wide) {      // (wide: in its row of the list, else beside
     ),
     off = (...k) => h("fieldset", {disabled: !X.write}, k);
   return [
+    useBadge,
     h(
       "div",
       {class: "mb-wide"},
@@ -2177,7 +2204,7 @@ function pMeasure(id, wide) {      // (wide: in its row of the list, else beside
         {},
         off(lbl(
           "What it means",
-          h("input", {id: "m-d", value: m.description || "", maxlength: "500", placeholder: "One sentence for the people who read it", onchange: (e) => ed("description", e.target.value)})
+          h("input", {id: "m-d", value: m.description || "", maxlength: "500", placeholder: "One-line business meaning", onchange: (e) => ed("description", e.target.value)})
         ), words_),
         h(
           "div",
@@ -2191,7 +2218,7 @@ function pMeasure(id, wide) {      // (wide: in its row of the list, else beside
     ),
     h(
       "details",
-      {class: "mb-more", open: !!V.open["m-more"] || !m.expression.trim() || (!m.table && !isCalc()), ontoggle: (e) => { V.open["m-more"] = e.target.open; }},
+      {class: "mb-more", open: !!V.open["m-more"] || !m.expression.trim() || m.name.startsWith("new_measure") || (!m.table && !isCalc()), ontoggle: (e) => { V.open["m-more"] = e.target.open; }},
       h("summary", {}, "Name, table, format and folder"),
       off(h("div", {class: "mb-grid"}, name, settings, h("div", {}, folderBox(m, "m-fo"))), rm)
     ),
@@ -2241,7 +2268,7 @@ function measures() {
 }
 
 // ── ask ──
-const toAsk = () => { V.asking = true; draw(); setTimeout(() => $("#mb-ask")?.scrollIntoView({block: "nearest"})); };
+const toAsk = () => { V.asking = true; V.props = false; draw(); setTimeout(() => $("#mb-ask")?.scrollIntoView({block: "nearest"})); };
 function addBy(f) { if (!V.ask.by.includes(f)) V.ask.by = [...V.ask.by, f].slice(-4); toAsk(); }
 const fields = () => [
   ...S.d.dimensions.map(x => x.name),
@@ -2253,7 +2280,7 @@ function askBox() {
   if (!V.asking) return S.d.measures.length ? h(
     "p",
     {class: "mb-askopen"},
-    h("button", {id: "mb-t-ask", onclick: () => { V.asking = true; draw(); setTimeout(() => $("#mb-ask")?.scrollIntoView({block: "nearest"})); }}, "Ask the model"),
+    h("button", {id: "mb-t-ask", onclick: toAsk}, "Ask the model"),
     h("small", {class: "muted"}, " several measures at once, by any field, with filters")
   ) : null;
   const a = V.ask;
@@ -2261,7 +2288,14 @@ function askBox() {
   const ok = new Set(fields().concat(S.d.tables.flatMap(t => Object.keys(cols[t.name] || {}).map(c => t.name + "." + c))));
   a.by = a.by.filter(f => ok.has(f));
   a.f = a.f.filter(f => ok.has(f.field));
-  a.time = a.time.filter(t => !t || offer().includes(t));
+  const dateTbl = (time() || "").split(".")[0];
+  const hasDateBy = a.by.some(f => {
+    const dim = D(f);
+    if (dim) return dim.table === dateTbl || /date|year|month|quarter/i.test(dim.name);
+    const [tb, col] = f.split(".");
+    return tb === dateTbl || isDate((cols[tb] || {})[col] || "");
+  });
+  a.time = hasDateBy ? a.time.filter(t => !t || offer().includes(t)) : [""];
   if (!a.time.length) a.time = [""];
   const chip = (t, rm, next) => h(
     "span",
@@ -2387,8 +2421,11 @@ function askBox() {
           {
             class: "mb-tog",
             id: "ot-" + k,
+            disabled: Boolean(k && !hasDateBy),
+            title: k && !hasDateBy ? "Add a date field under By for time comparisons" : "",
             "aria-pressed": String(a.time.includes(k)),
             onclick: () => {
+              if (k && !hasDateBy) return;
               a.time = a.time.includes(k) ? a.time.filter(x => x !== k) : [...a.time, k];
               if (!a.time.length) a.time = [""];
               draw();
@@ -2396,7 +2433,8 @@ function askBox() {
           },
           l
         )
-      )
+      ),
+      !hasDateBy ? h("small", {class: "muted mb-inline-hint"}, "Add a date field under By for time comparisons") : null
     ) : null,
       h("div", {id: "mb-status", class: "mb-sr", "aria-live": "polite"}),
       h("div", {id: "mb-out"}));
@@ -2533,6 +2571,7 @@ function table(out, r, tk) {
         r.rows.length >= 200 ? "The first 200 rows" : r.rows.length ? `${r.rows.length} row${r.rows.length === 1 ? "" : "s"}` : a.f.length ? "No rows match. Is the filter written as it is in the data, capitals too?" : "No rows"
       ),
       X.write ? [
+        !n ? h("small", {class: "muted mb-inline-hint"}, "Pick a field under By to keep as a view") : null,
         h(
           "button",
           {

@@ -29,6 +29,7 @@
     try {
       document.querySelectorAll(sel).forEach(el => {
         if (dock.contains(el)) return;
+        if (el.disabled || el.matches('.mb-seg [aria-pressed="true"]')) return;
         // inside a collapsed section (<details>): open it, or the highlight is out of sight (its content keeps a size
         // while hidden, so this asks the markup, not the layout). Not the section whose own <summary> is highlighted
         // (a menu's button shows already, and its menu stays shut)

@@ -7,3 +7,4 @@ orjson  GHSA-gxwc-9pfr-x84p  no fixed version yet; Trino's client needs it, Pold
 orjson  GHSA-x24x-6cph-g679  no fixed version yet; Trino's client needs it, Poldrix's own code doesn't use it
 orjson  GHSA-xx49-6mph-j9xm  no fixed version yet; Trino's client needs it, Poldrix's own code doesn't use it
 pillow  GHSA-rr9w-vmjp-9cg9  moderate, no fixed version yet; only for image arithmetic on input of its own (ImageMath)
+pyarrow  GHSA-9v8h-qqgm-4m35  Superset 6.1 only: pyarrow 26.0.1 requires NumPy >=2.0 (Superset pins numpy 1.26.4 / pandas 2.1.4); HTTP brotli is 1.2.1; apps, filesql, mlflow and studio are on 26.0.1

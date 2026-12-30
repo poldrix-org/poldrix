@@ -19,14 +19,14 @@ RUN . /app/.venv/bin/activate \
       "pyasn1==0.6.5" "pygments==2.21.0" "pyjwt==2.15.1" \
       "python-dotenv==1.2.4" "requests==2.34.2" "setuptools==84.2.1" "urllib3==2.8.1" "werkzeug==3.1.9" \
  && uv pip install --no-cache --no-deps \
-      "pillow==13.0.0" "cryptography==50.0.2" "pyopenssl==26.5.1" "msgpack==1.2.4" "pyarrow==26.0.1" \
+      "pillow==13.0.0" "cryptography==50.0.2" "pyopenssl==26.5.1" "msgpack==1.2.4" "pyarrow==23.0.1" \
  && uv pip uninstall filelock \
  && rm -f /tmp/constraints-first.txt \
  && python -c "import sys, PIL, dns, cryptography, OpenSSL, msgpack, pyarrow, trino, authlib; \
       assert sys.version_info >= (3, 11); \
       assert PIL.__version__ == '13.0.0' and dns.__version__ == '2.9.2'; \
       assert cryptography.__version__ == '50.0.2' and OpenSSL.__version__ == '26.5.1'; \
-      assert msgpack.__version__ == '1.2.4' and pyarrow.__version__ == '26.0.1'"
+      assert msgpack.__version__ == '1.2.4' and pyarrow.__version__ == '23.0.1'"
 COPY superset_config.py poldrix_bootstrap.py /app/pythonpath/
 COPY start.sh /app/poldrix-start.sh
 # Poldrix's mark: the logo in the top left and the favicon (superset_config.py)

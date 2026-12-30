@@ -40,5 +40,5 @@ def test_an_unreachable_database_is_not_a_clean_result(monkeypatch, tmp_path):
 
 def test_the_accepted_list_has_reasons_for_packages_that_are_pinned():
     acc = cv.accepted(cv.ACCEPTED.read_text())
-    names = {cv.norm(x.split("==")[0]) for f in REPO.glob("images/*/constraints.txt") for x in f.read_text().splitlines() if "==" in x}
+    names = {n for n, _ in cv.pins(REPO)}
     assert acc and all(n in names and len(why) > 10 for (n, _), why in acc.items())

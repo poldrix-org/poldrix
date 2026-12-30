@@ -795,7 +795,8 @@
       const vmin = Math.min(...vals), vmax = Math.max(...vals);
       const span = vmax === vmin ? 1 : (vmax - vmin);
       const showLbls = p.show_values === true || p.show_value === true || (p.show_values !== false && p.show_value !== false && rows.length <= 80);
-      const lblSize = xs.length > 16 ? 9.5 : 10.5;
+      const lblSize = xs.length >= 20 ? 8.5 : (xs.length > 14 ? 9.5 : 10.5);
+      const cellBorder = dark ? "#111827" : "#ffffff";
       const points = rows.map((r) => {
         const v = Number(r[2] || 0);
         const norm = (v - vmin) / span;
@@ -811,17 +812,18 @@
           position: "top",
           formatter: (d) => `${esc(xs[d.value[0]])} × ${esc(ys[d.value[1]])}<br><b>${esc(fmt(d.value[2]))}</b>`,
         },
-        grid: { left: 48, right: 16, top: 12, bottom: 52, containLabel: true },
+        grid: { left: 22, right: 8, top: 10, bottom: 48, containLabel: true },
         xAxis: { type: "category", data: xs, axisLabel: { color: mutedCol, fontSize: 11 }, splitArea: { show: true } },
         yAxis: { type: "category", data: ys, axisLabel: { color: mutedCol, fontSize: 11 }, splitArea: { show: true } },
         visualMap: {
           min: vmin, max: vmax === vmin ? vmin + 1 : vmax, calculable: false, orient: "horizontal", left: "center", bottom: 0,
+          text: [fmt(vmax), fmt(vmin)],
           textStyle: { color: mutedCol, fontSize: 11 },
-          formatter: (v) => fmt(v),
           inRange: { color: dark ? ["#1e293b", "#0f7b6c", "#34d399"] : ["#ecfdf5", "#34d399", "#0f7b6c"] },
         },
         series: [{
           type: "heatmap", data: points,
+          itemStyle: { borderColor: cellBorder, borderWidth: xs.length >= 20 ? 1 : 1.5, borderRadius: 2 },
           label: { show: showLbls, fontSize: lblSize, formatter: (d) => fmt(d.value[2]) },
         }],
       };

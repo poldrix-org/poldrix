@@ -74,7 +74,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import requests\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\nr = requests.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120)\nr.raise_for_status()\ndata = r.content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
+      "source": "import requests\nfrom requests.adapters import HTTPAdapter, Retry\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\nweb = requests.Session()             # tries again when the internet is away for a moment\nweb.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=5, backoff_factor=2)))\nr = web.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120)\nr.raise_for_status()\ndata = r.content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
     }
   ],
   "lakehouse": "churnlakehouse"

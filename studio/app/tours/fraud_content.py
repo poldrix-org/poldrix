@@ -36,13 +36,15 @@ def cells(lh: str, ws: str) -> list[tuple[str, str]]:
         ("code", "if not IS_CUSTOM_DATA:\n"
                  "    # Download data files into the lakehouse if they're not already there\n"
                  "    # (Fabric writes to the /lakehouse/default mount; here: the lakehouse's Files through Poldrix)\n"
-                 "    import requests\n\n"
+                 "    import requests\n    from requests.adapters import HTTPAdapter, Retry\n\n"
                  f'    lh = poldrix.lakehouse("{lh}")\n'
                  '    remote_url = "https://synapseaisolutionsa.z13.web.core.windows.net/data/Credit_Card_Fraud_Detection"\n'
                  '    fname = "creditcard.csv"\n'
                  '    download_path = lh.files_root + DATA_FOLDER.removeprefix("Files/") + "raw"\n\n'
                  '    if not lh.fs.exists(f"{download_path}/{fname}"):\n'
-                 '        r = requests.get(f"{remote_url}/{fname}", timeout=600)\n'
+                 '        web = requests.Session()             # tries again when the internet is away for a moment\n'
+                 '        web.mount("https://", HTTPAdapter(max_retries=Retry(total=5, backoff_factor=2)))\n'
+                 '        r = web.get(f"{remote_url}/{fname}", timeout=600)\n'
                  '        r.raise_for_status()\n'
                  '        with lh.fs.open(f"{download_path}/{fname}", "wb") as f:\n'
                  '            f.write(r.content)\n'

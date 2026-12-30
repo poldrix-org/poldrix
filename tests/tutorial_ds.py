@@ -37,9 +37,11 @@ NOTEBOOKS = {
     "1 - Ingest churn data.ipynb": [
         ("md", "# Ingest\nDownload the bank churn dataset into `Files/churn/raw` (Fabric: `/lakehouse/default/Files`)."),
         ("code", ATTACH),
-        ("code", f'import requests\nDATA_FOLDER, DATA_FILE = "churn/raw", "churn.csv"\n'
+        ("code", f'import requests\nfrom requests.adapters import HTTPAdapter, Retry\nDATA_FOLDER, DATA_FILE = "churn/raw", "churn.csv"\n'
                  f'lh = poldrix.lakehouse("{LH}")\n'
-                 f'r = requests.get("{DATA_URL}", timeout=120)\nr.raise_for_status()\ndata = r.content\n'
+                 'web = requests.Session()             # tries again when the internet is away for a moment\n'
+                 'web.mount("https://", HTTPAdapter(max_retries=Retry(total=5, backoff_factor=2)))\n'
+                 f'r = web.get("{DATA_URL}", timeout=120)\nr.raise_for_status()\ndata = r.content\n'
                  'with lh.fs.open(lh.files_root + f"{DATA_FOLDER}/{DATA_FILE}", "wb") as f:\n'
                  '    f.write(data)\nprint(len(data), "bytes")'),
     ],

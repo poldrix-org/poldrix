@@ -1100,7 +1100,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import requests\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\nr = requests.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120)\nr.raise_for_status()\ndata = r.content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
+      "source": "import requests\nfrom requests.adapters import HTTPAdapter, Retry\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\nweb = requests.Session()             # tries again when the internet is away for a moment\nweb.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=5, backoff_factor=2)))\nr = web.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120)\nr.raise_for_status()\ndata = r.content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
     }
   ],
   "lakehouse": "churnlakehouse"
@@ -1387,7 +1387,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "if not IS_CUSTOM_DATA:\n    # Download data files into the lakehouse if they're not already there\n    # (Fabric writes to the /lakehouse/default mount; here: the lakehouse's Files through Poldrix)\n    import requests\n\n    lh = poldrix.lakehouse(\"frauddetection\")\n    remote_url = \"https://synapseaisolutionsa.z13.web.core.windows.net/data/Credit_Card_Fraud_Detection\"\n    fname = \"creditcard.csv\"\n    download_path = lh.files_root + DATA_FOLDER.removeprefix(\"Files/\") + \"raw\"\n\n    if not lh.fs.exists(f\"{download_path}/{fname}\"):\n        r = requests.get(f\"{remote_url}/{fname}\", timeout=600)\n        r.raise_for_status()\n        with lh.fs.open(f\"{download_path}/{fname}\", \"wb\") as f:\n            f.write(r.content)\n    print(\"Downloaded demo data files into lakehouse.\")"
+      "source": "if not IS_CUSTOM_DATA:\n    # Download data files into the lakehouse if they're not already there\n    # (Fabric writes to the /lakehouse/default mount; here: the lakehouse's Files through Poldrix)\n    import requests\n    from requests.adapters import HTTPAdapter, Retry\n\n    lh = poldrix.lakehouse(\"frauddetection\")\n    remote_url = \"https://synapseaisolutionsa.z13.web.core.windows.net/data/Credit_Card_Fraud_Detection\"\n    fname = \"creditcard.csv\"\n    download_path = lh.files_root + DATA_FOLDER.removeprefix(\"Files/\") + \"raw\"\n\n    if not lh.fs.exists(f\"{download_path}/{fname}\"):\n        web = requests.Session()             # tries again when the internet is away for a moment\n        web.mount(\"https://\", HTTPAdapter(max_retries=Retry(total=5, backoff_factor=2)))\n        r = web.get(f\"{remote_url}/{fname}\", timeout=600)\n        r.raise_for_status()\n        with lh.fs.open(f\"{download_path}/{fname}\", \"wb\") as f:\n            f.write(r.content)\n    print(\"Downloaded demo data files into lakehouse.\")"
     },
     {
       "type": "code",

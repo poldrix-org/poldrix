@@ -99,7 +99,8 @@
     if (cue) cue.hidden = which !== "code";
     if (which === "code") {
       codeTab.classList.remove("changed");
-      if (document.body.classList.contains("has-tour") && !document.body.classList.contains("tour-min") && !$("ide-body").classList.contains("no-chat")) fold(true, false);
+      const tourOpen = document.getElementById("tour-dock") && !document.body.classList.contains("tour-min");
+      if ((tourOpen || startCode) && !$("ide-body").classList.contains("no-chat")) fold(true, false);
       ed.resize(); ed.focus();
     }
   }
@@ -389,11 +390,11 @@
   }
 
   // ── start ──────────────────────────────────────────────────────────────
-  state(); lines(false); placeholder();
   const startCode = new URLSearchParams(location.search).get("tab") === "code";
+  state(); lines(false); placeholder();
   let first = "";
   try { first = sessionStorage.getItem("app-ask:" + location.pathname) || ""; sessionStorage.removeItem("app-ask:" + location.pathname); } catch {}
-  if (startCode) { show("code"); preview(); }
+  if (startCode) { fold(true, false); show("code"); preview(); }
   else if (first && form) ask(first);
   else { preview(); if (ed.getValue().trim() && !(isExample() && D.ai)) check(); }
 })();

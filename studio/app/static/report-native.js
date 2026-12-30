@@ -131,11 +131,22 @@
     };
   }
 
+  const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/;
+
+  function parseIsoUtcMs(val) {
+    if (val == null) return null;
+    const m = String(val).match(ISO_DATE_RE);
+    if (!m) return null;
+    return Date.UTC(
+      parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10),
+      m[4] ? parseInt(m[4], 10) : 0, m[5] ? parseInt(m[5], 10) : 0, m[6] ? parseInt(m[6], 10) : 0
+    );
+  }
+
   function fmtDateLabel(val, grain) {
     if (val == null) return "";
     const s = String(val);
-    if (!grain) return s;
-    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    const m = s.match(ISO_DATE_RE);
     if (!m) return s;
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const yr = m[1], mo = months[parseInt(m[2], 10) - 1] || m[2], dy = parseInt(m[3], 10);
@@ -145,6 +156,7 @@
     if (grain === "PT1H") return `${mo} ${dy} ${m[4] || "00"}:00`;
     if (grain === "PT1M") return `${m[4] || "00"}:${m[5] || "00"}`;
     if (grain === "PT1S") return `${m[4] || "00"}:${m[5] || "00"}:${m[6] || "00"}`;
+    if (!grain) return m[4] ? `${mo} ${dy}, ${yr} ${m[4]}:${m[5]}` : `${mo} ${dy}, ${yr}`;
     return s;
   }
 
@@ -792,14 +804,25 @@
     const isHoriz = viz === "echarts_timeseries_bar" && p.orientation === "horizontal";
     const isStacked = p.stack === "Stack" || p.stack === true || p.stack === "percent" || p.stack_percent;
     const isPercent = p.stack === "percent" || !!p.stack_percent;
+    const isLog = !!(p.logAxis || p.log_axis) && !isPercent;
     const eType = viz === "echarts_timeseries_bar" ? "bar"
       : (viz === "echarts_timeseries_scatter" || viz === "scatter") ? "scatter" : "line";
     const isArea = viz === "echarts_area";
     const showVal = !!(p.show_values || p.show_value);
 
+    // Detect temporal X axis (ISO dates/timestamps) so multi-year daily/weekly series get crisp Year ticks!
+    const sampleXs = rows.slice(0, 20).map((r) => dims.length ? r[0] : null).filter((x) => x != null);
+    const allTemporal = sampleXs.length > 0 && sampleXs.every((x) => parseIsoUtcMs(x) !== null);
+    const useTimeAxis = allTemporal && !isHoriz && eType !== "bar";
+
     let categories = [];
     let rawCats = [];
     let seriesList = [];
+    const safeY = (v) => {
+      if (v == null || isNaN(v)) return null;
+      const n = Number(v);
+      return (isLog && n <= 0) ? null : n;
+    };
 
     if (dims.length >= 2 && metrics.length === 1) {
       const catMap = new Map();
@@ -815,13 +838,14 @@
       });
       const sLim = Number(p.series_limit || 0);
       const keptSeries = sLim > 0 ? seriesNames.slice(0, sLim) : seriesNames;
-      rawCats = [...catMap.values()].map((x) => x.rawX);
+      const entries = [...catMap.values()];
+      rawCats = entries.map((x) => x.rawX);
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
+      const dense = rawCats.length > 40;
 
-      const totals = isPercent ? rawCats.map((_, idx) => {
-        const entry = [...catMap.values()][idx];
-        return keptSeries.reduce((acc, sn) => acc + Math.abs(Number(entry.vals[sn] || 0)), 0) || 1;
-      }) : null;
+      const totals = isPercent ? entries.map((entry) =>
+        keptSeries.reduce((acc, sn) => acc + Math.abs(Number(entry.vals[sn] || 0)), 0) || 1
+      ) : null;
 
       seriesList = keptSeries.map((sn) => ({
         name: sn,
@@ -829,20 +853,32 @@
         stack: isStacked ? "total" : undefined,
         areaStyle: isArea ? { opacity: 0.22 } : undefined,
         connectNulls: false,
-        smooth: eType === "line" ? 0.15 : false,
+        showSymbol: eType === "line" ? !dense : true,
+        smooth: eType === "line" ? (dense ? 0 : 0.15) : false,
         barMaxWidth: 42,
         symbolSize: eType === "scatter" ? 10 : 6,
-        label: showVal ? { show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11, formatter: (d) => isPercent ? `${Math.round(d.value)}%` : fmt(d.value) } : undefined,
-        data: [...catMap.values()].map((entry, idx) => {
-          const v = entry.vals[sn];
-          if (v == null) return { value: null, _rawX: entry.rawX };
-          return { value: isPercent ? (v / totals[idx]) * 100 : v, _rawX: entry.rawX };
+        label: showVal ? {
+          show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11,
+          formatter: (d) => {
+            const yv = Array.isArray(d.value) ? d.value[1] : d.value;
+            return isPercent ? `${Math.round(yv)}%` : fmt(yv);
+          },
+        } : undefined,
+        data: entries.map((entry, idx) => {
+          const rawV = entry.vals[sn];
+          const yv = rawV == null ? null : safeY(isPercent ? (rawV / totals[idx]) * 100 : rawV);
+          if (useTimeAxis) {
+            const ts = parseIsoUtcMs(entry.rawX);
+            return { value: [ts, yv], _rawX: entry.rawX };
+          }
+          return { value: yv, _rawX: entry.rawX };
         }),
       }));
     } else {
       const dimCount = dims.length;
       rawCats = rows.map((r) => dimCount ? r[0] : "");
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
+      const dense = rawCats.length > 40;
       const mIndices = cols.map((c, idx) => ({ name: c, idx })).slice(dimCount);
       const rowTotals = isPercent ? rows.map((r) =>
         mIndices.reduce((acc, m) => acc + Math.abs(Number(r[m.idx] || 0)), 0) || 1
@@ -853,14 +889,25 @@
         stack: isStacked ? "total" : undefined,
         areaStyle: isArea ? { opacity: 0.22 } : undefined,
         connectNulls: false,
-        smooth: eType === "line" ? 0.15 : false,
+        showSymbol: eType === "line" ? !dense : true,
+        smooth: eType === "line" ? (dense ? 0 : 0.15) : false,
         barMaxWidth: 42,
         symbolSize: eType === "scatter" ? 10 : 6,
-        label: showVal ? { show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11, formatter: (d) => isPercent ? `${Math.round(d.value)}%` : fmt(d.value) } : undefined,
+        label: showVal ? {
+          show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11,
+          formatter: (d) => {
+            const yv = Array.isArray(d.value) ? d.value[1] : d.value;
+            return isPercent ? `${Math.round(yv)}%` : fmt(yv);
+          },
+        } : undefined,
         data: rows.map((r, i) => {
-          const v = r[m.idx];
-          if (v == null) return { value: null, _rawX: rawCats[i] };
-          return { value: isPercent ? (Number(v) / rowTotals[i]) * 100 : Number(v), _rawX: rawCats[i] };
+          const rawV = r[m.idx];
+          const yv = rawV == null ? null : safeY(isPercent ? (Number(rawV) / rowTotals[i]) * 100 : Number(rawV));
+          if (useTimeAxis) {
+            const ts = parseIsoUtcMs(rawCats[i]);
+            return { value: [ts, yv], _rawX: rawCats[i] };
+          }
+          return { value: yv, _rawX: rawCats[i] };
         }),
       }));
     }
@@ -870,30 +917,69 @@
       seriesList = seriesList.map((s) => ({ ...s, data: s.data.slice().reverse() }));
     }
 
-    const catAxis = {
-      type: "category",
-      data: categories,
-      axisLine: { lineStyle: { color: gridLine } },
-      axisLabel: {
-        color: mutedCol, fontSize: 11.5,
-        rotate: (!isHoriz && categories.length > 8) ? 30 : 0,
-        formatter: (v) => String(v).length > 22 ? String(v).slice(0, 20) + "…" : v,
-      },
-    };
+    // Compute time span for adaptive axis ticks (Year ticks on multi-year series!)
+    let spanDays = 0;
+    if (allTemporal && rawCats.length >= 2) {
+      const tsList = rawCats.map(parseIsoUtcMs).filter((t) => t !== null);
+      if (tsList.length >= 2) {
+        spanDays = (Math.max(...tsList) - Math.min(...tsList)) / 86400000;
+      }
+    }
+
+    let catAxis;
+    if (useTimeAxis) {
+      catAxis = {
+        type: "time",
+        axisLine: { lineStyle: { color: gridLine } },
+        axisLabel: {
+          color: mutedCol,
+          fontSize: 11.5,
+          hideOverlap: true,
+          formatter: spanDays > 540
+            ? { year: "{yyyy}", month: "{MMM} {yyyy}", day: "{MMM} {d}" }
+            : (spanDays > 45
+              ? { year: "{yyyy}", month: "{MMM} {yy}", day: "{MMM} {d}" }
+              : { year: "{yyyy}", month: "{MMM} {d}", day: "{MMM} {d}", hour: "{MMM} {d} {HH}:00" }),
+        },
+      };
+    } else {
+      const denseMultiYearBar = allTemporal && !isHoriz && spanDays > 540 && categories.length > 24;
+      catAxis = {
+        type: "category",
+        data: categories,
+        axisLine: { lineStyle: { color: gridLine } },
+        axisLabel: {
+          color: mutedCol, fontSize: 11.5,
+          hideOverlap: true,
+          rotate: (!isHoriz && !denseMultiYearBar && categories.length > 8) ? 30 : 0,
+          formatter: denseMultiYearBar
+            ? (_v, idx) => {
+                const raw = rawCats[idx];
+                const m = raw && String(raw).match(/^(\d{4})/);
+                return m ? m[1] : String(_v);
+              }
+            : (v) => String(v).length > 22 ? String(v).slice(0, 20) + "…" : v,
+        },
+      };
+    }
+
     const bounds = Array.isArray(p.y_axis_bounds) ? p.y_axis_bounds : [null, null];
     const yMinRaw = (p.y_min !== undefined && p.y_min !== "" && p.y_min !== null) ? p.y_min : bounds[0];
     const yMaxRaw = (p.y_max !== undefined && p.y_max !== "" && p.y_max !== null) ? p.y_max : bounds[1];
     const truncY = !!(p.truncateYAxis || p.truncate_y_axis) || (eType === "line" && yMinRaw == null && !isStacked && !isArea);
     const valAxis = {
-      type: "value",
-      scale: truncY && yMinRaw == null && !isPercent,
-      min: yMinRaw != null && yMinRaw !== "" ? Number(yMinRaw) : (isPercent ? 0 : undefined),
-      max: yMaxRaw != null && yMaxRaw !== "" ? Number(yMaxRaw) : (isPercent ? 100 : undefined),
+      type: isLog ? "log" : "value",
+      logBase: isLog ? 10 : undefined,
+      scale: isLog ? true : (truncY && yMinRaw == null && !isPercent),
+      min: yMinRaw != null && yMinRaw !== "" && (!isLog || Number(yMinRaw) > 0) ? Number(yMinRaw) : (isPercent ? 0 : undefined),
+      max: yMaxRaw != null && yMaxRaw !== "" && (!isLog || Number(yMaxRaw) > 0) ? Number(yMaxRaw) : (isPercent ? 100 : undefined),
       splitLine: { lineStyle: { color: gridLine } },
       axisLabel: { color: mutedCol, fontSize: 11.5, formatter: (v) => isPercent ? `${v}%` : fmt(v) },
     };
 
+    const showLegend = p.show_legend === false ? false : seriesList.length > 1;
     return {
+      useUTC: true,
       color: colors,
       tooltip: {
         ...baseTooltip,
@@ -902,19 +988,26 @@
         formatter: (params) => {
           const items = Array.isArray(params) ? params : [params];
           if (!items.length) return "";
-          const head = `<b>${esc(items[0].axisValueLabel || items[0].name || "")}</b>`;
+          const first = items[0];
+          const rawX = first.data && typeof first.data === "object" && first.data._rawX !== undefined ? first.data._rawX : null;
+          const headTxt = (allTemporal && rawX != null) ? fmtDateLabel(rawX, grain) : (first.axisValueLabel || first.name || "");
+          const head = `<b>${esc(headTxt)}</b>`;
           const lines = items
-            .filter((it) => it.value != null)
-            .map((it) => `${it.marker} ${esc(it.seriesName)}: <b>${esc(isPercent ? Number(it.value).toFixed(1) + "%" : fmt(it.value))}</b>`);
+            .map((it) => {
+              const yv = Array.isArray(it.value) ? it.value[1] : it.value;
+              if (yv == null) return null;
+              return `${it.marker} ${esc(it.seriesName)}: <b>${esc(isPercent ? Number(yv).toFixed(1) + "%" : fmt(yv))}</b>`;
+            })
+            .filter(Boolean);
           return [head, ...lines].join("<br>");
         },
       },
-      legend: seriesList.length > 1
+      legend: showLegend
         ? { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 } }
         : { show: false },
       grid: {
         left: 12, right: 18, top: 14,
-        bottom: seriesList.length > 1 ? 34 : 12,
+        bottom: showLegend ? 34 : 12,
         containLabel: true,
       },
       xAxis: isHoriz ? valAxis : catAxis,
@@ -1881,8 +1974,10 @@
     document.getElementById("nr-wrap-subheader").hidden = !isKpi;
     document.getElementById("nr-wrap-bounds").hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
     document.getElementById("nr-wrap-values").hidden = !(v === "bar" || v === "line" || v === "area");
+    const logWrap = document.getElementById("nr-wrap-logaxis");
+    if (logWrap) logWrap.hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
     document.getElementById("nr-wrap-bars").hidden = !isTable;
-    document.getElementById("nr-wrap-toggles").hidden = document.getElementById("nr-wrap-values").hidden && document.getElementById("nr-wrap-bars").hidden;
+    document.getElementById("nr-wrap-toggles").hidden = document.getElementById("nr-wrap-values").hidden && document.getElementById("nr-wrap-bars").hidden && (!logWrap || logWrap.hidden);
 
     const dLbl = document.getElementById("nr-dim-label");
     dLbl.textContent = v === "pie" ? "Slice by"
@@ -2136,6 +2231,11 @@
       const showVals = document.getElementById("nr-f-values").checked;
       params.show_values = showVals;
       params.show_value = showVals;
+      const logCb = document.getElementById("nr-f-logaxis");
+      if (logCb) {
+        if (logCb.checked) params.logAxis = true;
+        else { delete params.logAxis; delete params.log_axis; }
+      }
 
       const ymin = document.getElementById("nr-f-ymin").value.trim();
       const ymax = document.getElementById("nr-f-ymax").value.trim();
@@ -2466,6 +2566,8 @@
       document.getElementById("nr-f-ymin").value = ymin != null ? String(ymin) : "";
       document.getElementById("nr-f-ymax").value = ymax != null ? String(ymax) : "";
       document.getElementById("nr-f-values").checked = !!(p.show_values || p.show_value);
+      const logCb = document.getElementById("nr-f-logaxis");
+      if (logCb) logCb.checked = !!(p.logAxis || p.log_axis);
       document.getElementById("nr-f-cellbars").checked = !!p.show_cell_bars;
 
       // SQL WHERE (auto-open if present!)
@@ -2522,6 +2624,8 @@
       document.getElementById("nr-f-ymin").value = "";
       document.getElementById("nr-f-ymax").value = "";
       document.getElementById("nr-f-values").checked = false;
+      const logCbNew = document.getElementById("nr-f-logaxis");
+      if (logCbNew) logCbNew.checked = false;
       document.getElementById("nr-f-cellbars").checked = false;
       document.getElementById("nr-f-where").value = "";
       document.getElementById("nr-where-fold").open = false;
@@ -2699,6 +2803,7 @@
     document.getElementById("nr-f-ymin").addEventListener("input", triggerLivePreview);
     document.getElementById("nr-f-ymax").addEventListener("input", triggerLivePreview);
     document.getElementById("nr-f-values").addEventListener("change", triggerLivePreview);
+    document.getElementById("nr-f-logaxis")?.addEventListener("change", triggerLivePreview);
     document.getElementById("nr-f-cellbars").addEventListener("change", triggerLivePreview);
 
     document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((b) => {

@@ -16,7 +16,11 @@ import argparse
 import asyncio
 import json
 import sys
-from types import SimpleNamespace
+from pathlib import Path
+
+for _p in ("/srv/studio", str(Path(__file__).resolve().parent.parent / "studio")):
+    if Path(_p).is_dir() and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from app import db, nativereports as nr, reportdefs as rd, reports as rpt
 

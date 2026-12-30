@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, schedule_picker %}
 {% block title %}New {{ label }}{% endblock %}
-{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">New {{ label | lower }}</span>{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span><span class="here">New {{ label if label[1:2].isupper() else label | lower }}</span>{% endblock %}
 {% block content %}
 <div class="card"{% if type != 'alert' or not identity %} style="max-width:640px"{% endif %}>
-  <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">{{ icon(type, 'lg') }}<div><h1 style="margin:0">New {{ label | lower }}</h1><small>{{ desc }}</small></div></div>
+  <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">{{ icon(type, 'lg') }}<div><h1 style="margin:0">New {{ label if label[1:2].isupper() else label | lower }}</h1><small>{{ desc }}</small></div></div>
   {% set P = ws['project-id'] %}
   {% if type == 'lakehouse' %}
   <form method="post" action="/w/{{ P }}/lakehouses">

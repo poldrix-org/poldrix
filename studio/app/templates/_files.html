@@ -82,7 +82,7 @@
         {% if f.dir or f.name.lower().endswith(('.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.parquet', '.xlsx')) %}<button type="button" class="small secondary" hx-get="{{ base }}/files-sql?path={{ (f.path ~ ('/' if f.dir else '')) | urlencode }}" hx-target="#pane" title="Query it with SQL">SQL</button>{% endif %}
         {% if can_manage and (f.dir or f.name.lower().endswith(('.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.parquet', '.xlsx'))) %}
         <details class="load-to-table"><summary role="button" class="small secondary">Load to table{{ ' (all files)' if f.dir }}</summary>
-          <form hx-post="{{ base }}/files/load" hx-target="#pane" style="min-width:320px">
+          <form hx-post="{{ base }}/files/load" hx-target="#pane" style="min-width:min(400px, 100%)">
             <input type="hidden" name="path" value="{{ f.path }}">
             <div class="grid">
               <label>Schema <input name="schema" value="dbo" required pattern="[a-z][a-z0-9_]{0,62}"></label>
@@ -97,7 +97,7 @@
           </form></details>
         {% endif %}
         {% if can_manage and f.dir and ai_model %}
-        <details class="load-to-table"><summary role="button" class="small secondary">AI transform</summary>
+        <details class="ai-transform"><summary role="button" class="small secondary">AI transform</summary>
           <form hx-post="{{ base }}/files/ai-transform" hx-target="#pane" style="min-width:340px">
             <input type="hidden" name="path" value="{{ f.path }}">
             <label>AI function <select name="function"><option value="summarize">summarize</option><option value="classify">classify (labels)</option><option value="sentiment">sentiment</option><option value="extract">extract (fields)</option><option value="translate">translate (to a language)</option><option value="fix_grammar">fix grammar</option><option value="generate">generate (your prompt)</option></select></label>

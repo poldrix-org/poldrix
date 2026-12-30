@@ -74,7 +74,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import requests\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\ndata = requests.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120).content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
+      "source": "import requests\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\nr = requests.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120)\nr.raise_for_status()\ndata = r.content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
     }
   ],
   "lakehouse": "churnlakehouse"
@@ -114,7 +114,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow(\"bank-churn-experiment\", workspace=\"Data Science tutorial\")"
+      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\ntry:                       # a pipeline run installs the Environment by itself; a notebook you run yourself does it here\n    import imblearn\nexcept ImportError:\n    poldrix.environment(\"Data Science tutorial\")\nmlflow = poldrix.mlflow(\"bank-churn-experiment\", workspace=\"Data Science tutorial\")"
     },
     {
       "type": "code",
@@ -142,7 +142,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow()"
+      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow(workspace=\"Data Science tutorial\")"
     },
     {
       "type": "code",

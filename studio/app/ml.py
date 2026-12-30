@@ -120,6 +120,8 @@ async def mlflow_proxy(path: str, request: Request):
         if request.method == "GET" and not m.group(4):
             return await _workspaces_reply(user, m.group("name"))
         return _deny(403, "Workspaces are managed in Studio.")
+    if path.endswith("mlflow/users/current") and UNSCOPED.fullmatch(path):      # nobody by MLflow's own auth: with a name, its pages would offer an account
+        return JSONResponse({})
     if not UNSCOPED.fullmatch(path):
         requested = request.headers.get("x-mlflow-workspace", "")
         wm = WS_RE.fullmatch(requested)

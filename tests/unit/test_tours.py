@@ -53,7 +53,7 @@ def test_medallion_notebook_uses_the_runs_lakehouse():
 def test_fraud_notebook_keeps_fabric_code():
     from app.tours import fraud_content as fc
     text = "\n".join(s for _, s in fc.cells("lh_x", "WS"))
-    for line in ('mlflow.register_model(smote_model_uri, registered_model_name)', 'modelVersion=2,',
+    for line in ('mlflow.register_model(smote_model_uri, registered_model_name)', 'modelVersion=smote_version.version,',
                  'from synapse.ml.train import ComputeModelStatistics', 'sm = SMOTE(random_state=42)'):
         assert line in text
     assert 'os.path.exists("/lakehouse/default")' not in text and 'poldrix.lakehouse("lh_x")' in text
@@ -93,8 +93,8 @@ def test_warehouse_pipeline_parts_copy_separately():
     t = next(t for t in tours.all_tours() if any(s.id == "pipeline" and "COPY INTO" in s.title for s in t.steps))
     step = next(s for s in t.steps if s.id == "pipeline")
     parts = tours.snippets(tours.Ctx(user=None, run=_run(t, {})), step)
-    assert [p[1].startswith("https://") for p in parts] == [True, True, False]
-    assert parts[2][1].startswith("CREATE OR REPLACE TABLE dbo.aggregate_sale_by_city")
+    assert [p[1].startswith("https://") for p in parts] == [False, True, True, False]
+    assert parts[0][1] == warehouse.PIPELINE and parts[3][1].startswith("CREATE OR REPLACE TABLE dbo.aggregate_sale_by_city")
 
 
 def test_every_notebook_a_step_asks_for_is_shown():
@@ -102,9 +102,12 @@ def test_every_notebook_a_step_asks_for_is_shown():
     from app.tours import datascience as ds, lakehouse as lhs
     for tour, names in ((lhs, ["Notebook 01", "Notebook 02"]), (ds, None)):
         ctx = type("C", (), {"vars": {"lh": "mylh"}, "ws": "W", "pid": "p", "state": {}, "fmt": lambda self, x: x})()
-        got = [(a, code) for a, code in tours.snippets(ctx, next(s for s in tour.TOUR.steps if s.id == "notebooks")) if len(code) > 100]
-        want = names or [n.removesuffix(".ipynb") for n in ds._nbs(ctx)]
+        parts = tours.snippets(ctx, next(s for s in tour.TOUR.steps if s.id == "notebooks"))
+        got = [(a, code) for a, code in parts if len(code) > 100]
+        want = names or [f"Notebook {i + 1}" for i in range(4)]
         assert len(got) == len(want) > 1 and all(a.startswith(w) for (a, _), w in zip(got, want))
+        if tour is ds:                                  # each notebook's exact name has a Copy button of its own
+            assert [text for a, text in parts if a.endswith(": name")] == [n.removesuffix(".ipynb") for n in ds._nbs(ctx)]
 
 
 def test_semantic_model_parts():
@@ -152,3 +155,34 @@ def test_the_tours_page_credits_microsoft_as_the_guides_do():
     from pathlib import Path
     page = (Path(tours.__file__).parent.parent / "templates" / "tours.html").read_text()
     assert "map('tourcredit')" in page and "not affiliated with Microsoft" in page
+
+
+def test_in_order_follows_what_runs_after_what():
+    from app.tours import in_order
+    nb = lambda n, **k: {"kind": "notebook", "name": n, "notebook": n, **k}
+    picks = [lambda s, n=n: s.get("notebook") == n for n in ("1", "2", "3")]
+    assert in_order([nb("1"), nb("2"), nb("3")], picks)
+    assert in_order([nb("1"), nb("x"), nb("2"), nb("3")], picks)                  # more steps are fine
+    assert not in_order([nb("2"), nb("1"), nb("3")], picks)
+    assert not in_order([nb("1"), nb("3")], picks)
+    side_by_side = [nb("1"), nb("2", after="[]"), nb("3")]                        # 2 starts by itself, not after 1
+    assert not in_order(side_by_side, picks)
+
+
+def test_time_travel_reads_the_row_before_its_own_change():
+    """By time when the statements run together, by version when an agent runs them one by one."""
+    from app.tours import warehouse
+    t = warehouse.TOUR
+    ctx = tours.Ctx(user=None, run=_run(t, {}))
+    step = next(s for s in t.steps if s.id == "timetravel")
+    assert "INTERVAL '10' SECOND" in tours.snippets(ctx, step)[0][1]
+    calls = str(tours.mcp_calls(ctx, t, step))
+    assert calls.index("$snapshots") < calls.index("SET salesterritory = 'Tour'") < calls.index("FOR VERSION AS OF")
+
+
+def test_notebooks_install_their_libraries_before_mlflow():
+    from app.tours import churn_content, fraud_content
+    first = next(src for kind, src in fraud_content.cells("lh", "My space") if kind == "code")
+    assert first.index("import imblearn") < first.index("poldrix.mlflow(") and "'My space'" in first
+    train = "\n".join(c[1] for c in churn_content.NOTEBOOKS["3 - Train churn models.ipynb"])
+    assert train.index("import imblearn") < train.index("poldrix.mlflow(")

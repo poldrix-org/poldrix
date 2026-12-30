@@ -43,14 +43,17 @@ FROM dbo.fact_sale FS JOIN dbo.dimension_city DC ON FS.citykey = DC.citykey
 GROUP BY FS.invoicedatekey, DC.city, DC.stateprovince, DC.salesterritory
 ```
 
-Time travel (run the `SELECT` within a minute of the `UPDATE`, then set the value back):
+Time travel (run the three statements together, so that 10 seconds ago is before the change):
 
 ```sql
 UPDATE dbo.dimension_city SET salesterritory = 'Tutorial' WHERE city = 'Bazemore';
 SELECT city, salesterritory FROM dbo.dimension_city
-  FOR TIMESTAMP AS OF current_timestamp - INTERVAL '1' MINUTE WHERE city = 'Bazemore';   -- the old value
+  FOR TIMESTAMP AS OF current_timestamp - INTERVAL '10' SECOND WHERE city = 'Bazemore';   -- the old value
 UPDATE dbo.dimension_city SET salesterritory = 'Southeast' WHERE city = 'Bazemore';
 ```
+
+One at a time (as an agent does), read the version instead: take the newest `snapshot_id` from
+`dbo."dimension_city$snapshots"` before the first `UPDATE`, then `… FOR VERSION AS OF <snapshot_id>`.
 
 The cross-database query. A lakehouse is its own catalog, so a three-part name reaches another one
 you can read (from the tour, the Lakehouse tutorial's lakehouse is `wwilakehouse_<suffix>`):

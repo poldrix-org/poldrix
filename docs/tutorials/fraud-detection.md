@@ -9,8 +9,8 @@ Guided tour: **Tours → Fraud detection** (a workspace of your own, lakehouse `
 downloads 284,807 credit card transactions (September 2013, 492 frauds, 150 MB) into the
 lakehouse's Files, explores them, trains LightGBM on the raw and on SMOTE-balanced data in two
 MLflow runs, logs AUROC/AUPRC, feature importance and confusion matrices, registers both models
-as `aisample-fraud-lightgbm` (versions 1 and 2) and scores the test set with version 2
-(PREDICT). The tour adds a weekly schedule, an alert on large transactions the model flags and a
+as `aisample-fraud-lightgbm` (versions 1 and 2) and scores the test set with the SMOTE
+model it just registered (PREDICT). The tour adds a weekly schedule, an alert on large transactions the model flags and a
 report.
 
 **Agent prompt:**
@@ -26,9 +26,9 @@ report.
 | # | Fabric | In Studio |
 |---|---|---|
 | 1 | Workspace, lakehouse attached to the notebook | **+ New item → Lakehouse** |
-| 2 | `%pip install imblearn` | **+ New item → Environment**: `lightgbm>=4.5`, `imbalanced-learn>=0.13` |
+| 2 | `%pip install imblearn` | **+ New item → Environment** → *The workspace's own* → **Edit**: `lightgbm>=4.5`, `imbalanced-learn>=0.13` |
 | 3 | Open the *AIsample - Fraud Detection* notebook | **+ New item → Notebook** (the tour writes it) |
-| 4 | Steps 2–5: load, EDA, train (raw + SMOTE), evaluate, register | the notebook page's **Run all**, or run it headless (about 5 minutes) |
+| 4 | Steps 2–5: load, EDA, train (raw + SMOTE), evaluate, register | the notebook page's **Run as a job** (all the data, about 5 minutes), or **Run all** on a sample (`IS_SAMPLE = True`) |
 | 5 | Experiment → compare runs | the experiment item opens MLflow inside Studio |
 | 6 | Step 6: PREDICT, save to the lakehouse | the notebook's last cells |
 | 7 | (schedule) | notebook page → **Schedule…** |
@@ -48,7 +48,8 @@ mlflow = poldrix.mlflow(workspace="Fraud detection tutorial")   # Fabric: MLflow
 - The download writes through the lakehouse's Files (`lh.fs.open(lh.files_root + …)`) instead of
   Fabric's `/lakehouse/default` mount; Spark then reads `Files/fraud-detection/raw/creditcard.csv`
   as in Fabric.
-- `%pip install imblearn` is replaced by the workspace Environment.
+- `%pip install imblearn` is replaced by the workspace Environment (the first cell installs it when you run the notebook yourself).
+- Scoring uses the version the run registered (`smote_version.version`; Fabric: a fixed 2), so a scheduled run scores with its own model.
 - `synapse.ml.train.ComputeModelStatistics` and `synapse.ml.predict.MLFlowTransformer` are
   poldrix's own small stand-ins for SynapseML, written on PySpark and MLflow; `display(df)` prints
   the DataFrame.
@@ -57,8 +58,8 @@ mlflow = poldrix.mlflow(workspace="Fraud detection tutorial")   # Fabric: MLflow
 - `write.format("delta").save("Files/…/batch_predictions")` writes Parquet (no Delta here). One
   cell is added so the report has a table: `save("Tables/fraud_predictions")` → `dbo.fraud_predictions`.
 - The run needs about 3 GB of memory (the whole dataset in pandas, and SMOTE doubles the training
-  set). On a small server, or in an interactive notebook, set `IS_SAMPLE = True` and
-  `SAMPLE_ROWS = 50000` in the cell under "Step 2: Load the data" (about 85 frauds: enough for SMOTE).
+  set). On a small server, or in an interactive notebook, set `IS_SAMPLE = True` in the
+  cell under "Step 2: Load the data": it takes 50,000 rows (about 85 frauds: enough for SMOTE; Fabric's 5,000 has too few).
 
 ## Check it
 

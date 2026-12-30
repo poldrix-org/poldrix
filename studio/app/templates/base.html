@@ -151,7 +151,7 @@ document.addEventListener("submit", (e) => {
       a.href = it.at && inside(it, it.at) ? place(it.at) : it.url; a.title = `${it.title} · ${it.ws}`;
       const ic = icons.querySelector(`[data-t="${it.type}"]`);
       if (ic) a.append(ic.firstElementChild.cloneNode(true));
-      const t = document.createElement("span"); t.className = "oi-t"; t.textContent = it.title;
+      const t = document.createElement("span"); t.className = "oi-t"; const nm = document.createElement("b"); nm.textContent = it.title; t.append(nm);
       const w = document.createElement("small"); w.textContent = it.ws;
       const x = document.createElement("button"); x.type = "button"; x.className = "oi-x"; x.title = "Close"; x.textContent = "×";
       x.addEventListener("click", (e) => {

@@ -85,16 +85,21 @@ get_run {
 
 </details>
 
-<details><summary><b>5. Time travel</b> — <code>run_sql</code> ×3</summary>
+<details><summary><b>5. Time travel</b> — <code>run_sql</code> ×4</summary>
 
 ```text
+run_sql {
+  "sql": "SELECT snapshot_id FROM dbo.\"dimension_city$snapshots\" ORDER BY committed_at DESC LIMIT 1",
+  "lakehouse": "wideworldimporters"
+}
+
 run_sql {
   "sql": "UPDATE dbo.dimension_city SET salesterritory = 'Tour' WHERE city = 'Bazemore'",
   "lakehouse": "wideworldimporters"
 }
 
 run_sql {
-  "sql": "SELECT city, salesterritory FROM dbo.dimension_city FOR TIMESTAMP AS OF current_timestamp - INTERVAL '1' MINUTE WHERE city = 'Bazemore'",
+  "sql": "SELECT city, salesterritory FROM dbo.dimension_city FOR VERSION AS OF <snapshot_id from the first call> WHERE city = 'Bazemore'",
   "lakehouse": "wideworldimporters"
 }
 

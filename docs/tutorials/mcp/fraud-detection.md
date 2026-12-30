@@ -59,7 +59,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import poldrix\nspark = poldrix.lakehouse(\"frauddetection\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow(workspace=\"Fraud detection tutorial\")         # Fabric: MLflow is built in\n# Fabric: %pip install imblearn  ->  here the workspace Environment installs lightgbm + imbalanced-learn"
+      "source": "import poldrix\nspark = poldrix.lakehouse(\"frauddetection\").spark()   # Fabric: the attached default lakehouse\n# Fabric: %pip install imblearn  ->  here the workspace Environment has lightgbm + imbalanced-learn: a pipeline\n# run installs it by itself, a notebook you run yourself does it here\ntry:\n    import imblearn\nexcept ImportError:\n    poldrix.environment('Fraud detection tutorial')\nmlflow = poldrix.mlflow(workspace=\"Fraud detection tutorial\")         # Fabric: MLflow is built in"
     },
     {
       "type": "markdown",
@@ -67,7 +67,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "IS_CUSTOM_DATA = False  # If True, the dataset has to be uploaded manually\n\nTARGET_COL = \"Class\"  # Target column name\nIS_SAMPLE = False  # If True, use only <SAMPLE_ROWS> rows of data for training; otherwise, use all data\nSAMPLE_ROWS = 5000  # If IS_SAMPLE is True, use only this number of rows for training\n\nDATA_FOLDER = \"Files/fraud-detection/\"  # Folder with data files\nDATA_FILE = \"creditcard.csv\"  # Data file name\n\nEXPERIMENT_NAME = \"aisample-fraud\"  # MLflow experiment name"
+      "source": "IS_CUSTOM_DATA = False  # If True, the dataset has to be uploaded manually\n\nTARGET_COL = \"Class\"  # Target column name\nIS_SAMPLE = False  # If True, use only <SAMPLE_ROWS> rows of data for training; otherwise, use all data\nSAMPLE_ROWS = 50000  # If IS_SAMPLE is True, use only this number of rows (Fabric: 5000, with too few frauds for SMOTE)\n\nDATA_FOLDER = \"Files/fraud-detection/\"  # Folder with data files\nDATA_FILE = \"creditcard.csv\"  # Data file name\n\nEXPERIMENT_NAME = \"aisample-fraud\"  # MLflow experiment name"
     },
     {
       "type": "code",
@@ -187,7 +187,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "# Register the model\nregistered_model_name = f\"{EXPERIMENT_NAME}-lightgbm\"\n\nraw_model_uri = \"runs:/{}/model\".format(raw_run.info.run_id)\nmlflow.register_model(raw_model_uri, registered_model_name)\n\nsmote_model_uri = \"runs:/{}/model\".format(smote_run.info.run_id)\nmlflow.register_model(smote_model_uri, registered_model_name)"
+      "source": "# Register the model\nregistered_model_name = f\"{EXPERIMENT_NAME}-lightgbm\"\n\nraw_model_uri = \"runs:/{}/model\".format(raw_run.info.run_id)\nmlflow.register_model(raw_model_uri, registered_model_name)\n\nsmote_model_uri = \"runs:/{}/model\".format(smote_run.info.run_id)\nsmote_version = mlflow.register_model(smote_model_uri, registered_model_name)"
     },
     {
       "type": "markdown",
@@ -195,7 +195,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "from synapse.ml.predict import MLFlowTransformer\n\nspark.conf.set(\"spark.synapse.ml.predict.enabled\", \"true\")\n\nmodel = MLFlowTransformer(\n    inputCols=feature_cols,\n    outputCol=\"prediction\",\n    modelName=f\"{EXPERIMENT_NAME}-lightgbm\",\n    modelVersion=2,\n)\n\ntest_spark = spark.createDataFrame(data=test, schema=test.columns.to_list())\n\nbatch_predictions = model.transform(test_spark)"
+      "source": "from synapse.ml.predict import MLFlowTransformer\n\nspark.conf.set(\"spark.synapse.ml.predict.enabled\", \"true\")\n\nmodel = MLFlowTransformer(\n    inputCols=feature_cols,\n    outputCol=\"prediction\",\n    modelName=f\"{EXPERIMENT_NAME}-lightgbm\",\n    modelVersion=smote_version.version,  # Fabric: 2; a scheduled run scores with the model it just trained\n)\n\ntest_spark = spark.createDataFrame(data=test, schema=test.columns.to_list())\n\nbatch_predictions = model.transform(test_spark)"
     },
     {
       "type": "code",
@@ -250,7 +250,7 @@ list_experiments {
 
 </details>
 
-<details><summary><b>7. Batch scoring (PREDICT)</b> — <code>describe_table</code> → <code>list_files</code></summary>
+<details><summary><b>7. Look at the batch scoring (PREDICT)</b> — <code>describe_table</code> → <code>list_files</code></summary>
 
 ```text
 describe_table {

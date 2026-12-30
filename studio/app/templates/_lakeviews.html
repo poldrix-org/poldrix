@@ -47,12 +47,14 @@
 AS SELECT * FROM bronze.orders</pre></div>
 {% else %}
 {% set caught = namespace(n=0) %}{% for v in views %}{% for c in v.constraints if c.action != 'drop' and v.dropped.get(c.name, {}).get('mismatches') %}{% set caught.n = caught.n + 1 %}{% endfor %}{% endfor %}
+{% set gone = namespace(n=0) %}{% for v in views %}{% for c in v.constraints if c.action == 'drop' %}{% set gone.n = gone.n + (v.dropped.get(c.name, {}).get('mismatches') or 0) %}{% endfor %}{% endfor %}
 {% set lost = runs and runs[0].status != 'success' %}
 <div class="tabs" role="tablist" aria-label="Lake views">
   <button type="button" role="tab" class="active" aria-selected="true" aria-controls="lv-lineage" data-part="lv-lineage">Lineage</button>
-  <button type="button" role="tab" aria-selected="false" aria-controls="lv-quality" data-part="lv-quality">Checks{% if caught.n %} <span class="badge gov-issue">{{ caught.n }} fail{{ 's' if caught.n == 1 }}</span>{% endif %}</button>
+  <button type="button" role="tab" aria-selected="false" aria-controls="lv-quality" data-part="lv-quality">Checks{% if gone.n %} <span class="badge">{{ '{:,}'.format(gone.n) }} dropped</span>{% endif %}{% if caught.n %} <span class="badge gov-issue">{{ caught.n }} fail{{ 's' if caught.n == 1 }}</span>{% endif %}</button>
   <button type="button" role="tab" aria-selected="false" aria-controls="lv-runs" data-part="lv-runs">Recent runs{% if lost %} <span class="badge gov-issue">last failed</span>{% endif %}</button></div>
 <section id="lv-lineage" role="tabpanel" aria-label="Lineage">
+<div class="lineage-bar" hidden><button type="button" class="small secondary" data-lin="fit" aria-pressed="true">Fit</button><button type="button" class="small secondary" data-lin="full" aria-pressed="false">100%</button></div>
 <div class="lineage" data-lineage>
   <svg class="lineage-edges" aria-hidden="true"></svg>
   {% for col in lineage %}
@@ -60,7 +62,7 @@ AS SELECT * FROM bronze.orders</pre></div>
     {% for n in col %}{% set v = n.view %}
     <div class="lineage-node{{ ' source' if not v }}{{ ' ' ~ v.status if v }}" data-key="{{ n.key | join('.') }}"
          data-deps="{{ (v.deps | map('join', '.') | join(' ')) if v else '' }}">
-      <div class="ln-name">{{ icon('table' if not v else 'view', 'sm') }} {% if n.key[0] != catalog %}{{ n.key[0] }}.{% endif %}{{ n.key[1] }}.{{ n.key[2] }}</div>
+      <div class="ln-name">{{ icon('table' if not v else 'view', 'sm') }} {% if n.key[0] != catalog %}{{ n.key[0] }}.{% endif %}{{ n.key[1] }}.<wbr>{% for part in n.key[2].split('_') %}{{ part }}{% if not loop.last %}_<wbr>{% endif %}{% endfor %}</div>
       {% if v %}<div class="ln-meta"><span class="status {{ 'success' if v.status == 'success' else 'failure' if v.status in ('failed', 'skipped') else 'queued' }}">{{ v.status }}</span>
         {% if v.row_count is not none %}<small>{{ '{:,}'.format(v.row_count) }} rows</small>{% endif %}
         {% if v.refreshed_at %}<small class="muted">{{ v.refreshed_at | ts }}</small>{% endif %}</div>
@@ -78,15 +80,15 @@ AS SELECT * FROM bronze.orders</pre></div>
 </section>
 <section id="lv-quality" role="tabpanel" aria-label="Checks" hidden>
 <div class="table-scroll"><table class="items panel">
-  <thead><tr><th>View</th><th>Constraint</th><th>On mismatch</th><th class="num">Mismatching rows (last refresh)</th><th class="num">Rows kept</th></tr></thead>
+  <thead><tr><th>View and constraint</th><th>On mismatch</th><th class="num" title="Rows that failed the check on the last refresh">Mismatching</th><th class="num">Kept</th></tr></thead>
   <tbody>{% for v in views %}{% for c in v.constraints %}
     {% set d = v.dropped.get(c.name, {}) %}
-    <tr><td><code>{{ v.schema }}.{{ v.name }}</code></td><td><code>{{ c.name }}</code> <small class="muted">CHECK ({{ c.check }})</small></td>
+    <tr><td class="lv-check"><code>{{ v.schema }}.{{ v.name }}</code><br><code>{{ c.name }}</code> <small class="muted">CHECK ({{ c.check }})</small></td>
       <td><span class="badge">{{ c.action | upper }}</span></td>
-      <td class="num">{% if d %}{{ '{:,}'.format(d.mismatches) }}{% if d.mismatches and c.action == 'drop' %} <small class="muted">dropped</small>{% elif d.mismatches %} <small class="error">refresh failed</small>{% endif %}{% else %}<small class="muted">not refreshed yet</small>{% endif %}</td>
+      <td class="num">{% if d %}{{ '{:,}'.format(d.mismatches) }}{% if d.mismatches and c.action == 'drop' %} <span class="status queued">dropped</span>{% elif d.mismatches %} <small class="error">refresh failed</small>{% endif %}{% else %}<small class="muted">not refreshed yet</small>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(v.row_count) if v.row_count is not none else '' }}</td></tr>
   {% endfor %}{% endfor %}
-  {% if not views | selectattr('constraints') | list %}<tr><td colspan="5" class="muted">No constraints declared. Add <code>CONSTRAINT name CHECK (condition) ON MISMATCH DROP|FAIL</code> to a view.</td></tr>{% endif %}
+  {% if not views | selectattr('constraints') | list %}<tr><td colspan="4" class="muted">No constraints declared. Add <code>CONSTRAINT name CHECK (condition) ON MISMATCH DROP|FAIL</code> to a view.</td></tr>{% endif %}
   </tbody>
 </table></div>
 
@@ -107,8 +109,16 @@ AS SELECT * FROM bronze.orders</pre></div>
 (function () {
   const box = document.querySelector("[data-lineage]");
   if (!box) return;
+  // Fit: shrunk as far as its text can still be read (as a pipeline's diagram); then it scrolls
+  const bar = box.previousElementSibling, READABLE = 0.77;
+  let full = false;
+  const at = (n) => { let l = 0, t = 0; for (let e = n; e && e !== box; e = e.offsetParent) { l += e.offsetLeft; t += e.offsetTop; } return {l, r: l + n.offsetWidth, y: t + n.offsetHeight / 2}; };   // (by layout: the zoom doesn't count)
   const draw = () => {
-    const svg = box.querySelector("svg"), r0 = box.getBoundingClientRect();
+    const svg = box.querySelector("svg");
+    svg.setAttribute("width", 0); svg.setAttribute("height", 0); box.style.zoom = "";
+    const fit = box.scrollWidth ? Math.min(1, box.clientWidth / box.scrollWidth) : 1;
+    if (!full && fit < 1) box.style.zoom = Math.max(READABLE, fit);
+    bar.hidden = fit >= 1;
     svg.setAttribute("width", box.scrollWidth); svg.setAttribute("height", box.scrollHeight);
     svg.replaceChildren();
     const nodes = {};
@@ -116,17 +126,18 @@ AS SELECT * FROM bronze.orders</pre></div>
     for (const n of Object.values(nodes)) {
       for (const d of (n.dataset.deps || "").split(" ").filter(Boolean)) {
         const s = nodes[d]; if (!s) continue;
-        const a = s.getBoundingClientRect(), b = n.getBoundingClientRect();
-        const x1 = a.right - r0.left + box.scrollLeft, y1 = a.top + a.height / 2 - r0.top;
-        const x2 = b.left - r0.left + box.scrollLeft, y2 = b.top + b.height / 2 - r0.top;
+        const a = at(s), b = at(n), mx = (a.r + b.l) / 2;
         const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        const mx = (x1 + x2) / 2;
-        p.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
+        p.setAttribute("d", `M${a.r},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.l},${b.y}`);
         svg.append(p);
       }
     }
   };
-  draw(); new ResizeObserver(draw).observe(box);
+  bar.addEventListener("click", (e) => { const b = e.target.closest("[data-lin]"); if (!b) return; full = b.dataset.lin === "full"; bar.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); draw(); });
+  let wide = 0;
+  new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w !== wide) { wide = w; draw(); } }).observe(box.parentElement);
+  box.addEventListener("toggle", draw, true);              // (a definition opened: the boxes moved)
+  draw();
 })();
 </script>
 {% endif %}

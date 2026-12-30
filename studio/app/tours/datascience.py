@@ -5,7 +5,7 @@ Environment (libraries), ML experiment, four notebooks (ingest, clean, train wit
 RandomForest/LightGBM tracked in MLflow, score), a pipeline running them, the registered model,
 and a report on the predictions.
 """
-from . import (Ctx, Step, Tour, add_charts, call, chart_calls, has_item, last_run_ok, metric, nb_cells, notebook_exists,
+from . import (Ctx, Step, Tour, add_charts, call, chart_calls, has_item, in_order, last_run_ok, metric, nb_cells, notebook_exists,
                pipeline_by_name, report_has_charts, run_calls, table_rows, workspace_calls, write_notebook)
 from .churn_content import notebooks
 
@@ -69,13 +69,16 @@ async def nb_do(ctx: Ctx):
 
 async def pipeline_check(ctx: Ctx):
     from .. import pipelines as pl
-    names = set(_nbs(ctx))
+    order = [lambda s, n=n: s.get("kind") == "notebook" and s.get("notebook") == n for n in _nbs(ctx)]
+    unordered = False
     for p in pl.list_for(ctx.pid):
-        nbs = {s.get("notebook") for s in p["steps"] if s.get("kind") == "notebook"}
-        if names <= nbs:
+        unordered = unordered or all(any(f(s) for s in p["steps"]) for f in order)
+        if in_order(p["steps"], order):
             ctx.state["pipeline"] = p["id"]
             ctx.save()
-            return True, f"pipeline “{p['name']}” runs the four notebooks"
+            return True, f"pipeline “{p['name']}” runs the four notebooks in order"
+    if unordered:
+        return False, "the pipeline has all four notebooks, but they don't run one after another as 1, 2, 3, 4"
     return False, "no pipeline running all four notebooks yet"
 
 
@@ -96,7 +99,7 @@ async def pipeline_do(ctx: Ctx):
 async def run_check(ctx: Ctx):
     if not ctx.state.get("pipeline") and not (await pipeline_check(ctx))[0]:
         return False, "build the pipeline first"
-    ok, txt = await last_run_ok(ctx.state["pipeline"])
+    ok, txt = await last_run_ok(ctx.state["pipeline"], ctx)
     n = await table_rows(ctx.vars["lh"], "dbo.df_pred_results") if ok else None
     return ok and bool(n), txt + (f"; {n:,} predictions" if n else " (about 3 minutes)")
 
@@ -182,9 +185,10 @@ TOUR = Tour(
              check=lakehouse_check, do=lakehouse_do, fabric="New item → Lakehouse"),
         Step("env", "An Environment for the libraries",
              "Training needs <code>lightgbm</code> and <code>imbalanced-learn</code>. Put them in the workspace's "
-             "<b>Environment</b> (+ New item → Environment): every pipeline run installs them, and "
-             "<code>poldrix.environment()</code> does it in an interactive notebook.",
-             where="/w/{pid}/environment", highlight='[data-form="env-own"], form[action$="/environment"]', snippet=REQ, snippet_label="requirements.txt",
+             "<b>Environment</b>: on the row <b>The workspace's own</b> (not + New environment), paste them under <b>Python "
+             "libraries</b> and press <b>Save</b>. Every pipeline run installs them; in a notebook you run yourself, "
+             "<code>poldrix.environment(\"{ws}\")</code> does.",
+             where="/w/{pid}/environment#env-own", highlight='[data-form="env-own"], form[action$="/environment"]', snippet=REQ, snippet_label="requirements.txt",
              check=env_check, do=env_do, fabric="Environment → Public libraries"),
         Step("experiment", "An ML experiment",
              "Create the ML experiment <code>" + EXP + "</code> (+ New item → ML experiment). Each training run "
@@ -192,30 +196,35 @@ TOUR = Tour(
              where="/w/{pid}/new/experiment", highlight='form[action$="/ml/experiments"]', snippet=EXP, snippet_label="Name",
              check=exp_check, do=exp_do, fabric="New item → Experiment"),
         Step("notebooks", "Four notebooks",
-             "The tutorial's code, split in four: <b>1 - Ingest</b> (download to Files), <b>2 - Clean</b> (Spark → "
-             "<code>df_clean</code>), <b>3 - Train</b> (SMOTE, random forest + LightGBM, MLflow, register the best), "
-             "<b>4 - Score</b> (the registered model as a Spark UDF). Create them (+ New item → Notebook) and paste the "
-             "code of each from below, or let the tour write all four.",
+             "The tutorial's code, split in four: <b>1 - Ingest churn data</b> (download to Files), <b>2 - Clean churn data</b> (Spark → "
+             "<code>df_clean</code>), <b>3 - Train churn models</b> (SMOTE, random forest + LightGBM, MLflow, register the best), "
+             "<b>4 - Score churn</b> (the registered model as a Spark UDF). Let the tour write all four, or create them "
+             "(+ New item → Notebook) with exactly the names below and paste the code of each.",
              where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]',
-             snippet=lambda ctx: [(name.removesuffix(".ipynb"), _first_code(ctx, i)) for i, name in enumerate(_nbs(ctx))],
+             snippet=lambda ctx: [part for i, name in enumerate(_nbs(ctx)) for part in
+                                  ((f"Notebook {i + 1}: name", name.removesuffix(".ipynb")), (f"Notebook {i + 1}: code", _first_code(ctx, i)))],
              check=nb_check, do=nb_do, fabric="Notebooks (the tutorial's one notebook, in four parts)"),
         Step("pipeline", "Chain them in a pipeline",
-             "Create a pipeline called <code>Churn model</code> with four <b>Notebook</b> steps in order (1, 2, 3, 4). "
+             "Create a pipeline called <code>Churn model</code> : click <b>+ Add step</b> and pick <b>Notebook</b>, four times, for "
+             "notebooks 1, 2, 3 and 4 in that order, and press <b>Create pipeline</b>. "
              "It runs as the workspace identity with the Environment installed.",
-             where="/w/{pid}/pipelines/new", highlight="#pe-canvas, #pe-save", check=pipeline_check, do=pipeline_do,
+             where="/w/{pid}/pipelines/new", highlight=".pl-add, #pe-name", snippet=PIPELINE, snippet_label="Pipeline name", check=pipeline_check, do=pipeline_do,
              fabric="Data pipeline with Notebook activities"),
         Step("run", "Train and score",
-             "<b>Run now</b>. Watch the steps on the canvas; the training step logs to MLflow as it goes.",
+             "<b>Run now</b>. It takes three to five minutes. Click a step for its log; the training step logs to MLflow as it goes.",
              where=lambda ctx: f"/w/{{pid}}/pipelines/{ctx.state['pipeline']}" if ctx.state.get("pipeline") else "/w/{pid}",
              highlight='form[action$="/run"] button', check=run_check, do=run_do, fabric="Run all"),
         Step("model", "Experiment runs and the model",
-             "Open the workspace: the experiment shows both runs (compare their F1), and <b>" + MODEL + "</b> appears as "
-             "an ML model item, registered from the better run.",
+             "Once the run is done, open the experiment <b>" + EXP + "</b> from the workspace: compare the runs <code>rfc1_sm</code> (random forest) "
+             "and <code>lgbm_sm</code> (LightGBM) by <code>test_f1</code>. The better one is registered as the ML model <b>" + MODEL + "</b>, "
+             "an item in the workspace too.",
              where="/w/{pid}", highlight="#items", check=model_check, fabric="Experiment → compare runs; ML model"),
         Step("report", "Report on the predictions",
-             "Create a report called <code>Bank churn predictions</code> with charts on <code>dbo.df_pred_results</code>: "
-             "predicted churners (big number), actual vs predicted by age (bar).",
+             "Create a report called <code>Bank churn predictions</code>, then press <b>+ Add chart</b> (top bar) for at least "
+             "<b>2 charts</b> on <code>dbo.df_pred_results</code>: a <b>big number</b> with <b>SUM</b> of <code>predictions</code> (customers "
+             "expected to leave), and a <b>bar</b> by <code>age</code> with <b>SUM</b> of <code>predictions</code>. <b>Do this step for me</b> also "
+             "puts the customers who really left beside them.",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart, form[action$="/reports"]', check=report_check, do=report_do, fabric="Power BI report"),
+             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
     ],
 )

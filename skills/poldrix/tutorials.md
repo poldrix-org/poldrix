@@ -738,16 +738,21 @@ get_run {
 }
 ```
 
-### 5. Time travel — `run_sql` ×3
+### 5. Time travel — `run_sql` ×4
 
 ```text
+run_sql {
+  "sql": "SELECT snapshot_id FROM dbo.\"dimension_city$snapshots\" ORDER BY committed_at DESC LIMIT 1",
+  "lakehouse": "wideworldimporters"
+}
+
 run_sql {
   "sql": "UPDATE dbo.dimension_city SET salesterritory = 'Tour' WHERE city = 'Bazemore'",
   "lakehouse": "wideworldimporters"
 }
 
 run_sql {
-  "sql": "SELECT city, salesterritory FROM dbo.dimension_city FOR TIMESTAMP AS OF current_timestamp - INTERVAL '1' MINUTE WHERE city = 'Bazemore'",
+  "sql": "SELECT city, salesterritory FROM dbo.dimension_city FOR VERSION AS OF <snapshot_id from the first call> WHERE city = 'Bazemore'",
   "lakehouse": "wideworldimporters"
 }
 
@@ -1095,7 +1100,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import requests\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\ndata = requests.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120).content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
+      "source": "import requests\nDATA_FOLDER, DATA_FILE = \"churn/raw\", \"churn.csv\"\nlh = poldrix.lakehouse(\"churnlakehouse\")\nr = requests.get(\"https://huggingface.co/joyjitroy/Bank_Churn_Prediction/resolve/main/Churn.csv\", timeout=120)\nr.raise_for_status()\ndata = r.content\nwith lh.fs.open(lh.files_root + f\"{DATA_FOLDER}/{DATA_FILE}\", \"wb\") as f:\n    f.write(data)\nprint(len(data), \"bytes\")"
     }
   ],
   "lakehouse": "churnlakehouse"
@@ -1135,7 +1140,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow(\"bank-churn-experiment\", workspace=\"Data Science tutorial\")"
+      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\ntry:                       # a pipeline run installs the Environment by itself; a notebook you run yourself does it here\n    import imblearn\nexcept ImportError:\n    poldrix.environment(\"Data Science tutorial\")\nmlflow = poldrix.mlflow(\"bank-churn-experiment\", workspace=\"Data Science tutorial\")"
     },
     {
       "type": "code",
@@ -1163,7 +1168,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow()"
+      "source": "import poldrix\nspark = poldrix.lakehouse(\"churnlakehouse\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow(workspace=\"Data Science tutorial\")"
     },
     {
       "type": "code",
@@ -1370,7 +1375,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "import poldrix\nspark = poldrix.lakehouse(\"frauddetection\").spark()   # Fabric: the attached default lakehouse\nmlflow = poldrix.mlflow(workspace=\"Fraud detection tutorial\")         # Fabric: MLflow is built in\n# Fabric: %pip install imblearn  ->  here the workspace Environment installs lightgbm + imbalanced-learn"
+      "source": "import poldrix\nspark = poldrix.lakehouse(\"frauddetection\").spark()   # Fabric: the attached default lakehouse\n# Fabric: %pip install imblearn  ->  here the workspace Environment has lightgbm + imbalanced-learn: a pipeline\n# run installs it by itself, a notebook you run yourself does it here\ntry:\n    import imblearn\nexcept ImportError:\n    poldrix.environment('Fraud detection tutorial')\nmlflow = poldrix.mlflow(workspace=\"Fraud detection tutorial\")         # Fabric: MLflow is built in"
     },
     {
       "type": "markdown",
@@ -1378,7 +1383,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "IS_CUSTOM_DATA = False  # If True, the dataset has to be uploaded manually\n\nTARGET_COL = \"Class\"  # Target column name\nIS_SAMPLE = False  # If True, use only <SAMPLE_ROWS> rows of data for training; otherwise, use all data\nSAMPLE_ROWS = 5000  # If IS_SAMPLE is True, use only this number of rows for training\n\nDATA_FOLDER = \"Files/fraud-detection/\"  # Folder with data files\nDATA_FILE = \"creditcard.csv\"  # Data file name\n\nEXPERIMENT_NAME = \"aisample-fraud\"  # MLflow experiment name"
+      "source": "IS_CUSTOM_DATA = False  # If True, the dataset has to be uploaded manually\n\nTARGET_COL = \"Class\"  # Target column name\nIS_SAMPLE = False  # If True, use only <SAMPLE_ROWS> rows of data for training; otherwise, use all data\nSAMPLE_ROWS = 50000  # If IS_SAMPLE is True, use only this number of rows (Fabric: 5000, with too few frauds for SMOTE)\n\nDATA_FOLDER = \"Files/fraud-detection/\"  # Folder with data files\nDATA_FILE = \"creditcard.csv\"  # Data file name\n\nEXPERIMENT_NAME = \"aisample-fraud\"  # MLflow experiment name"
     },
     {
       "type": "code",
@@ -1498,7 +1503,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "# Register the model\nregistered_model_name = f\"{EXPERIMENT_NAME}-lightgbm\"\n\nraw_model_uri = \"runs:/{}/model\".format(raw_run.info.run_id)\nmlflow.register_model(raw_model_uri, registered_model_name)\n\nsmote_model_uri = \"runs:/{}/model\".format(smote_run.info.run_id)\nmlflow.register_model(smote_model_uri, registered_model_name)"
+      "source": "# Register the model\nregistered_model_name = f\"{EXPERIMENT_NAME}-lightgbm\"\n\nraw_model_uri = \"runs:/{}/model\".format(raw_run.info.run_id)\nmlflow.register_model(raw_model_uri, registered_model_name)\n\nsmote_model_uri = \"runs:/{}/model\".format(smote_run.info.run_id)\nsmote_version = mlflow.register_model(smote_model_uri, registered_model_name)"
     },
     {
       "type": "markdown",
@@ -1506,7 +1511,7 @@ write_notebook {
     },
     {
       "type": "code",
-      "source": "from synapse.ml.predict import MLFlowTransformer\n\nspark.conf.set(\"spark.synapse.ml.predict.enabled\", \"true\")\n\nmodel = MLFlowTransformer(\n    inputCols=feature_cols,\n    outputCol=\"prediction\",\n    modelName=f\"{EXPERIMENT_NAME}-lightgbm\",\n    modelVersion=2,\n)\n\ntest_spark = spark.createDataFrame(data=test, schema=test.columns.to_list())\n\nbatch_predictions = model.transform(test_spark)"
+      "source": "from synapse.ml.predict import MLFlowTransformer\n\nspark.conf.set(\"spark.synapse.ml.predict.enabled\", \"true\")\n\nmodel = MLFlowTransformer(\n    inputCols=feature_cols,\n    outputCol=\"prediction\",\n    modelName=f\"{EXPERIMENT_NAME}-lightgbm\",\n    modelVersion=smote_version.version,  # Fabric: 2; a scheduled run scores with the model it just trained\n)\n\ntest_spark = spark.createDataFrame(data=test, schema=test.columns.to_list())\n\nbatch_predictions = model.transform(test_spark)"
     },
     {
       "type": "code",
@@ -1555,7 +1560,7 @@ list_experiments {
 }
 ```
 
-### 7. Batch scoring (PREDICT) — `describe_table` → `list_files`
+### 7. Look at the batch scoring (PREDICT) — `describe_table` → `list_files`
 
 ```text
 describe_table {

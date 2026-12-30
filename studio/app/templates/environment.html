@@ -52,8 +52,11 @@
 (() => {
   const show = (id, on) => { const f = document.getElementById(id), b = document.querySelector(`[data-form="${CSS.escape(id)}"]`); f.hidden = !on; b.setAttribute("aria-expanded", String(on)); if (on) f.querySelector("input:not([type=hidden]), textarea").focus(); };
   document.querySelectorAll("[data-form]").forEach((b) => b.addEventListener("click", () => show(b.dataset.form, document.getElementById(b.dataset.form).hidden)));
-  const at = location.hash.slice(1), row = at && document.getElementById(at);          // (a link to one of them opens its form)
+  const open = () => {                                                                 // (a link to one of them opens its form, from this page too)
+  const at = location.hash.slice(1), row = at && document.getElementById(at);
   if (row) { const id = at.replace(/^env-(?!own$|new$)/, "edit-"); if (document.querySelector(`[data-form="${CSS.escape(id)}"]`)) show(id, true); }
+  };
+  open(); window.addEventListener("hashchange", open);
 })();
 </script>
 {% endblock %}

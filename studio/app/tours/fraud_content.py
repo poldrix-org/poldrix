@@ -3,8 +3,9 @@
 https://learn.microsoft.com/fabric/data-science/fraud-detection — the code is Fabric's, unchanged,
 except: the first cell attaches the lakehouse and MLflow (built in on Fabric), the libraries come
 from the workspace Environment (Fabric: %pip install imblearn), and the download writes through
-the lakehouse's Files (Fabric: the /lakehouse/default mount). One cell is added at the end: the
-predictions as a table too, for the report. Pure data: no imports from the app.
+the lakehouse's Files (Fabric: the /lakehouse/default mount). The sample is 50,000 rows (Fabric's
+5,000 has 3 frauds, too few for SMOTE), and scoring uses the version the run registered (Fabric: 2, also
+in later runs). One cell is added at the end: the predictions as a table too, for the report. Pure data: no imports from the app.
 """
 DATA_URL = "https://synapseaisolutionsa.z13.web.core.windows.net/data/Credit_Card_Fraud_Detection/creditcard.csv"
 EXPERIMENT = "aisample-fraud"
@@ -20,13 +21,15 @@ def cells(lh: str, ws: str) -> list[tuple[str, str]]:
                "credit card transactions from September 2013 (284,807 rows, 492 frauds), LightGBM on the raw "
                "and on SMOTE-balanced data, tracked in MLflow, registered, then used for batch scoring."),
         ("code", f'import poldrix\nspark = poldrix.lakehouse("{lh}").spark()   # Fabric: the attached default lakehouse\n'
-                 f'mlflow = poldrix.mlflow(workspace="{ws}")         # Fabric: MLflow is built in\n'
-                 "# Fabric: %pip install imblearn  ->  here the workspace Environment installs lightgbm + imbalanced-learn"),
+                 "# Fabric: %pip install imblearn  ->  here the workspace Environment has lightgbm + imbalanced-learn: a pipeline\n"
+                 "# run installs it by itself, a notebook you run yourself does it here\n"
+                 f"try:\n    import imblearn\nexcept ImportError:\n    poldrix.environment({ws!r})\n"
+                 f'mlflow = poldrix.mlflow(workspace="{ws}")         # Fabric: MLflow is built in'),
         ("md", "## Step 2: Load the data"),
         ("code", 'IS_CUSTOM_DATA = False  # If True, the dataset has to be uploaded manually\n\n'
                  'TARGET_COL = "Class"  # Target column name\n'
                  'IS_SAMPLE = False  # If True, use only <SAMPLE_ROWS> rows of data for training; otherwise, use all data\n'
-                 'SAMPLE_ROWS = 5000  # If IS_SAMPLE is True, use only this number of rows for training\n\n'
+                 'SAMPLE_ROWS = 50000  # If IS_SAMPLE is True, use only this number of rows (Fabric: 5000, with too few frauds for SMOTE)\n\n'
                  'DATA_FOLDER = "Files/fraud-detection/"  # Folder with data files\n'
                  'DATA_FILE = "creditcard.csv"  # Data file name\n\n'
                  'EXPERIMENT_NAME = "aisample-fraud"  # MLflow experiment name'),
@@ -145,12 +148,12 @@ def cells(lh: str, ws: str) -> list[tuple[str, str]]:
                  'raw_model_uri = "runs:/{}/model".format(raw_run.info.run_id)\n'
                  "mlflow.register_model(raw_model_uri, registered_model_name)\n\n"
                  'smote_model_uri = "runs:/{}/model".format(smote_run.info.run_id)\n'
-                 "mlflow.register_model(smote_model_uri, registered_model_name)"),
+                 "smote_version = mlflow.register_model(smote_model_uri, registered_model_name)"),
         ("md", "## Step 6: Save the prediction results (batch scoring with PREDICT)"),
         ("code", "from synapse.ml.predict import MLFlowTransformer\n\n"
                  'spark.conf.set("spark.synapse.ml.predict.enabled", "true")\n\nmodel = MLFlowTransformer(\n'
                  "    inputCols=feature_cols,\n    outputCol=\"prediction\",\n"
-                 '    modelName=f"{EXPERIMENT_NAME}-lightgbm",\n    modelVersion=2,\n)\n\n'
+                 '    modelName=f"{EXPERIMENT_NAME}-lightgbm",\n    modelVersion=smote_version.version,  # Fabric: 2; a scheduled run scores with the model it just trained\n)\n\n'
                  "test_spark = spark.createDataFrame(data=test, schema=test.columns.to_list())\n\n"
                  "batch_predictions = model.transform(test_spark)"),
         ("code", "# Save the predictions to the lakehouse\n"

@@ -5,6 +5,7 @@ Fabric's notebook almost unchanged (see fraud_content): 284,807 card transaction
 and SMOTE-balanced data, MLflow tracking + registry, PREDICT batch scoring; then a scheduled
 re-scoring pipeline, an alert on suspicious transactions and a report.
 """
+import json
 from urllib.parse import quote
 
 from . import (Ctx, Step, Tour, add_charts, call, chart_calls, files_in, has_item, items, metric, nb_cells,
@@ -41,20 +42,17 @@ async def env_do(ctx: Ctx):
 
 async def nb_check(ctx: Ctx):
     ok = await notebook_exists(ctx, fc.NOTEBOOK)
+    if ok:                                       # (an empty one made by hand has nothing to run in the next step)
+        from .. import nbstore
+        n = len(json.loads((await nbstore.read(ctx.pid, fc.NOTEBOOK))[0]).get("cells", []))
+        if n < 10:
+            return False, f"{fc.NOTEBOOK[:-6]} has only {n} cell(s): let the tour write the tutorial's code into it"
     return ok, f"notebook {fc.NOTEBOOK[:-6]} is in the workspace" if ok else f"no notebook {fc.NOTEBOOK[:-6]} yet"
 
 
 async def nb_do(ctx: Ctx):
     await write_notebook(ctx, fc.NOTEBOOK, fc.cells(ctx.vars["lh"], ctx.ws), ctx.vars["lh"])
     return f"Wrote {fc.NOTEBOOK[:-6]} with Fabric's code (and the first cell that attaches the lakehouse)."
-
-
-async def data_check(ctx: Ctx):
-    have = {e["name"] for e in await files_in(ctx.vars["lh"], "fraud-detection/raw")}
-    st, txt = await run_state(ctx, "nbrun")
-    if "creditcard.csv" in have:
-        return True, "Files/fraud-detection/raw/creditcard.csv is there (150 MB)"
-    return False, "no creditcard.csv in Files/fraud-detection/raw yet" + (f"; {txt}" if txt else "")
 
 
 async def train_check(ctx: Ctx):
@@ -66,8 +64,8 @@ async def train_check(ctx: Ctx):
         return False, f"{fc.MODEL} registered; {txt} (scoring comes next)"
     if mod:
         runs = (await m.list_ml_runs(ctx.pid, fc.EXPERIMENT))["runs"]
-        auc = {x["name"]: x["metrics"].get("AUROC") for x in runs if x.get("metrics", {}).get("AUROC") is not None}
-        txt2 = ", ".join(f"{k} AUROC {v:.3f}" for k, v in sorted(auc.items()))
+        best = {x["name"]: x["metrics"] for x in reversed(runs) if x.get("metrics", {}).get("AUROC") is not None}     # (the latest of each name)
+        txt2 = "; ".join(f"{k}: AUPRC {v.get('AUPRC', 0):.3f}, AUROC {v['AUROC']:.3f}" for k, v in sorted(best.items()))
         return True, f"{fc.MODEL} registered" + (f"; {txt2}" if txt2 else "")
     if st == "FAILURE":
         return False, txt
@@ -191,52 +189,58 @@ TOUR = Tour(
              check=lakehouse_check, do=lakehouse_do, fabric="Add a lakehouse to the notebook"),
         Step("env", "Libraries: the Environment",
              "Fabric's notebook starts with <code>%pip install imblearn</code>. Here libraries live in the workspace "
-             "<b>Environment</b>, installed for every run: add <code>lightgbm</code> and <code>imbalanced-learn</code>.",
-             where="/w/{pid}/environment", highlight='[data-form="env-own"], form[action$="/environment"]', snippet=fc.REQUIREMENTS,
+             "<b>Environment</b>, installed for every run: on the row <b>The workspace's own</b> (not + New environment), paste "
+             "<code>lightgbm</code> and <code>imbalanced-learn</code> under <b>Python libraries</b> and press <b>Save</b>.",
+             where="/w/{pid}/environment#env-own", highlight='[data-form="env-own"], form[action$="/environment"]', snippet=fc.REQUIREMENTS,
              snippet_label="requirements.txt", check=env_check, do=env_do, fabric="%pip install imblearn"),
         Step("notebook", "The notebook",
-             "Create a notebook called <code>Fraud detection</code> on <code>{lh}</code>. The tutorial is one long "
-             "notebook (about 30 cells): let the tour write it with Fabric's code, then open it and read along. Two "
-             "cells differ: the first attaches the lakehouse and MLflow (built in on Fabric), and the download writes "
-             "through the lakehouse's Files instead of Fabric's <code>/lakehouse/default</code> mount. SynapseML's "
+             "The tutorial is one long notebook (about 30 cells), so there's nothing to paste: press <b>Do this step for me</b> and "
+             "the tour writes <code>Fraud detection</code> on <code>{lh}</code> with Fabric's code. Then open it and read along. "
+             "A few lines differ: the first cell attaches the lakehouse and MLflow (built in on Fabric), the download writes "
+             "through the lakehouse's Files instead of Fabric's <code>/lakehouse/default</code> mount, and scoring uses the model "
+             "the same run registered. SynapseML's "
              "<code>ComputeModelStatistics</code> and <code>MLFlowTransformer</code> work as on Fabric.",
-             where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]', check=nb_check, do=nb_do,
+             where="/w/{pid}", check=nb_check, do=nb_do,
              fabric="Open the AIsample - Fraud Detection notebook"),
         Step("train", "Run it: data, training, registration",
-             "Let the tour run it headless (≈5 minutes, as a pipeline run with 3.5 GB of memory), or open it and "
-             "<b>Run all</b> in JupyterLab after setting <code>IS_SAMPLE = True</code> and <code>SAMPLE_ROWS = 50000</code> (your notebook server has 2 GB; "
-             "the full dataset in pandas plus SMOTE needs more). It downloads "
+             "<b>All the data</b> (recommended, about 5 minutes): press <b>Run as a job</b>, or <b>Do this step for me</b>. It runs on the platform with 3.5 GB of memory.<br>"
+             "<b>A sample, cell by cell</b>: set <code>IS_SAMPLE = True</code> under Step 2, save, and press <b>▶ Run all</b>. That uses 50,000 rows, "
+             "as your own notebook server has 2 GB.<br>The notebook downloads "
              "<code>creditcard.csv</code> (150 MB) into <code>Files/fraud-detection/raw</code>, explores it, splits it, "
              "applies SMOTE to the training part, trains two LightGBM models in MLflow runs <code>raw_data</code> and "
              "<code>smote_data</code>, logs AUROC/AUPRC and confusion matrices, and registers both as "
-             "<code>" + fc.MODEL + "</code> (versions 1 and 2).",
-             where=nb_url, check=train_check, do=train_do, fabric="Steps 2–5: load, EDA, train and evaluate, register"),
+             "<code>" + fc.MODEL + "</code> (versions 1 and 2; a later run adds two more).",
+             where=nb_url, highlight='#nb-run-now button, [data-nb="run-all"]', check=train_check, do=train_do, fabric="Steps 2–5: load, EDA, train and evaluate, register"),
         Step("compare", "Compare the runs in MLflow",
-             "Open the experiment <code>" + fc.EXPERIMENT + "</code> from the workspace: both runs side by side. "
+             "When the run of the previous step is done, open the experiment <code>" + fc.EXPERIMENT + "</code> from the workspace: both runs side "
+             "by side, each with its <code>ConfusionMatrix.png</code>. The ML model <code>" + fc.MODEL + "</code> has a version from each. "
              "SMOTE trades a few false alarms for catching more fraud; look at AUPRC, the metric that matters when "
              "positives are rare.",
              where="/w/{pid}", highlight="#items", check=train_check, fabric="Experiment → compare runs"),
-        Step("score", "Batch scoring (PREDICT)",
-             "The notebook's last cells score the test set with version 2 (SMOTE) through "
-             "<code>MLFlowTransformer</code> and save it: as Parquet in <code>Files/fraud-detection/predictions</code> "
-             "(Fabric: a Delta folder) and, added for the report, as the table <code>dbo.fraud_predictions</code>.",
-             where="/w/{pid}/lh/{lh}", check=score_check, fabric="Step 6: PREDICT, save to the lakehouse"),
+        Step("score", "Look at the batch scoring (PREDICT)",
+             "Nothing to run here: the notebook's last cells scored the test set with the SMOTE model through "
+             "<code>MLFlowTransformer</code> and saved it twice: as the table <b>Tables → dbo → fraud_predictions</b> (added for the "
+             "report) and as Parquet in <b>Files → fraud-detection → predictions → batch_predictions</b> (Fabric: a Delta folder).",
+             where="/w/{pid}/lh/{lh}", highlight="#lh-tree", check=score_check, fabric="Step 6: PREDICT, save to the lakehouse"),
         Step("schedule", "Re-score on a schedule",
-             "New transactions arrive every day. Open the notebook page and <b>Schedule…</b> it, e.g. every Monday at "
-             "05:00: a pipeline runs it as the workspace identity.",
-             where=nb_url, highlight='form[action$="/schedule"]', snippet="0 5 * * 1", snippet_label="Schedule (cron)",
+             "New transactions arrive every day. On the notebook's page click <b>Schedule…</b>, choose <b>every week</b>, <b>Mon</b>, at "
+             "<b>05:00</b>, and press <b>Create schedule</b>: a pipeline runs it as the workspace identity.",
+             where=nb_url, highlight="#nb-schedule > summary",
              check=schedule_check, do=schedule_do, fabric="Notebook → Schedule"),
         Step("alert", "Alert on likely fraud",
-             "Create an <b>Alert</b> on <code>{lh}</code> with this condition: large transactions the model flags. "
-             "<b>Test condition</b> shows how many would be sent now. A webhook such as an "
-             "<a href=\"https://ntfy.sh/{topic}\" target=\"_blank\" rel=\"noopener\">ntfy.sh topic</a> shows them "
-             "in your browser (that sends the rows to ntfy.sh, a public service).",
-             where="/w/{pid}/new/alert", highlight='form[action$="/alerts"]', snippet=ALERT_SQL, snippet_label="Condition (SQL)",
+             "Create an <b>Alert</b> on <code>{lh}</code> for large transactions the model flags. Paste the name and the condition; "
+             "<b>Test condition</b> shows what it finds now. Set <b>Check</b> to <b>only when I run it</b>. An alert needs something to do: under "
+             "<b>When it fires</b>, click <b>+ Call a webhook</b> and paste the link, an "
+             "<a href=\"https://ntfy.sh/{topic}\" target=\"_blank\" rel=\"noopener\">ntfy.sh topic</a> you can open in your browser. "
+             "Mind that ntfy.sh is a public service: the rows go there when the alert runs. Then <b>Create alert</b>.",
+             where="/w/{pid}/new/alert", highlight='button[hx-post$="/alerts/test"], [data-adds="#al-webhook"]',
+             snippet=[("Alert name", ALERT), ("Condition (SQL)", ALERT_SQL), ("Webhook", "https://ntfy.sh/{topic}")],
              check=alert_check, do=alert_do, fabric="Activator on the predictions"),
         Step("report", "Report",
-             "Create a report called <code>Fraud detection</code> with charts on <code>dbo.fraud_predictions</code>: "
-             "how many were flagged, actual vs predicted.",
+             "Create a report called <code>Fraud detection</code>, then press <b>+ Add chart</b> (top bar) for at least <b>2 charts</b> on "
+             "<code>dbo.fraud_predictions</code>: a <b>big number</b> with <b>SUM</b> of <code>prediction</code> (how many were flagged), and a "
+             "<b>table</b> grouped by <code>class</code>, then by <code>prediction</code>, with <b>COUNT</b> of rows (actual against predicted).",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart, form[action$="/reports"]', check=report_check, do=report_do, fabric="Power BI report"),
+             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
     ],
 )

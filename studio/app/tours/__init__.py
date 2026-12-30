@@ -521,13 +521,38 @@ async def pipeline_by_name(ctx: Ctx, name: str) -> dict | None:
     return next((p for p in pl.list_for(ctx.pid) if p["name"] == name), None)
 
 
-async def last_run_ok(pipeline_id: int) -> tuple[bool, str]:
+async def last_run_ok(pipeline_id: int, ctx: Ctx | None = None) -> tuple[bool, str]:
+    """Whether the pipeline's last run went well, with a link to it (given ctx). One that failed or was stopped ends the
+    panel's polling: there is nothing to wait for any more."""
     from .. import pipelines as pl
     runs = await pl.runs(pipeline_id, limit=5)
     if not runs:
         return False, "not run yet"
     st = (runs[0].get("status") or "").upper()
-    return st == "SUCCESS", f"last run: {st.lower() or 'starting'}"
+    if ctx is None:
+        return st == "SUCCESS", f"last run: {st.lower() or 'starting'}"
+    if st in ("FAILURE", "CANCELED") and ctx.state.get("polling"):
+        ctx.state["polling"] = []
+        ctx.save()
+    link = f'<a href="/w/{ctx.pid}/pipelines/{pipeline_id}/runs/{runs[0]["id"]}">last run</a>: {st.lower() or "starting"}'
+    return st == "SUCCESS", link + (" (open it to see the step that failed)" if st == "FAILURE" else "")
+
+
+def in_order(steps: list[dict], picks: list) -> bool:
+    """Whether a pipeline has a step for each pick (step -> bool), each running after the one before it, directly or through
+    other steps. More steps than those are fine."""
+    from .. import pipelines as pl
+    names = {pl.step_name(s, i): i for i, s in enumerate(steps, start=1)}
+    before: dict[int, set] = {}
+    for i, s in enumerate(steps, start=1):
+        up = {names[d["step"]] for d in pl.deps(s, i, steps) if d["step"] in names}
+        before[i] = up | {x for u in up for x in before.get(u, ())}
+    ends: set | None = None                                    # the steps that can be the last pick so far
+    for pick in picks:
+        ends = {i for i, s in enumerate(steps, start=1) if pick(s) and (ends is None or ends & before[i])}
+        if not ends:
+            return False
+    return True
 
 
 async def report_by_title(ctx: Ctx, title: str) -> dict | None:

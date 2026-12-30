@@ -39,7 +39,7 @@ NOTEBOOKS = {
         ("code", ATTACH),
         ("code", f'import requests\nDATA_FOLDER, DATA_FILE = "churn/raw", "churn.csv"\n'
                  f'lh = poldrix.lakehouse("{LH}")\n'
-                 f'data = requests.get("{DATA_URL}", timeout=120).content\n'
+                 f'r = requests.get("{DATA_URL}", timeout=120)\nr.raise_for_status()\ndata = r.content\n'
                  'with lh.fs.open(lh.files_root + f"{DATA_FOLDER}/{DATA_FILE}", "wb") as f:\n'
                  '    f.write(data)\nprint(len(data), "bytes")'),
     ],
@@ -55,7 +55,9 @@ NOTEBOOKS = {
     ],
     "3 - Train churn models.ipynb": [
         ("md", "# Train\nRandom forest and LightGBM on SMOTE-balanced data, tracked with MLflow autologging."),
-        ("code", ATTACH + f'\nmlflow = poldrix.mlflow("{EXP}", workspace="{WS}")'),
+        ("code", ATTACH + '\ntry:                       # a pipeline run installs the Environment by itself; a notebook you run yourself does it here\n'
+                 f'    import imblearn\nexcept ImportError:\n    poldrix.environment("{WS}")\n'
+                 f'mlflow = poldrix.mlflow("{EXP}", workspace="{WS}")'),
         ("code", "import pandas as pd\nfrom sklearn.model_selection import train_test_split\n"
                  "from imblearn.over_sampling import SMOTE\n\n"
                  'df = spark.read.format("delta").load("Tables/df_clean").toPandas()\n'
@@ -89,7 +91,7 @@ NOTEBOOKS = {
     ],
     "4 - Score churn.ipynb": [
         ("md", "# Batch scoring\nFabric: PREDICT / MLFlowTransformer. Here: the registered model as a Spark UDF."),
-        ("code", ATTACH + f'\nmlflow = poldrix.mlflow()'),
+        ("code", ATTACH + f'\nmlflow = poldrix.mlflow(workspace="{WS}")'),
         ("code", "from pyspark.sql import functions as F\n"
                  'df_test = spark.read.format("delta").load("Tables/df_test")\n'
                  f"predict = mlflow.pyfunc.spark_udf(spark, 'models:/{MODEL}/latest', result_type='double')\n"

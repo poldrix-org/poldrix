@@ -7,7 +7,7 @@
     <label>Name <input name="name" required {{ 'autofocus' if not a.name }} placeholder="Low stock" value="{{ a.name or a.name_hint or '' }}"></label>
     <label>Watch lakehouse <select name="lakehouse">{% for e in endpoints %}<option {{ 'selected' if e == a.lakehouse }}>{{ e }}</option>{% endfor %}</select></label>
     <label>Condition <small>(SQL; the alert fires when it returns rows; the first rows go along)</small>
-      <textarea name="sql" rows="5" required spellcheck="false" placeholder="SELECT item, qty FROM dbo.stock WHERE qty &lt; 10">{{ a.sql or '' }}</textarea></label>
+      <textarea name="sql" class="code" rows="5" required spellcheck="false" placeholder="SELECT item, qty FROM dbo.stock WHERE qty &lt; 10">{{ a.sql or '' }}</textarea></label>
     <button type="button" class="small secondary" hx-post="/w/{{ P }}/alerts/test" hx-include="closest form" hx-target="#alert-test" hx-disabled-elt="this">Test condition</button>
     <div id="alert-test" aria-live="polite"><small class="muted">The rows it finds now show here.</small></div>
   </div><div>

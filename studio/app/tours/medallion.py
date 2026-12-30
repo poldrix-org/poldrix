@@ -170,8 +170,9 @@ def notebook_cells(lh: str) -> list[tuple[str, str]]:
     return out
 
 
-def links_text(ctx: Ctx) -> str:
-    return "\n".join(f"{SRC}/{folder}/{f}   ->  Files/tutorial/{folder}/" for folder, fs in FOLDERS.items() for f in fs)
+def links(ctx: Ctx) -> list[tuple[str, str]]:
+    """Two of the ten files, each a link of its own (a field for one link takes one link)."""
+    return [(f"A file for tutorial/{folder}", f"{SRC}/{folder}/{FOLDERS[folder][0]}") for folder in ("agent", "orders")]
 
 
 # ── checks and actions ──────────────────────────────────────────────────
@@ -322,7 +323,7 @@ async def refresh_check(ctx: Ctx):
         pid = ctx.state.get("refresh_pipeline")
         if not ok:
             return False, "schedule the refresh first"
-    return await last_run_ok(pid)
+    return await last_run_ok(pid, ctx)
 
 
 async def refresh_do(ctx: Ctx):
@@ -432,58 +433,62 @@ TOUR = Tour(
         Step("files", "Bronze: land the raw files",
              "Bronze starts as files, untouched. The sample is ten CSVs in five folders (agent, agent_commissions, "
              "location, orders, sales). Put them under <code>Files/tutorial/<folder>/</code>: in the lakehouse's "
-             "<b>Files</b>, open <b>Upload</b>: a folder (after downloading the sample folder from GitHub), or paste each "
-             "link below under <b>From a link</b> inside the right folder (make the folders with <b>New folder</b>). "
-             "Ten links is tedious: doing two by hand and letting the tour fetch the rest is fine.",
+             "<b>Files</b>, open <b>Upload</b>: a folder (after downloading "
+             "<a href=\"https://github.com/microsoft/fabric-samples/tree/main/docs-samples/data-engineering/MaterializedLakeViews/tutorial\" target=\"_blank\" rel=\"noopener\">the sample folder from GitHub</a>), "
+             "or a link under <b>From a link</b>, inside the right folder (make the folders with <b>New folder</b>). "
+             "Try it with the two links below if you like; <b>Do this step for me</b> fetches whichever of the ten are missing.",
              where="/w/{pid}/lh/{lh}?pane=files", highlight="#files-upload > summary",
-             snippet=links_text, snippet_label="The ten files", check=files_check, do=files_do,
+             snippet=links, check=files_check, do=files_do,
              tools=("Lakehouse Files",), fabric="Lakehouse → Files → Upload folder"),
         Step("bronze", "Bronze: files become tables",
              "Fabric points a <b>schema shortcut</b> named <code>bronze</code> at <code>Files/tutorial</code>, so each "
-             "folder reads as a table. Here you load each folder into a table in schema <code>bronze</code>: open "
-             "<code>tutorial</code> in Files, then on each folder use <b>Load to table (all files)</b> with schema "
-             "<code>bronze</code> and the folder's name as the table (<code>agent</code>, <code>agent_commissions</code>, "
-             "<code>location</code>, <code>orders</code>, <code>sales</code>). Both CSVs of a folder end up in one table. "
+             "folder reads as a table. Here you load each folder into a table in schema <code>bronze</code>: in "
+             "<code>Files/tutorial</code>, on each of the five folders, use <b>Load to table (all files)</b> with schema "
+             "<code>bronze</code>. The table's name is filled in from the folder's. Both CSVs of a folder end up in one table. "
              "If the table exists: <b>overwrite</b>, so that loading again doesn't double the rows. The sample writes some numbers "
              "with leading zeros (a quantity of <code>01</code>): set values with leading zeros to <b>read as numbers</b>, as Fabric reads them.",
-             where="/w/{pid}/lh/{lh}?pane=files", highlight="#pane .load-to-table summary",
+             where="/w/{pid}/lh/{lh}?pane=files&path=tutorial", highlight="#pane .load-to-table > summary",
+             snippet="bronze", snippet_label="Schema",
              check=bronze_check, do=bronze_do, tools=("Lakehouse Files", "Load to table"),
              fabric="Tables → New schema shortcut → OneLake → Files/tutorial, renamed bronze"),
         Step("notebook", "Silver and gold: the notebook",
              "Silver and gold are <b>materialized lake views</b>: a SELECT over the layer below, kept as a table, with "
              "<code>CONSTRAINT … CHECK (…) ON MISMATCH DROP</code> (leave bad rows out) or <code>FAIL</code> (stop "
-             "the refresh). Create a notebook on <code>{lh}</code> (+ New item → Notebook) and open it in JupyterLab. "
-             "JupyterLab has no separate SQL cell type: a code cell whose first line is <code>%%sql</code> is a Spark "
-             "SQL cell. Run the notebook's existing cells first (the <code>spark = lh.spark()</code> one starts Spark "
-             "and turns <code>%%sql</code> on), then click the last cell, press <b>+</b> in the toolbar (or "
-             "<kbd>B</kbd>) for a new cell, and paste the whole snippet below, <code>%%sql</code> line included. Its first view joins orders, sales and location and drops rows "
+             "the refresh). Create a notebook on <code>{lh}</code> (+ New item → Notebook) with the name below. "
+             "A code cell whose first line is <code>%%sql</code> is a Spark SQL cell: click the last cell, press <b>+</b> in the "
+             "toolbar (or <kbd>B</kbd>) for a new one, paste the whole snippet, <code>%%sql</code> line included, and save "
+             "(<kbd>Ctrl</kbd>+<kbd>S</kbd>) before you press <b>Check</b>. Running it comes next. Its first view joins orders, sales and location and drops rows "
              "without a quantity; the second refuses rows without a customer; the gold views reshape silver.",
              where="/w/{pid}/new/notebook", highlight='form[action$="/notebooks"]',
-             snippet=lambda ctx: "%%sql\n" + ";\n\n".join(c.replace("SalesLakehouse", ctx.vars["lh"]) for c in CELLS),
-             snippet_label="Notebook cell (Spark SQL)", check=notebook_check, do=notebook_do,
+             snippet=lambda ctx: [("Notebook name", NOTEBOOK[:-6]),
+                                  ("Notebook cell (Spark SQL)", "%%sql\n" + ";\n\n".join(c.replace("SalesLakehouse", ctx.vars["lh"]) for c in CELLS))],
+             check=notebook_check, do=notebook_do,
              tools=("Notebook", "Spark SQL"), fabric="Upload the tutorial's Notebook, attach SalesLakehouse"),
         Step("run", "Run the notebook",
-             "Open the notebook and <b>Run all</b> (in JupyterLab: Run → Run All Cells). Each "
+             "Open the notebook and press <b>▶ Run all</b> above it, or <b>Run as a job</b> to run it on the platform without "
+             "waiting for JupyterLab. All the views take about a minute. Each "
              "<code>CREATE MATERIALIZED LAKE VIEW</code> runs the query on the SQL endpoint as you, applies the "
-             "constraints and saves the result. Or let the tour run it headless as a pipeline run, the way a "
-             "scheduled notebook runs.",
+             "constraints and saves the result.",
              where=lambda ctx: f"/w/{{pid}}/nb/{quote(ctx.state.get('notebook') or NOTEBOOK)}",
+             highlight='[data-nb="run-all"], #nb-run-now button',
              check=views_check, do=views_do, tools=("Notebook", "Materialized lake views"),
              fabric="Run all; refresh the lakehouse: views under silver and gold"),
         Step("lineage", "Lineage and the data quality report",
-             "Open the lakehouse's <b>Lake views</b> pane (⋯ beside Notebook). <b>Lineage</b> draws what each view reads: bronze tables on "
+             "Open the lakehouse's <b>Lake views</b> pane (<b>▾</b> beside SQL → Lake views). <b>Lineage</b> draws what each view reads: bronze tables on "
              "the left, then silver, then gold. That order is how a refresh runs. The <b>Checks</b> tab shows "
              "each constraint and how many rows it caught on the last refresh: <code>sales_quantity_chk</code> drops "
-             "most orders, because in this synthetic sample few orders have a sales row.",
-             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="[data-lineage], [data-part=\"lv-quality\"]",
+             "most orders, because in this synthetic sample few orders have a sales row: their quantity is empty (<code>NULL</code>), "
+             "and <code>NULL != 0</code> isn't true, so the row doesn't pass.",
+             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="[data-part=\"lv-quality\"]",
              check=lineage_check, tools=("Materialized lake views",),
              fabric="Materialized lake views → Manage (lineage), Data quality report"),
         Step("schedule", "Schedule the refresh",
              "New raw files should flow up through silver and gold without anyone re-running the notebook. In "
-             "<b>Lake views</b>, open <b>Schedule refresh…</b> under the title, pick a time and save it: that creates a <b>pipeline</b> with "
+             "<b>Lake views</b>, open <b>Schedule refresh…</b> under the title, pick a time (it suggests every day at 06:00) and save it: that creates a <b>pipeline</b> with "
              "one SQL step, <code>REFRESH MATERIALIZED LAKE VIEWS</code>, run as the workspace identity (not as you), "
-             "which refreshes every view in lineage order.",
-             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="#lv-schedule-new",
+             "which refreshes every view in lineage order. (The checkbox above it, <b>Refresh when what they read changes</b>, needs no schedule; "
+             "this step is about the schedule.)",
+             where="/w/{pid}/lh/{lh}?pane=lakeviews", highlight="#lv-schedule-new > summary",
              check=schedule_check, do=schedule_do, tools=("Pipeline", "Workspace identity"),
              fabric="Manage schedules → New schedule"),
         Step("refresh", "Run it and watch",
@@ -496,17 +501,17 @@ TOUR = Tour(
         Step("query", "Query gold with SQL",
              "Every lakehouse is also a <b>SQL endpoint</b>. In the lakehouse's <b>SQL</b> pane, run the query below "
              "(order priorities in gold), then <b>Save as query…</b> so others in the workspace can rerun it.",
-             where="/w/{pid}/lh/{lh}?pane=sql&lens=sql", highlight=LH_SQL_SAVE, snippet=QUERY_SQL, snippet_label="SQL",
+             where="/w/{pid}/lh/{lh}?pane=sql&lens=sql", highlight=LH_SQL_SAVE, snippet=[("Query name", QUERY), ("SQL", QUERY_SQL)],
              check=query_check, do=query_do, tools=("SQL endpoint", "SQL query"),
              fabric="SQL analytics endpoint, saved query"),
         Step("report", "Report on gold",
              "Last, a <b>report</b> (Superset, querying as whoever looks at it). Create a report called "
-             "<code>Sales (gold)</code> (+ New item → Report), then use <b>+ Add chart</b>: order priorities from "
-             "<code>gold.orderpriority</code> (pie), products per category from <code>gold.sales_products</code>, and "
-             "sales by product category from <code>silver.sales_data_cleaned</code>. (The sample's location rows match "
+             "<code>Sales (gold)</code> (+ New item → Report), then press <b>+ Add chart</b> (top bar) for at least <b>2 charts</b>: a <b>pie</b> on "
+             "<code>gold.orderpriority</code> grouped by <code>order_priority</code>, and a <b>bar</b> on <code>gold.sales_products</code> by "
+             "<code>product_category</code>. Set <b>Aggregate</b> to <b>COUNT</b> for both: they count rows, there's no number to add up. (The sample's location rows match "
              "no order, so region and segment come out empty: another thing the data quality pass tells you.)",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart, form[action$="/reports"]', check=report_check, do=report_do,
+             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do,
              tools=("Report",), fabric="Power BI report on the gold layer"),
     ],
 )

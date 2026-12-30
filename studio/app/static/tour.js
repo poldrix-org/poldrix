@@ -23,7 +23,7 @@
     const where = card.dataset.tourWhere, sel = card.dataset.tourHighlight;
     const go = card.querySelector("[data-tour-go]");
     const here = samePage(where);
-    if (go) go.classList.toggle("secondary", here);
+    if (go) go.classList.toggle("secondary", here || card.hasAttribute("data-tour-done"));   // (never off: this may be the right page with another pane open)
     if (!here || !sel) return;
     let first = null;
     try {
@@ -62,12 +62,14 @@
   dock.addEventListener("click", (e) => {
     const b = e.target.closest("[data-copy]");
     if (!b) return;
+    e.preventDefault();                          // (in a snippet that folds: copying it doesn't unfold it)
     const pre = b.closest(".tour-snippet").querySelector("pre");
     const done = () => { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); };
     if (navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(done, () => {});
     else { const r = document.createRange(); r.selectNodeContents(pre); getSelection().removeAllRanges(); getSelection().addRange(r); }
   });
   document.body.addEventListener("htmx:afterSettle", apply);
+  document.body.addEventListener("poldrix:buttons", apply);      // (a notebook's buttons came on)
   const obs = new MutationObserver(() => apply());
   const pane = document.getElementById("pane");
   if (pane) obs.observe(pane, { childList: true });

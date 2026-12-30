@@ -28,6 +28,8 @@
         bar.append(b);
       });
       view.append(bar);
+      let wide = 0;                                                     // (the tour beside it opened or closed, a side panel moved)
+      new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (wide && w !== wide) requestAnimationFrame(() => draw(root)); wide = w; }).observe(view);
       root.addEventListener("scroll", () => { if (root.scrollLeft !== seen) left = root.scrollLeft; }, {passive: true});
     }
     view.classList.toggle("zooms", !narrow && (fit < 1 || !!chosen));

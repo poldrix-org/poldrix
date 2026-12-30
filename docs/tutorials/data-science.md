@@ -23,7 +23,7 @@ batch predictions in a lakehouse table, and a report on them.
 | # | Fabric | In Studio |
 |---|---|---|
 | 1 | Workspace + lakehouse | New workspace · **+ New item → Lakehouse** |
-| 2 | Environment with libraries | **+ New item → Environment**: `lightgbm>=4.5`, `imbalanced-learn>=0.13` |
+| 2 | Environment with libraries | **+ New item → Environment** → *The workspace's own* → **Edit**: `lightgbm>=4.5`, `imbalanced-learn>=0.13` |
 | 3 | ML experiment | **+ New item → ML experiment** `bank-churn-experiment` |
 | 4 | Notebook 1: ingest to `Files/churn/raw` | **+ New item → Notebook** |
 | 5 | Notebook 2: explore + clean → `Tables/df_clean` | same |

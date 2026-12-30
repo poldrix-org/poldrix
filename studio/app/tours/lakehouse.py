@@ -164,7 +164,7 @@ async def pipeline_do(ctx: Ctx):
 async def run_check(ctx: Ctx):
     if not ctx.state.get("pipeline") and not (await pipeline_check(ctx))[0]:
         return False, "build the pipeline first"
-    ok, txt = await last_run_ok(ctx.state["pipeline"])
+    ok, txt = await last_run_ok(ctx.state["pipeline"], ctx)
     if ok:
         n = await table_rows(ctx.vars["lh"], "dbo.aggregate_sale_by_date_city")
         return bool(n), f"{txt}; dbo.aggregate_sale_by_date_city has {n or 0:,} rows"

@@ -28,7 +28,7 @@
     <form method="post" action="{{ base }}/run" style="margin:0" id="nb-run-now"
           title="Run the saved notebook on the platform, as the workspace identity: it goes on when you leave, and its run and outputs are kept">
       <button type="submit" class="small secondary">Run as a job</button></form>
-    <details class="menu"><summary role="button" class="btn small secondary">Schedule…</summary>
+    <details class="menu" id="nb-schedule"><summary role="button" class="btn small secondary">Schedule…</summary>
       <div class="menu-list" style="padding:12px">
         <form method="post" action="{{ base }}/schedule">
           <p style="margin:0 0 6px">Run as the workspace identity:</p>{{ schedule_picker("0 6 * * *") }}
@@ -97,6 +97,9 @@
     <div id="frame" hx-get="{{ base }}/frame" hx-trigger="load" hx-swap="outerHTML">
       <p style="padding:18px" class="muted">Opening notebook…</p>
     </div>
+    <div class="nb-opening" id="nb-opening" role="status" hidden><b>Opening the notebook in JupyterLab…</b>
+      <p class="muted">The first time takes up to a minute. Then <b>▶ Run all</b> works here; {% if can_write %}<b>Run as a job</b> works right away.{% else %}until then its buttons are off.{% endif %}</p>
+      <button type="button" class="small secondary">Show JupyterLab now</button></div>
   </div>
 </div>
 <script>
@@ -187,7 +190,17 @@
   try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (ready) setTimeout(sendStyle, 50); }); } catch (e) {}
   function enable(on) {
     document.querySelectorAll('.nb-actions [data-nb], #nb-wrangler-open, #nb-ai-open, #nb-cell-kind').forEach(b => b.disabled = !on);
+    document.body.dispatchEvent(new CustomEvent('poldrix:buttons'));
+    opening(!on);
   }
+  // a card over JupyterLab while it loads; never for long: what it shows then may be a sign-in or an error
+  const card = document.getElementById('nb-opening');
+  let cardTimer = null;
+  function opening(on) {
+    clearTimeout(cardTimer); card.hidden = !(on && frame());
+    if (!card.hidden) cardTimer = setTimeout(() => { card.hidden = true; }, 45000);
+  }
+  card.querySelector('button').addEventListener('click', () => { clearTimeout(cardTimer); card.hidden = true; });
 
   // requests the Data Wrangler and the AI pane make through the bridge (answered by id)
   const pending = new Map();
@@ -301,7 +314,7 @@
     const want = new URLSearchParams(location.search).get('comment');    // (a link from a mention's mail)
     if (want && /^\d+$/.test(want)) { showResolved = 1; setTimeout(() => { sideTab('comments'); showSide(true); loadComments(want); }, 0); }
   }
-  document.body.addEventListener('htmx:afterSwap', (ev) => { if (frame() && !ready) hello(); });
+  document.body.addEventListener('htmx:afterSwap', (ev) => { if (frame() && !ready) { hello(); if (ev.target.id === 'frame' || ev.target.contains(frame())) opening(true); } });
   // a version was restored: reload the editor (it reads the notebook afresh)
   document.body.addEventListener('nb-restored', () => {
     const f = frame();

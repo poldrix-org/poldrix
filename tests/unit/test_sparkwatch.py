@@ -103,3 +103,10 @@ def test_a_shared_server_that_is_gone_is_not_asked_for_minutes(watch, monkeypatc
     assert policy.can_retry("unavailable") and not policy.can_retry("other")
     now[0] = None
     assert not policy.can_retry("unavailable")
+
+
+def test_the_old_servers_client_is_forgotten(watch, monkeypatch):
+    cls = type("SparkSession", (), {"_default_session": "old", "_active_session": types.SimpleNamespace(session="old")})
+    monkeypatch.setitem(sys.modules, "pyspark.sql.connect.session", types.SimpleNamespace(SparkSession=cls))
+    watch.forget_client()
+    assert cls._default_session is None and cls._active_session.session is None

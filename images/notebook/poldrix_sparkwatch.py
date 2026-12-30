@@ -77,6 +77,15 @@ def stop_asking_when_gone(client, st: dict) -> None:
         p.can_retry = lambda e, was=was: there() and was(e)
 
 
+def forget_client() -> None:
+    """Spark Connect gives back the client it has, also when its server was stopped or started over: the next one is made anew."""
+    cls = getattr(sys.modules.get("pyspark.sql.connect.session"), "SparkSession", None)
+    if cls is not None:
+        cls._default_session = None
+        if hasattr(cls, "_active_session"):
+            cls._active_session.session = None
+
+
 def let_go(which: str, ns: dict | None = None) -> str:
     """Forget the dead session, so the next use starts a new one; what to tell the person."""
     import poldrix
@@ -88,12 +97,7 @@ def let_go(which: str, ns: dict | None = None) -> str:
             poldrix._stop_local_spark()
         else:
             poldrix._shared_state[0] = None
-            mod = sys.modules.get("pyspark.sql.connect.session")
-            cls = getattr(mod, "SparkSession", None)
-            if cls is not None:
-                cls._default_session = None
-                if hasattr(cls, "_active_session"):
-                    cls._active_session.session = None
+            forget_client()
     finally:
         noisy.disabled = was
     for k, v in list((ns or {}).items()):

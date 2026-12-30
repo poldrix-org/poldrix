@@ -650,6 +650,8 @@ class Lakehouse:
         if not (st and st["lakehouse"] == self.name):
             pairs = self.spark_conf("poldrix shared session", conf)
             st = css.ensure(self.name, pairs, pairs.pop("spark.driver.memory", None), restart=restart)
+        if (_shared_state[0] or {}).get("session_id") != st["session_id"]:
+            watch.forget_client()                              # (a server started over: not the old one's client)
         from pyspark.sql import SparkSession
         session = SparkSession.builder.remote(f"sc://127.0.0.1:{st['port']}/;session_id={st['session_id']}").getOrCreate()
         css.register()
@@ -916,7 +918,12 @@ def shared_spark_status() -> dict:
 def stop_shared_spark() -> bool:
     """Stop the shared Spark session (the notebooks attached to it lose it)."""
     import poldrix_shared_spark as css
-    return css.stop()
+    import poldrix_sparkwatch as watch
+    stopped = css.stop()
+    if _shared_state[0] is not None:             # (asked for: nothing to explain at the next cell)
+        _shared_state[0] = None
+        watch.forget_client()
+    return stopped
 
 
 def _spark_ui(b):

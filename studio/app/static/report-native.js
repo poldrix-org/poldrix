@@ -2308,14 +2308,14 @@
           type: stype,
           yAxisIndex: isHoriz ? 0 : yIdx,
           stack: isStacked ? "total" : undefined,
-          areaStyle: isArea ? { opacity: 0.22 } : undefined,
+          areaStyle: isArea ? { opacity: isStacked ? 0.55 : 0.22 } : undefined,
           connectNulls: false,
           showSymbol: stype === "line" ? !dense : true,
           smooth: stype === "line" ? (dense ? 0 : 0.15) : false,
           barMaxWidth: 42,
           symbolSize: stype === "scatter" ? 10 : 6,
           itemStyle: { color: col },
-          lineStyle: stype === "line" ? { color: col, width: 2.2 } : undefined,
+          lineStyle: stype === "line" ? { color: col, width: isStacked && isArea ? 1.2 : 2.2 } : undefined,
           label: showVal ? {
             show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11,
             formatter: (d) => {
@@ -2325,7 +2325,7 @@
           } : undefined,
           data: entries.map((entry, idx) => {
             const rawV = entry.vals[sn];
-            const yv = rawV == null ? null : safeY(isPercent ? (rawV / totals[idx]) * 100 : rawV);
+            const yv = rawV == null ? (isStacked && isArea ? 0 : null) : safeY(isPercent ? (rawV / totals[idx]) * 100 : rawV);
             return useTimeAxis ? { value: [parseIsoUtcMs(entry.rawX), yv], _rawX: entry.rawX } : { value: yv, _rawX: entry.rawX };
           }),
         };
@@ -4275,7 +4275,9 @@
     document.getElementById("nr-wrap-kpi-trend-cols").hidden = !isKpi || !document.getElementById("nr-f-kpi-trend").checked;
     document.getElementById("nr-wrap-kpi-goal").hidden = !isKpi || !document.getElementById("nr-f-kpi-goal-on").checked;
 
-    document.getElementById("nr-wrap-bar-style").hidden = v !== "bar";
+    document.getElementById("nr-wrap-bar-style").hidden = !(v === "bar" || v === "area");
+    const orientWrap = document.getElementById("nr-wrap-orient");
+    if (orientWrap) orientWrap.hidden = v !== "bar";
     document.getElementById("nr-wrap-pie-style").hidden = v !== "pie";
     const gStyle = document.getElementById("nr-wrap-gauge-style");
     if (gStyle) gStyle.hidden = !isGauge;
@@ -4613,12 +4615,16 @@
 
       if (short === "bar") {
         params.orientation = document.getElementById("nr-f-orient").value;
+      } else {
+        delete params.orientation;
+      }
+      if (short === "bar" || short === "area") {
         const st = document.getElementById("nr-f-stack").value;
         if (st === "Stack") { params.stack = "Stack"; delete params.stack_percent; }
         else if (st === "percent") { params.stack = "Stack"; params.stack_percent = true; }
         else { delete params.stack; delete params.stack_percent; }
       } else {
-        delete params.orientation; delete params.stack; delete params.stack_percent;
+        delete params.stack; delete params.stack_percent;
       }
 
       const showVals = document.getElementById("nr-f-values").checked;

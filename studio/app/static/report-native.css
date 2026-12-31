@@ -721,7 +721,7 @@
 .nr-seg-btn.active { background: var(--accent); color: var(--on-accent, #fff); }
 
 .nr-pill-group { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
-.nr-pill-sm { grid-template-columns: repeat(3, auto); width: fit-content; }
+.nr-pill-sm { grid-template-columns: repeat(4, minmax(24px, auto)); width: fit-content; }
 .nr-pill {
   padding: 5px 6px; font-size: 12px; font-weight: 600;
   border: 1px solid var(--border); border-radius: 6px;
@@ -729,9 +729,16 @@
 }
 .nr-pill:hover { background: var(--panel-2, var(--bg)); border-color: var(--accent); color: var(--text); }
 .nr-pill.active { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
+.nr-pill:disabled { opacity: 0.45; cursor: not-allowed; }
 
-.nr-fmt-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.nr-fmt-sub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .nr-fmt-sub[hidden] { display: none; }
+.nr-fmt-dec-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.nr-fmt-dec-lbl { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.nr-fmt-dec-num {
+  width: 44px !important; padding: 3px 5px !important; font-size: 12px !important;
+  text-align: center; font-variant-numeric: tabular-nums;
+}
 .nr-fmt-sample { font-size: 11.5px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
 .nr-adv-fold { margin-top: 2px; }
 .nr-adv-fold > summary { font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none; }

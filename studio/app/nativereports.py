@@ -1686,7 +1686,7 @@ CONVERTIBLE_PARAM_KEYS = {
     # Visual & formatting (supported by report-native.js)
     "orientation", "stack", "stack_percent", "donut", "label_type", "other_bucket",
     "logAxis", "log_axis", "truncateYAxis", "truncate_y_axis",
-    "y_axis_bounds", "y_min", "y_max", "y_axis_title", "x_axis_title",
+    "y_axis_bounds", "y_min", "y_max", "y_axis_title", "x_axis_title", "x_axis_format",
     "y_axis_2_title", "y_axis_2_format", "y2_min", "y2_max",
     "y_axis_format", "number_format", "valueFormat", "currency_format",
     "show_legend", "legendOrientation", "show_value", "show_values", "show_labels",

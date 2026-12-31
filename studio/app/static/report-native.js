@@ -142,9 +142,12 @@
   function makeFormatter(fmtSpec, currency) {
     const fmt = fmtSpec || "SMART_NUMBER";
     const cur = currency && currency.symbol ? currency : null;
-    const hasPrefixSymbol = fmt.startsWith("$") || fmt.startsWith("€");
-    const prefix = (!hasPrefixSymbol && cur && cur.symbolPosition !== "suffix")
-      ? (cur.symbol === "EUR" ? "€ " : cur.symbol === "USD" ? "$ " : cur.symbol + " ") : "";
+    const isEuroLiteral = fmt.startsWith("€");
+    const hasPrefixSymbol = fmt.startsWith("$") || isEuroLiteral;
+    const prefix = isEuroLiteral
+      ? "€"
+      : ((!hasPrefixSymbol && cur && cur.symbolPosition !== "suffix")
+        ? (cur.symbol === "EUR" ? "€ " : cur.symbol === "USD" ? "$ " : cur.symbol + " ") : "");
     const suffix = (cur && cur.symbolPosition === "suffix") ? (" " + cur.symbol) : "";
     let fn;
     try {
@@ -171,7 +174,7 @@
           return (n < 0 ? "-$ " : "$ ") + d3.format(",.2f")(Math.abs(n));
         };
       } else {
-        const rawFn = d3.format(fmt);
+        const rawFn = d3.format(isEuroLiteral ? fmt.slice(1) : fmt);
         fn = (v) => rawFn(v).replace(/G\b/, "B");
       }
     } catch (_e) {
@@ -2092,7 +2095,7 @@
       const xName = p.x_axis_title || cols[xIdx] || "X";
       const yName = p.y_axis_title || cols[yIdx] || "Y";
       const sName = sIdx >= 0 ? cols[sIdx] : "";
-      const xFmt = makeFormatter((data.measure_formats && data.measure_formats[cols[xIdx]]) || "SMART_NUMBER");
+      const xFmt = makeFormatter(p.x_axis_format || (data.measure_formats && data.measure_formats[cols[xIdx]]) || "SMART_NUMBER");
       const yFmt = fmt;
       const sFmt = sIdx >= 0 ? makeFormatter((data.measure_formats && data.measure_formats[cols[sIdx]]) || "SMART_NUMBER") : fmt;
 
@@ -2388,6 +2391,12 @@
       if (tsList.length >= 2) spanDays = (Math.max(...tsList) - Math.min(...tsList)) / 86400000;
     }
 
+    const xAxisFmt = p.x_axis_format ? makeFormatter(p.x_axis_format) : null;
+    const fmtCatTick = (v) => {
+      if (xAxisFmt && v != null && v !== "" && !isNaN(Number(v))) return xAxisFmt(Number(v));
+      return String(v).length > 22 ? String(v).slice(0, 20) + "…" : v;
+    };
+
     let catAxis;
     if (useTimeAxis) {
       catAxis = {
@@ -2421,7 +2430,7 @@
           rotate: (!isHoriz && !denseMultiYearBar && categories.length > 8) ? 30 : 0,
           formatter: denseMultiYearBar
             ? (_v, idx) => { const raw = rawCats[idx]; const m = raw && String(raw).match(/^(\d{4})/); return m ? m[1] : String(_v); }
-            : (v) => String(v).length > 22 ? String(v).slice(0, 20) + "…" : v,
+            : fmtCatTick,
         },
       };
     }
@@ -2475,7 +2484,11 @@
           if (!items.length) return "";
           const first = items[0];
           const rawX = first.data && typeof first.data === "object" && first.data._rawX !== undefined ? first.data._rawX : null;
-          const headTxt = (allTemporal && rawX != null) ? fmtDateLabel(rawX, grain) : (first.axisValueLabel || first.name || "");
+          const headTxt = (allTemporal && rawX != null)
+            ? fmtDateLabel(rawX, grain)
+            : (xAxisFmt && rawX != null && rawX !== "" && !isNaN(Number(rawX)))
+              ? xAxisFmt(Number(rawX))
+              : (first.axisValueLabel || first.name || "");
           const head = `<b>${esc(headTxt)}</b>`;
           const lines = items
             .map((it) => {
@@ -3148,27 +3161,27 @@
     if (!fmt || fmt === "SMART_NUMBER") {
       if (cur === "EUR") { fmtState.kind = "EUR"; fmtState.dec = 2; }
       else if (cur === "USD") { fmtState.kind = "USD"; fmtState.dec = 2; }
-    } else if (fmt === "EUR" || cur === "EUR") {
+    } else if (fmt === "EUR" || cur === "EUR" || fmt.startsWith("€")) {
       fmtState.kind = "EUR";
-      const m = fmt.match(/\.([0-2])f$/);
+      const m = fmt.match(/\.([0-6])f$/);
       if (m) fmtState.dec = Number(m[1]);
       else if (/s$/i.test(fmt)) fmtState.compact = true;
       else if (fmt === "EUR") fmtState.dec = 2;
       else { customInput.value = fmt; advFold.open = true; }
     } else if (fmt === "USD" || cur === "USD" || fmt.startsWith("$")) {
       fmtState.kind = "USD";
-      const m = fmt.match(/\.([0-2])f$/);
+      const m = fmt.match(/\.([0-6])f$/);
       if (m) fmtState.dec = Number(m[1]);
       else if (/s$/i.test(fmt)) fmtState.compact = true;
       else if (fmt === "USD") fmtState.dec = 2;
       else { customInput.value = fmt; advFold.open = true; }
     } else if (fmt.endsWith("%")) {
-      const m = fmt.match(/^,?\.(0|1|2)%$/);
+      const m = fmt.match(/^,?\.([0-6])%$/);
       if (m) { fmtState.kind = "pct"; fmtState.dec = Number(m[1]); }
       else { customInput.value = fmt; advFold.open = true; }
-    } else if (/^,?\.(0|1|2)f$/.test(fmt)) {
+    } else if (/^,?\.([0-6])f$/.test(fmt)) {
       fmtState.kind = "num";
-      fmtState.dec = Number(fmt.match(/\.([0-2])f$/)[1]);
+      fmtState.dec = Number(fmt.match(/\.([0-6])f$/)[1]);
     } else if (/^,?\.?\d*~?s$/.test(fmt)) {
       fmtState.kind = "num";
       fmtState.compact = true;
@@ -3188,13 +3201,21 @@
     sub.hidden = !(!custom && fmtState.kind !== "auto");
     document.getElementById("nr-wrap-compact").hidden = fmtState.kind === "pct";
     document.getElementById("nr-f-fmt-compact").checked = fmtState.compact;
+    const decDisabled = fmtState.compact && fmtState.kind !== "pct";
     document.querySelectorAll("#nr-fmt-dec .nr-pill").forEach((b) => {
-      b.disabled = fmtState.compact && fmtState.kind !== "pct";
+      b.disabled = decDisabled;
       b.classList.toggle("active", Number(b.dataset.fdec) === fmtState.dec && !b.disabled);
     });
+    const decInput = document.getElementById("nr-f-fmt-dec");
+    if (decInput) {
+      decInput.disabled = decDisabled;
+      if (document.activeElement !== decInput) decInput.value = String(fmtState.dec);
+    }
     const { d3Fmt, curFmt } = formatStateToSpec();
     const f = makeFormatter(d3Fmt, curFmt);
-    const sampleVal = (fmtState.kind === "pct" || d3Fmt.includes("%")) ? 0.148 : 1234567.89;
+    const sampleVal = (fmtState.kind === "pct" || d3Fmt.includes("%"))
+      ? 0.148
+      : ((fmtState.kind === "auto" || fmtState.compact || /s$/i.test(d3Fmt)) ? 1234567.89 : 1234.56);
     const prev = document.getElementById("nr-fmt-preview");
     if (prev) prev.textContent = f(sampleVal);
   }
@@ -3547,7 +3568,7 @@
       const g2 = document.createElement("div");
       g2.className = showTotals ? "nr-row-2" : "";
       const fmtSel = document.createElement("select");
-      fmtSel.innerHTML = `<option value="">Format: Inherit</option><option value="SMART_NUMBER">Auto (1.2M)</option><option value=",.0f">1,234</option><option value=",.2f">1,234.56</option><option value="$,.0f">$1,234</option><option value="$.3~s">$1.2M</option><option value="EUR">€ 1,234.56</option><option value=".1%">12.3%</option>`;
+      fmtSel.innerHTML = `<option value="">Format: Inherit</option><option value="SMART_NUMBER">Auto (1.2M)</option><option value=",.0f">1,234</option><option value=",.2f">1,234.56</option><option value="$,.0f">$1,234</option><option value="$,.2f">$1,234.56</option><option value="$.3~s">$1.2M</option><option value="€,.0f">€1,234</option><option value="EUR">€ 1,234.56</option><option value=".1%">12.3%</option>`;
       fmtSel.value = (cfg.currencyFormat && cfg.currencyFormat.symbol === "EUR") ? "EUR" : (cfg.d3NumberFormat || "");
       fmtSel.onchange = () => {
         editState.colConfigs[col] = { ...(editState.colConfigs[col] || {}) };
@@ -3814,6 +3835,7 @@
     const bAxes = document.getElementById("nr-badge-axes");
     if (bAxes) {
       const custom = document.getElementById("nr-f-xtitle").value || document.getElementById("nr-f-ytitle").value ||
+        (document.getElementById("nr-f-xfmt")?.value || "") ||
         document.getElementById("nr-f-ymin").value || document.getElementById("nr-f-ymax").value ||
         document.getElementById("nr-f-logaxis").checked || document.getElementById("nr-f-y2title").value;
       bAxes.textContent = custom ? "Custom" : "";
@@ -4383,8 +4405,10 @@
       delete params.x_axis; delete params.metrics; delete params.metric; delete params.time_grain_sqla;
       const xt = document.getElementById("nr-f-xtitle").value.trim();
       const yt = document.getElementById("nr-f-ytitle").value.trim();
+      const xf = document.getElementById("nr-f-xfmt")?.value || "";
       if (xt) params.x_axis_title = xt; else delete params.x_axis_title;
       if (yt) params.y_axis_title = yt; else delete params.y_axis_title;
+      if (xf) params.x_axis_format = xf; else delete params.x_axis_format;
       if (document.getElementById("nr-f-logaxis").checked) params.logAxis = true; else delete params.logAxis;
     } else if (short === "big_number_total") {
       params.metric = firstMetric;
@@ -4477,8 +4501,10 @@
 
       const xt = document.getElementById("nr-f-xtitle").value.trim();
       const yt = document.getElementById("nr-f-ytitle").value.trim();
+      const xf = document.getElementById("nr-f-xfmt")?.value || "";
       if (xt) params.x_axis_title = xt; else delete params.x_axis_title;
       if (yt) params.y_axis_title = yt; else delete params.y_axis_title;
+      if (xf) params.x_axis_format = xf; else delete params.x_axis_format;
 
       const ymin = document.getElementById("nr-f-ymin").value.trim();
       const ymax = document.getElementById("nr-f-ymax").value.trim();
@@ -4880,6 +4906,17 @@
       // Axes & Scale
       document.getElementById("nr-f-xtitle").value = p.x_axis_title || "";
       document.getElementById("nr-f-ytitle").value = p.y_axis_title || "";
+      const xfmtEl = document.getElementById("nr-f-xfmt");
+      if (xfmtEl) {
+        const xf = p.x_axis_format || "";
+        if (xf && ![...xfmtEl.options].some((o) => o.value === xf)) {
+          const opt = document.createElement("option");
+          opt.value = xf;
+          opt.textContent = xf;
+          xfmtEl.append(opt);
+        }
+        xfmtEl.value = xf;
+      }
       const bounds = Array.isArray(p.y_axis_bounds) ? p.y_axis_bounds : [null, null];
       const ymin = p.y_min != null ? p.y_min : bounds[0];
       const ymax = p.y_max != null ? p.y_max : bounds[1];
@@ -4972,6 +5009,7 @@
       document.getElementById("nr-f-pie-lbl").value = "key_percent";
       document.getElementById("nr-f-xtitle").value = "";
       document.getElementById("nr-f-ytitle").value = "";
+      if (document.getElementById("nr-f-xfmt")) document.getElementById("nr-f-xfmt").value = "";
       document.getElementById("nr-f-ymin").value = "";
       document.getElementById("nr-f-ymax").value = "";
       document.getElementById("nr-f-logaxis").checked = false;
@@ -5210,6 +5248,7 @@
       document.getElementById(id)?.addEventListener("input", () => { updateAccordionBadges(); triggerLivePreview(); });
     });
     document.getElementById("nr-f-logaxis")?.addEventListener("change", () => { updateAccordionBadges(); triggerLivePreview(); });
+    document.getElementById("nr-f-xfmt")?.addEventListener("change", () => { updateAccordionBadges(); triggerLivePreview(); });
     document.getElementById("nr-f-y2fmt")?.addEventListener("change", () => { updateAccordionBadges(); triggerLivePreview(); });
 
     document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((b) => {
@@ -5258,6 +5297,15 @@
         syncFormatUI();
         triggerLivePreview();
       });
+    });
+    document.getElementById("nr-f-fmt-dec")?.addEventListener("input", (e) => {
+      const raw = parseInt(e.target.value, 10);
+      if (isNaN(raw)) return;
+      fmtState.dec = Math.max(0, Math.min(6, raw));
+      fmtState.compact = false;
+      document.getElementById("nr-f-fmt-custom").value = "";
+      syncFormatUI();
+      triggerLivePreview();
     });
     document.getElementById("nr-f-fmt-compact").addEventListener("change", (e) => {
       fmtState.compact = e.target.checked;

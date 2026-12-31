@@ -351,16 +351,21 @@
                 <button type="button" class="nr-pill" data-fkind="pct">%</button>
               </div>
               <div class="nr-fmt-sub" id="nr-fmt-sub" hidden>
-                <div class="nr-pill-group nr-pill-sm" id="nr-fmt-dec" role="radiogroup" aria-label="Decimal places">
-                  <button type="button" class="nr-pill active" data-fdec="0">.0</button>
-                  <button type="button" class="nr-pill" data-fdec="1">.00</button>
-                  <button type="button" class="nr-pill" data-fdec="2">.000</button>
+                <div class="nr-fmt-dec-wrap">
+                  <span class="nr-fmt-dec-lbl">Decimals</span>
+                  <div class="nr-pill-group nr-pill-sm" id="nr-fmt-dec" role="radiogroup" aria-label="Decimal places">
+                    <button type="button" class="nr-pill active" data-fdec="0" title="0 decimals (e.g. $1,234)">0</button>
+                    <button type="button" class="nr-pill" data-fdec="1" title="1 decimal (e.g. $1,234.5)">1</button>
+                    <button type="button" class="nr-pill" data-fdec="2" title="2 decimals (e.g. $1,234.56)">2</button>
+                    <button type="button" class="nr-pill" data-fdec="3" title="3 decimals">3</button>
+                  </div>
+                  <input type="number" id="nr-f-fmt-dec" class="nr-fmt-dec-num" min="0" max="6" step="1" value="0" aria-label="Number of decimals" title="Decimal places (0–6)">
                 </div>
                 <label class="nr-check nr-compact-chk" id="nr-wrap-compact"><input type="checkbox" id="nr-f-fmt-compact"> Compact (1.2M)</label>
               </div>
               <details class="nr-adv-fold" id="nr-fmt-adv">
                 <summary>Custom d3-format</summary>
-                <input type="text" id="nr-f-fmt-custom" placeholder="$,.0f" spellcheck="false">
+                <input type="text" id="nr-f-fmt-custom" placeholder="$,.2f" spellcheck="false">
               </details>
             </div>
 
@@ -393,6 +398,21 @@
                   <label class="nr-field"><span>X-axis title</span><input type="text" id="nr-f-xtitle" placeholder="auto" maxlength="80"></label>
                   <label class="nr-field"><span>Y-axis title</span><input type="text" id="nr-f-ytitle" placeholder="auto" maxlength="80"></label>
                 </div>
+                <label class="nr-field"><span>X-axis format</span>
+                  <select id="nr-f-xfmt">
+                    <option value="">Auto</option>
+                    <option value=",.0f">1,234</option>
+                    <option value=",.2f">1,234.56</option>
+                    <option value=".3~s">1.2k (compact)</option>
+                    <option value="$,.0f">$1,234</option>
+                    <option value="$,.2f">$1,234.56</option>
+                    <option value="$.3~s">$1.2k (compact)</option>
+                    <option value="€,.0f">€1,234</option>
+                    <option value="€,.2f">€1,234.56</option>
+                    <option value=".0%">12%</option>
+                    <option value=".1%">12.3%</option>
+                  </select>
+                </label>
                 <div class="nr-row-2">
                   <label class="nr-field"><span>Y-axis min</span><input type="number" step="any" id="nr-f-ymin" placeholder="auto"></label>
                   <label class="nr-field"><span>Y-axis max</span><input type="number" step="any" id="nr-f-ymax" placeholder="auto"></label>
@@ -407,8 +427,12 @@
                         <option value="">Same as Y1</option>
                         <option value="SMART_NUMBER">Auto (1.2M)</option>
                         <option value=",.0f">1,234</option>
+                        <option value=",.2f">1,234.56</option>
                         <option value="$,.0f">$1,234</option>
+                        <option value="$,.2f">$1,234.56</option>
                         <option value="$.3~s">$1.2M</option>
+                        <option value="€,.0f">€1,234</option>
+                        <option value="€,.2f">€1,234.56</option>
                         <option value=".1%">12.3%</option>
                         <option value=".0%">12%</option>
                       </select>

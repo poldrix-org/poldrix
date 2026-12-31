@@ -135,7 +135,6 @@ async def export(pid: str) -> tuple[dict[str, dict], list[tuple[str, str]]]:
     mine = rpt.linked(pid)
     if not mine:
         return {}, []
-    native_rows = [r for r in mine if nr.is_native(r["dashboard_id"])]
     superset_rows = [r for r in mine if not nr.is_native(r["dashboard_id"])]
     got = await _read([r["dashboard_id"] for r in superset_rows]) if superset_rows else {}
     out, notes = {}, []

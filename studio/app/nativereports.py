@@ -8,7 +8,6 @@ subscriptions, alerts, usage tracking, recycle bin, and MCP tools without ID col
 from __future__ import annotations
 
 import asyncio
-import calendar
 import datetime as _dt
 import decimal
 import json
@@ -23,7 +22,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
-from . import config, db, lakefiles, realtime as rt, results, semantic, services as svc
+from . import config, db, realtime as rt, results, semantic, services as svc
 from .auth import User
 from .services import ApiError
 
@@ -1031,7 +1030,6 @@ def _measures_map(table_ref: str) -> dict[str, dict]:
 
 def _compile_metric(m: Any, measures: dict[str, dict]) -> tuple[str, str, str | None]:
     """Return (sql_expr, label, optional_format)."""
-    from . import reports as rpt
     if isinstance(m, str):
         s = m.strip()
         if s.lower() in ("count", "count(*)"):
@@ -1068,7 +1066,6 @@ def _compile_metric(m: Any, measures: dict[str, dict]) -> tuple[str, str, str | 
 
 def _compile_dim(col: Any, grain: str | None = None) -> tuple[str, str]:
     """Return (sql_expr, alias)."""
-    from . import reports as rpt
     if isinstance(col, dict):
         if col.get("sqlExpression"):
             expr = str(col["sqlExpression"]).strip()

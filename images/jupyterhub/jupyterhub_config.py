@@ -45,6 +45,10 @@ if os.environ.get("NOTEBOOKS_USER_SUBDOMAINS", "").lower() in ("1", "true", "yes
 c.GenericOAuthenticator.authorize_url = f"{REALM}/auth"
 c.GenericOAuthenticator.token_url = f"{REALM}/token"
 c.GenericOAuthenticator.userdata_url = f"{REALM}/userinfo"
+if os.environ.get("POLDRIX_TLS_MODE") == "local":
+    # an evaluation install's own certificate (--try): the hub calls Keycloak through curl, which reads none of
+    # SSL_CERT_FILE, REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE, so it gets the trust bundle by name
+    c.GenericOAuthenticator.http_request_kwargs = {"ca_certs": "/etc/poldrix-local-ca/ca-certificates.crt"}
 # out of Keycloak too, then back to the hub's front page (its sign-in), not to a Keycloak page on auth.<domain>
 c.GenericOAuthenticator.logout_redirect_url = (f"{REALM}/logout?client_id=jupyterhub"
                                                f"&post_logout_redirect_uri=https%3A%2F%2F{NB_HOST}%2F")

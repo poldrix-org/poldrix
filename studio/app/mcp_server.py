@@ -5939,22 +5939,26 @@ async def delete_query(workspace: str, query_id: int) -> dict:
 
 # ── reports (Superset) ──────────────────────────────────────────────────
 VIZ_HELP = """Common viz_type + params (metric = {"expressionType": "SIMPLE", "column": {"column_name": "<col>"},
-"aggregate": "SUM"|"AVG"|"COUNT"|"MAX"|"MIN", "label": "<label>"}; column names lowercase):
-- "big_number_total": {"metric": M}
-- "pie": {"groupby": ["<col>"], "metric": M}
-- "echarts_timeseries_line" / "echarts_timeseries_bar": {"x_axis": "<col>", "metrics": [M], "time_grain_sqla": "P1D"|"P1M" (time x-axis),
-   "groupby": ["<series col>"], "series_limit": 10 (top series), "orientation": "horizontal" (bar)}. No row_limit on a time
-   x-axis: Superset keeps the rows with the largest metric, so a limit below the number of periods drops the quiet ones
-   (whole years go missing); for "the last N days" filter on time instead.
-- "table": {"query_mode": "aggregate", "groupby": [...], "metrics": [M], "order_desc": true, "row_limit": 20}
-  or {"query_mode": "raw", "all_columns": [...], "order_by_cols": ["[\\"<col>\\", false]"] (false: descending), "row_limit": 100}
-- "echarts_area", "box_plot", "histogram_v2" {"column": "<col>"}, "heatmap_v2", "word_cloud" {"series": "<col>", "metric": M}
-Top N of a category (bars): row_limit N plus "order_desc": true, "x_axis_sort": "<metric label>",
-"x_axis_sort_asc": false (else N arbitrary categories). Metrics can be SQL too:
-{"expressionType": "SQL", "sqlExpression": "SUM(CASE WHEN x > 0 THEN x ELSE 0 END)", "label": "..."} — and
-think about what a SUM means across rows (signed values cancel out).
-Filters: "adhoc_filters": [{"expressionType": "SQL", "sqlExpression": "<where clause>", "clause": "WHERE"}]. No subqueries
-in filters or metrics (Superset refuses them): "the latest day only" is a view (e.g. <table>_latest) to chart."""
+"aggregate": "SUM"|"AVG"|"COUNT"|"MAX"|"MIN"|"COUNT_DISTINCT", "label": "<label>"}; column names lowercase):
+- "big_number_total" / "big_number" (sparkline when x_axis set): {"metric": M, "subheader": "...", "compare_lag": 1, "compare_suffix": "vs prior", "invert_delta_color": false, "kpi_target": 100000, "conditional_formatting": [{"operator": "<", "targetValue": 0, "colorScheme": "#dc2626"}]}
+- "pie": {"groupby": ["<col>"], "metric": M, "donut": true, "label_type": "key_percent"|"key_value"|"percent"|"value"|"key", "other_bucket": true}
+- "echarts_timeseries_line" / "echarts_timeseries_bar" / "echarts_area" / "combo" (Bar + Line dual-axis):
+   {"x_axis": "<col>", "metrics": [M, ...], "time_grain_sqla": "P1D"|"P1W"|"P1M"|"P3M"|"P1Y",
+    "groupby": ["<series col>"], "series_limit": 10, "orientation": "horizontal", "stack": "Stack"|"percent", "logAxis": true,
+    "subtitle": "...", "x_axis_title": "...", "y_axis_title": "...", "y_axis_2_title": "...", "y_axis_2_format": ".1%",
+    "legendOrientation": "bottom"|"top"|"right", "show_legend": true,
+    "series_config": {"<series>": {"type": "bar"|"line", "yAxisIndex": 0|1, "color": "#2563eb", "d3NumberFormat": ".1%"}},
+    "reference_lines": [{"value": 500000|"avg"|"median", "label": "Target", "color": "#dc2626", "style": "dashed"}]}
+- "table": {"query_mode": "aggregate", "groupby": [...], "metrics": [M], "order_desc": true, "row_limit": 20, "show_totals": true,
+   "show_cell_bars": true, "column_config": {"<col>": {"label": "Display Name", "d3NumberFormat": "$,.0f", "horizontalAlign": "right", "visible": true, "totalAgg": "sum"|"avg"|"min"|"max"|"none"}},
+   "conditional_formatting": [{"column": "<col>", "operator": "<", "targetValue": 0.15, "colorScheme": "#dc2626", "target": "bg"|"text"}]}
+  or {"query_mode": "raw", "all_columns": [...], "order_by_cols": ["[\\"<col>\\", false]"], "row_limit": 100}
+- "heatmap_v2": {"all_columns_x": "<x>", "all_columns_y": "<y>", "metric": M, "show_values": true, "y_axis_format": ".1%"}
+- "echarts_timeseries_scatter": {"x_axis": "<col>", "metrics": [M], "groupby": ["<col>"]}
+- "markdown": {"markdown": "## Heading\\n- Bullet"}
+Metrics can be SQL: {"expressionType": "SQL", "sqlExpression": "SUM(profit)/NULLIF(SUM(revenue), 0)", "label": "Margin"}.
+Filters: "adhoc_filters": [{"expressionType": "SIMPLE", "subject": "<col>", "operator": "=="|"IN"|">", "comparator": ..., "clause": "WHERE"}] or SQL WHERE.
+Cross-filter opt-out: "ignore_cross_filters": true, "ignore_slicers": true. No subqueries in filters or metrics."""
 
 
 async def _report(pid: str, report: str | int) -> dict:
@@ -5995,6 +5999,41 @@ async def list_reports(workspace: str) -> dict:
             out.append({"report_id": did, "title": r["title"], "charts": charts,
                         "url": f"{config.PUBLIC_URL}/w/{w['project-id']}/report/{did}"})
     return {"reports": out, "viz_help": VIZ_HELP}
+
+
+@tool("reads")
+async def get_report(workspace: str, report: str | int) -> dict:
+    """Full native report definition: every chart's id, name, viz_type, table_ref, params, grid layout rows, and settings (slicers, pages, label_colors)."""
+    from . import nativereports as nr
+    w = await _ws(workspace)
+    r = await _report(w["project-id"], report)
+    did = r["dashboard_id"]
+    if not nr.is_native(did):
+        raise ToolError("get_report returns full chart specs for native reports; use list_reports for legacy Superset reports")
+    return nr.report_spec_for_ui(did, w["project-id"])
+
+
+@tool("adds")
+async def set_report_filters(workspace: str, report: str | int, filters: list[dict]) -> dict:
+    """Configure interactive slicers above a native report: each item is {"table": "lh.schema.tbl", "column": "col", "label": "Region", "type": "multi_select"|"date_range"}."""
+    from . import nativereports as nr
+    w = await _writer(workspace)
+    r = await _report(w["project-id"], report)
+    did = r["dashboard_id"]
+    if not nr.is_native(did):
+        raise ToolError("set_report_filters works on native reports")
+    cleaned = []
+    for f in filters or []:
+        if not isinstance(f, dict) or not f.get("table") or not f.get("column"):
+            continue
+        cleaned.append({
+            "table": str(f["table"]).strip(),
+            "column": str(f["column"]).strip(),
+            "label": str(f.get("label") or f["column"]).strip(),
+            "type": str(f.get("type") or "multi_select").strip(),
+        })
+    nr.set_settings(did, {"filters": cleaned})
+    return {"report_id": did, "filters": cleaned}
 
 
 @tool("adds")
@@ -6114,7 +6153,7 @@ def _whole_time_axis(viz_type: str, params: dict) -> tuple[dict, str]:
     """A chart over time shows every period: Superset orders a time series by its metric before the row limit, so a
     small row_limit keeps the busiest periods and drops the quiet ones (a monthly chart missing whole years)."""
     lim = params.get("row_limit")
-    timed = viz_type.startswith("echarts_timeseries") or viz_type in ("echarts_area",)
+    timed = viz_type.startswith("echarts_timeseries") or viz_type in ("echarts_area", "combo")
     if not (timed and params.get("x_axis") and params.get("time_grain_sqla") and lim and int(lim) < TIME_LIMIT):
         return params, ""
     return ({**params, "row_limit": TIME_LIMIT},

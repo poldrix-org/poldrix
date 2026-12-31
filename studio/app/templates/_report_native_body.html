@@ -27,15 +27,24 @@
   </div>
 
   <div class="nr-workspace">
-    <div class="nr-canvas-wrap">
-      <div class="nr-canvas" id="nr-canvas" data-nr-ready="false"></div>
-      <div class="nr-empty" id="nr-empty" hidden>
-        <div class="nr-empty-card">
-          <h2>Start building {{ title }}</h2>
-          <p class="muted">Add KPI cards, bar, line, area, pie, heatmap, scatter, tables, or narrative notes directly on your lakehouse tables, semantic models, or live eventhouse views.</p>
-          {% if can_write %}<button type="button" class="btn" id="nr-empty-add">+ Add your first chart</button>{% endif %}
+    <div class="nr-canvas-col">
+      <div class="nr-canvas-wrap">
+        <div class="nr-canvas" id="nr-canvas" data-nr-ready="false"></div>
+        <div class="nr-empty" id="nr-empty" hidden>
+          <div class="nr-empty-card">
+            <h2>Start building {{ title }}</h2>
+            <p class="muted">Add KPI cards, bar, line, area, combo, pie, heatmap, scatter, tables, or narrative notes directly on your lakehouse tables, semantic models, or live eventhouse views.</p>
+            {% if can_write %}<button type="button" class="btn" id="nr-empty-add">+ Add your first chart</button>{% endif %}
+          </div>
         </div>
       </div>
+
+      <nav class="nr-page-bar" id="nr-page-bar" aria-label="Report pages" hidden>
+        <div class="nr-page-tabs" id="nr-page-tabs" role="tablist"></div>
+        {% if can_write %}
+        <button type="button" class="nr-page-add" id="nr-page-add" title="Add report page" aria-label="Add report page">+</button>
+        {% endif %}
+      </nav>
     </div>
 
     {% if can_write %}
@@ -65,6 +74,9 @@
             </button>
             <button type="button" class="nr-viz-ico" data-viz="area" title="Area chart" aria-label="Area">
               <svg viewBox="0 0 20 20" fill="none"><path d="M3 16v-3l4.5-5 4 3L17 5v11H3z" fill="currentColor" fill-opacity=".22"/><path d="M3 13l4.5-5 4 3L17 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="nr-viz-ico" data-viz="combo" title="Combo (Bar + Line dual-axis)" aria-label="Combo">
+              <svg viewBox="0 0 20 20" fill="none"><rect x="3" y="11" width="3.2" height="6" rx=".8" fill="currentColor" opacity=".55"/><rect x="8.4" y="8" width="3.2" height="9" rx=".8" fill="currentColor" opacity=".55"/><rect x="13.8" y="10" width="3.2" height="7" rx=".8" fill="currentColor" opacity=".55"/><path d="M3.5 8.5L10 4.5l6.5 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <button type="button" class="nr-viz-ico" data-viz="pie" title="Pie / Donut chart" aria-label="Pie">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5V10l5.2 3.8"/></svg>
@@ -149,16 +161,17 @@
             </div>
 
             <div id="nr-wrap-agg-fields" class="nr-stack">
-              <!-- Multi-measure field well -->
               <div class="nr-field" id="nr-wrap-metrics">
                 <div class="nr-field-head">
                   <span id="nr-metrics-label">Values</span>
-                  <button type="button" class="nr-link-btn" id="nr-add-metric">+ Add measure</button>
+                  <span class="nr-field-links">
+                    <button type="button" class="nr-link-btn" id="nr-add-formula" title="Add SQL formula metric">+ Formula</button>
+                    <button type="button" class="nr-link-btn" id="nr-add-metric">+ Add measure</button>
+                  </span>
                 </div>
                 <div class="nr-metrics-list" id="nr-metrics-list"></div>
               </div>
 
-              <!-- X-axis / Primary group by + smart temporal grain -->
               <div class="nr-field" id="nr-wrap-dim">
                 <span id="nr-dim-label">X axis</span>
                 <select id="nr-f-dim"></select>
@@ -172,47 +185,63 @@
                     <option value="P1D">Day</option>
                     <option value="P1W">Week</option>
                     <option value="P1M" selected>Month</option>
+                    <option value="P3M">Quarter</option>
                     <option value="P1Y">Year</option>
                   </select>
                 </div>
               </div>
 
-              <!-- Optional KPI trend sparkline -->
+              <!-- KPI Sparkline + Target / Delta -->
               <div class="nr-field" id="nr-wrap-kpi-trend" hidden>
                 <label class="nr-check"><input type="checkbox" id="nr-f-kpi-trend"> Show trend sparkline</label>
-                <div class="nr-row-2 nr-inline-sub" id="nr-wrap-kpi-trend-cols" hidden>
-                  <select id="nr-f-kpi-x" aria-label="Trend date column"></select>
-                  <select id="nr-f-kpi-grain" aria-label="Trend time grain">
-                    <option value="">Exact</option>
-                    <option value="PT1H">Hour</option>
-                    <option value="P1D">Day</option>
-                    <option value="P1W">Week</option>
-                    <option value="P1M" selected>Month</option>
-                    <option value="P1Y">Year</option>
-                  </select>
+                <div class="nr-stack nr-inline-box" id="nr-wrap-kpi-trend-cols" hidden>
+                  <div class="nr-row-2">
+                    <select id="nr-f-kpi-x" aria-label="Trend date column"></select>
+                    <select id="nr-f-kpi-grain" aria-label="Trend time grain">
+                      <option value="">Exact</option>
+                      <option value="PT1H">Hour</option>
+                      <option value="P1D">Day</option>
+                      <option value="P1W">Week</option>
+                      <option value="P1M" selected>Month</option>
+                      <option value="P3M">Quarter</option>
+                      <option value="P1Y">Year</option>
+                    </select>
+                  </div>
+                  <div class="nr-row-2">
+                    <label class="nr-field"><span>Compare lag</span><input type="number" id="nr-f-kpi-lag" min="0" max="365" placeholder="0 (off)"></label>
+                    <label class="nr-field"><span>Delta suffix</span><input type="text" id="nr-f-kpi-suffix" placeholder="vs prior" maxlength="40"></label>
+                  </div>
+                  <label class="nr-check"><input type="checkbox" id="nr-f-kpi-invert"> Lower is better (down = green)</label>
+                </div>
+                <label class="nr-check" style="margin-top:4px"><input type="checkbox" id="nr-f-kpi-goal-on"> Show goal target bar</label>
+                <div class="nr-row-2 nr-inline-box" id="nr-wrap-kpi-goal" hidden>
+                  <label class="nr-field"><span>Target value</span><input type="number" step="any" id="nr-f-kpi-target" placeholder="100000"></label>
+                  <label class="nr-field"><span>Label</span><input type="text" id="nr-f-kpi-target-lbl" placeholder="Goal" maxlength="40"></label>
                 </div>
               </div>
 
-              <!-- Legend / Split by -->
               <label class="nr-field" id="nr-wrap-dim2">
                 <span id="nr-dim2-label">Split by <small class="muted">(optional)</small></span>
                 <select id="nr-f-dim2"><option value="">(none)</option></select>
               </label>
             </div>
 
-            <div class="nr-row-2" id="nr-wrap-limit">
-              <label class="nr-field">
-                <span>Top rows</span>
-                <input type="number" id="nr-f-limit" value="15" min="1" max="10000">
-              </label>
-              <label class="nr-field" id="nr-wrap-sort">
-                <span>Sort</span>
-                <select id="nr-f-sort">
-                  <option value="desc">Highest first</option>
-                  <option value="asc">Lowest first</option>
-                  <option value="x_asc">A → Z / Chronological</option>
-                </select>
-              </label>
+            <div class="nr-stack" id="nr-wrap-limit">
+              <div class="nr-row-2">
+                <label class="nr-field">
+                  <span>Top rows</span>
+                  <input type="number" id="nr-f-limit" value="15" min="1" max="10000">
+                </label>
+                <label class="nr-field" id="nr-wrap-sort">
+                  <span>Sort</span>
+                  <select id="nr-f-sort">
+                    <option value="desc">Highest first</option>
+                    <option value="asc">Lowest first</option>
+                    <option value="x_asc">A → Z / Chronological</option>
+                  </select>
+                </label>
+              </div>
+              <label class="nr-check" id="nr-wrap-other" hidden><input type="checkbox" id="nr-f-other"> Group remaining slices as "Other"</label>
             </div>
           </div>
 
@@ -223,9 +252,9 @@
               <input type="text" id="nr-f-name" placeholder="Profit by state" maxlength="250">
             </label>
 
-            <label class="nr-field" id="nr-wrap-subheader" hidden>
-              <span>KPI subtitle <small class="muted">(optional)</small></span>
-              <input type="text" id="nr-f-subheader" placeholder="Last 30 days" maxlength="140">
+            <label class="nr-field" id="nr-wrap-subtitle">
+              <span>Subtitle <small class="muted">(optional)</small></span>
+              <input type="text" id="nr-f-subtitle" placeholder="Last 30 days · excludes refunds" maxlength="160">
             </label>
 
             <div id="nr-wrap-bar-style" class="nr-stack" hidden>
@@ -246,6 +275,28 @@
                 </div>
                 <input type="hidden" id="nr-f-stack" value="">
               </div>
+            </div>
+
+            <div id="nr-wrap-pie-style" class="nr-row-2" hidden>
+              <div class="nr-field">
+                <span>Style</span>
+                <div class="nr-seg" id="nr-seg-donut">
+                  <button type="button" class="nr-seg-btn active" data-donut="1">Donut</button>
+                  <button type="button" class="nr-seg-btn" data-donut="0">Pie</button>
+                </div>
+                <input type="hidden" id="nr-f-donut" value="1">
+              </div>
+              <label class="nr-field">
+                <span>Slice labels</span>
+                <select id="nr-f-pie-lbl">
+                  <option value="key_percent">Name &amp; %</option>
+                  <option value="key_value">Name &amp; Value</option>
+                  <option value="key_value_percent">Name, Value &amp; %</option>
+                  <option value="percent">% only</option>
+                  <option value="value">Value only</option>
+                  <option value="key">Name only</option>
+                </select>
+              </label>
             </div>
 
             <div class="nr-field">
@@ -276,20 +327,92 @@
 
             <div class="nr-checks" id="nr-wrap-toggles">
               <label class="nr-check" id="nr-wrap-values" hidden><input type="checkbox" id="nr-f-values"> Show value labels</label>
-              <label class="nr-check" id="nr-wrap-logaxis" hidden><input type="checkbox" id="nr-f-logaxis"> Logarithmic Y-axis</label>
               <label class="nr-check" id="nr-wrap-bars" hidden><input type="checkbox" id="nr-f-cellbars"> Show inline cell bars</label>
+              <label class="nr-check" id="nr-wrap-totals" hidden><input type="checkbox" id="nr-f-totals"> Show summary totals row</label>
             </div>
 
-            <div class="nr-row-2" id="nr-wrap-bounds" hidden>
-              <label class="nr-field">
-                <span>Y-axis min</span>
-                <input type="number" step="any" id="nr-f-ymin" placeholder="auto">
-              </label>
-              <label class="nr-field">
-                <span>Y-axis max</span>
-                <input type="number" step="any" id="nr-f-ymax" placeholder="auto">
-              </label>
-            </div>
+            <!-- Accordion 1: Table Column Overrides -->
+            <details class="nr-fold nr-acc" id="nr-acc-columns" hidden>
+              <summary><span>Columns</span><span class="nr-acc-badge" id="nr-badge-columns"></span></summary>
+              <div class="nr-fold-body" id="nr-columns-cfg-list"></div>
+            </details>
+
+            <!-- Accordion 2: Axes & Scale (including Dual Y2) -->
+            <details class="nr-fold nr-acc" id="nr-acc-axes" hidden>
+              <summary><span>Axes &amp; scale</span><span class="nr-acc-badge" id="nr-badge-axes"></span></summary>
+              <div class="nr-fold-body">
+                <div class="nr-row-2">
+                  <label class="nr-field"><span>X-axis title</span><input type="text" id="nr-f-xtitle" placeholder="auto" maxlength="80"></label>
+                  <label class="nr-field"><span>Y-axis title</span><input type="text" id="nr-f-ytitle" placeholder="auto" maxlength="80"></label>
+                </div>
+                <div class="nr-row-2">
+                  <label class="nr-field"><span>Y-axis min</span><input type="number" step="any" id="nr-f-ymin" placeholder="auto"></label>
+                  <label class="nr-field"><span>Y-axis max</span><input type="number" step="any" id="nr-f-ymax" placeholder="auto"></label>
+                </div>
+                <label class="nr-check"><input type="checkbox" id="nr-f-logaxis"> Logarithmic Y-axis</label>
+                <div id="nr-wrap-y2" class="nr-stack nr-subdivider" hidden>
+                  <span class="nr-subhead">Right Y-axis (Y2)</span>
+                  <div class="nr-row-2">
+                    <label class="nr-field"><span>Y2 title</span><input type="text" id="nr-f-y2title" placeholder="Margin %" maxlength="80"></label>
+                    <label class="nr-field"><span>Y2 format</span>
+                      <select id="nr-f-y2fmt">
+                        <option value="">Same as Y1</option>
+                        <option value="SMART_NUMBER">Auto (1.2M)</option>
+                        <option value=",.0f">1,234</option>
+                        <option value="$,.0f">$1,234</option>
+                        <option value="$.3~s">$1.2M</option>
+                        <option value=".1%">12.3%</option>
+                        <option value=".0%">12%</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="nr-row-2">
+                    <label class="nr-field"><span>Y2 min</span><input type="number" step="any" id="nr-f-y2min" placeholder="auto"></label>
+                    <label class="nr-field"><span>Y2 max</span><input type="number" step="any" id="nr-f-y2max" placeholder="auto"></label>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <!-- Accordion 3: Colors & Legend -->
+            <details class="nr-fold nr-acc" id="nr-acc-colors" hidden>
+              <summary><span>Colors &amp; legend</span><span class="nr-acc-badge" id="nr-badge-colors"></span></summary>
+              <div class="nr-fold-body">
+                <div class="nr-field" id="nr-wrap-legend">
+                  <span>Legend</span>
+                  <div class="nr-seg nr-seg-5" id="nr-seg-legend">
+                    <button type="button" class="nr-seg-btn active" data-leg="auto">Auto</button>
+                    <button type="button" class="nr-seg-btn" data-leg="bottom">Bottom</button>
+                    <button type="button" class="nr-seg-btn" data-leg="top">Top</button>
+                    <button type="button" class="nr-seg-btn" data-leg="right">Right</button>
+                    <button type="button" class="nr-seg-btn" data-leg="off">Off</button>
+                  </div>
+                  <input type="hidden" id="nr-f-legend" value="auto">
+                </div>
+                <div class="nr-field" id="nr-wrap-series-colors">
+                  <span>Series colors</span>
+                  <div class="nr-series-colors" id="nr-series-colors-list"></div>
+                </div>
+              </div>
+            </details>
+
+            <!-- Accordion 4: Reference & Target Lines -->
+            <details class="nr-fold nr-acc" id="nr-acc-reflines" hidden>
+              <summary><span>Reference lines</span><span class="nr-acc-badge" id="nr-badge-reflines"></span></summary>
+              <div class="nr-fold-body">
+                <div class="nr-reflines-list" id="nr-reflines-list"></div>
+                <button type="button" class="nr-link-btn" id="nr-add-refline">+ Add reference line</button>
+              </div>
+            </details>
+
+            <!-- Accordion 5: Conditional Formatting (KPI & Table) -->
+            <details class="nr-fold nr-acc" id="nr-acc-condfmt" hidden>
+              <summary><span>Conditional formatting</span><span class="nr-acc-badge" id="nr-badge-condfmt"></span></summary>
+              <div class="nr-fold-body">
+                <div class="nr-condfmt-list" id="nr-condfmt-list"></div>
+                <button type="button" class="nr-link-btn" id="nr-add-condfmt">+ Add color rule</button>
+              </div>
+            </details>
 
             {% if spec.brand and spec.brand.rules %}
             <details class="nr-fold" id="nr-brand-rules">
@@ -308,6 +431,11 @@
               </div>
               <div class="nr-filter-rows" id="nr-filter-rows"></div>
               <p class="muted small nr-filter-empty" id="nr-filter-empty">No chart filters yet. Add a condition to slice this chart independently of dashboard filters.</p>
+            </div>
+
+            <div class="nr-checks nr-subdivider">
+              <label class="nr-check"><input type="checkbox" id="nr-f-ignore-cf"> Ignore click cross-filters <small class="muted">(fixed baseline)</small></label>
+              <label class="nr-check"><input type="checkbox" id="nr-f-ignore-slicers"> Ignore report slicer bar</label>
             </div>
 
             <details class="nr-fold" id="nr-where-fold">
@@ -339,7 +467,7 @@
         <button type="button" class="nr-icon-btn" id="nr-slicer-close" aria-label="Close filters">×</button>
       </div>
       <div class="nr-drawer-scroll">
-        <p class="muted small" style="margin:0">Add dropdown slicers above this report. Viewers can also click any bar, slice, or point to cross-filter charts.</p>
+        <p class="muted small" style="margin:0">Add multi-select or date-range slicers above this report. Viewers can also click any bar, slice, or row to cross-filter charts.</p>
         <div id="nr-slicer-list" class="nr-slicer-list"></div>
         <form id="nr-slicer-form" class="nr-slicer-form">
           <label class="nr-field">
@@ -354,15 +482,49 @@
             <span>Column</span>
             <select id="nr-sf-col"></select>
           </label>
-          <label class="nr-field">
-            <span>Label <small class="muted">(optional)</small></span>
-            <input type="text" id="nr-sf-label" placeholder="Region">
-          </label>
+          <div class="nr-row-2">
+            <label class="nr-field">
+              <span>Type</span>
+              <select id="nr-sf-type">
+                <option value="multi_select">Multi-select</option>
+                <option value="date_range">Date range</option>
+              </select>
+            </label>
+            <label class="nr-field">
+              <span>Label <small class="muted">(optional)</small></span>
+              <input type="text" id="nr-sf-label" placeholder="Region">
+            </label>
+          </div>
           <button type="submit" class="btn small">+ Add filter</button>
         </form>
       </div>
     </aside>
     {% endif %}
+  </div>
+
+  <!-- Shared floating popover (card overflow menu, slicers, page tab menu, color picker) -->
+  <div class="nr-popover" id="nr-popover" hidden></div>
+
+  <!-- Full-viewport Focus Mode modal -->
+  <div class="nr-focus-backdrop" id="nr-focus-overlay" hidden>
+    <div class="nr-focus-modal" role="dialog" aria-modal="true" aria-labelledby="nr-focus-title">
+      <div class="nr-focus-head">
+        <div class="nr-focus-titles">
+          <h2 id="nr-focus-title"></h2>
+          <p class="nr-card-sub" id="nr-focus-sub" hidden></p>
+        </div>
+        <div class="nr-focus-actions">
+          <div class="nr-seg nr-focus-seg" id="nr-focus-mode" hidden>
+            <button type="button" class="nr-seg-btn active" data-fmode="chart">Chart</button>
+            <button type="button" class="nr-seg-btn" data-fmode="table">Table</button>
+          </div>
+          <button type="button" class="btn small secondary" id="nr-focus-png" hidden>PNG</button>
+          <button type="button" class="btn small secondary" id="nr-focus-csv" hidden>CSV</button>
+          <button type="button" class="nr-icon-btn" id="nr-focus-close" aria-label="Close focus view" title="Close (Esc)">×</button>
+        </div>
+      </div>
+      <div class="nr-focus-stage" id="nr-focus-stage"></div>
+    </div>
   </div>
 </div>
 

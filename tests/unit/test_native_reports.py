@@ -234,3 +234,68 @@ def test_temporal_helper_and_ilike_filter_compilation():
         {"x_axis": "cost_from_usd", "metrics": ["count"], "x_axis_sort_asc": True},
     )
     assert "ORDER BY 1 ASC" in c_hist["sql"]
+
+
+def test_pro_bi_features_quarter_combo_daterange_in_csv_pages(fresh_db, monkeypatch):
+    # 1. Quarter (P3M) grain + Combo multi-metric + IN comma-separated + Date-range slicer
+    c = nr.compile_chart_sql(
+        "lh.dbo.deals", "combo",
+        {
+            "x_axis": "close_date",
+            "time_grain_sqla": "P3M",
+            "metrics": [
+                {"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Revenue"},
+                {"expressionType": "SQL", "sqlExpression": "SUM(profit) / NULLIF(SUM(amount), 0)", "label": "Margin"},
+            ],
+            "adhoc_filters": [
+                {"expressionType": "SIMPLE", "subject": "region", "operator": "IN", "comparator": "EMEA, APAC", "clause": "WHERE"},
+            ],
+        },
+        extra_filters=[
+            {"table": "lh.dbo.deals", "column": "close_date", "op": ">=", "value": "2026-01-01", "value_type": "date"},
+            {"table": "lh.dbo.deals", "column": "close_date", "op": "<=", "value": "2026-12-31", "value_type": "date"},
+        ],
+    )
+    assert "date_trunc('quarter', \"close_date\")" in c["sql"]
+    assert '"region" IN (\'EMEA\', \'APAC\')' in c["sql"]
+    assert "CAST(\"close_date\" AS DATE) >= DATE '2026-01-01'" in c["sql"]
+    assert "CAST(\"close_date\" AS DATE) <= DATE '2026-12-31'" in c["sql"]
+    assert c["metrics"] == ["Revenue", "Margin"]
+
+    # 2. Pie other_bucket lifts SQL row limit so tail can fold into "Other"
+    cp = nr.compile_chart_sql("lh.dbo.deals", "pie", {"groupby": ["account"], "metric": "count", "row_limit": 5, "other_bucket": True})
+    assert cp["limit"] >= 500
+
+    # 3. CSV export honors column_config label overrides and hidden columns
+    u = _user()
+    did = nr.create_report("ws-1", "Pro Exec", u)
+    cid = nr.create_chart(did, "Deals", "table", "lh.dbo.deals", {
+        "query_mode": "raw",
+        "all_columns": ["internal_id", "account", "amount"],
+        "column_config": {
+            "internal_id": {"visible": False},
+            "account": {"label": "Customer Name"},
+            "amount": {"label": "Deal Value (USD)"},
+        },
+    })
+    from app import dlp, services as svc, tenant
+    monkeypatch.setattr(tenant, "on", lambda k: True)
+    async def _no_dlp(*_a, **_kw):
+        return None
+    monkeypatch.setattr(dlp, "check_download_now", _no_dlp)
+    async def _fake_sql(user, sql, catalog="", limit=1000):
+        return ["internal_id", "account", "amount"], [[1, "Acme", 50000]]
+    monkeypatch.setattr(svc, "run_sql", _fake_sql)
+    fname, raw_csv = asyncio.run(nr.chart_csv(u, "ws-1", did, cid))
+    text = raw_csv.decode("utf-8").splitlines()
+    assert text[0] == "Customer Name,Deal Value (USD)"
+    assert text[1] == "Acme,50000"
+
+    # 4. Multi-page settings & label_colors round-trip through export_definition
+    nr.set_settings(did, {
+        "pages": [{"id": "p1", "title": "Overview", "chart_ids": [cid]}, {"id": "p2", "title": "Detail", "chart_ids": []}],
+        "label_colors": {"Won": "#059669"},
+    })
+    exp = nr.export_definition(did)
+    assert len(exp["settings"]["pages"]) == 2
+    assert exp["settings"]["label_colors"]["Won"] == "#059669"

@@ -1,6 +1,7 @@
-/* Native Poldrix Reports: Apache ECharts renderer, interactive slicers & cross-filtering,
-   streamlined 3-tab live Chart Inspector (0ms format preview + debounced query preview + lossless patching),
-   inline card title editing, and instant-cache drag & resize 12-col grid. */
+/* Native Poldrix Reports: zero-iframe Apache ECharts BI engine, 3-tab Pro Chart Inspector
+   (0ms live preview + debounced SQL preview + lossless patching), Combo & Dual Y-axis,
+   Reference Lines, Table Column Overrides / Totals / Conditional Formatting, Multi-Page Tabs,
+   Multi-Select & Date-Range Slicers with URL sync, Focus Mode, Show-as-Table, and PNG/CSV export. */
 (function () {
   "use strict";
 
@@ -17,10 +18,12 @@
   let editMode = canWrite && shell.dataset.edit === "1";
   const echartsById = new Map();     // chartId -> echarts instance
   const dataCache = new Map();       // chartId -> last query result
+  const tableViewIds = new Set();    // chartIds currently toggled to inline "Show as table"
   const crossFilters = [];           // [{sourceId, column, value, table, grain}]
-  const slicerValues = new Map();    // slicerKey -> selected value
+  const slicerState = new Map();     // slicerKey -> {type, values?: string[], preset?: string, from?: string, to?: string}
   const colCache = new Map();        // table -> {columns, measures}
   const filterValCache = new Map();  // table::col -> values[]
+  let activePageId = null;
   let refreshTimer = null;
   let lastRefreshAt = null;
   let liveTickTimer = null;
@@ -29,26 +32,22 @@
     "#0f7b6c", "#2563eb", "#d97706", "#dc2626", "#7c3aed",
     "#0891b2", "#059669", "#ea580c", "#db2777", "#4f46e5"
   ];
-
-  const AGG_LABELS = [
-    ["SUM", "Sum"],
-    ["AVG", "Avg"],
-    ["COUNT", "Count"],
-    ["COUNT_DISTINCT", "Distinct"],
-    ["MAX", "Max"],
-    ["MIN", "Min"],
+  const BI_PRESET_COLORS = [
+    "#0f7b6c", "#059669", "#2563eb", "#7c3aed", "#d97706", "#dc2626", "#0891b2", "#475569"
   ];
-
+  const AGG_LABELS = [
+    ["SUM", "Sum"], ["AVG", "Avg"], ["COUNT", "Count"],
+    ["COUNT_DISTINCT", "Distinct"], ["MAX", "Max"], ["MIN", "Min"],
+  ];
   const FILTER_OPS = [
-    ["==", "is"],
-    ["!=", "is not"],
-    [">", ">"],
-    [">=", "≥"],
-    ["<", "<"],
-    ["<=", "≤"],
-    ["ILIKE", "contains"],
-    ["IS NULL", "is empty"],
-    ["IS NOT NULL", "not empty"],
+    ["==", "is"], ["!=", "is not"], ["IN", "is one of"],
+    [">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"],
+    ["ILIKE", "contains"], ["IS NULL", "is empty"], ["IS NOT NULL", "not empty"],
+  ];
+  const COND_OPS = [[">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"], ["==", "="]];
+  const DATE_PRESETS = [
+    ["all", "All time"], ["last_7d", "Last 7d"], ["last_30d", "Last 30d"],
+    ["last_90d", "Last 90d"], ["mtd", "MTD"], ["qtd", "QTD"], ["ytd", "YTD"], ["this_year", "This year"],
   ];
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -164,8 +163,9 @@
     const m = s.match(ISO_DATE_RE);
     if (!m) return s;
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const yr = m[1], mo = months[parseInt(m[2], 10) - 1] || m[2], dy = parseInt(m[3], 10);
+    const yr = m[1], moIdx = parseInt(m[2], 10) - 1, mo = months[moIdx] || m[2], dy = parseInt(m[3], 10);
     if (grain === "P1Y") return yr;
+    if (grain === "P3M") return `Q${Math.floor(moIdx / 3) + 1} ${yr}`;
     if (grain === "P1M") return `${mo} ${yr}`;
     if (grain === "P1D" || grain === "P1W") return `${mo} ${dy}, ${yr}`;
     if (grain === "PT1H") return `${mo} ${dy} ${m[4] || "00"}:00`;
@@ -175,18 +175,157 @@
     return s;
   }
 
-  function activeFiltersFor(chartId) {
+  function isoDate(d) {
+    return d.toISOString().slice(0, 10);
+  }
+
+  function resolveDatePreset(preset) {
+    const now = new Date();
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    if (!preset || preset === "all") return { from: "", to: "" };
+    const to = isoDate(today);
+    if (preset === "last_7d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 7); return { from: isoDate(f), to }; }
+    if (preset === "last_30d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 30); return { from: isoDate(f), to }; }
+    if (preset === "last_90d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 90); return { from: isoDate(f), to }; }
+    if (preset === "mtd") return { from: isoDate(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))), to };
+    if (preset === "qtd") {
+      const qm = Math.floor(today.getUTCMonth() / 3) * 3;
+      return { from: isoDate(new Date(Date.UTC(today.getUTCFullYear(), qm, 1))), to };
+    }
+    if (preset === "ytd" || preset === "this_year") return { from: `${today.getUTCFullYear()}-01-01`, to };
+    return { from: "", to: "" };
+  }
+
+  // ── Shared Floating Popover ───────────────────────────────────────────────
+
+  const popover = document.getElementById("nr-popover");
+  let popoverAnchor = null;
+
+  function closePopover() {
+    if (!popover || popover.hidden) return;
+    popover.hidden = true;
+    popover.innerHTML = "";
+    popoverAnchor = null;
+  }
+
+  function openPopover(anchorEl, buildFn) {
+    if (!popover) return;
+    if (popoverAnchor === anchorEl && !popover.hidden) {
+      closePopover();
+      return;
+    }
+    popoverAnchor = anchorEl;
+    popover.innerHTML = "";
+    buildFn(popover);
+    popover.hidden = false;
+
+    if (window.innerWidth > 699 && anchorEl) {
+      const r = anchorEl.getBoundingClientRect();
+      const pw = popover.offsetWidth || 220;
+      const ph = popover.offsetHeight || 180;
+      let left = r.left;
+      if (left + pw > window.innerWidth - 10) left = Math.max(10, r.right - pw);
+      let top = r.bottom + 5;
+      if (top + ph > window.innerHeight - 10) top = Math.max(10, r.top - ph - 5);
+      popover.style.left = `${Math.round(left)}px`;
+      popover.style.top = `${Math.round(top)}px`;
+    }
+  }
+
+  document.addEventListener("pointerdown", (e) => {
+    if (!popover || popover.hidden) return;
+    if (popover.contains(e.target) || (popoverAnchor && popoverAnchor.contains(e.target))) return;
+    closePopover();
+  });
+
+  function openColorPicker(anchorEl, curColor, onPick) {
+    openPopover(anchorEl, (pop) => {
+      const swatches = [...new Set([...palette(), ...BI_PRESET_COLORS])].slice(0, 14);
+      const grid = document.createElement("div");
+      grid.className = "nr-pop-swatches";
+      swatches.forEach((hex) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nr-swatch-opt";
+        b.style.background = hex;
+        b.title = hex;
+        b.onclick = () => { onPick(hex); closePopover(); };
+        grid.append(b);
+      });
+      const foot = document.createElement("div");
+      foot.className = "nr-pop-custom-col";
+      const inp = document.createElement("input");
+      inp.type = "color";
+      inp.value = (curColor && /^#[0-9a-f]{6}$/i.test(curColor)) ? curColor : "#0f7b6c";
+      inp.oninput = () => onPick(inp.value);
+      const rst = document.createElement("button");
+      rst.type = "button";
+      rst.className = "nr-link-btn";
+      rst.textContent = "Reset";
+      rst.onclick = () => { onPick(""); closePopover(); };
+      foot.append(inp, rst);
+      pop.append(grid, foot);
+    });
+  }
+
+  // ── Filter State, URL Sync & Cross-Filters ────────────────────────────────
+
+  function hydrateFiltersFromUrl() {
+    try {
+      const raw = new URLSearchParams(window.location.search).get("nr_f");
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object") {
+        for (const [k, v] of Object.entries(obj)) {
+          if (v && typeof v === "object") slicerState.set(k, v);
+        }
+      }
+    } catch (_e) {}
+  }
+
+  function syncFiltersToUrl() {
+    try {
+      const active = {};
+      for (const [k, st] of slicerState.entries()) {
+        if (st.type === "date_range" && (st.from || st.to || (st.preset && st.preset !== "all"))) {
+          active[k] = st;
+        } else if (Array.isArray(st.values) && st.values.length) {
+          active[k] = st;
+        }
+      }
+      const url = new URL(window.location.href);
+      if (Object.keys(active).length) url.searchParams.set("nr_f", JSON.stringify(active));
+      else url.searchParams.delete("nr_f");
+      window.history.replaceState(null, "", url.toString());
+    } catch (_e) {}
+  }
+
+  function activeFiltersFor(chartId, chartOverride = null) {
+    const chart = chartOverride || (spec.charts || {})[String(chartId)] || {};
+    const p = chart.params || {};
     const out = [];
-    for (const f of (spec.settings && spec.settings.filters) || []) {
-      const key = `${f.table}::${f.column}`;
-      const val = slicerValues.get(key);
-      if (val !== undefined && val !== "") {
-        out.push({ table: f.table, column: f.column, op: "=", value: val });
+    if (!p.ignore_slicers) {
+      for (const f of (spec.settings && spec.settings.filters) || []) {
+        const key = `${f.table}::${f.column}`;
+        const st = slicerState.get(key);
+        if (!st) continue;
+        if (f.type === "date_range" || st.type === "date_range") {
+          const range = (st.preset && st.preset !== "custom" && st.preset !== "all")
+            ? resolveDatePreset(st.preset) : { from: st.from || "", to: st.to || "" };
+          if (range.from) out.push({ table: f.table, column: f.column, op: ">=", value: range.from, value_type: "date" });
+          if (range.to) out.push({ table: f.table, column: f.column, op: "<=", value: range.to, value_type: "date" });
+        } else if (Array.isArray(st.values) && st.values.length) {
+          out.push(st.values.length === 1
+            ? { table: f.table, column: f.column, op: "=", value: st.values[0] }
+            : { table: f.table, column: f.column, op: "IN", value: st.values });
+        }
       }
     }
-    for (const cf of crossFilters) {
-      if (String(cf.sourceId) !== String(chartId)) {
-        out.push({ table: cf.table, column: cf.column, op: "=", value: cf.value, grain: cf.grain || "" });
+    if (!p.ignore_cross_filters) {
+      for (const cf of crossFilters) {
+        if (String(cf.sourceId) !== String(chartId)) {
+          out.push({ table: cf.table, column: cf.column, op: "=", value: cf.value, grain: cf.grain || "" });
+        }
       }
     }
     return out;
@@ -211,7 +350,15 @@
     loadAllCharts(true);
   }
 
-  // ── Filter & Cross-Filter Bar ─────────────────────────────────────────────
+  // ── Filter & Slicer Bar (Multi-Select + Date Range) ───────────────────────
+
+  let slicerApplyTimer = null;
+  function scheduleSlicerApply() {
+    syncFiltersToUrl();
+    renderFilterBar();
+    if (slicerApplyTimer) clearTimeout(slicerApplyTimer);
+    slicerApplyTimer = setTimeout(() => loadAllCharts(true), 180);
+  }
 
   async function renderFilterBar() {
     const bar = document.getElementById("nr-filter-bar");
@@ -224,31 +371,33 @@
     bar.hidden = !hasAnything;
     if (!hasAnything) return;
 
-    const sig = JSON.stringify(configured);
-    if (slicersEl.dataset.sig !== sig) {
-      slicersEl.dataset.sig = sig;
-      slicersEl.innerHTML = "";
-      for (const f of configured) {
-        const key = `${f.table}::${f.column}`;
-        const wrap = document.createElement("div");
-        wrap.className = "nr-slicer";
-        const lbl = document.createElement("label");
-        lbl.textContent = f.label || humanize(f.column);
-        const sel = document.createElement("select");
-        sel.innerHTML = `<option value="">All</option>`;
-        sel.addEventListener("change", () => {
-          slicerValues.set(key, sel.value);
-          renderFilterBar();
-          loadAllCharts(true);
-        });
-        wrap.append(lbl, sel);
-        slicersEl.append(wrap);
-        fetchFilterValues(f.table, f.column).then((vals) => {
-          const cur = slicerValues.get(key) || "";
-          sel.innerHTML = `<option value="">All</option>` +
-            vals.map((v) => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}>${esc(v)}</option>`).join("");
-        });
+    slicersEl.innerHTML = "";
+    for (const f of configured) {
+      const key = `${f.table}::${f.column}`;
+      const isDate = f.type === "date_range";
+      const st = slicerState.get(key) || (isDate ? { type: "date_range", preset: "all", from: "", to: "" } : { type: "multi_select", values: [] });
+
+      let valLabel = "All";
+      let isActive = false;
+      if (isDate) {
+        if (st.preset && st.preset !== "all" && st.preset !== "custom") {
+          valLabel = (DATE_PRESETS.find(([k]) => k === st.preset) || [, st.preset])[1];
+          isActive = true;
+        } else if (st.from || st.to) {
+          valLabel = `${st.from || "…"} – ${st.to || "…"}`;
+          isActive = true;
+        }
+      } else if (Array.isArray(st.values) && st.values.length) {
+        isActive = true;
+        valLabel = st.values.length === 1 ? String(st.values[0]) : `${st.values[0]} +${st.values.length - 1}`;
       }
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "nr-slicer-btn" + (isActive ? " is-active" : "");
+      btn.innerHTML = `<span class="nr-slicer-lbl">${esc(f.label || humanize(f.column))}:</span><span class="nr-slicer-val">${esc(valLabel)}</span><span class="nr-slicer-caret">▾</span>`;
+      btn.onclick = () => isDate ? openDateSlicerPopover(btn, f, key) : openMultiSlicerPopover(btn, f, key);
+      slicersEl.append(btn);
     }
 
     chipsEl.innerHTML = "";
@@ -270,14 +419,135 @@
       chipsEl.append(chip);
     }
 
-    const anyActive = crossFilters.length > 0 || [...slicerValues.values()].some((v) => v !== "");
-    clearBtn.hidden = !anyActive;
+    let anySlicer = false;
+    for (const st of slicerState.values()) {
+      if ((st.type === "date_range" && (st.from || st.to || (st.preset && st.preset !== "all"))) ||
+          (Array.isArray(st.values) && st.values.length)) {
+        anySlicer = true;
+        break;
+      }
+    }
+    clearBtn.hidden = !(crossFilters.length > 0 || anySlicer);
+  }
+
+  function openMultiSlicerPopover(anchorEl, f, key) {
+    openPopover(anchorEl, (pop) => {
+      pop.innerHTML = `<div class="muted small" style="padding:10px">Loading values…</div>`;
+      fetchFilterValues(f.table, f.column).then((vals) => {
+        if (popoverAnchor !== anchorEl || popover.hidden) return;
+        pop.innerHTML = "";
+        const st = slicerState.get(key) || { type: "multi_select", values: [] };
+        const sel = new Set((st.values || []).map(String));
+
+        let searchVal = "";
+        if (vals.length > 6) {
+          const srch = document.createElement("input");
+          srch.type = "search";
+          srch.className = "nr-pop-search";
+          srch.placeholder = `Search ${humanize(f.column)}…`;
+          srch.oninput = () => { searchVal = srch.value.trim().toLowerCase(); drawList(); };
+          pop.append(srch);
+          requestAnimationFrame(() => srch.focus());
+        }
+
+        const bar = document.createElement("div");
+        bar.className = "nr-pop-bar";
+        const cntEl = document.createElement("span");
+        cntEl.className = "muted";
+        const actions = document.createElement("span");
+        actions.style.display = "inline-flex";
+        actions.style.gap = "8px";
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "nr-link-btn";
+        allBtn.textContent = "All";
+        const clrBtn = document.createElement("button");
+        clrBtn.type = "button";
+        clrBtn.className = "nr-link-btn";
+        clrBtn.textContent = "Clear";
+        actions.append(allBtn, clrBtn);
+        bar.append(cntEl, actions);
+        pop.append(bar);
+
+        const list = document.createElement("div");
+        list.className = "nr-pop-list";
+        pop.append(list);
+
+        function commit() {
+          slicerState.set(key, { type: "multi_select", values: [...sel] });
+          cntEl.textContent = sel.size ? `${sel.size} selected` : "All";
+          scheduleSlicerApply();
+        }
+        allBtn.onclick = () => { sel.clear(); drawList(); commit(); };
+        clrBtn.onclick = () => { sel.clear(); drawList(); commit(); };
+
+        function drawList() {
+          cntEl.textContent = sel.size ? `${sel.size} selected` : "All";
+          const shown = searchVal ? vals.filter((v) => String(v).toLowerCase().includes(searchVal)) : vals;
+          list.innerHTML = "";
+          if (!shown.length) {
+            list.innerHTML = `<div class="muted small" style="padding:8px;text-align:center">No matches</div>`;
+            return;
+          }
+          shown.forEach((v) => {
+            const sv = String(v);
+            const lbl = document.createElement("label");
+            lbl.className = "nr-pop-chk";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = sel.has(sv);
+            cb.onchange = () => {
+              if (cb.checked) sel.add(sv); else sel.delete(sv);
+              commit();
+            };
+            const txt = document.createElement("span");
+            txt.textContent = sv;
+            lbl.append(cb, txt);
+            list.append(lbl);
+          });
+        }
+        drawList();
+      });
+    });
+  }
+
+  function openDateSlicerPopover(anchorEl, f, key) {
+    openPopover(anchorEl, (pop) => {
+      const st = slicerState.get(key) || { type: "date_range", preset: "all", from: "", to: "" };
+      const presetsWrap = document.createElement("div");
+      presetsWrap.className = "nr-pop-presets";
+      DATE_PRESETS.forEach(([pk, plbl]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nr-pop-preset" + ((st.preset || "all") === pk ? " active" : "");
+        b.textContent = plbl;
+        b.onclick = () => {
+          const r = resolveDatePreset(pk);
+          slicerState.set(key, { type: "date_range", preset: pk, from: r.from, to: r.to });
+          closePopover();
+          scheduleSlicerApply();
+        };
+        presetsWrap.append(b);
+      });
+      const dates = document.createElement("div");
+      dates.className = "nr-pop-dates";
+      dates.innerHTML = `<label>From<input type="date" id="nr-pop-dfrom" value="${esc(st.from || "")}"></label><label>To<input type="date" id="nr-pop-dto" value="${esc(st.to || "")}"></label>`;
+      const df = dates.querySelector("#nr-pop-dfrom");
+      const dt = dates.querySelector("#nr-pop-dto");
+      const onCustom = () => {
+        slicerState.set(key, { type: "date_range", preset: (df.value || dt.value) ? "custom" : "all", from: df.value, to: dt.value });
+        scheduleSlicerApply();
+      };
+      df.onchange = onCustom;
+      dt.onchange = onCustom;
+      pop.append(presetsWrap, dates);
+    });
   }
 
   document.getElementById("nr-clear-filters")?.addEventListener("click", () => {
     crossFilters.length = 0;
-    slicerValues.clear();
-    document.querySelectorAll("#nr-slicers select").forEach((s) => { s.value = ""; });
+    slicerState.clear();
+    syncFiltersToUrl();
     renderFilterBar();
     loadAllCharts(true);
   });
@@ -297,6 +567,167 @@
     }
   }
 
+  // ── Multi-Page Report Tabs ────────────────────────────────────────────────
+
+  function getPages() {
+    const raw = spec.settings && Array.isArray(spec.settings.pages) ? spec.settings.pages : [];
+    const allIds = Object.keys(spec.charts || {}).map(Number);
+    if (!raw.length) {
+      return [{ id: "p1", title: "Page 1", chart_ids: allIds, _implicit: true }];
+    }
+    const assigned = new Set();
+    const pages = raw.map((pg, idx) => {
+      const cids = (pg.chart_ids || []).map(Number).filter((id) => spec.charts && spec.charts[String(id)]);
+      cids.forEach((id) => assigned.add(id));
+      return { id: String(pg.id || `p${idx + 1}`), title: String(pg.title || `Page ${idx + 1}`), chart_ids: cids };
+    });
+    // Safety net: any chart not explicitly listed on a page appears on Page 1
+    allIds.forEach((id) => { if (!assigned.has(id) && pages.length) pages[0].chart_ids.push(id); });
+    return pages;
+  }
+
+  function ensureActivePage() {
+    const pages = getPages();
+    if (!activePageId || !pages.some((p) => p.id === activePageId)) {
+      activePageId = pages[0].id;
+    }
+    return pages;
+  }
+
+  function renderPageBar() {
+    const bar = document.getElementById("nr-page-bar");
+    const tabsEl = document.getElementById("nr-page-tabs");
+    if (!bar || !tabsEl) return;
+    const pages = ensureActivePage();
+    const showBar = pages.length > 1 || canWrite;
+    bar.hidden = !showBar;
+    if (!showBar) return;
+
+    tabsEl.innerHTML = "";
+    pages.forEach((pg, idx) => {
+      const isAct = pg.id === activePageId;
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "nr-page-tab" + (isAct ? " active" : "");
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(isAct));
+      const lbl = document.createElement("span");
+      lbl.textContent = pg.title;
+      tab.append(lbl);
+
+      tab.onclick = () => {
+        if (pg.id === activePageId) return;
+        if (editState) closeDrawers(true);
+        activePageId = pg.id;
+        renderCanvas(true);
+      };
+
+      if (canWrite) {
+        tab.ondblclick = (e) => {
+          e.stopPropagation();
+          startInlinePageRename(tab, lbl, pg);
+        };
+        if (isAct && pages.length >= 1) {
+          const caret = document.createElement("span");
+          caret.className = "nr-page-tab-caret";
+          caret.textContent = "▾";
+          caret.title = "Page options";
+          caret.onclick = (e) => {
+            e.stopPropagation();
+            openPageMenu(caret, pg, idx, pages);
+          };
+          tab.append(caret);
+        }
+      }
+      tabsEl.append(tab);
+    });
+  }
+
+  function startInlinePageRename(tabEl, lblEl, pg) {
+    if (tabEl.querySelector(".nr-page-inline")) return;
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "nr-page-inline";
+    inp.value = pg.title;
+    inp.maxLength = 60;
+    lblEl.hidden = true;
+    tabEl.insertBefore(inp, lblEl);
+    inp.focus();
+    inp.select();
+    let done = false;
+    function commit(ok) {
+      if (done) return;
+      done = true;
+      const nextTitle = inp.value.trim() || pg.title;
+      inp.remove();
+      lblEl.hidden = false;
+      if (!ok || nextTitle === pg.title) return;
+      const pages = getPages().map((p) => ({ id: p.id, title: p.id === pg.id ? nextTitle : p.title, chart_ids: p.chart_ids }));
+      saveLayout({ pages });
+    }
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); commit(true); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commit(false); }
+    };
+    inp.onblur = () => commit(true);
+  }
+
+  function openPageMenu(anchorEl, pg, idx, pages) {
+    openPopover(anchorEl, (pop) => {
+      const addItem = (txt, fn, cls = "") => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nr-pop-item" + (cls ? " " + cls : "");
+        b.textContent = txt;
+        b.onclick = () => { closePopover(); fn(); };
+        pop.append(b);
+      };
+      addItem("Rename page", () => {
+        const actTab = document.querySelector(".nr-page-tab.active");
+        if (actTab) startInlinePageRename(actTab, actTab.querySelector("span"), pg);
+      });
+      if (idx > 0) {
+        addItem("Move left", () => {
+          const next = pages.map((p) => ({ id: p.id, title: p.title, chart_ids: p.chart_ids }));
+          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+          saveLayout({ pages: next });
+        });
+      }
+      if (idx < pages.length - 1) {
+        addItem("Move right", () => {
+          const next = pages.map((p) => ({ id: p.id, title: p.title, chart_ids: p.chart_ids }));
+          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+          saveLayout({ pages: next });
+        });
+      }
+      if (pages.length > 1) {
+        const sep = document.createElement("div");
+        sep.className = "nr-pop-sep";
+        pop.append(sep);
+        addItem("Delete page", () => {
+          const remaining = pages.filter((p) => p.id !== pg.id).map((p) => ({ id: p.id, title: p.title, chart_ids: p.chart_ids.slice() }));
+          // Move any charts on deleted page to the first remaining page rather than losing them
+          if (remaining.length && pg.chart_ids.length) {
+            pg.chart_ids.forEach((cid) => { if (!remaining[0].chart_ids.includes(cid)) remaining[0].chart_ids.push(cid); });
+          }
+          activePageId = remaining[0].id;
+          saveLayout({ pages: remaining });
+        }, "danger");
+      }
+    });
+  }
+
+  document.getElementById("nr-page-add")?.addEventListener("click", async () => {
+    const pages = getPages().map((p) => ({ id: p.id, title: p.title, chart_ids: p.chart_ids }));
+    const newId = "p" + (Date.now() % 100000);
+    const newTitle = `Page ${pages.length + 1}`;
+    pages.push({ id: newId, title: newTitle, chart_ids: [] });
+    activePageId = newId;
+    await saveLayout({ pages });
+    const actTab = document.querySelector(".nr-page-tab.active");
+    if (actTab) startInlinePageRename(actTab, actTab.querySelector("span"), pages[pages.length - 1]);
+  });
+
   // ── Canvas Rendering ──────────────────────────────────────────────────────
 
   function unitHeightPx(hUnits, vizType) {
@@ -313,8 +744,16 @@
     card.style.minHeight = `${pxH}px`;
   }
 
+  function visibleChartIdSet() {
+    const pages = ensureActivePage();
+    const pg = pages.find((p) => p.id === activePageId) || pages[0];
+    if (!pg || pg._implicit) return null; // all charts visible
+    return new Set(pg.chart_ids.map(String));
+  }
+
   function renderCanvas(useWarmCache = false) {
     applyBrand();
+    renderPageBar();
     shell.classList.toggle("nr-edit-mode", editMode);
     const editBar = document.getElementById("nr-edit-bar");
     if (editBar) editBar.hidden = !editMode;
@@ -334,15 +773,10 @@
     const empty = document.getElementById("nr-empty");
     const rows = spec.rows || [];
     const charts = spec.charts || {};
+    const visSet = visibleChartIdSet();
     canvas.innerHTML = "";
 
-    const totalCharts = Object.keys(charts).length;
-    empty.hidden = totalCharts > 0 || (editState && editState.isNew);
-    if (!totalCharts && !(editState && editState.isNew)) {
-      canvas.dataset.nrReady = "true";
-      return;
-    }
-
+    let renderedCount = 0;
     rows.forEach((rowItems, rIdx) => {
       const rowEl = document.createElement("div");
       rowEl.className = "nr-row";
@@ -350,23 +784,33 @@
       wireRowDrop(rowEl, rIdx);
 
       rowItems.forEach((slot) => {
-        const c = charts[String(slot.chart_id)];
+        const sid = String(slot.chart_id);
+        if (visSet && !visSet.has(sid)) return;
+        const c = charts[sid];
         if (!c) return;
         const card = buildCard(c, slot, rIdx);
-        if (editState && !editState.isNew && String(editState.chartId) === String(c.id)) {
+        if (editState && !editState.isNew && String(editState.chartId) === sid) {
           card.classList.add("is-editing");
         }
         rowEl.append(card);
+        renderedCount++;
       });
       if (rowEl.children.length) canvas.append(rowEl);
     });
 
+    empty.hidden = renderedCount > 0 || (editState && editState.isNew);
     renderFilterBar();
+    if (!renderedCount && !(editState && editState.isNew)) {
+      canvas.dataset.nrReady = "true";
+      return;
+    }
     loadAllCharts(useWarmCache ? "cache" : false);
   }
 
   function buildCard(chart, slot, rIdx, isDraft = false) {
     const cid = chart.id;
+    const p = chart.params || {};
+    const isKpi = String(chart.viz_type || "").startsWith("big_number");
     const card = document.createElement("section");
     card.className = "nr-card" + (isDraft ? " is-editing is-draft" : "");
     card.dataset.chartId = String(cid);
@@ -378,11 +822,22 @@
 
     const head = document.createElement("header");
     head.className = "nr-card-head";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "nr-card-title-wrap";
     const titleEl = document.createElement("h3");
     titleEl.className = "nr-card-title";
     titleEl.textContent = chart.name;
     titleEl.title = canWrite ? `${chart.name} (click to rename while editing)` : chart.name;
-    head.append(titleEl);
+    titleWrap.append(titleEl);
+
+    if (!isKpi && p.subtitle) {
+      const subEl = document.createElement("p");
+      subEl.className = "nr-card-sub";
+      subEl.textContent = p.subtitle;
+      titleWrap.append(subEl);
+    }
+    head.append(titleWrap);
 
     if (canWrite && !isDraft) {
       titleEl.addEventListener("click", (e) => {
@@ -411,35 +866,29 @@
         b.title = `Set width to ${w}/12 columns`;
         b.onclick = (e) => {
           e.stopPropagation();
-          if (isDraft) {
-            setDraftSize(card, w, null);
-          } else {
-            setCardWidth(cid, w);
-          }
+          if (isDraft) setDraftSize(card, w, null);
+          else setCardWidth(cid, w);
         };
         wpills.append(b);
       });
       actions.append(wpills);
 
       if (!isDraft) {
-        const editBtn = iconBtn("✎", "Edit chart", () => openChartDrawer(spec.charts[String(cid)] || chart));
-        const dupBtn = iconBtn("⧉", "Duplicate chart", () => duplicateChart(cid));
-        actions.append(editBtn, dupBtn);
+        actions.append(iconBtn("✎", "Edit chart", () => openChartDrawer(spec.charts[String(cid)] || chart)));
       }
     }
 
-    if (!isDraft && canDownload && chart.viz_type !== "markdown" && chart.viz_type !== "note") {
-      const csvBtn = iconBtn("↓", "Download CSV", () => {
-        const flt = activeFiltersFor(cid);
-        const qs = flt.length ? `?filters=${encodeURIComponent(JSON.stringify(flt))}` : "";
-        window.location.href = `${baseUrl}/charts/${cid}/csv${qs}`;
-      });
-      actions.append(csvBtn);
-    }
+    if (!isDraft) {
+      // Focus mode (all viewers + authors)
+      actions.append(iconBtn("⤢", "Focus mode (fullscreen)", () => openFocusModal(spec.charts[String(cid)] || chart)));
 
-    if (canWrite && !isDraft) {
-      const delBtn = iconBtn("×", "Delete chart", () => deleteChart(cid, chart.name), "danger");
-      actions.append(delBtn);
+      // Clean overflow ⋯ menu (Show as table, PNG, CSV, Duplicate, Delete)
+      const moreBtn = iconBtn("⋯", "More options", () => {});
+      moreBtn.onclick = (e) => {
+        e.stopPropagation();
+        openCardMenu(moreBtn, spec.charts[String(cid)] || chart);
+      };
+      actions.append(moreBtn);
     }
 
     head.append(actions);
@@ -462,6 +911,157 @@
 
     return card;
   }
+
+  function openCardMenu(anchorEl, chart) {
+    const cid = String(chart.id);
+    const isMd = chart.viz_type === "markdown" || chart.viz_type === "note";
+    const isTbl = chart.viz_type === "table" || chart.viz_type === "pivot_table_v2";
+    const isEChart = !isMd && !isTbl && !String(chart.viz_type || "").startsWith("big_number");
+
+    openPopover(anchorEl, (pop) => {
+      const add = (label, fn, cls = "") => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nr-pop-item" + (cls ? " " + cls : "");
+        b.textContent = label;
+        b.onclick = () => { closePopover(); fn(); };
+        pop.append(b);
+      };
+      if (!isMd && !isTbl) {
+        const viewingTbl = tableViewIds.has(cid);
+        add(viewingTbl ? "Back to chart" : "Show as table", () => {
+          if (viewingTbl) tableViewIds.delete(cid);
+          else tableViewIds.add(cid);
+          const body = document.getElementById(`nr-body-${cid}`);
+          const d = dataCache.get(cid);
+          if (body && d) renderChartData(body, chart, d);
+        });
+      }
+      if (canDownload && isEChart && echartsById.has(cid)) {
+        add("Export PNG", () => exportChartPng(chart, echartsById.get(cid)));
+      }
+      if (canDownload && !isMd) {
+        add("Export CSV", () => {
+          const flt = activeFiltersFor(cid, chart);
+          const qs = flt.length ? `?filters=${encodeURIComponent(JSON.stringify(flt))}` : "";
+          window.location.href = `${baseUrl}/charts/${cid}/csv${qs}`;
+        });
+      }
+      if (canWrite) {
+        if (pop.children.length) {
+          const sep = document.createElement("div");
+          sep.className = "nr-pop-sep";
+          pop.append(sep);
+        }
+        add("Duplicate", () => duplicateChart(chart.id));
+        add("Delete", () => deleteChart(chart.id, chart.name), "danger");
+      }
+    });
+  }
+
+  function exportChartPng(chart, inst) {
+    if (!inst) return;
+    const card = document.querySelector(`.nr-card[data-chart-id="${chart.id}"]`) || shell;
+    const bg = getComputedStyle(card).backgroundColor || (isDark() ? "#1a2028" : "#ffffff");
+    const url = inst.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: bg });
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${String(chart.name || "chart").replace(/[^A-Za-z0-9._-]+/g, "_")}.png`;
+    a.click();
+  }
+
+  // ── Focus Mode Modal ──────────────────────────────────────────────────────
+
+  let focusChart = null;
+  let focusInst = null;
+  let focusMode = "chart";
+
+  function openFocusModal(chart) {
+    const overlay = document.getElementById("nr-focus-overlay");
+    if (!overlay || !chart) return;
+    focusChart = chart;
+    focusMode = "chart";
+    const isMd = chart.viz_type === "markdown" || chart.viz_type === "note";
+    const isTbl = chart.viz_type === "table" || chart.viz_type === "pivot_table_v2";
+    const isEChart = !isMd && !isTbl && !String(chart.viz_type || "").startsWith("big_number");
+
+    document.getElementById("nr-focus-title").textContent = chart.name || "";
+    const subEl = document.getElementById("nr-focus-sub");
+    const subTxt = (chart.params && (chart.params.subtitle || chart.params.subheader)) || "";
+    subEl.textContent = subTxt;
+    subEl.hidden = !subTxt;
+
+    const seg = document.getElementById("nr-focus-mode");
+    seg.hidden = isMd || isTbl;
+    seg.querySelectorAll("[data-fmode]").forEach((b) => b.classList.toggle("active", b.dataset.fmode === "chart"));
+
+    document.getElementById("nr-focus-png").hidden = !(canDownload && isEChart);
+    document.getElementById("nr-focus-csv").hidden = !(canDownload && !isMd);
+    overlay.hidden = false;
+    renderFocusStage();
+  }
+
+  function renderFocusStage() {
+    const stage = document.getElementById("nr-focus-stage");
+    if (!stage || !focusChart) return;
+    if (focusInst) { try { focusInst.dispose(); } catch (_e) {} focusInst = null; }
+    stage.innerHTML = "";
+    const data = dataCache.get(String(focusChart.id));
+    if (focusChart.viz_type === "markdown" || focusChart.viz_type === "note") {
+      renderMarkdown(stage, (focusChart.params && focusChart.params.markdown) || "");
+      return;
+    }
+    if (!data) {
+      stage.innerHTML = `<div class="nr-nodata">Loading…</div>`;
+      return;
+    }
+    if (focusMode === "table" || focusChart.viz_type === "table") {
+      renderTable(stage, focusChart, data, { isFocus: true });
+      return;
+    }
+    if (focusChart.viz_type === "pivot_table_v2") {
+      renderPivotTable(stage, focusChart, data);
+      return;
+    }
+    if (String(focusChart.viz_type || "").startsWith("big_number")) {
+      renderKpi(stage, focusChart, data, (inst) => { focusInst = inst; });
+      return;
+    }
+    stage.innerHTML = `<div class="nr-chart-box" style="min-height:360px"></div>`;
+    focusInst = echarts.init(stage.querySelector(".nr-chart-box"), null, { renderer: "canvas" });
+    focusInst.setOption(buildEChartOption(focusChart, data), true);
+  }
+
+  function closeFocusModal() {
+    const overlay = document.getElementById("nr-focus-overlay");
+    if (overlay) overlay.hidden = true;
+    if (focusInst) { try { focusInst.dispose(); } catch (_e) {} focusInst = null; }
+    focusChart = null;
+  }
+
+  document.getElementById("nr-focus-close")?.addEventListener("click", closeFocusModal);
+  document.getElementById("nr-focus-overlay")?.addEventListener("click", (e) => {
+    if (e.target.id === "nr-focus-overlay") closeFocusModal();
+  });
+  document.querySelectorAll("#nr-focus-mode [data-fmode]").forEach((b) => {
+    b.addEventListener("click", () => {
+      focusMode = b.dataset.fmode;
+      document.querySelectorAll("#nr-focus-mode [data-fmode]").forEach((x) => x.classList.toggle("active", x === b));
+      document.getElementById("nr-focus-png").hidden = focusMode === "table" || !canDownload;
+      renderFocusStage();
+    });
+  });
+  document.getElementById("nr-focus-png")?.addEventListener("click", () => {
+    if (focusChart && focusInst) exportChartPng(focusChart, focusInst);
+  });
+  document.getElementById("nr-focus-csv")?.addEventListener("click", () => {
+    if (!focusChart) return;
+    const flt = activeFiltersFor(focusChart.id, focusChart);
+    const qs = flt.length ? `?filters=${encodeURIComponent(JSON.stringify(flt))}` : "";
+    window.location.href = `${baseUrl}/charts/${focusChart.id}/csv${qs}`;
+  });
+
+  // ── Inline Card Title & Table Column Header Renaming ──────────────────────
 
   function startInlineTitleEdit(card, titleEl, cid) {
     if (card.querySelector(".nr-title-inline")) return;
@@ -536,6 +1136,73 @@
     inp.addEventListener("blur", () => finish(true));
   }
 
+  function startInlineColHeaderEdit(th, chart, origCol) {
+    if (th.querySelector(".nr-th-inline")) return;
+    const cid = String(chart.id);
+    const curCfg = (chart.params && chart.params.column_config && chart.params.column_config[origCol]) || {};
+    const curLabel = curCfg.label || origCol;
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "nr-th-inline";
+    inp.value = curLabel;
+    inp.placeholder = origCol;
+    inp.maxLength = 120;
+    const prevText = th.textContent;
+    th.textContent = "";
+    th.append(inp);
+    inp.focus();
+    inp.select();
+
+    const isDrawerForThis = editState && !editState.isNew && String(editState.chartId) === cid;
+    let done = false;
+    async function finish(commit) {
+      if (done) return;
+      done = true;
+      const val = inp.value.trim();
+      inp.remove();
+      if (!commit) { th.textContent = prevText; return; }
+      const nextLabel = (val && val !== origCol) ? val : "";
+      if (isDrawerForThis) {
+        editState.colConfigs[origCol] = { ...(editState.colConfigs[origCol] || {}), label: nextLabel || undefined };
+        if (!nextLabel) delete editState.colConfigs[origCol].label;
+        renderColumnsConfigUI();
+        triggerLivePreview();
+        return;
+      }
+      // Save directly via PUT
+      const liveChart = spec.charts[cid] || chart;
+      const nextParams = deepClone(liveChart.params || {});
+      nextParams.column_config = nextParams.column_config || {};
+      nextParams.column_config[origCol] = { ...(nextParams.column_config[origCol] || {}) };
+      if (nextLabel) nextParams.column_config[origCol].label = nextLabel;
+      else delete nextParams.column_config[origCol].label;
+      try {
+        const r = await fetch(`${baseUrl}/charts/${cid}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ params: nextParams }),
+        });
+        const d = await r.json();
+        if (r.ok && d.chart) {
+          spec.charts[cid] = d.chart;
+          const body = document.getElementById(`nr-body-${cid}`);
+          if (body && dataCache.has(cid)) renderTable(body, d.chart, dataCache.get(cid));
+          toast(`Column header updated`);
+        } else {
+          th.textContent = prevText;
+        }
+      } catch (_e) {
+        th.textContent = prevText;
+      }
+    }
+    inp.onclick = (e) => e.stopPropagation();
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+    };
+    inp.onblur = () => finish(true);
+  }
+
   function iconBtn(txt, title, onClick, extraCls = "") {
     const b = document.createElement("button");
     b.type = "button";
@@ -551,7 +1218,8 @@
 
   async function loadAllCharts(mode) {
     const canvas = document.getElementById("nr-canvas");
-    const ids = Object.keys(spec.charts || {});
+    const visSet = visibleChartIdSet();
+    const ids = Object.keys(spec.charts || {}).filter((id) => !visSet || visSet.has(id));
     if (!ids.length) {
       canvas.dataset.nrReady = "true";
       return;
@@ -584,7 +1252,7 @@
       body.innerHTML = `<div class="nr-skel"></div>`;
     }
 
-    const filters = activeFiltersFor(cid);
+    const filters = activeFiltersFor(cid, chart);
     const card = body.closest(".nr-card");
     if (card) card.classList.toggle("is-filtered", crossFilters.some((f) => String(f.sourceId) === String(cid)));
 
@@ -616,113 +1284,159 @@
     }
   }
 
+  // ── Conditional Formatting Evaluator ──────────────────────────────────────
+
+  function evalCondRules(rules, val, colName = null) {
+    if (val == null || val === "" || !Array.isArray(rules) || !rules.length) return null;
+    const n = Number(val);
+    if (isNaN(n)) return null;
+    for (const rule of rules) {
+      if (!rule || rule.targetValue === "" || rule.targetValue == null) continue;
+      if (colName !== null && rule.column && rule.column !== colName) continue;
+      const t = Number(rule.targetValue);
+      if (isNaN(t)) continue;
+      const op = rule.operator;
+      const hit = (op === ">" && n > t) || (op === ">=" && n >= t) || (op === "<" && n < t) ||
+                  (op === "<=" && n <= t) || ((op === "==" || op === "=") && n === t);
+      if (hit && rule.colorScheme) return rule;
+    }
+    return null;
+  }
+
   // ── Visual Renderers (KPI, Table, Pivot, Markdown, ECharts) ───────────────
 
-  function renderChartData(body, chart, data) {
-    const viz = chart.viz_type || "table";
+  function renderKpi(body, chart, data, registerInst) {
+    const viz = chart.viz_type || "big_number_total";
     const p = chart.params || {};
     const rows = (data && data.rows) || [];
     const cols = (data && data.columns) || [];
+    const hasTrend = viz === "big_number" && cols.length >= 2 && rows.length > 0;
+    const val = hasTrend ? rows[rows.length - 1][1] : (rows.length && rows[0].length ? rows[0][0] : null);
+    const valCol = hasTrend ? cols[1] : cols[0];
+    const mFmt = p.y_axis_format || (data.measure_formats && valCol && data.measure_formats[valCol]);
+    const fmt = makeFormatter(mFmt, p.currency_format);
+
+    const hitRule = evalCondRules(p.conditional_formatting, val, null);
+    const valColor = hitRule ? hitRule.colorScheme : "";
+
+    let deltaHtml = "";
+    const lag = Number(p.compare_lag || 0);
+    if (hasTrend && lag > 0 && rows.length > lag) {
+      const prev = Number(rows[rows.length - 1 - lag][1]);
+      const cur = Number(val);
+      if (!isNaN(prev) && !isNaN(cur) && prev !== 0) {
+        const pct = ((cur - prev) / Math.abs(prev)) * 100;
+        const sign = pct >= 0 ? "+" : "";
+        const good = p.invert_delta_color ? (pct <= 0) : (pct >= 0);
+        deltaHtml = `<div class="nr-kpi-delta ${good ? "up" : "down"}">${sign}${pct.toFixed(1)}% ${esc(p.compare_suffix || "")}</div>`;
+      }
+    }
+
+    let goalHtml = "";
+    if (p.kpi_target != null && p.kpi_target !== "" && val != null && !isNaN(Number(val))) {
+      const target = Number(p.kpi_target);
+      if (target !== 0) {
+        const pct = Math.max(0, Math.min(100, (Number(val) / target) * 100));
+        const rawPct = Math.round((Number(val) / target) * 100);
+        goalHtml = `<div class="nr-kpi-goal">
+          <div class="nr-kpi-goal-meta"><span>${esc(p.kpi_target_label || "Goal")}: ${esc(fmt(target))}</span><b>${rawPct}%</b></div>
+          <div class="nr-kpi-goal-track"><div class="nr-kpi-goal-fill" style="width:${pct}%"></div></div>
+        </div>`;
+      }
+    }
+
+    const subTxt = p.subheader || p.subtitle || "";
+    body.innerHTML = `<div class="nr-kpi${hasTrend ? " has-spark" : ""}">
+      <div class="nr-kpi-val" title="${esc(val)}"${valColor ? ` style="color:${esc(valColor)}"` : ""}>${esc(fmt(val))}</div>
+      ${deltaHtml}
+      ${goalHtml}
+      ${subTxt ? `<div class="nr-kpi-sub">${esc(subTxt)}</div>` : ""}
+      ${hasTrend && rows.length > 1 ? `<div class="nr-spark"></div>` : ""}
+    </div>`;
+
+    if (hasTrend && rows.length > 1) {
+      const sparkEl = body.querySelector(".nr-spark");
+      const inst = echarts.init(sparkEl, null, { renderer: "canvas" });
+      if (registerInst) registerInst(inst);
+      const grain = p.time_grain_sqla || "";
+      const color = valColor || palette()[0];
+      inst.setOption({
+        tooltip: {
+          trigger: "axis",
+          formatter: (items) => {
+            const it = items[0];
+            return it ? `${esc(it.axisValueLabel)}<br><b>${esc(fmt(it.value))}</b>` : "";
+          },
+        },
+        grid: { left: 2, right: 2, top: 4, bottom: 2 },
+        xAxis: { type: "category", show: false, data: rows.map((r) => fmtDateLabel(r[0], grain)) },
+        yAxis: { type: "value", show: false, scale: true },
+        series: [{
+          type: "line", showSymbol: false, smooth: 0.2,
+          lineStyle: { width: 2, color },
+          areaStyle: { color, opacity: 0.14 },
+          data: rows.map((r) => r[1] == null ? null : Number(r[1])),
+        }],
+      });
+    }
+  }
+
+  function renderChartData(body, chart, data) {
+    const cid = String(chart.id);
+    const viz = chart.viz_type || "table";
+    const p = chart.params || {};
+    const rows = (data && data.rows) || [];
 
     if (viz === "markdown" || viz === "note") {
-      disposeChart(chart.id);
+      disposeChart(cid);
       renderMarkdown(body, p.markdown || "");
       return;
     }
 
+    // Inline "Show as table" toggle on any non-table chart!
+    if (tableViewIds.has(cid) && viz !== "table" && viz !== "pivot_table_v2") {
+      disposeChart(cid);
+      body.innerHTML = `<div class="nr-tbl-mode-bar"><span>Viewing chart data as table</span><button type="button" class="nr-link-btn" id="nr-back-chart-${cid}">← Back to chart</button></div><div class="nr-tbl-host" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column"></div>`;
+      body.querySelector(`#nr-back-chart-${cid}`).onclick = () => {
+        tableViewIds.delete(cid);
+        renderChartData(body, chart, data);
+      };
+      renderTable(body.querySelector(".nr-tbl-host"), chart, data);
+      return;
+    }
+
     if (viz.startsWith("big_number")) {
-      const hasTrend = viz === "big_number" && cols.length >= 2 && rows.length > 0;
-      const val = hasTrend ? rows[rows.length - 1][1] : (rows.length && rows[0].length ? rows[0][0] : null);
-      const valCol = hasTrend ? cols[1] : cols[0];
-      const mFmt = p.y_axis_format || (data.measure_formats && valCol && data.measure_formats[valCol]);
-      const fmt = makeFormatter(mFmt, p.currency_format);
-
-      let valColor = "";
-      if (val != null && Array.isArray(p.conditional_formatting)) {
-        const n = Number(val);
-        for (const rule of p.conditional_formatting) {
-          const t = Number(rule.targetValue);
-          const op = rule.operator;
-          const hit = (op === ">" && n > t) || (op === ">=" && n >= t) || (op === "<" && n < t) ||
-                      (op === "<=" && n <= t) || ((op === "==" || op === "=") && n === t);
-          if (hit && rule.colorScheme) { valColor = rule.colorScheme; break; }
-        }
-      }
-
-      let deltaHtml = "";
-      const lag = Number(p.compare_lag || 0);
-      if (hasTrend && lag > 0 && rows.length > lag) {
-        const prev = Number(rows[rows.length - 1 - lag][1]);
-        const cur = Number(val);
-        if (!isNaN(prev) && !isNaN(cur) && prev !== 0) {
-          const pct = ((cur - prev) / Math.abs(prev)) * 100;
-          const sign = pct >= 0 ? "+" : "";
-          deltaHtml = `<div class="nr-kpi-delta ${pct >= 0 ? "up" : "down"}">${sign}${pct.toFixed(1)}% ${esc(p.compare_suffix || "")}</div>`;
-        }
-      }
-
-      disposeChart(chart.id);
-      body.innerHTML = `<div class="nr-kpi${hasTrend ? " has-spark" : ""}">
-        <div class="nr-kpi-val" title="${esc(val)}"${valColor ? ` style="color:${esc(valColor)}"` : ""}>${esc(fmt(val))}</div>
-        ${deltaHtml}
-        ${p.subheader ? `<div class="nr-kpi-sub">${esc(p.subheader)}</div>` : ""}
-        ${hasTrend && rows.length > 1 ? `<div class="nr-spark"></div>` : ""}
-      </div>`;
-
-      if (hasTrend && rows.length > 1) {
-        const sparkEl = body.querySelector(".nr-spark");
-        const inst = echarts.init(sparkEl, null, { renderer: "canvas" });
-        echartsById.set(String(chart.id), inst);
-        const grain = p.time_grain_sqla || "";
-        const color = valColor || palette()[0];
-        inst.setOption({
-          tooltip: {
-            trigger: "axis",
-            formatter: (items) => {
-              const it = items[0];
-              return it ? `${esc(it.axisValueLabel)}<br><b>${esc(fmt(it.value))}</b>` : "";
-            },
-          },
-          grid: { left: 2, right: 2, top: 4, bottom: 2 },
-          xAxis: { type: "category", show: false, data: rows.map((r) => fmtDateLabel(r[0], grain)) },
-          yAxis: { type: "value", show: false, scale: true },
-          series: [{
-            type: "line", showSymbol: false, smooth: 0.2,
-            lineStyle: { width: 2, color },
-            areaStyle: { color, opacity: 0.14 },
-            data: rows.map((r) => r[1] == null ? null : Number(r[1])),
-          }],
-        });
-      }
+      disposeChart(cid);
+      renderKpi(body, chart, data, (inst) => echartsById.set(cid, inst));
       return;
     }
 
     if (viz === "pivot_table_v2") {
-      disposeChart(chart.id);
+      disposeChart(cid);
       renderPivotTable(body, chart, data);
       return;
     }
 
     if (viz === "table") {
-      disposeChart(chart.id);
+      disposeChart(cid);
       renderTable(body, chart, data);
       return;
     }
 
     if (!rows.length) {
-      disposeChart(chart.id);
+      disposeChart(cid);
       body.innerHTML = `<div class="nr-nodata">No data</div>`;
       return;
     }
 
     let box = body.querySelector(".nr-chart-box");
-    let inst = echartsById.get(String(chart.id));
+    let inst = echartsById.get(cid);
     if (!box || !inst) {
-      disposeChart(chart.id);
+      disposeChart(cid);
       body.innerHTML = `<div class="nr-chart-box"></div>`;
       box = body.querySelector(".nr-chart-box");
       inst = echarts.init(box, null, { renderer: "canvas" });
-      echartsById.set(String(chart.id), inst);
+      echartsById.set(cid, inst);
     }
 
     const opt = buildEChartOption(chart, data);
@@ -735,10 +1449,56 @@
       const val = ev.data && typeof ev.data === "object" && ev.data._rawX !== undefined
         ? ev.data._rawX
         : (ev.name || (Array.isArray(ev.value) ? ev.value[0] : null));
-      if (val != null && val !== "") {
+      if (val != null && val !== "" && val !== "Other") {
         toggleCrossFilter(chart.id, dimCol, val, chart.table_ref, p.time_grain_sqla || "");
       }
     });
+  }
+
+  function seriesColorFor(name, idx, p) {
+    const sc = p.series_config && p.series_config[name];
+    if (sc && sc.color) return sc.color;
+    if (p.label_colors && p.label_colors[name]) return p.label_colors[name];
+    const rptCols = spec.settings && spec.settings.label_colors;
+    if (rptCols && rptCols[name]) return rptCols[name];
+    const pal = palette();
+    return pal[idx % pal.length];
+  }
+
+  function buildLegendOption(p, seriesCount, mutedCol) {
+    const orient = p.legendOrientation || (p.show_legend === false ? "off" : "auto");
+    if (orient === "off" || p.show_legend === false) return { show: false, _pos: "off" };
+    if (orient === "auto" && seriesCount <= 1) return { show: false, _pos: "off" };
+    if (orient === "top") return { type: "scroll", top: 0, textStyle: { color: mutedCol, fontSize: 11.5 }, _pos: "top" };
+    if (orient === "right") return { type: "scroll", orient: "vertical", right: 4, top: "middle", textStyle: { color: mutedCol, fontSize: 11.5 }, _pos: "right" };
+    return { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 }, _pos: "bottom" };
+  }
+
+  function buildMarkLine(refLines, isHoriz, fmt) {
+    if (!Array.isArray(refLines) || !refLines.length) return undefined;
+    const data = [];
+    for (const rl of refLines) {
+      if (!rl) continue;
+      const col = rl.color || "#dc2626";
+      const lstyle = { color: col, width: 1.6, type: rl.style || "dashed" };
+      if (rl.value === "avg" || rl.value === "median") {
+        data.push({
+          type: rl.value === "avg" ? "average" : "median",
+          name: rl.label || (rl.value === "avg" ? "Avg" : "Median"),
+          lineStyle: lstyle,
+          label: { formatter: (d) => `${rl.label || (rl.value === "avg" ? "Avg" : "Median")}: ${fmt(d.value)}`, color: col, fontSize: 11 },
+        });
+      } else if (rl.value !== "" && rl.value != null && !isNaN(Number(rl.value))) {
+        const num = Number(rl.value);
+        data.push({
+          [isHoriz ? "xAxis" : "yAxis"]: num,
+          name: rl.label || "",
+          lineStyle: lstyle,
+          label: { formatter: rl.label ? `${rl.label} (${fmt(num)})` : fmt(num), color: col, fontSize: 11 },
+        });
+      }
+    }
+    return data.length ? { silent: true, symbol: ["none", "none"], data } : undefined;
   }
 
   function buildEChartOption(chart, data) {
@@ -763,12 +1523,20 @@
       textStyle: { color: dark ? "#f3f4f6" : "#111827", fontSize: 12 },
     };
 
+    // 1. Pie / Donut
     if (viz === "pie") {
-      const seriesData = rows.map((r) => ({
-        name: r[0] == null ? "(blank)" : String(r[0]),
-        value: Number(r[1] || 0),
-        _rawX: r[0],
-      }));
+      let pieRows = rows;
+      const lim = Math.max(1, Number(p.row_limit || 15));
+      if (p.other_bucket && rows.length > lim) {
+        const head = rows.slice(0, lim - 1);
+        const restSum = rows.slice(lim - 1).reduce((acc, r) => acc + Number(r[1] || 0), 0);
+        pieRows = [...head, ["Other", restSum]];
+      }
+      const seriesData = pieRows.map((r, i) => {
+        const nm = r[0] == null ? "(blank)" : String(r[0]);
+        const c = seriesColorFor(nm, i, p);
+        return { name: nm, value: Number(r[1] || 0), _rawX: r[0], itemStyle: { color: c } };
+      });
       const showLbls = p.show_labels !== false && p.show_values !== false;
       const lblType = p.label_type || "key_percent";
       const lblFmt = (d) => {
@@ -779,6 +1547,7 @@
         if (lblType === "key_value_percent") return `${d.name}: ${fmt(d.value)} (${d.percent}%)`;
         return `${d.name}: ${d.percent}%`;
       };
+      const leg = buildLegendOption(p, seriesData.length, mutedCol);
       return {
         color: colors,
         tooltip: {
@@ -786,13 +1555,11 @@
           trigger: "item",
           formatter: (d) => `<b>${esc(d.name)}</b><br>${esc(firstMetric || "Value")}: <b>${esc(fmt(d.value))}</b> (${d.percent}%)`,
         },
-        legend: p.show_legend === false
-          ? { show: false }
-          : { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 } },
+        legend: leg,
         series: [{
           type: "pie",
-          radius: ["40%", "68%"],
-          center: ["50%", "45%"],
+          radius: p.donut === false ? "68%" : ["40%", "68%"],
+          center: leg._pos === "right" ? ["42%", "50%"] : ["50%", leg._pos === "top" ? "55%" : "45%"],
           avoidLabelOverlap: true,
           itemStyle: { borderRadius: 4, borderColor: dark ? "#111827" : "#fff", borderWidth: 2 },
           label: { show: showLbls, color: textCol, fontSize: 11.5, formatter: lblFmt },
@@ -802,6 +1569,7 @@
       };
     }
 
+    // 2. Heatmap
     if (viz === "heatmap_v2") {
       const xs = [...new Set(rows.map((r) => String(r[0] == null ? "" : r[0])))];
       const ys = [...new Set(rows.map((r) => String(r[1] == null ? "" : r[1])))];
@@ -843,24 +1611,30 @@
       };
     }
 
+    // 3. Bar, Line, Area, Combo (Bar + Line), Scatter
     const grain = p.time_grain_sqla || "";
+    const isCombo = viz === "combo";
     const isHoriz = viz === "echarts_timeseries_bar" && p.orientation === "horizontal";
-    const isStacked = p.stack === "Stack" || p.stack === true || p.stack === "percent" || p.stack_percent;
-    const isPercent = p.stack === "percent" || !!p.stack_percent;
+    const isStacked = !isCombo && (p.stack === "Stack" || p.stack === true || p.stack === "percent" || p.stack_percent);
+    const isPercent = !isCombo && (p.stack === "percent" || !!p.stack_percent);
     const isLog = !!(p.logAxis || p.log_axis) && !isPercent;
-    const eType = viz === "echarts_timeseries_bar" ? "bar"
-      : (viz === "echarts_timeseries_scatter" || viz === "scatter") ? "scatter" : "line";
+    const baseEType = viz === "echarts_timeseries_bar" ? "bar"
+      : (viz === "echarts_timeseries_scatter" || viz === "scatter") ? "scatter"
+      : isCombo ? "bar" : "line";
     const isArea = viz === "echarts_area";
     const showVal = !!(p.show_values || p.show_value);
 
-    // Detect temporal X axis (ISO dates/timestamps) so multi-year daily/weekly series get crisp Year ticks!
     const sampleXs = rows.slice(0, 20).map((r) => dims.length ? r[0] : null).filter((x) => x != null);
     const allTemporal = sampleXs.length > 0 && sampleXs.every((x) => parseIsoUtcMs(x) !== null);
-    const useTimeAxis = allTemporal && !isHoriz && eType !== "bar";
+    const useTimeAxis = allTemporal && !isHoriz && baseEType !== "bar";
+
+    const fmt2 = makeFormatter(p.y_axis_2_format || fmtSpec, p.y_axis_2_format ? null : p.currency_format);
+    const seriesFmts = new Map();
 
     let categories = [];
     let rawCats = [];
     let seriesList = [];
+    let hasY2 = false;
     const safeY = (v) => {
       if (v == null || isNaN(v)) return null;
       const n = Number(v);
@@ -885,38 +1659,45 @@
       rawCats = entries.map((x) => x.rawX);
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
       const dense = rawCats.length > 40;
-
       const totals = isPercent ? entries.map((entry) =>
         keptSeries.reduce((acc, sn) => acc + Math.abs(Number(entry.vals[sn] || 0)), 0) || 1
       ) : null;
 
-      seriesList = keptSeries.map((sn) => ({
-        name: sn,
-        type: eType,
-        stack: isStacked ? "total" : undefined,
-        areaStyle: isArea ? { opacity: 0.22 } : undefined,
-        connectNulls: false,
-        showSymbol: eType === "line" ? !dense : true,
-        smooth: eType === "line" ? (dense ? 0 : 0.15) : false,
-        barMaxWidth: 42,
-        symbolSize: eType === "scatter" ? 10 : 6,
-        label: showVal ? {
-          show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11,
-          formatter: (d) => {
-            const yv = Array.isArray(d.value) ? d.value[1] : d.value;
-            return isPercent ? `${Math.round(yv)}%` : fmt(yv);
-          },
-        } : undefined,
-        data: entries.map((entry, idx) => {
-          const rawV = entry.vals[sn];
-          const yv = rawV == null ? null : safeY(isPercent ? (rawV / totals[idx]) * 100 : rawV);
-          if (useTimeAxis) {
-            const ts = parseIsoUtcMs(entry.rawX);
-            return { value: [ts, yv], _rawX: entry.rawX };
-          }
-          return { value: yv, _rawX: entry.rawX };
-        }),
-      }));
+      seriesList = keptSeries.map((sn, si) => {
+        const sc = (p.series_config && p.series_config[sn]) || {};
+        const stype = sc.type === "line" ? "line" : (sc.type === "bar" ? "bar" : baseEType);
+        const yIdx = (!isHoriz && Number(sc.yAxisIndex) === 1) ? 1 : 0;
+        if (yIdx === 1) hasY2 = true;
+        const sFmt = sc.d3NumberFormat ? makeFormatter(sc.d3NumberFormat) : (yIdx === 1 ? fmt2 : fmt);
+        seriesFmts.set(sn, sFmt);
+        const col = seriesColorFor(sn, si, p);
+        return {
+          name: sn,
+          type: stype,
+          yAxisIndex: isHoriz ? 0 : yIdx,
+          stack: isStacked ? "total" : undefined,
+          areaStyle: isArea ? { opacity: 0.22 } : undefined,
+          connectNulls: false,
+          showSymbol: stype === "line" ? !dense : true,
+          smooth: stype === "line" ? (dense ? 0 : 0.15) : false,
+          barMaxWidth: 42,
+          symbolSize: stype === "scatter" ? 10 : 6,
+          itemStyle: { color: col },
+          lineStyle: stype === "line" ? { color: col, width: 2.2 } : undefined,
+          label: showVal ? {
+            show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11,
+            formatter: (d) => {
+              const yv = Array.isArray(d.value) ? d.value[1] : d.value;
+              return isPercent ? `${Math.round(yv)}%` : sFmt(yv);
+            },
+          } : undefined,
+          data: entries.map((entry, idx) => {
+            const rawV = entry.vals[sn];
+            const yv = rawV == null ? null : safeY(isPercent ? (rawV / totals[idx]) * 100 : rawV);
+            return useTimeAxis ? { value: [parseIsoUtcMs(entry.rawX), yv], _rawX: entry.rawX } : { value: yv, _rawX: entry.rawX };
+          }),
+        };
+      });
     } else {
       const dimCount = dims.length;
       rawCats = rows.map((r) => dimCount ? r[0] : "");
@@ -926,33 +1707,44 @@
       const rowTotals = isPercent ? rows.map((r) =>
         mIndices.reduce((acc, m) => acc + Math.abs(Number(r[m.idx] || 0)), 0) || 1
       ) : null;
-      seriesList = mIndices.map((m) => ({
-        name: m.name,
-        type: eType,
-        stack: isStacked ? "total" : undefined,
-        areaStyle: isArea ? { opacity: 0.22 } : undefined,
-        connectNulls: false,
-        showSymbol: eType === "line" ? !dense : true,
-        smooth: eType === "line" ? (dense ? 0 : 0.15) : false,
-        barMaxWidth: 42,
-        symbolSize: eType === "scatter" ? 10 : 6,
-        label: showVal ? {
-          show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11,
-          formatter: (d) => {
-            const yv = Array.isArray(d.value) ? d.value[1] : d.value;
-            return isPercent ? `${Math.round(yv)}%` : fmt(yv);
-          },
-        } : undefined,
-        data: rows.map((r, i) => {
-          const rawV = r[m.idx];
-          const yv = rawV == null ? null : safeY(isPercent ? (Number(rawV) / rowTotals[i]) * 100 : Number(rawV));
-          if (useTimeAxis) {
-            const ts = parseIsoUtcMs(rawCats[i]);
-            return { value: [ts, yv], _rawX: rawCats[i] };
-          }
-          return { value: yv, _rawX: rawCats[i] };
-        }),
-      }));
+
+      seriesList = mIndices.map((m, mi) => {
+        const sc = (p.series_config && p.series_config[m.name]) || {};
+        const defaultComboType = isCombo ? (mi === 0 ? "bar" : "line") : baseEType;
+        const stype = sc.type === "line" ? "line" : (sc.type === "bar" ? "bar" : defaultComboType);
+        const defaultYIdx = (isCombo && mi > 0 && sc.yAxisIndex === undefined) ? 1 : Number(sc.yAxisIndex || 0);
+        const yIdx = (!isHoriz && defaultYIdx === 1) ? 1 : 0;
+        if (yIdx === 1) hasY2 = true;
+        const sFmt = sc.d3NumberFormat ? makeFormatter(sc.d3NumberFormat) : (yIdx === 1 ? fmt2 : (data.measure_formats && data.measure_formats[m.name] ? makeFormatter(data.measure_formats[m.name]) : fmt));
+        seriesFmts.set(m.name, sFmt);
+        const col = seriesColorFor(m.name, mi, p);
+        return {
+          name: m.name,
+          type: stype,
+          yAxisIndex: isHoriz ? 0 : yIdx,
+          stack: isStacked ? "total" : undefined,
+          areaStyle: (isArea && stype === "line") ? { opacity: 0.22 } : undefined,
+          connectNulls: false,
+          showSymbol: stype === "line" ? !dense : true,
+          smooth: stype === "line" ? (dense ? 0 : 0.15) : false,
+          barMaxWidth: 42,
+          symbolSize: stype === "scatter" ? 10 : 6,
+          itemStyle: { color: col },
+          lineStyle: stype === "line" ? { color: col, width: 2.2 } : undefined,
+          label: showVal ? {
+            show: true, position: isHoriz ? "right" : "top", color: mutedCol, fontSize: 11,
+            formatter: (d) => {
+              const yv = Array.isArray(d.value) ? d.value[1] : d.value;
+              return isPercent ? `${Math.round(yv)}%` : sFmt(yv);
+            },
+          } : undefined,
+          data: rows.map((r, i) => {
+            const rawV = r[m.idx];
+            const yv = rawV == null ? null : safeY(isPercent ? (Number(rawV) / rowTotals[i]) * 100 : Number(rawV));
+            return useTimeAxis ? { value: [parseIsoUtcMs(rawCats[i]), yv], _rawX: rawCats[i] } : { value: yv, _rawX: rawCats[i] };
+          }),
+        };
+      });
     }
 
     if (isHoriz) {
@@ -960,24 +1752,29 @@
       seriesList = seriesList.map((s) => ({ ...s, data: s.data.slice().reverse() }));
     }
 
-    // Compute time span for adaptive axis ticks (Year ticks on multi-year series!)
+    // Attach Reference / Target Lines onto series 0
+    if (seriesList.length && Array.isArray(p.reference_lines) && p.reference_lines.length) {
+      const ml = buildMarkLine(p.reference_lines, isHoriz, fmt);
+      if (ml) seriesList[0].markLine = ml;
+    }
+
     let spanDays = 0;
     if (allTemporal && rawCats.length >= 2) {
       const tsList = rawCats.map(parseIsoUtcMs).filter((t) => t !== null);
-      if (tsList.length >= 2) {
-        spanDays = (Math.max(...tsList) - Math.min(...tsList)) / 86400000;
-      }
+      if (tsList.length >= 2) spanDays = (Math.max(...tsList) - Math.min(...tsList)) / 86400000;
     }
 
     let catAxis;
     if (useTimeAxis) {
       catAxis = {
         type: "time",
+        name: p.x_axis_title || "",
+        nameLocation: "middle",
+        nameGap: 26,
+        nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
         axisLine: { lineStyle: { color: gridLine } },
         axisLabel: {
-          color: mutedCol,
-          fontSize: 11.5,
-          hideOverlap: true,
+          color: mutedCol, fontSize: 11.5, hideOverlap: true,
           formatter: spanDays > 540
             ? { year: "{yyyy}", month: "{MMM} {yyyy}", day: "{MMM} {d}" }
             : (spanDays > 45
@@ -990,17 +1787,16 @@
       catAxis = {
         type: "category",
         data: categories,
+        name: isHoriz ? (p.y_axis_title || "") : (p.x_axis_title || ""),
+        nameLocation: "middle",
+        nameGap: isHoriz ? 54 : 28,
+        nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
         axisLine: { lineStyle: { color: gridLine } },
         axisLabel: {
-          color: mutedCol, fontSize: 11.5,
-          hideOverlap: true,
+          color: mutedCol, fontSize: 11.5, hideOverlap: true,
           rotate: (!isHoriz && !denseMultiYearBar && categories.length > 8) ? 30 : 0,
           formatter: denseMultiYearBar
-            ? (_v, idx) => {
-                const raw = rawCats[idx];
-                const m = raw && String(raw).match(/^(\d{4})/);
-                return m ? m[1] : String(_v);
-              }
+            ? (_v, idx) => { const raw = rawCats[idx]; const m = raw && String(raw).match(/^(\d{4})/); return m ? m[1] : String(_v); }
             : (v) => String(v).length > 22 ? String(v).slice(0, 20) + "…" : v,
         },
       };
@@ -1009,10 +1805,14 @@
     const bounds = Array.isArray(p.y_axis_bounds) ? p.y_axis_bounds : [null, null];
     const yMinRaw = (p.y_min !== undefined && p.y_min !== "" && p.y_min !== null) ? p.y_min : bounds[0];
     const yMaxRaw = (p.y_max !== undefined && p.y_max !== "" && p.y_max !== null) ? p.y_max : bounds[1];
-    const truncY = !!(p.truncateYAxis || p.truncate_y_axis) || (eType === "line" && yMinRaw == null && !isStacked && !isArea);
+    const truncY = !!(p.truncateYAxis || p.truncate_y_axis) || (baseEType === "line" && yMinRaw == null && !isStacked && !isArea);
     const valAxis = {
       type: isLog ? "log" : "value",
       logBase: isLog ? 10 : undefined,
+      name: isHoriz ? (p.x_axis_title || "") : (p.y_axis_title || ""),
+      nameLocation: "middle",
+      nameGap: isHoriz ? 26 : 46,
+      nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
       scale: isLog ? true : (truncY && yMinRaw == null && !isPercent),
       min: yMinRaw != null && yMinRaw !== "" && (!isLog || Number(yMinRaw) > 0) ? Number(yMinRaw) : (isPercent ? 0 : undefined),
       max: yMaxRaw != null && yMaxRaw !== "" && (!isLog || Number(yMaxRaw) > 0) ? Number(yMaxRaw) : (isPercent ? 100 : undefined),
@@ -1020,14 +1820,31 @@
       axisLabel: { color: mutedCol, fontSize: 11.5, formatter: (v) => isPercent ? `${v}%` : fmt(v) },
     };
 
-    const showLegend = p.show_legend === false ? false : seriesList.length > 1;
+    const yAxisOut = (!isHoriz && hasY2) ? [
+      valAxis,
+      {
+        type: "value",
+        name: p.y_axis_2_title || "",
+        nameLocation: "middle",
+        nameGap: 44,
+        nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
+        scale: true,
+        min: p.y2_min != null && p.y2_min !== "" ? Number(p.y2_min) : undefined,
+        max: p.y2_max != null && p.y2_max !== "" ? Number(p.y2_max) : undefined,
+        splitLine: { show: false },
+        axisLabel: { color: mutedCol, fontSize: 11.5, formatter: (v) => fmt2(v) },
+      },
+    ] : (isHoriz ? catAxis : valAxis);
+
+    const leg = buildLegendOption(p, seriesList.length, mutedCol);
+    const hasXTitle = !!(isHoriz ? p.x_axis_title : p.x_axis_title);
     return {
       useUTC: true,
       color: colors,
       tooltip: {
         ...baseTooltip,
-        trigger: eType === "scatter" ? "item" : "axis",
-        axisPointer: { type: eType === "bar" ? "shadow" : "line" },
+        trigger: baseEType === "scatter" ? "item" : "axis",
+        axisPointer: { type: (baseEType === "bar" || isCombo) ? "shadow" : "line" },
         formatter: (params) => {
           const items = Array.isArray(params) ? params : [params];
           if (!items.length) return "";
@@ -1039,22 +1856,23 @@
             .map((it) => {
               const yv = Array.isArray(it.value) ? it.value[1] : it.value;
               if (yv == null) return null;
-              return `${it.marker} ${esc(it.seriesName)}: <b>${esc(isPercent ? Number(yv).toFixed(1) + "%" : fmt(yv))}</b>`;
+              const sf = seriesFmts.get(it.seriesName) || fmt;
+              return `${it.marker} ${esc(it.seriesName)}: <b>${esc(isPercent ? Number(yv).toFixed(1) + "%" : sf(yv))}</b>`;
             })
             .filter(Boolean);
           return [head, ...lines].join("<br>");
         },
       },
-      legend: showLegend
-        ? { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 } }
-        : { show: false },
+      legend: leg,
       grid: {
-        left: 12, right: 18, top: 14,
-        bottom: showLegend ? 34 : 12,
+        left: p.y_axis_title ? 24 : 12,
+        right: leg._pos === "right" ? 112 : (hasY2 ? (p.y_axis_2_title ? 24 : 16) : 16),
+        top: leg._pos === "top" ? 32 : 14,
+        bottom: (leg._pos === "bottom" ? 34 : 12) + (hasXTitle ? 18 : 0),
         containLabel: true,
       },
       xAxis: isHoriz ? valAxis : catAxis,
-      yAxis: isHoriz ? catAxis : valAxis,
+      yAxis: yAxisOut,
       series: seriesList,
     };
   }
@@ -1093,29 +1911,36 @@
     </table></div>`;
   }
 
-  function renderTable(body, chart, data) {
+  function renderTable(body, chart, data, opts = {}) {
     const p = chart.params || {};
-    const cols = data.columns || [];
+    const allCols = data.columns || [];
     const allRows = data.rows || [];
     const dims = data.dimensions || [];
     const colCfg = p.column_config || {};
     const showBars = !!p.show_cell_bars;
+    const showTotals = !!p.show_totals;
+    const condRules = Array.isArray(p.conditional_formatting) ? p.conditional_formatting : [];
 
-    const isNum = cols.map((_, i) => allRows.some((r) => typeof r[i] === "number"));
-    const maxNum = cols.map((_, i) => isNum[i] ? Math.max(...allRows.map((r) => Math.abs(Number(r[i] || 0))), 1) : 1);
+    // Filter out hidden columns (column_config[c].visible === false)
+    const visIdxs = allCols.map((c, i) => ((colCfg[c] && colCfg[c].visible === false) ? -1 : i)).filter((i) => i >= 0);
+    const cols = visIdxs.map((i) => allCols[i]);
+    const displayLabels = cols.map((c) => (colCfg[c] && colCfg[c].label) || c);
+
+    const isNum = visIdxs.map((origI) => allRows.some((r) => typeof r[origI] === "number"));
+    const maxNum = visIdxs.map((origI, vi) => isNum[vi] ? Math.max(...allRows.map((r) => Math.abs(Number(r[origI] || 0))), 1) : 1);
     const smartFmt = makeFormatter("SMART_NUMBER");
     const plainColRe = /^(year|yr|id|.*_id|.*_order|order|rank|port|hour|day|month)$/i;
-    const fmts = cols.map((c, i) => {
+
+    const fmts = visIdxs.map((origI, vi) => {
+      const c = allCols[origI];
       const cc = colCfg[c] || {};
-      const mFmt = cc.d3NumberFormat || (i >= dims.length ? p.y_axis_format : null) || (data.measure_formats && data.measure_formats[c]);
-      if (mFmt || cc.currencyFormat || (i >= dims.length && p.currency_format)) {
+      const mFmt = cc.d3NumberFormat || (origI >= dims.length ? p.y_axis_format : null) || (data.measure_formats && data.measure_formats[c]);
+      if (mFmt || cc.currencyFormat || (origI >= dims.length && p.currency_format)) {
         return makeFormatter(mFmt, cc.currencyFormat || p.currency_format);
       }
-      if (!isNum[i]) return (v) => (v == null ? "" : String(v));
-      // Aggregate table metric columns default to SMART_NUMBER (matches Superset: 1.85T, 450B, 19.8M, 62.4k)
-      if (dims.length > 0 && i >= dims.length) return smartFmt;
-      // Dimension integers (year, order, rank) stay un-abbreviated; huge raw numbers (>= 100k) compact cleanly
-      if (plainColRe.test(c) || (dims.length > 0 && i < dims.length)) {
+      if (!isNum[vi]) return (v) => (v == null ? "" : String(v));
+      if (dims.length > 0 && origI >= dims.length) return smartFmt;
+      if (plainColRe.test(c) || (dims.length > 0 && origI < dims.length)) {
         return (v) => (v == null ? "–" : Number(v).toLocaleString());
       }
       return (v) => {
@@ -1126,25 +1951,33 @@
       };
     });
 
+    const alignCls = cols.map((c, vi) => {
+      const ha = colCfg[c] && colCfg[c].horizontalAlign;
+      if (ha === "left" || ha === "center" || ha === "right") return `align-${ha}`;
+      return isNum[vi] ? "num" : "";
+    });
+
     let sortCol = -1, sortAsc = true, query = "";
     body.innerHTML = `<div class="nr-tbl-wrap">
       ${allRows.length > 12 ? `<div class="nr-tbl-tools"><input type="search" class="nr-tbl-search" placeholder="Filter rows…"><small class="muted">${allRows.length.toLocaleString()} rows</small></div>` : ""}
-      <table class="nr-tbl"><thead><tr></tr></thead><tbody></tbody></table>
+      <table class="nr-tbl"><thead><tr></tr></thead><tbody></tbody>${showTotals ? "<tfoot></tfoot>" : ""}</table>
     </div>`;
 
     const theadRow = body.querySelector("thead tr");
     const tbody = body.querySelector("tbody");
+    const tfoot = body.querySelector("tfoot");
     const searchInput = body.querySelector(".nr-tbl-search");
 
     function drawRows() {
       let view = allRows;
       if (query) {
         const q = query.toLowerCase();
-        view = allRows.filter((r) => r.some((v) => v != null && String(v).toLowerCase().includes(q)));
+        view = allRows.filter((r) => visIdxs.some((oi) => r[oi] != null && String(r[oi]).toLowerCase().includes(q)));
       }
       if (sortCol >= 0) {
+        const oi = visIdxs[sortCol];
         view = view.slice().sort((a, b) => {
-          const av = a[sortCol], bv = b[sortCol];
+          const av = a[oi], bv = b[oi];
           if (av == null && bv == null) return 0;
           if (av == null) return 1;
           if (bv == null) return -1;
@@ -1154,21 +1987,48 @@
       }
       if (!view.length) {
         tbody.innerHTML = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted" style="text-align:center;padding:18px">No matching rows</td></tr>`;
+        if (tfoot) tfoot.innerHTML = "";
         return;
       }
-      tbody.innerHTML = view.map((r, ri) => `<tr class="${dims.length ? "is-clickable" : ""}" data-ri="${ri}">${
-        r.map((v, ci) => {
-          const txt = esc(fmts[ci](v));
-          const fullTitle = (isNum[ci] && typeof v === "number") ? ` title="${esc(v.toLocaleString(undefined, { maximumFractionDigits: 4 }))}"` : "";
-          if (showBars && isNum[ci] && typeof v === "number") {
-            const pct = Math.min(100, Math.round((Math.abs(v) / maxNum[ci]) * 100));
-            return `<td class="num"${fullTitle}><div class="nr-bar-cell"><span class="nr-bar-fill" style="width:${pct}%"></span><span class="nr-bar-txt">${txt}</span></div></td>`;
+      tbody.innerHTML = view.map((r, ri) => `<tr class="${dims.length && !opts.isFocus ? "is-clickable" : ""}" data-ri="${ri}">${
+        visIdxs.map((oi, vi) => {
+          const v = r[oi];
+          const txt = esc(fmts[vi](v));
+          const fullTitle = (isNum[vi] && typeof v === "number") ? ` title="${esc(v.toLocaleString(undefined, { maximumFractionDigits: 4 }))}"` : "";
+          const rule = isNum[vi] ? evalCondRules(condRules, v, cols[vi]) : null;
+          let styleAttr = "";
+          if (rule) {
+            if (rule.target === "text") styleAttr = ` style="color:${esc(rule.colorScheme)};font-weight:600"`;
+            else styleAttr = ` style="background:color-mix(in srgb, ${esc(rule.colorScheme)} 16%, transparent)"`;
           }
-          return `<td class="${isNum[ci] ? "num" : ""}"${fullTitle}>${txt}</td>`;
+          if (showBars && isNum[vi] && typeof v === "number") {
+            const pct = Math.min(100, Math.round((Math.abs(v) / maxNum[vi]) * 100));
+            return `<td class="${alignCls[vi]}"${fullTitle}${styleAttr}><div class="nr-bar-cell"><span class="nr-bar-fill" style="width:${pct}%"></span><span class="nr-bar-txt">${txt}</span></div></td>`;
+          }
+          return `<td class="${alignCls[vi]}"${fullTitle}${styleAttr}>${txt}</td>`;
         }).join("")
       }</tr>`).join("");
 
-      if (dims.length) {
+      if (tfoot) {
+        tfoot.innerHTML = `<tr>${visIdxs.map((oi, vi) => {
+          if (vi === 0 && !isNum[vi]) return `<td>Total</td>`;
+          if (!isNum[vi]) return `<td></td>`;
+          const c = allCols[oi];
+          const agg = (colCfg[c] && colCfg[c].totalAgg) || (plainColRe.test(c) ? "none" : "sum");
+          if (agg === "none") return `<td class="${alignCls[vi]}"></td>`;
+          const nums = view.map((r) => r[oi]).filter((x) => typeof x === "number" && !isNaN(x));
+          if (!nums.length) return `<td class="${alignCls[vi]}">–</td>`;
+          let totalVal = 0;
+          if (agg === "avg") totalVal = nums.reduce((a, b) => a + b, 0) / nums.length;
+          else if (agg === "min") totalVal = Math.min(...nums);
+          else if (agg === "max") totalVal = Math.max(...nums);
+          else if (agg === "count") totalVal = nums.length;
+          else totalVal = nums.reduce((a, b) => a + b, 0);
+          return `<td class="${alignCls[vi]}" title="${esc(totalVal.toLocaleString(undefined, { maximumFractionDigits: 4 }))}">${esc(fmts[vi](totalVal))}</td>`;
+        }).join("")}</tr>`;
+      }
+
+      if (dims.length && !opts.isFocus) {
         tbody.querySelectorAll("tr[data-ri]").forEach((tr) => {
           tr.onclick = () => {
             const r = view[Number(tr.dataset.ri)];
@@ -1178,18 +2038,26 @@
       }
     }
 
-    cols.forEach((c, ci) => {
+    cols.forEach((origCol, vi) => {
       const th = document.createElement("th");
-      if (isNum[ci]) th.className = "num";
-      th.textContent = c;
+      if (alignCls[vi]) th.className = alignCls[vi];
+      th.textContent = displayLabels[vi];
+      th.title = canWrite ? `${displayLabels[vi]} (click to sort, double-click to rename)` : "Click to sort";
       th.onclick = () => {
-        if (sortCol === ci) sortAsc = !sortAsc;
-        else { sortCol = ci; sortAsc = !isNum[ci]; }
+        if (th.querySelector(".nr-th-inline")) return;
+        if (sortCol === vi) sortAsc = !sortAsc;
+        else { sortCol = vi; sortAsc = !isNum[vi]; }
         theadRow.querySelectorAll("th").forEach((x, idx) => {
-          x.textContent = cols[idx] + (idx === sortCol ? (sortAsc ? " ↑" : " ↓") : "");
+          x.textContent = displayLabels[idx] + (idx === sortCol ? (sortAsc ? " ↑" : " ↓") : "");
         });
         drawRows();
       };
+      if (canWrite && !opts.isFocus && chart.viz_type === "table") {
+        th.ondblclick = (e) => {
+          e.stopPropagation();
+          startInlineColHeaderEdit(th, chart, origCol);
+        };
+      }
       theadRow.append(th);
     });
 
@@ -1227,14 +2095,17 @@
     body.innerHTML = `<div class="nr-md">${html || '<p class="muted">Empty note — type in the editor to preview.</p>'}</div>`;
   }
 
-  // ── Layout Drag, Drop & Resize (Instant Cache Re-Layout!) ─────────────────
+  // ── Layout Drag, Drop & Resize (Warm Cache!) ──────────────────────────────
 
   let dragChartId = null;
 
   function wireCardDrag(card, head, cid) {
     head.setAttribute("draggable", "true");
     head.addEventListener("dragstart", (e) => {
-      if (!editMode) { e.preventDefault(); return; }
+      if (!editMode || e.target.closest("button, input, .nr-card-actions")) {
+        e.preventDefault();
+        return;
+      }
       dragChartId = cid;
       card.classList.add("is-dragging");
       e.dataTransfer.effectAllowed = "move";
@@ -1290,11 +2161,7 @@
     for (const row of rows) {
       let cur = [], used = 0;
       for (const s of row) {
-        if (cur.length && used + s.width > 12) {
-          out.push(cur);
-          cur = [];
-          used = 0;
-        }
+        if (cur.length && used + s.width > 12) { out.push(cur); cur = []; used = 0; }
         cur.push(s);
         used += s.width;
       }
@@ -1307,10 +2174,7 @@
     const moved = extractSlot(srcId);
     for (const row of spec.rows) {
       const idx = row.findIndex((s) => s.chart_id === targetId);
-      if (idx >= 0) {
-        row.splice(idx, 0, moved);
-        break;
-      }
+      if (idx >= 0) { row.splice(idx, 0, moved); break; }
     }
     spec.rows = reflowRows(spec.rows);
     saveLayout();
@@ -1378,10 +2242,7 @@
       function onUp() {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        if (isDraft) {
-          setDraftSize(card, curCols, curH);
-          return;
-        }
+        if (isDraft) { setDraftSize(card, curCols, curH); return; }
         for (const r of spec.rows || []) {
           const s = r.find((x) => x.chart_id === cid);
           if (s) { s.width = curCols; s.height = curH; }
@@ -1406,21 +2267,19 @@
       const d = await r.json();
       if (!r.ok) { toast(d.error || "Could not save layout", "error"); return; }
       spec = d.spec;
-      renderCanvas(true); // Warm cache: instant re-layout, zero SQL re-queries!
+      renderCanvas(true);
     } catch (_e) {
       toast("Could not save layout", "error");
     }
   }
 
-  // ── Streamlined 3-Tab Live Chart Inspector ────────────────────────────────
+  // ── Streamlined 3-Tab Pro Chart Inspector ─────────────────────────────────
 
   const drawer = document.getElementById("nr-drawer");
   const slicerDrawer = document.getElementById("nr-slicer-drawer");
   const form = document.getElementById("nr-chart-form");
   let nameTouched = false;
   let editState = null;
-
-  // Format UI state
   const fmtState = { kind: "auto", dec: 0, compact: false };
 
   function vizShort(vizType) {
@@ -1507,15 +2366,9 @@
     if (custom) return { d3Fmt: custom, curFmt: null };
     if (fmtState.kind === "auto") return { d3Fmt: "SMART_NUMBER", curFmt: null };
     if (fmtState.kind === "pct") return { d3Fmt: `.${fmtState.dec}%`, curFmt: null };
-    if (fmtState.kind === "num") {
-      return { d3Fmt: fmtState.compact ? ".3~s" : `,.${fmtState.dec}f`, curFmt: null };
-    }
-    if (fmtState.kind === "USD") {
-      return { d3Fmt: fmtState.compact ? "$.3~s" : `$,.${fmtState.dec}f`, curFmt: null };
-    }
-    if (fmtState.kind === "EUR") {
-      return { d3Fmt: fmtState.compact ? ".3~s" : `,.${fmtState.dec}f`, curFmt: { symbol: "EUR", symbolPosition: "prefix" } };
-    }
+    if (fmtState.kind === "num") return { d3Fmt: fmtState.compact ? ".3~s" : `,.${fmtState.dec}f`, curFmt: null };
+    if (fmtState.kind === "USD") return { d3Fmt: fmtState.compact ? "$.3~s" : `$,.${fmtState.dec}f`, curFmt: null };
+    if (fmtState.kind === "EUR") return { d3Fmt: fmtState.compact ? ".3~s" : `,.${fmtState.dec}f`, curFmt: { symbol: "EUR", symbolPosition: "prefix" } };
     return { d3Fmt: "SMART_NUMBER", curFmt: null };
   }
 
@@ -1571,15 +2424,13 @@
       b.classList.toggle("active", !custom && b.dataset.fkind === fmtState.kind);
     });
     const sub = document.getElementById("nr-fmt-sub");
-    const showSub = !custom && fmtState.kind !== "auto";
-    sub.hidden = !showSub;
+    sub.hidden = !(!custom && fmtState.kind !== "auto");
     document.getElementById("nr-wrap-compact").hidden = fmtState.kind === "pct";
     document.getElementById("nr-f-fmt-compact").checked = fmtState.compact;
     document.querySelectorAll("#nr-fmt-dec .nr-pill").forEach((b) => {
       b.disabled = fmtState.compact && fmtState.kind !== "pct";
       b.classList.toggle("active", Number(b.dataset.fdec) === fmtState.dec && !b.disabled);
     });
-
     const { d3Fmt, curFmt } = formatStateToSpec();
     const f = makeFormatter(d3Fmt, curFmt);
     const sampleVal = (fmtState.kind === "pct" || d3Fmt.includes("%")) ? 0.148 : 1234567.89;
@@ -1587,7 +2438,7 @@
     if (prev) prev.textContent = f(sampleVal);
   }
 
-  // ── Multi-Measure Field Wells ─────────────────────────────────────────────
+  // ── Multi-Measure Field Wells (with Inline Rename, Formula & Combo Controls) ──
 
   function parseMetricsFromParams(p) {
     const rawList = (Array.isArray(p.metrics) && p.metrics.length) ? p.metrics
@@ -1605,20 +2456,33 @@
           if (/^\s*count\s*\(\s*\*\s*\)\s*$/i.test(m.sqlExpression || "")) {
             return { kind: "simple", agg: "COUNT", col: "", origLabel: m.label || "Count" };
           }
-          return { kind: "sql", sqlExpression: m.sqlExpression, label: m.label || m.sqlExpression, orig: deepClone(m) };
+          return { kind: "sql", sqlExpression: m.sqlExpression, label: m.label || m.sqlExpression, orig: deepClone(m), expanded: false };
         }
         const colName = (m.column && m.column.column_name) || (typeof m.column === "string" ? m.column : "");
         return {
           kind: "simple",
           agg: String(m.aggregate || "SUM").toUpperCase(),
           col: colName,
+          customLabel: m.label || "",
           origLabel: m.label || "",
           origCol: colName,
           origAgg: String(m.aggregate || "SUM").toUpperCase(),
+          expanded: false,
         };
       }
       return { kind: "simple", agg: "COUNT", col: "", origLabel: "Count" };
     });
+  }
+
+  function metricDisplayName(mr) {
+    if (mr.kind === "measure") return mr.name;
+    if (mr.kind === "sql") return (mr.label || mr.sqlExpression || "Formula").trim();
+    if (mr.customLabel && mr.customLabel.trim()) return mr.customLabel.trim();
+    if (mr.agg === "COUNT" && !mr.col) return mr.origLabel || "Count";
+    if (!mr.col) return "Count";
+    return (mr.origLabel && mr.origCol === mr.col && mr.origAgg === mr.agg)
+      ? mr.origLabel
+      : `${AGG_LABELS.find(([k]) => k === mr.agg)?.[1] || mr.agg} ${humanize(mr.col)}`;
   }
 
   function renderMetricRows() {
@@ -1627,22 +2491,25 @@
     const cols = (editState.colInfo && editState.colInfo.columns) || [];
     const measures = (editState.colInfo && editState.colInfo.measures) || [];
     const v = document.getElementById("nr-f-viz").value;
-    const multiAllowed = v === "bar" || v === "line" || v === "area" || v === "scatter" || v === "table";
+    const multiAllowed = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter" || v === "table";
     const addBtn = document.getElementById("nr-add-metric");
     if (addBtn) addBtn.hidden = !multiAllowed;
 
     const rows = multiAllowed ? editState.metricRows : editState.metricRows.slice(0, 1);
+    const showComboControls = v === "combo" || ((v === "bar" || v === "line" || v === "area") && rows.length > 1);
     list.innerHTML = "";
 
     rows.forEach((mr, idx) => {
+      const card = document.createElement("div");
+      card.className = "nr-metric-card";
       const row = document.createElement("div");
       row.className = "nr-metric-row";
 
       if (mr.kind === "sql") {
         const pill = document.createElement("div");
         pill.className = "nr-metric-sql-pill";
-        pill.title = mr.sqlExpression;
-        pill.innerHTML = `<span class="nr-fx-tag">fx</span><span class="nr-metric-sql-lbl">${esc(mr.label || mr.sqlExpression)}</span>`;
+        pill.title = mr.sqlExpression || "SQL formula";
+        pill.innerHTML = `<span class="nr-fx-tag">fx</span><span class="nr-metric-sql-lbl">${esc(mr.label || mr.sqlExpression || "New formula")}</span>`;
         row.append(pill);
       } else {
         const isSaved = mr.kind === "measure";
@@ -1667,7 +2534,6 @@
         const countOpt = `<option value=""${!isSaved && !mr.col ? " selected" : ""}>All rows (Count)</option>`;
         colSel.innerHTML = measOpts + countOpt + colOpts;
 
-        // If column isn't in list yet (e.g., before cols loaded), preserve value
         if (!isSaved && mr.col && ![...colSel.options].some((o) => o.value === mr.col)) {
           colSel.innerHTML += `<option value="${esc(mr.col)}" selected>${esc(humanize(mr.col))}</option>`;
         } else if (isSaved && ![...colSel.options].some((o) => o.value === `measure:${mr.name}`)) {
@@ -1676,6 +2542,7 @@
 
         aggSel.addEventListener("change", () => {
           mr.agg = aggSel.value;
+          mr.customLabel = "";
           const needNum = mr.agg === "SUM" || mr.agg === "AVG";
           if (needNum && mr.col) {
             const cObj = cols.find((c) => c.name === mr.col);
@@ -1700,9 +2567,11 @@
               kind: "simple",
               agg: nextAgg,
               col: val,
+              customLabel: "",
               origLabel: (mr.origCol === val && mr.origAgg === nextAgg) ? (mr.origLabel || "") : "",
               origCol: mr.origCol,
               origAgg: mr.origAgg,
+              expanded: mr.expanded,
             };
           }
           renderMetricRows();
@@ -1711,6 +2580,17 @@
         });
 
         row.append(aggSel, colSel);
+      }
+
+      // Edit label / SQL toggle
+      if (mr.kind !== "measure") {
+        const ed = document.createElement("button");
+        ed.type = "button";
+        ed.className = "nr-row-ed";
+        ed.textContent = "✎";
+        ed.title = mr.kind === "sql" ? "Edit formula & label" : "Rename series / column label";
+        ed.onclick = () => { mr.expanded = !mr.expanded; renderMetricRows(); };
+        row.append(ed);
       }
 
       if (rows.length > 1) {
@@ -1727,28 +2607,466 @@
         };
         row.append(rm);
       }
-      list.append(row);
+      card.append(row);
+
+      // Expandable inline Label + SQL Formula editor
+      if (mr.expanded && mr.kind !== "measure") {
+        const extra = document.createElement("div");
+        extra.className = "nr-metric-extra";
+        const lblInp = document.createElement("input");
+        lblInp.type = "text";
+        lblInp.placeholder = "Display label (e.g. Net Revenue)";
+        lblInp.value = mr.kind === "sql" ? (mr.label || "") : (mr.customLabel || mr.origLabel || "");
+        lblInp.oninput = () => {
+          if (mr.kind === "sql") mr.label = lblInp.value;
+          else mr.customLabel = lblInp.value;
+          triggerLivePreview();
+        };
+        extra.append(lblInp);
+
+        if (mr.kind === "sql") {
+          const sqlInp = document.createElement("input");
+          sqlInp.type = "text";
+          sqlInp.placeholder = "SUM(profit) / NULLIF(SUM(amount), 0)";
+          sqlInp.spellcheck = false;
+          sqlInp.value = mr.sqlExpression || "";
+          sqlInp.oninput = () => {
+            mr.sqlExpression = sqlInp.value;
+            mr.orig = null;
+            triggerLivePreview();
+          };
+          extra.append(sqlInp);
+        }
+        card.append(extra);
+      }
+
+      // Combo & Dual Y-axis micro-controls (0ms Tier-1!)
+      if (showComboControls) {
+        const sName = metricDisplayName(mr);
+        const sc = editState.seriesConfig[sName] || {};
+        const curType = sc.type || (v === "combo" ? (idx === 0 ? "bar" : "line") : (v === "bar" ? "bar" : "line"));
+        const curAxis = sc.yAxisIndex !== undefined ? Number(sc.yAxisIndex) : (v === "combo" && idx > 0 ? 1 : 0);
+
+        const micro = document.createElement("div");
+        micro.className = "nr-metric-micro";
+
+        if (v === "combo") {
+          const tg = document.createElement("div");
+          tg.className = "nr-micro-group";
+          [["bar", "Bar"], ["line", "Line"]].forEach(([tk, tl]) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "nr-micro-btn" + (curType === tk ? " active" : "");
+            b.textContent = tl;
+            b.onclick = () => {
+              editState.seriesConfig[sName] = { ...(editState.seriesConfig[sName] || {}), type: tk };
+              renderMetricRows();
+              syncAxesAccordionUI();
+              triggerLivePreview();
+            };
+            tg.append(b);
+          });
+          micro.append(tg);
+        } else {
+          const sp = document.createElement("span");
+          sp.className = "muted";
+          sp.style.fontSize = "11px";
+          sp.textContent = "Y-axis";
+          micro.append(sp);
+        }
+
+        const ag = document.createElement("div");
+        ag.className = "nr-micro-group";
+        [[0, "Left (Y1)"], [1, "Right (Y2)"]].forEach(([ak, al]) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "nr-micro-btn" + (curAxis === ak ? " active" : "");
+          b.textContent = al;
+          b.onclick = () => {
+            editState.seriesConfig[sName] = { ...(editState.seriesConfig[sName] || {}), yAxisIndex: ak };
+            renderMetricRows();
+            syncAxesAccordionUI();
+            triggerLivePreview();
+          };
+          ag.append(b);
+        });
+        micro.append(ag);
+        card.append(micro);
+      }
+
+      list.append(card);
     });
   }
 
   function compileMetricRow(mr) {
     if (mr.kind === "measure") return mr.name;
-    if (mr.kind === "sql") return deepClone(mr.orig || { expressionType: "SQL", sqlExpression: mr.sqlExpression, label: mr.label });
+    if (mr.kind === "sql") {
+      if (mr.orig) return deepClone(mr.orig);
+      const expr = (mr.sqlExpression || "").trim() || "COUNT(*)";
+      return { expressionType: "SQL", sqlExpression: expr, label: (mr.label || expr).trim() };
+    }
+    const lbl = metricDisplayName(mr);
     if (mr.agg === "COUNT" && !mr.col) {
-      return { expressionType: "SQL", sqlExpression: "COUNT(*)", label: mr.origLabel || "Count" };
+      return { expressionType: "SQL", sqlExpression: "COUNT(*)", label: lbl };
     }
-    if (!mr.col) {
-      return { expressionType: "SQL", sqlExpression: "COUNT(*)", label: "Count" };
+    if (!mr.col) return { expressionType: "SQL", sqlExpression: "COUNT(*)", label: "Count" };
+    return { expressionType: "SIMPLE", column: { column_name: mr.col }, aggregate: mr.agg, label: lbl };
+  }
+
+  // ── Format Accordions: Columns, Axes/Y2, Colors, Ref Lines, Cond Format ──
+
+  function renderColumnsConfigUI() {
+    const list = document.getElementById("nr-columns-cfg-list");
+    const badge = document.getElementById("nr-badge-columns");
+    if (!list || !editState) return;
+    const dataCols = (editState.latestPreviewData && editState.latestPreviewData.columns) || [];
+    const fallbackCols = (editState.colInfo && editState.colInfo.columns || []).map((c) => c.name);
+    const cols = dataCols.length ? dataCols : fallbackCols;
+
+    let customCount = 0;
+    list.innerHTML = "";
+    if (!cols.length) {
+      list.innerHTML = `<p class="muted small" style="margin:0">Run preview to configure table columns.</p>`;
+      badge.textContent = "";
+      return;
     }
-    const cleanLbl = (mr.origLabel && mr.origCol === mr.col && mr.origAgg === mr.agg)
-      ? mr.origLabel
-      : `${AGG_LABELS.find(([k]) => k === mr.agg)?.[1] || mr.agg} ${humanize(mr.col)}`;
-    return {
-      expressionType: "SIMPLE",
-      column: { column_name: mr.col },
-      aggregate: mr.agg,
-      label: cleanLbl,
-    };
+
+    const showTotals = document.getElementById("nr-f-totals").checked;
+    cols.forEach((col) => {
+      const cfg = editState.colConfigs[col] || {};
+      if (cfg.label || cfg.d3NumberFormat || cfg.horizontalAlign || cfg.visible === false || cfg.totalAgg) customCount++;
+
+      const item = document.createElement("div");
+      item.className = "nr-cfg-item";
+
+      const head = document.createElement("div");
+      head.className = "nr-cfg-item-head";
+      head.innerHTML = `<span class="nr-cfg-col-orig" title="${esc(col)}">${esc(col)}</span>`;
+      const visLbl = document.createElement("label");
+      visLbl.className = "nr-check";
+      visLbl.style.fontSize = "11px";
+      const visCb = document.createElement("input");
+      visCb.type = "checkbox";
+      visCb.checked = cfg.visible !== false;
+      visCb.onchange = () => {
+        editState.colConfigs[col] = { ...(editState.colConfigs[col] || {}), visible: visCb.checked };
+        if (visCb.checked) delete editState.colConfigs[col].visible;
+        updateAccordionBadges();
+        triggerLivePreview();
+      };
+      visLbl.append(visCb, document.createTextNode("Show"));
+      head.append(visLbl);
+
+      const g1 = document.createElement("div");
+      g1.className = "nr-cfg-grid";
+      const nameInp = document.createElement("input");
+      nameInp.type = "text";
+      nameInp.placeholder = `Header (${col})`;
+      nameInp.value = cfg.label || "";
+      nameInp.oninput = () => {
+        editState.colConfigs[col] = { ...(editState.colConfigs[col] || {}) };
+        if (nameInp.value.trim()) editState.colConfigs[col].label = nameInp.value.trim();
+        else delete editState.colConfigs[col].label;
+        updateAccordionBadges();
+        triggerLivePreview();
+      };
+
+      const alignSel = document.createElement("select");
+      alignSel.innerHTML = `<option value="">Align</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>`;
+      alignSel.value = cfg.horizontalAlign || "";
+      alignSel.onchange = () => {
+        editState.colConfigs[col] = { ...(editState.colConfigs[col] || {}) };
+        if (alignSel.value) editState.colConfigs[col].horizontalAlign = alignSel.value;
+        else delete editState.colConfigs[col].horizontalAlign;
+        updateAccordionBadges();
+        triggerLivePreview();
+      };
+      g1.append(nameInp, alignSel);
+
+      const g2 = document.createElement("div");
+      g2.className = showTotals ? "nr-row-2" : "";
+      const fmtSel = document.createElement("select");
+      fmtSel.innerHTML = `<option value="">Format: Inherit</option><option value="SMART_NUMBER">Auto (1.2M)</option><option value=",.0f">1,234</option><option value=",.2f">1,234.56</option><option value="$,.0f">$1,234</option><option value="$.3~s">$1.2M</option><option value="EUR">€ 1,234.56</option><option value=".1%">12.3%</option>`;
+      fmtSel.value = (cfg.currencyFormat && cfg.currencyFormat.symbol === "EUR") ? "EUR" : (cfg.d3NumberFormat || "");
+      fmtSel.onchange = () => {
+        editState.colConfigs[col] = { ...(editState.colConfigs[col] || {}) };
+        delete editState.colConfigs[col].currencyFormat;
+        if (fmtSel.value === "EUR") {
+          editState.colConfigs[col].d3NumberFormat = ",.2f";
+          editState.colConfigs[col].currencyFormat = { symbol: "EUR", symbolPosition: "prefix" };
+        } else if (fmtSel.value) {
+          editState.colConfigs[col].d3NumberFormat = fmtSel.value;
+        } else {
+          delete editState.colConfigs[col].d3NumberFormat;
+        }
+        updateAccordionBadges();
+        triggerLivePreview();
+      };
+      g2.append(fmtSel);
+
+      if (showTotals) {
+        const totSel = document.createElement("select");
+        totSel.innerHTML = `<option value="">Total: Sum</option><option value="avg">Total: Avg</option><option value="min">Total: Min</option><option value="max">Total: Max</option><option value="count">Total: Count</option><option value="none">Total: None</option>`;
+        totSel.value = cfg.totalAgg || "";
+        totSel.onchange = () => {
+          editState.colConfigs[col] = { ...(editState.colConfigs[col] || {}) };
+          if (totSel.value) editState.colConfigs[col].totalAgg = totSel.value;
+          else delete editState.colConfigs[col].totalAgg;
+          triggerLivePreview();
+        };
+        g2.append(totSel);
+      }
+
+      item.append(head, g1, g2);
+      list.append(item);
+    });
+    badge.textContent = customCount ? `${customCount} custom` : "";
+  }
+
+  function renderSeriesColorsUI() {
+    const list = document.getElementById("nr-series-colors-list");
+    if (!list || !editState) return;
+    const v = document.getElementById("nr-f-viz").value;
+    const data = editState.latestPreviewData;
+    let names = [];
+    if (v === "pie" && data && data.rows) {
+      names = data.rows.slice(0, 12).map((r) => String(r[0] == null ? "(blank)" : r[0]));
+    } else if (data && data.dimensions && data.dimensions.length >= 2 && data.metrics && data.metrics.length === 1) {
+      names = [...new Set((data.rows || []).map((r) => String(r[1] == null ? "(blank)" : r[1])))].slice(0, 12);
+    } else if (editState.metricRows && editState.metricRows.length) {
+      names = editState.metricRows.map(metricDisplayName);
+    }
+    list.innerHTML = "";
+    const pal = palette();
+    names.forEach((nm, idx) => {
+      const sc = editState.seriesConfig[nm] || {};
+      const curCol = sc.color || editState.labelColors[nm] || pal[idx % pal.length];
+      const row = document.createElement("div");
+      row.className = "nr-series-color-row";
+      const left = document.createElement("div");
+      left.className = "nr-series-color-left";
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "nr-swatch-btn";
+      sw.style.background = curCol;
+      sw.title = `Pick color for ${nm}`;
+      sw.onclick = () => {
+        openColorPicker(sw, curCol, (picked) => {
+          if (picked) {
+            editState.seriesConfig[nm] = { ...(editState.seriesConfig[nm] || {}), color: picked };
+            editState.labelColors[nm] = picked;
+          } else {
+            if (editState.seriesConfig[nm]) delete editState.seriesConfig[nm].color;
+            delete editState.labelColors[nm];
+          }
+          renderSeriesColorsUI();
+          updateAccordionBadges();
+          triggerLivePreview();
+        });
+      };
+      const txt = document.createElement("span");
+      txt.className = "nr-series-color-name";
+      txt.textContent = nm;
+      left.append(sw, txt);
+      row.append(left);
+      if (sc.color || editState.labelColors[nm]) {
+        const rst = document.createElement("button");
+        rst.type = "button";
+        rst.className = "nr-row-rm";
+        rst.textContent = "↺";
+        rst.title = "Reset to brand palette";
+        rst.onclick = () => {
+          if (editState.seriesConfig[nm]) delete editState.seriesConfig[nm].color;
+          delete editState.labelColors[nm];
+          renderSeriesColorsUI();
+          updateAccordionBadges();
+          triggerLivePreview();
+        };
+        row.append(rst);
+      }
+      list.append(row);
+    });
+  }
+
+  function renderRefLinesUI() {
+    const list = document.getElementById("nr-reflines-list");
+    if (!list || !editState) return;
+    list.innerHTML = "";
+    editState.refLines.forEach((rl, idx) => {
+      const card = document.createElement("div");
+      card.className = "nr-rule-card";
+      const r1 = document.createElement("div");
+      r1.className = "nr-rule-row";
+
+      const modeSel = document.createElement("select");
+      modeSel.style.width = "96px";
+      modeSel.style.flex = "0 0 96px";
+      modeSel.innerHTML = `<option value="const">Constant</option><option value="avg">Average</option><option value="median">Median</option>`;
+      modeSel.value = (rl.value === "avg" || rl.value === "median") ? rl.value : "const";
+
+      const valInp = document.createElement("input");
+      valInp.type = "number";
+      valInp.step = "any";
+      valInp.placeholder = "Target value";
+      valInp.value = (rl.value === "avg" || rl.value === "median") ? "" : (rl.value ?? "");
+      valInp.hidden = modeSel.value !== "const";
+
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "nr-swatch-btn";
+      sw.style.background = rl.color || "#dc2626";
+      sw.onclick = () => openColorPicker(sw, rl.color || "#dc2626", (c) => {
+        rl.color = c || "#dc2626";
+        sw.style.background = rl.color;
+        triggerLivePreview();
+      });
+
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "nr-row-rm";
+      rm.textContent = "×";
+      rm.onclick = () => {
+        editState.refLines.splice(idx, 1);
+        renderRefLinesUI();
+        updateAccordionBadges();
+        triggerLivePreview();
+      };
+
+      modeSel.onchange = () => {
+        if (modeSel.value === "const") { rl.value = valInp.value !== "" ? Number(valInp.value) : 0; valInp.hidden = false; }
+        else { rl.value = modeSel.value; valInp.hidden = true; }
+        triggerLivePreview();
+      };
+      valInp.oninput = () => { rl.value = valInp.value !== "" ? Number(valInp.value) : ""; triggerLivePreview(); };
+
+      r1.append(modeSel, valInp, sw, rm);
+
+      const r2 = document.createElement("div");
+      r2.className = "nr-row-2";
+      const lblInp = document.createElement("input");
+      lblInp.type = "text";
+      lblInp.placeholder = "Label (e.g. Target)";
+      lblInp.value = rl.label || "";
+      lblInp.oninput = () => { rl.label = lblInp.value; triggerLivePreview(); };
+
+      const stSel = document.createElement("select");
+      stSel.innerHTML = `<option value="dashed">Dashed</option><option value="solid">Solid</option><option value="dotted">Dotted</option>`;
+      stSel.value = rl.style || "dashed";
+      stSel.onchange = () => { rl.style = stSel.value; triggerLivePreview(); };
+
+      r2.append(lblInp, stSel);
+      card.append(r1, r2);
+      list.append(card);
+    });
+    updateAccordionBadges();
+  }
+
+  function renderCondFmtUI() {
+    const list = document.getElementById("nr-condfmt-list");
+    if (!list || !editState) return;
+    const v = document.getElementById("nr-f-viz").value;
+    const isTable = v === "table";
+    const cols = (editState.latestPreviewData && editState.latestPreviewData.columns) || [];
+
+    list.innerHTML = "";
+    editState.condRules.forEach((rule, idx) => {
+      const card = document.createElement("div");
+      card.className = "nr-rule-card";
+
+      if (isTable) {
+        const top = document.createElement("div");
+        top.className = "nr-rule-row";
+        const colSel = document.createElement("select");
+        colSel.innerHTML = `<option value="">Any numeric col</option>` + cols.map((c) =>
+          `<option value="${esc(c)}"${rule.column === c ? " selected" : ""}>${esc(c)}</option>`
+        ).join("");
+        colSel.onchange = () => { rule.column = colSel.value; triggerLivePreview(); };
+
+        const tgtSel = document.createElement("select");
+        tgtSel.style.width = "76px";
+        tgtSel.style.flex = "0 0 76px";
+        tgtSel.innerHTML = `<option value="bg">Fill</option><option value="text">Text</option>`;
+        tgtSel.value = rule.target || "bg";
+        tgtSel.onchange = () => { rule.target = tgtSel.value; triggerLivePreview(); };
+        top.append(colSel, tgtSel);
+        card.append(top);
+      }
+
+      const bot = document.createElement("div");
+      bot.className = "nr-rule-row";
+      const opSel = document.createElement("select");
+      opSel.style.width = "64px";
+      opSel.style.flex = "0 0 64px";
+      opSel.innerHTML = COND_OPS.map(([k, l]) => `<option value="${k}"${rule.operator === k ? " selected" : ""}>${l}</option>`).join("");
+      opSel.onchange = () => { rule.operator = opSel.value; triggerLivePreview(); };
+
+      const valInp = document.createElement("input");
+      valInp.type = "number";
+      valInp.step = "any";
+      valInp.placeholder = "Threshold";
+      valInp.value = rule.targetValue ?? "";
+      valInp.oninput = () => { rule.targetValue = valInp.value !== "" ? Number(valInp.value) : ""; triggerLivePreview(); };
+
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "nr-swatch-btn";
+      sw.style.background = rule.colorScheme || "#059669";
+      sw.onclick = () => openColorPicker(sw, rule.colorScheme || "#059669", (c) => {
+        rule.colorScheme = c || "#059669";
+        sw.style.background = rule.colorScheme;
+        triggerLivePreview();
+      });
+
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "nr-row-rm";
+      rm.textContent = "×";
+      rm.onclick = () => {
+        editState.condRules.splice(idx, 1);
+        renderCondFmtUI();
+        updateAccordionBadges();
+        triggerLivePreview();
+      };
+
+      bot.append(opSel, valInp, sw, rm);
+      card.append(bot);
+      list.append(card);
+    });
+    updateAccordionBadges();
+  }
+
+  function syncAxesAccordionUI() {
+    if (!editState) return;
+    const v = document.getElementById("nr-f-viz").value;
+    const anyY2 = v === "combo" || Object.values(editState.seriesConfig || {}).some((s) => Number(s.yAxisIndex) === 1);
+    document.getElementById("nr-wrap-y2").hidden = !anyY2;
+    updateAccordionBadges();
+  }
+
+  function updateAccordionBadges() {
+    if (!editState) return;
+    const bCols = document.getElementById("nr-badge-columns");
+    if (bCols) {
+      const cnt = Object.values(editState.colConfigs || {}).filter((c) => c && (c.label || c.d3NumberFormat || c.horizontalAlign || c.visible === false || c.totalAgg)).length;
+      bCols.textContent = cnt ? `${cnt} custom` : "";
+    }
+    const bAxes = document.getElementById("nr-badge-axes");
+    if (bAxes) {
+      const custom = document.getElementById("nr-f-xtitle").value || document.getElementById("nr-f-ytitle").value ||
+        document.getElementById("nr-f-ymin").value || document.getElementById("nr-f-ymax").value ||
+        document.getElementById("nr-f-logaxis").checked || document.getElementById("nr-f-y2title").value;
+      bAxes.textContent = custom ? "Custom" : "";
+    }
+    const bCol = document.getElementById("nr-badge-colors");
+    if (bCol) {
+      const leg = document.getElementById("nr-f-legend").value;
+      const customCols = Object.values(editState.seriesConfig || {}).filter((s) => s && s.color).length;
+      bCol.textContent = [leg !== "auto" ? leg : "", customCols ? `${customCols} colors` : ""].filter(Boolean).join(" · ");
+    }
+    const bRef = document.getElementById("nr-badge-reflines");
+    if (bRef) bRef.textContent = editState.refLines.length ? String(editState.refLines.length) : "";
+    const bCond = document.getElementById("nr-badge-condfmt");
+    if (bCond) bCond.textContent = editState.condRules.length ? String(editState.condRules.length) : "";
   }
 
   // ── Visual Filter Builder ─────────────────────────────────────────────────
@@ -1767,7 +3085,7 @@
         const op = String(f.operator || "==").toUpperCase();
         const mappedOp = op === "=" ? "==" : (op === "<>" ? "!=" : op);
         if (FILTER_OPS.some(([k]) => k === mappedOp)) {
-          let comp = f.comparator == null ? "" : String(f.comparator);
+          let comp = Array.isArray(f.comparator) ? f.comparator.join(", ") : (f.comparator == null ? "" : String(f.comparator));
           if (mappedOp === "ILIKE" && comp.startsWith("%") && comp.endsWith("%") && comp.length >= 2) {
             comp = comp.slice(1, -1);
           }
@@ -1838,7 +3156,7 @@
       const valInput = document.createElement("input");
       valInput.type = "text";
       valInput.value = fr.comparator || "";
-      valInput.placeholder = "Value…";
+      valInput.placeholder = fr.operator === "IN" ? "Val1, Val2…" : "Value…";
       valInput.setAttribute("list", dlId);
       const datalist = document.createElement("datalist");
       datalist.id = dlId;
@@ -1854,23 +3172,15 @@
       }
       if (fr.subject && !noVal) loadSuggestions(fr.subject);
 
-      colSel.addEventListener("change", () => {
-        fr.subject = colSel.value;
-        loadSuggestions(fr.subject);
-        updateFilterBadge();
-        triggerLivePreview();
-      });
+      colSel.addEventListener("change", () => { fr.subject = colSel.value; loadSuggestions(fr.subject); updateFilterBadge(); triggerLivePreview(); });
       opSel.addEventListener("change", () => {
         fr.operator = opSel.value;
         valInput.hidden = fr.operator === "IS NULL" || fr.operator === "IS NOT NULL";
+        valInput.placeholder = fr.operator === "IN" ? "Val1, Val2…" : "Value…";
         updateFilterBadge();
         triggerLivePreview();
       });
-      valInput.addEventListener("input", () => {
-        fr.comparator = valInput.value;
-        updateFilterBadge();
-        triggerLivePreview();
-      });
+      valInput.addEventListener("input", () => { fr.comparator = valInput.value; updateFilterBadge(); triggerLivePreview(); });
 
       bot.append(opSel, valInput, datalist);
       row.append(top, bot);
@@ -1892,10 +3202,7 @@
       lbl.className = "nr-col-chip" + (checked ? " checked" : "");
       lbl.innerHTML = `<input type="checkbox" value="${esc(c.name)}"${checked ? " checked" : ""}>${esc(humanize(c.name))}`;
       const cb = lbl.querySelector("input");
-      cb.addEventListener("change", () => {
-        lbl.classList.toggle("checked", cb.checked);
-        triggerLivePreview();
-      });
+      cb.addEventListener("change", () => { lbl.classList.toggle("checked", cb.checked); triggerLivePreview(); });
       wrap.append(lbl);
     });
   }
@@ -1921,12 +3228,11 @@
     kpiXSel.innerHTML = colOpts;
     rawSortSel.innerHTML = `<option value="">(default)</option>` + colOpts;
 
-    // Pick smart defaults for new charts: temporal column for line/area, categorical for bar/pie
     if (selected.dim) {
       dimSel.value = selected.dim;
     } else if (editState && editState.isNew) {
       const v = document.getElementById("nr-f-viz").value;
-      const pref = (v === "line" || v === "area")
+      const pref = (v === "line" || v === "area" || v === "combo")
         ? (cols.find((c) => c.temporal) || cols[0])
         : (cols.find((c) => !c.numeric && !c.temporal) || cols[0]);
       if (pref) dimSel.value = pref.name;
@@ -1942,7 +3248,6 @@
 
     renderRawColChips(cols, selected.rawCols || []);
 
-    // Auto-select a numeric column or saved measure on new charts if metric row is empty
     if (editState && editState.isNew && editState.metricRows.length === 1 && editState.metricRows[0].kind === "simple" && !editState.metricRows[0].col) {
       if (info.measures && info.measures.length) {
         editState.metricRows[0] = { kind: "measure", name: info.measures[0].name };
@@ -1955,6 +3260,9 @@
 
     renderMetricRows();
     renderFilterRows();
+    renderColumnsConfigUI();
+    renderSeriesColorsUI();
+    renderCondFmtUI();
     syncTemporalGrain(false);
     syncDrawerFields();
     if (!nameTouched) suggestTitle();
@@ -1970,30 +3278,24 @@
     const v = document.getElementById("nr-f-viz").value;
     const grainWrap = document.getElementById("nr-wrap-grain");
     const grainSel = document.getElementById("nr-f-grain");
-    const canGrain = v === "line" || v === "area" || v === "bar";
+    const canGrain = v === "line" || v === "area" || v === "bar" || v === "combo";
     const isTemp = selectedDimIsTemporal();
     const hasGrainVal = !!(grainSel && grainSel.value);
 
     if (userChangedDim) {
-      if (isTemp && (v === "line" || v === "area") && !grainSel.value) {
-        grainSel.value = "P1M";
-      } else if (!isTemp) {
-        grainSel.value = "";
-      }
+      if (isTemp && (v === "line" || v === "area" || v === "combo") && !grainSel.value) grainSel.value = "P1M";
+      else if (!isTemp) grainSel.value = "";
     }
 
     const showGrain = canGrain && (isTemp || (!userChangedDim && hasGrainVal));
     grainWrap.hidden = !showGrain;
     if (!showGrain && userChangedDim) grainSel.value = "";
 
-    // Hide Top N when an active time grain is set (timed queries return all buckets up to 10,000)
     const activeGrain = showGrain && grainSel.value !== "";
-    const limitWrap = document.getElementById("nr-wrap-limit");
-    const isMd = v === "markdown";
-    const isKpi = v === "big_number_total";
-    const isPivot = v === "pivot_table_v2";
-    limitWrap.hidden = isMd || isKpi || isPivot || activeGrain;
+    const isMd = v === "markdown", isKpi = v === "big_number_total", isPivot = v === "pivot_table_v2";
+    document.getElementById("nr-wrap-limit").hidden = isMd || isKpi || isPivot || activeGrain;
     document.getElementById("nr-wrap-sort").hidden = (v === "table" && document.getElementById("nr-f-tmode").value === "raw") || v === "pie" || v === "heatmap_v2";
+    document.getElementById("nr-wrap-other").hidden = v !== "pie";
   }
 
   function syncDrawerFields() {
@@ -2005,6 +3307,7 @@
     const isRaw = isTable && tmode === "raw";
     const isKpi = v === "big_number_total";
     const isPivot = v === "pivot_table_v2";
+    const isXY = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter";
 
     document.querySelectorAll(".nr-viz-ico").forEach((b) => b.classList.toggle("active", b.dataset.viz === v));
     document.getElementById("nr-tabs").hidden = isMd;
@@ -2016,32 +3319,37 @@
       document.getElementById("nr-tab-format").hidden = true;
       document.getElementById("nr-tab-filter").hidden = true;
     } else {
-      const curTab = document.querySelector(".nr-tab.active")?.dataset.tab || "data";
-      setActiveTab(curTab);
+      setActiveTab(document.querySelector(".nr-tab.active")?.dataset.tab || "data");
     }
 
     document.getElementById("nr-wrap-table-mode").hidden = !isTable;
     document.getElementById("nr-wrap-raw-cols").hidden = !isRaw;
     document.getElementById("nr-wrap-agg-fields").hidden = isRaw || isPivot;
     document.getElementById("nr-wrap-dim").hidden = isKpi;
-    document.getElementById("nr-wrap-dim2").hidden = isKpi || v === "pie";
+    document.getElementById("nr-wrap-dim2").hidden = isKpi || v === "pie" || v === "combo";
     document.getElementById("nr-wrap-kpi-trend").hidden = !isKpi;
     document.getElementById("nr-wrap-kpi-trend-cols").hidden = !isKpi || !document.getElementById("nr-f-kpi-trend").checked;
+    document.getElementById("nr-wrap-kpi-goal").hidden = !isKpi || !document.getElementById("nr-f-kpi-goal-on").checked;
 
     document.getElementById("nr-wrap-bar-style").hidden = v !== "bar";
-    document.getElementById("nr-wrap-subheader").hidden = !isKpi;
-    document.getElementById("nr-wrap-bounds").hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
-    document.getElementById("nr-wrap-values").hidden = !(v === "bar" || v === "line" || v === "area" || v === "heatmap_v2" || v === "pie");
-    const logWrap = document.getElementById("nr-wrap-logaxis");
-    if (logWrap) logWrap.hidden = !(v === "bar" || v === "line" || v === "area" || v === "scatter");
+    document.getElementById("nr-wrap-pie-style").hidden = v !== "pie";
+    document.getElementById("nr-wrap-values").hidden = !(v === "bar" || v === "line" || v === "area" || v === "combo" || v === "heatmap_v2" || v === "pie");
     document.getElementById("nr-wrap-bars").hidden = !isTable;
-    document.getElementById("nr-wrap-toggles").hidden = document.getElementById("nr-wrap-values").hidden && document.getElementById("nr-wrap-bars").hidden && (!logWrap || logWrap.hidden);
+    document.getElementById("nr-wrap-totals").hidden = !isTable;
+    document.getElementById("nr-wrap-toggles").hidden = document.getElementById("nr-wrap-values").hidden && !isTable;
+
+    // Context-aware Format accordions
+    document.getElementById("nr-acc-columns").hidden = !isTable;
+    document.getElementById("nr-acc-axes").hidden = !isXY;
+    document.getElementById("nr-acc-colors").hidden = !(isXY || v === "pie");
+    document.getElementById("nr-acc-reflines").hidden = !isXY;
+    document.getElementById("nr-acc-condfmt").hidden = !(isKpi || isTable);
 
     const dLbl = document.getElementById("nr-dim-label");
     dLbl.textContent = v === "pie" ? "Slice by"
       : v === "table" ? "Group by"
       : v === "heatmap_v2" ? "X axis"
-      : (v === "line" || v === "area") ? "X axis (time or category)"
+      : (v === "line" || v === "area" || v === "combo") ? "X axis (time or category)"
       : "X axis / Group by";
 
     const d2Lbl = document.getElementById("nr-dim2-label");
@@ -2052,6 +3360,7 @@
       : "Series (optional)";
 
     renderMetricRows();
+    syncAxesAccordionUI();
     syncTemporalGrain(false);
     if (!nameTouched) suggestTitle();
   }
@@ -2061,17 +3370,10 @@
     const nameEl = document.getElementById("nr-f-name");
     const mdTitleEl = document.getElementById("nr-f-md-title");
     if (!nameEl) return;
-    if (v === "markdown") {
-      nameEl.value = "Notes";
-      if (mdTitleEl) mdTitleEl.value = "Notes";
-      return;
-    }
+    if (v === "markdown") { nameEl.value = "Notes"; if (mdTitleEl) mdTitleEl.value = "Notes"; return; }
     const tmode = document.getElementById("nr-f-tmode").value;
     const tbl = humanize((document.getElementById("nr-f-table").value || "").split(".").pop());
-    if (v === "table" && tmode === "raw") {
-      nameEl.value = tbl ? tbl[0].toUpperCase() + tbl.slice(1) : "Table";
-      return;
-    }
+    if (v === "table" && tmode === "raw") { nameEl.value = tbl ? tbl[0].toUpperCase() + tbl.slice(1) : "Table"; return; }
     const mr = editState && editState.metricRows && editState.metricRows[0];
     let metric = "";
     if (mr) {
@@ -2088,8 +3390,8 @@
     const d2 = humanize(document.getElementById("nr-f-dim2").value);
     let title = metric;
     if (metric && v !== "big_number_total" && d1) {
-      const dimTxt = d2 && d2 !== d1 && v !== "pie" ? `${d1} and ${d2}` : d1;
-      title = `${metric} ${v === "line" || v === "area" ? "over" : "by"} ${dimTxt}`;
+      const dimTxt = d2 && d2 !== d1 && v !== "pie" && v !== "combo" ? `${d1} and ${d2}` : d1;
+      title = `${metric} ${v === "line" || v === "area" || v === "combo" ? "over" : "by"} ${dimTxt}`;
     }
     nameEl.value = title ? title[0].toUpperCase() + title.slice(1) : "";
   }
@@ -2108,9 +3410,7 @@
     if (isMd) {
       return {
         id: editState ? editState.chartId : "__draft__",
-        name,
-        viz_type: "markdown",
-        table_ref: "",
+        name, viz_type: "markdown", table_ref: "",
         params: { markdown: document.getElementById("nr-f-markdown").value },
       };
     }
@@ -2119,7 +3419,7 @@
     const cols = (editState && editState.colInfo && editState.colInfo.columns) || [];
     const colTypes = new Map(cols.map((c) => [c.name, c]));
 
-    // Build adhoc_filters losslessly: visual rows + optional SQL WHERE + preserved extra filters
+    // Build adhoc_filters losslessly
     const adhoc = [];
     for (const fr of (editState ? editState.filterRows : [])) {
       if (!fr.subject) continue;
@@ -2129,6 +3429,8 @@
         let comp = fr.comparator;
         if (fr.operator === "ILIKE") {
           comp = comp.includes("%") ? comp : `%${comp}%`;
+        } else if (fr.operator === "IN") {
+          comp = String(comp).split(",").map((x) => x.trim()).filter(Boolean);
         } else {
           const cInfo = colTypes.get(fr.subject);
           if (cInfo && cInfo.numeric && !isNaN(Number(comp))) comp = Number(comp);
@@ -2140,28 +3442,56 @@
     if (whereExpr) adhoc.push({ expressionType: "SQL", sqlExpression: whereExpr, clause: "WHERE" });
     for (const ef of (editState && editState.extraAdhocFilters) || []) adhoc.push(deepClone(ef));
 
-    // Format spec
     const { d3Fmt, curFmt } = formatStateToSpec();
 
-    // Preserve pivot_table_v2 safely (edit title, filters, format without clobbering matrix!)
     if (short === "pivot_table_v2") {
       const params = { ...baseParams };
-      if (adhoc.length) params.adhoc_filters = adhoc;
-      else delete params.adhoc_filters;
-      if (d3Fmt && d3Fmt !== "SMART_NUMBER") params.valueFormat = d3Fmt;
-      else delete params.valueFormat;
-      if (curFmt) params.currency_format = curFmt;
-      else delete params.currency_format;
+      if (adhoc.length) params.adhoc_filters = adhoc; else delete params.adhoc_filters;
+      if (d3Fmt && d3Fmt !== "SMART_NUMBER") params.valueFormat = d3Fmt; else delete params.valueFormat;
+      if (curFmt) params.currency_format = curFmt; else delete params.currency_format;
+      const sub = document.getElementById("nr-f-subtitle").value.trim();
+      if (sub) params.subtitle = sub; else delete params.subtitle;
       return { id: editState ? editState.chartId : "__draft__", name, viz_type: "pivot_table_v2", table_ref: tableRef, params };
     }
 
     const tmode = document.getElementById("nr-f-tmode").value;
     const limit = Math.max(1, Math.min(10000, Number(document.getElementById("nr-f-limit").value || 15)));
     const params = { ...baseParams };
-    // Clear keys belonging to other chart shapes when switching viz types cleanly
     delete params.markdown;
-    if (adhoc.length) params.adhoc_filters = adhoc;
-    else delete params.adhoc_filters;
+    if (adhoc.length) params.adhoc_filters = adhoc; else delete params.adhoc_filters;
+
+    // Cross-filter / slicer opt-out flags
+    if (document.getElementById("nr-f-ignore-cf").checked) params.ignore_cross_filters = true;
+    else delete params.ignore_cross_filters;
+    if (document.getElementById("nr-f-ignore-slicers").checked) params.ignore_slicers = true;
+    else delete params.ignore_slicers;
+
+    // Subtitle / KPI subheader
+    const subTxt = document.getElementById("nr-f-subtitle").value.trim();
+    if (short === "big_number_total") {
+      if (subTxt) params.subheader = subTxt; else delete params.subheader;
+      delete params.subtitle;
+    } else {
+      if (subTxt) params.subtitle = subTxt; else delete params.subtitle;
+    }
+
+    // Table column_config & totals & conditional formatting
+    if (short === "table") {
+      const cleanColCfg = {};
+      for (const [k, v] of Object.entries(editState ? editState.colConfigs : {})) {
+        if (v && Object.keys(v).length) cleanColCfg[k] = deepClone(v);
+      }
+      if (Object.keys(cleanColCfg).length) params.column_config = cleanColCfg;
+      else delete params.column_config;
+      if (document.getElementById("nr-f-totals").checked) params.show_totals = true;
+      else delete params.show_totals;
+    }
+
+    if (short === "big_number_total" || short === "table") {
+      const cleanCond = (editState ? editState.condRules : []).filter((r) => r && r.targetValue !== "" && r.targetValue != null);
+      if (cleanCond.length) params.conditional_formatting = deepClone(cleanCond);
+      else delete params.conditional_formatting;
+    }
 
     if (short === "table" && tmode === "raw") {
       const rawCols = [...document.querySelectorAll("#nr-raw-cols-list input:checked")].map((cb) => cb.value);
@@ -2171,11 +3501,7 @@
       params.all_columns = rawCols;
       params.row_limit = limit;
       params.show_cell_bars = document.getElementById("nr-f-cellbars").checked;
-      delete params.groupby;
-      delete params.metrics;
-      delete params.metric;
-      delete params.x_axis;
-      delete params.time_grain_sqla;
+      delete params.groupby; delete params.metrics; delete params.metric; delete params.x_axis; delete params.time_grain_sqla;
       if (rawSort) params.order_by_cols = [JSON.stringify([rawSort, rawAsc])];
       else delete params.order_by_cols;
       return { id: editState ? editState.chartId : "__draft__", name, viz_type: "table", table_ref: tableRef, params };
@@ -2195,23 +3521,28 @@
 
     if (short === "big_number_total") {
       params.metric = firstMetric;
-      delete params.metrics;
-      delete params.groupby;
-      delete params.all_columns_x;
-      delete params.all_columns_y;
-      delete params.query_mode;
-      const sub = document.getElementById("nr-f-subheader").value.trim();
-      if (sub) params.subheader = sub;
-      else delete params.subheader;
+      delete params.metrics; delete params.groupby; delete params.all_columns_x; delete params.all_columns_y; delete params.query_mode;
       if (kpiTrend) {
         params.x_axis = document.getElementById("nr-f-kpi-x").value;
         const kg = document.getElementById("nr-f-kpi-grain").value;
-        if (kg) params.time_grain_sqla = kg;
-        else delete params.time_grain_sqla;
+        if (kg) params.time_grain_sqla = kg; else delete params.time_grain_sqla;
+        const lag = Number(document.getElementById("nr-f-kpi-lag").value || 0);
+        if (lag > 0) params.compare_lag = lag; else delete params.compare_lag;
+        const suf = document.getElementById("nr-f-kpi-suffix").value.trim();
+        if (suf) params.compare_suffix = suf; else delete params.compare_suffix;
+        if (document.getElementById("nr-f-kpi-invert").checked) params.invert_delta_color = true;
+        else delete params.invert_delta_color;
       } else {
-        delete params.x_axis;
-        delete params.granularity_sqla;
-        delete params.time_grain_sqla;
+        delete params.x_axis; delete params.granularity_sqla; delete params.time_grain_sqla;
+        delete params.compare_lag; delete params.compare_suffix; delete params.invert_delta_color;
+      }
+      if (document.getElementById("nr-f-kpi-goal-on").checked) {
+        const tv = document.getElementById("nr-f-kpi-target").value.trim();
+        if (tv !== "") params.kpi_target = Number(tv); else delete params.kpi_target;
+        const tl = document.getElementById("nr-f-kpi-target-lbl").value.trim();
+        if (tl) params.kpi_target_label = tl; else delete params.kpi_target_label;
+      } else {
+        delete params.kpi_target; delete params.kpi_target_label;
       }
     } else if (short === "pie") {
       params.groupby = dim ? [dim] : [];
@@ -2219,10 +3550,11 @@
       const showLbls = document.getElementById("nr-f-values").checked;
       params.show_labels = showLbls;
       params.show_values = showLbls;
-      delete params.metrics;
-      delete params.x_axis;
-      delete params.time_grain_sqla;
-      delete params.query_mode;
+      params.donut = document.getElementById("nr-f-donut").value !== "0";
+      params.label_type = document.getElementById("nr-f-pie-lbl").value;
+      if (document.getElementById("nr-f-other").checked) params.other_bucket = true;
+      else delete params.other_bucket;
+      delete params.metrics; delete params.x_axis; delete params.time_grain_sqla; delete params.query_mode;
     } else if (short === "heatmap_v2") {
       params.all_columns_x = dim;
       params.all_columns_y = dim2;
@@ -2230,55 +3562,34 @@
       const showVals = document.getElementById("nr-f-values").checked;
       params.show_values = showVals;
       params.show_value = showVals;
-      delete params.metrics;
-      delete params.x_axis;
-      delete params.groupby;
-      delete params.time_grain_sqla;
-      delete params.query_mode;
+      delete params.metrics; delete params.x_axis; delete params.groupby; delete params.time_grain_sqla; delete params.query_mode;
     } else if (short === "table") {
       params.query_mode = "aggregate";
       params.groupby = dim2 && dim2 !== dim ? [dim, dim2] : (dim ? [dim] : []);
       params.metrics = compiledMetrics;
-      delete params.metric;
-      delete params.x_axis;
-      delete params.all_columns;
-      delete params.order_by_cols;
-      delete params.time_grain_sqla;
+      delete params.metric; delete params.x_axis; delete params.all_columns; delete params.order_by_cols; delete params.time_grain_sqla;
       params.order_desc = sortChoice !== "asc";
       if (sortChoice === "x_asc") { params.x_axis_sort = dim; params.x_axis_sort_asc = true; }
       else { delete params.x_axis_sort; delete params.x_axis_sort_asc; }
       params.show_cell_bars = document.getElementById("nr-f-cellbars").checked;
     } else {
-      // Bar, Line, Area, Scatter
-      delete params.query_mode;
-      delete params.metric;
-      delete params.all_columns_x;
-      delete params.all_columns_y;
+      // Bar, Line, Area, Combo, Scatter
+      delete params.query_mode; delete params.metric; delete params.all_columns_x; delete params.all_columns_y;
       params.x_axis = dim;
       params.metrics = compiledMetrics;
-      if (dim2 && dim2 !== dim) params.groupby = [dim2];
+      if (short !== "combo" && dim2 && dim2 !== dim) params.groupby = [dim2];
       else delete params.groupby;
 
-      if (grain && (short === "line" || short === "area" || short === "bar")) {
+      if (grain && (short === "line" || short === "area" || short === "bar" || short === "combo")) {
         params.time_grain_sqla = grain;
         if (limit < 10000) params.row_limit = 10000;
       } else {
         delete params.time_grain_sqla;
       }
 
-      if (sortChoice === "x_asc") {
-        params.x_axis_sort = dim;
-        params.x_axis_sort_asc = true;
-        params.order_desc = false;
-      } else if (sortChoice === "asc") {
-        delete params.x_axis_sort;
-        params.x_axis_sort_asc = true;
-        params.order_desc = false;
-      } else {
-        delete params.x_axis_sort;
-        delete params.x_axis_sort_asc;
-        params.order_desc = true;
-      }
+      if (sortChoice === "x_asc") { params.x_axis_sort = dim; params.x_axis_sort_asc = true; params.order_desc = false; }
+      else if (sortChoice === "asc") { delete params.x_axis_sort; params.x_axis_sort_asc = true; params.order_desc = false; }
+      else { delete params.x_axis_sort; delete params.x_axis_sort_asc; params.order_desc = true; }
 
       if (short === "bar") {
         params.orientation = document.getElementById("nr-f-orient").value;
@@ -2287,43 +3598,70 @@
         else if (st === "percent") { params.stack = "Stack"; params.stack_percent = true; }
         else { delete params.stack; delete params.stack_percent; }
       } else {
-        delete params.orientation;
-        delete params.stack;
-        delete params.stack_percent;
+        delete params.orientation; delete params.stack; delete params.stack_percent;
       }
 
       const showVals = document.getElementById("nr-f-values").checked;
       params.show_values = showVals;
       params.show_value = showVals;
-      const logCb = document.getElementById("nr-f-logaxis");
-      if (logCb) {
-        if (logCb.checked) params.logAxis = true;
-        else { delete params.logAxis; delete params.log_axis; }
-      }
+      if (document.getElementById("nr-f-logaxis").checked) params.logAxis = true;
+      else { delete params.logAxis; delete params.log_axis; }
+
+      const xt = document.getElementById("nr-f-xtitle").value.trim();
+      const yt = document.getElementById("nr-f-ytitle").value.trim();
+      if (xt) params.x_axis_title = xt; else delete params.x_axis_title;
+      if (yt) params.y_axis_title = yt; else delete params.y_axis_title;
 
       const ymin = document.getElementById("nr-f-ymin").value.trim();
       const ymax = document.getElementById("nr-f-ymax").value.trim();
       if (ymin !== "") params.y_min = Number(ymin); else delete params.y_min;
       if (ymax !== "") params.y_max = Number(ymax); else delete params.y_max;
-      if (ymin !== "" || ymax !== "") {
-        params.y_axis_bounds = [ymin !== "" ? Number(ymin) : null, ymax !== "" ? Number(ymax) : null];
-      } else {
-        delete params.y_axis_bounds;
-      }
+      if (ymin !== "" || ymax !== "") params.y_axis_bounds = [ymin !== "" ? Number(ymin) : null, ymax !== "" ? Number(ymax) : null];
+      else delete params.y_axis_bounds;
+
+      // Right Y2 axis
+      const y2t = document.getElementById("nr-f-y2title").value.trim();
+      const y2f = document.getElementById("nr-f-y2fmt").value;
+      const y2min = document.getElementById("nr-f-y2min").value.trim();
+      const y2max = document.getElementById("nr-f-y2max").value.trim();
+      if (y2t) params.y_axis_2_title = y2t; else delete params.y_axis_2_title;
+      if (y2f) params.y_axis_2_format = y2f; else delete params.y_axis_2_format;
+      if (y2min !== "") params.y2_min = Number(y2min); else delete params.y2_min;
+      if (y2max !== "") params.y2_max = Number(y2max); else delete params.y2_max;
+
+      // Reference lines
+      const cleanRef = (editState ? editState.refLines : []).filter((rl) => rl && rl.value !== "" && rl.value != null);
+      if (cleanRef.length) params.reference_lines = deepClone(cleanRef);
+      else delete params.reference_lines;
     }
 
-    // Apply number format cleanly without overwriting unrelated column_config entries
-    if (d3Fmt && d3Fmt !== "SMART_NUMBER") {
-      if (short === "pie") {
-        params.number_format = d3Fmt;
-        delete params.y_axis_format;
-      } else {
-        params.y_axis_format = d3Fmt;
-        delete params.number_format;
+    // Legend & Series Config / Label Colors (XY + Pie)
+    if (short !== "big_number_total" && short !== "table" && short !== "heatmap_v2") {
+      const leg = document.getElementById("nr-f-legend").value;
+      if (leg === "off") { params.show_legend = false; params.legendOrientation = "off"; }
+      else if (leg === "auto") { delete params.show_legend; delete params.legendOrientation; }
+      else { params.show_legend = true; params.legendOrientation = leg; }
+
+      const cleanSc = {};
+      for (const [k, v] of Object.entries(editState ? editState.seriesConfig : {})) {
+        if (v && Object.keys(v).length) cleanSc[k] = deepClone(v);
       }
+      if (Object.keys(cleanSc).length) params.series_config = cleanSc;
+      else delete params.series_config;
+
+      const cleanLc = {};
+      for (const [k, v] of Object.entries(editState ? editState.labelColors : {})) {
+        if (v) cleanLc[k] = v;
+      }
+      if (Object.keys(cleanLc).length) params.label_colors = cleanLc;
+      else delete params.label_colors;
+    }
+
+    if (d3Fmt && d3Fmt !== "SMART_NUMBER") {
+      if (short === "pie") { params.number_format = d3Fmt; delete params.y_axis_format; }
+      else { params.y_axis_format = d3Fmt; delete params.number_format; }
     } else {
-      delete params.y_axis_format;
-      delete params.number_format;
+      delete params.y_axis_format; delete params.number_format;
     }
     if (curFmt) params.currency_format = curFmt;
     else delete params.currency_format;
@@ -2335,30 +3673,27 @@
     if (!chart || chart.viz_type === "markdown" || chart.viz_type === "note") return "markdown";
     const p = chart.params || {};
     const v = chart.viz_type;
-    // Group visually compatible chart types that share the exact same SQL query shape
     let shape = v;
-    if (v === "echarts_timeseries_bar" || v === "echarts_timeseries_line" || v === "echarts_area" || v === "echarts_timeseries_scatter") {
+    if (v === "echarts_timeseries_bar" || v === "echarts_timeseries_line" || v === "echarts_area" || v === "combo" || v === "echarts_timeseries_scatter") {
       shape = "xy_series";
     }
     return JSON.stringify({
-      table: chart.table_ref,
-      shape,
+      table: chart.table_ref, shape,
       qm: p.query_mode || "",
       x: p.x_axis || p.granularity_sqla || p.all_columns_x || "",
       y: p.all_columns_y || "",
-      gb: p.groupby || [],
-      gr: p.groupbyRows || [],
-      gc: p.groupbyColumns || [],
+      gb: p.groupby || [], gr: p.groupbyRows || [], gc: p.groupbyColumns || [],
       cols: p.all_columns || [],
-      m: p.metric || null,
-      ms: p.metrics || null,
+      m: p.metric || null, ms: p.metrics || null,
       grain: p.time_grain_sqla || "",
       lim: p.row_limit || 0,
+      other: !!p.other_bucket,
       flt: p.adhoc_filters || [],
+      icf: !!p.ignore_cross_filters,
+      isl: !!p.ignore_slicers,
       ord: p.order_by_cols || [],
       odesc: !!p.order_desc,
-      xs: p.x_axis_sort || "",
-      xsa: !!p.x_axis_sort_asc,
+      xs: p.x_axis_sort || "", xsa: !!p.x_axis_sort_asc,
     });
   }
 
@@ -2385,8 +3720,34 @@
   function removeDraftCard() {
     disposeChart("__draft__");
     document.querySelectorAll(".nr-draft-row").forEach((r) => r.remove());
+    const visSet = visibleChartIdSet();
+    const count = Object.keys(spec.charts || {}).filter((id) => !visSet || visSet.has(id)).length;
     const empty = document.getElementById("nr-empty");
-    if (empty) empty.hidden = Object.keys(spec.charts || {}).length > 0;
+    if (empty) empty.hidden = count > 0;
+  }
+
+  function updateCardChromeLive(card, draft) {
+    const titleWrap = card.querySelector(".nr-card-title-wrap");
+    const titleEl = card.querySelector(".nr-card-title");
+    if (titleEl && !card.querySelector(".nr-title-inline")) {
+      titleEl.textContent = draft.name;
+      titleEl.title = draft.name;
+    }
+    if (titleWrap) {
+      let subEl = titleWrap.querySelector(".nr-card-sub");
+      const isKpi = String(draft.viz_type || "").startsWith("big_number");
+      const subTxt = (!isKpi && draft.params && draft.params.subtitle) || "";
+      if (subTxt) {
+        if (!subEl) { subEl = document.createElement("p"); subEl.className = "nr-card-sub"; titleWrap.append(subEl); }
+        subEl.textContent = subTxt;
+      } else if (subEl) {
+        subEl.remove();
+      }
+    }
+    const hUnits = editState.isNew
+      ? (editState.draftHeight || defaultSizeForViz(vizShort(draft.viz_type)).height)
+      : Number(card.dataset.height || 50);
+    applyCardHeight(card, hUnits, draft.viz_type);
   }
 
   function triggerLivePreview() {
@@ -2396,26 +3757,13 @@
 
     const draft = buildDraftChart();
     const cid = String(editState.chartId);
-    const card = editState.isNew
-      ? ensureDraftCard(draft)
-      : document.querySelector(`.nr-card[data-chart-id="${cid}"]`);
+    const card = editState.isNew ? ensureDraftCard(draft) : document.querySelector(`.nr-card[data-chart-id="${cid}"]`);
     if (!card) return;
 
-    // Live title & card height update (0ms)
-    const titleEl = card.querySelector(".nr-card-title");
-    if (titleEl && !card.querySelector(".nr-title-inline")) {
-      titleEl.textContent = draft.name;
-      titleEl.title = draft.name;
-    }
-    const hUnits = editState.isNew
-      ? (editState.draftHeight || defaultSizeForViz(vizShort(draft.viz_type)).height)
-      : Number(card.dataset.height || 50);
-    applyCardHeight(card, hUnits, draft.viz_type);
-
+    updateCardChromeLive(card, draft);
     const body = document.getElementById(`nr-body-${cid}`);
     if (!body) return;
 
-    // Markdown: always Tier 1 (0ms)
     if (draft.viz_type === "markdown") {
       if (editState.previewTimer) clearTimeout(editState.previewTimer);
       if (editState.previewAbort) editState.previewAbort.abort();
@@ -2429,7 +3777,7 @@
     const sig = querySignature(draft);
     const cached = editState.latestPreviewData || dataCache.get(cid);
 
-    // Tier 1: Query unchanged & we have data -> 0ms instant visual re-render!
+    // Tier 1: Query unchanged -> 0ms instant visual re-render!
     if (sig === editState.lastQuerySig && cached && !cached.error) {
       if (editState.previewTimer) clearTimeout(editState.previewTimer);
       card.classList.remove("is-preview-loading");
@@ -2438,14 +3786,13 @@
       return;
     }
 
-    // Don't fire broken queries when required fields are still empty
     if (!draft.table_ref) return;
     if (draft.viz_type === "heatmap_v2" && (!draft.params.all_columns_x || !draft.params.all_columns_y)) {
       setPreviewStatus("Pick X & Y", "busy");
       return;
     }
 
-    // Tier 2: Query changed -> debounced non-destructive server preview
+    // Tier 2: Query changed -> debounced server preview
     if (editState.previewTimer) clearTimeout(editState.previewTimer);
     card.classList.add("is-preview-loading");
     setPreviewStatus("Updating…", "busy");
@@ -2464,7 +3811,7 @@
             viz_type: draft.viz_type,
             table_ref: draft.table_ref,
             params: draft.params,
-            filters: activeFiltersFor(cid),
+            filters: activeFiltersFor(cid, draft),
           }),
         });
         const data = await resp.json();
@@ -2480,6 +3827,9 @@
         editState.lastQuerySig = sig;
         editState.latestPreviewData = data;
         renderChartData(body, draft, data);
+        renderColumnsConfigUI();
+        renderSeriesColorsUI();
+        renderCondFmtUI();
         setPreviewStatus(`Live · ${data.elapsed_ms || 0}ms`, "ok");
       } catch (e) {
         if (e && e.name === "AbortError") return;
@@ -2502,12 +3852,7 @@
       if (card) {
         card.classList.remove("is-editing", "is-preview-loading");
         if (editState.originalChart) {
-          const titleEl = card.querySelector(".nr-card-title");
-          if (titleEl) {
-            titleEl.textContent = editState.originalChart.name;
-            titleEl.title = editState.originalChart.name;
-          }
-          applyCardHeight(card, Number(card.dataset.height || 50), editState.originalChart.viz_type);
+          updateCardChromeLive(card, editState.originalChart);
           const body = document.getElementById(`nr-body-${cid}`);
           if (body) {
             if (editState.originalChart.viz_type === "markdown" || editState.originalChart.viz_type === "note") {
@@ -2526,6 +3871,7 @@
 
   async function openChartDrawer(existingChart) {
     if (!drawer) return;
+    closePopover();
     if (editState) revertEditingChart();
     if (slicerDrawer) slicerDrawer.hidden = true;
     drawer.hidden = false;
@@ -2538,6 +3884,9 @@
     document.getElementById("nr-f-id").value = isEdit ? String(existingChart.id) : "";
     setPreviewStatus(isEdit ? "Ready" : "", "ok");
     setActiveTab("data");
+
+    // Reset open accordions cleanly
+    document.querySelectorAll(".nr-acc").forEach((d) => { d.open = false; });
 
     if (isEdit) {
       const cid = String(existingChart.id);
@@ -2555,16 +3904,18 @@
         metricRows: parseMetricsFromParams(p),
         filterRows: parsedFilters.simpleRows,
         extraAdhocFilters: parsedFilters.extraAdhoc,
+        colConfigs: deepClone(p.column_config || {}),
+        seriesConfig: deepClone(p.series_config || {}),
+        labelColors: deepClone(p.label_colors || {}),
+        refLines: deepClone(p.reference_lines || []),
+        condRules: deepClone(p.conditional_formatting || []),
         colInfo: { columns: [], measures: [] },
         previewTimer: null,
         previewAbort: null,
       };
 
       const card = document.querySelector(`.nr-card[data-chart-id="${cid}"]`);
-      if (card) {
-        card.classList.add("is-editing");
-        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
+      if (card) { card.classList.add("is-editing"); card.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
       updateSqlViewer(cached);
 
       nameTouched = true;
@@ -2574,6 +3925,7 @@
       document.getElementById("nr-f-name").value = existingChart.name || "";
       document.getElementById("nr-f-md-title").value = existingChart.name || "";
       document.getElementById("nr-f-markdown").value = p.markdown || "";
+      document.getElementById("nr-f-subtitle").value = short === "big_number_total" ? (p.subheader || "") : (p.subtitle || "");
 
       const tblSel = document.getElementById("nr-f-table");
       if (existingChart.table_ref) {
@@ -2596,6 +3948,12 @@
       const isKpiTrend = existingChart.viz_type === "big_number" && !!(p.x_axis || p.granularity_sqla);
       document.getElementById("nr-f-kpi-trend").checked = isKpiTrend;
       document.getElementById("nr-f-kpi-grain").value = p.time_grain_sqla || "P1M";
+      document.getElementById("nr-f-kpi-lag").value = p.compare_lag ? String(p.compare_lag) : "";
+      document.getElementById("nr-f-kpi-suffix").value = p.compare_suffix || "";
+      document.getElementById("nr-f-kpi-invert").checked = !!p.invert_delta_color;
+      document.getElementById("nr-f-kpi-goal-on").checked = p.kpi_target != null && p.kpi_target !== "";
+      document.getElementById("nr-f-kpi-target").value = p.kpi_target != null ? String(p.kpi_target) : "";
+      document.getElementById("nr-f-kpi-target-lbl").value = p.kpi_target_label || "";
 
       let rawSort = "", rawDir = "desc";
       if (Array.isArray(p.order_by_cols) && p.order_by_cols.length) {
@@ -2608,66 +3966,78 @@
       document.getElementById("nr-f-raw-dir").value = rawDir;
       document.getElementById("nr-f-limit").value = String(p.row_limit || 15);
       document.getElementById("nr-f-grain").value = p.time_grain_sqla || "";
+      document.getElementById("nr-f-other").checked = !!p.other_bucket;
 
-      // Sort dropdown
       let sortVal = "desc";
       if (p.x_axis_sort && p.x_axis_sort === dim && p.x_axis_sort_asc) sortVal = "x_asc";
       else if (p.order_desc === false) sortVal = "asc";
       document.getElementById("nr-f-sort").value = sortVal;
 
-      // Bar orientation & stacking
+      // Bar & Pie style
       const orient = p.orientation || "vertical";
       document.getElementById("nr-f-orient").value = orient;
       document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.orient === orient));
       const stack = p.stack_percent ? "percent" : (p.stack === "Stack" || p.stack === true ? "Stack" : "");
       document.getElementById("nr-f-stack").value = stack;
       document.querySelectorAll("#nr-seg-stack .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.stack === stack));
+      const donutVal = p.donut === false ? "0" : "1";
+      document.getElementById("nr-f-donut").value = donutVal;
+      document.querySelectorAll("#nr-seg-donut .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.donut === donutVal));
+      document.getElementById("nr-f-pie-lbl").value = p.label_type || "key_percent";
 
-      document.getElementById("nr-f-subheader").value = p.subheader || "";
+      // Axes & Scale
+      document.getElementById("nr-f-xtitle").value = p.x_axis_title || "";
+      document.getElementById("nr-f-ytitle").value = p.y_axis_title || "";
       const bounds = Array.isArray(p.y_axis_bounds) ? p.y_axis_bounds : [null, null];
       const ymin = p.y_min != null ? p.y_min : bounds[0];
       const ymax = p.y_max != null ? p.y_max : bounds[1];
       document.getElementById("nr-f-ymin").value = ymin != null ? String(ymin) : "";
       document.getElementById("nr-f-ymax").value = ymax != null ? String(ymax) : "";
+      document.getElementById("nr-f-logaxis").checked = !!(p.logAxis || p.log_axis);
+      document.getElementById("nr-f-y2title").value = p.y_axis_2_title || "";
+      document.getElementById("nr-f-y2fmt").value = p.y_axis_2_format || "";
+      document.getElementById("nr-f-y2min").value = p.y2_min != null ? String(p.y2_min) : "";
+      document.getElementById("nr-f-y2max").value = p.y2_max != null ? String(p.y2_max) : "";
+
+      // Legend
+      const legVal = p.show_legend === false ? "off" : (p.legendOrientation || "auto");
+      document.getElementById("nr-f-legend").value = legVal;
+      document.querySelectorAll("#nr-seg-legend .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.leg === legVal));
+
+      // Toggles
       document.getElementById("nr-f-values").checked = short === "pie"
         ? (p.show_labels !== false && p.show_values !== false)
         : !!(p.show_values || p.show_value);
-      const logCb = document.getElementById("nr-f-logaxis");
-      if (logCb) logCb.checked = !!(p.logAxis || p.log_axis);
       document.getElementById("nr-f-cellbars").checked = !!p.show_cell_bars;
+      document.getElementById("nr-f-totals").checked = !!p.show_totals;
+      document.getElementById("nr-f-ignore-cf").checked = !!p.ignore_cross_filters;
+      document.getElementById("nr-f-ignore-slicers").checked = !!p.ignore_slicers;
 
-      // SQL WHERE (auto-open if present!)
       document.getElementById("nr-f-where").value = parsedFilters.firstSql;
       document.getElementById("nr-where-fold").open = !!parsedFilters.firstSql;
 
-      // Format pills
       loadFormatUI(p.number_format || p.y_axis_format || p.valueFormat || "", p.currency_format);
-
+      renderRefLinesUI();
+      renderCondFmtUI();
       syncDrawerFields();
       if (existingChart.table_ref) {
         await populateColumns(existingChart.table_ref, {
           dim, dim2, kpiX: p.x_axis || p.granularity_sqla || "", rawCols: p.all_columns || [], rawSort,
         });
       }
-      // Match baseline query signature against the settled form so pure Format edits are 0ms Instant!
+      updateAccordionBadges();
       editState.lastQuerySig = querySignature(buildDraftChart());
     } else {
       const defSize = defaultSizeForViz("bar");
       editState = {
-        isNew: true,
-        chartId: "__draft__",
-        originalChart: null,
-        originalData: null,
-        latestPreviewData: null,
-        lastQuerySig: "",
-        draftWidth: defSize.width,
-        draftHeight: defSize.height,
+        isNew: true, chartId: "__draft__",
+        originalChart: null, originalData: null, latestPreviewData: null, lastQuerySig: "",
+        draftWidth: defSize.width, draftHeight: defSize.height,
         metricRows: [{ kind: "simple", agg: "SUM", col: "", origLabel: "" }],
-        filterRows: [],
-        extraAdhocFilters: [],
+        filterRows: [], extraAdhocFilters: [],
+        colConfigs: {}, seriesConfig: {}, labelColors: {}, refLines: [], condRules: [],
         colInfo: { columns: [], measures: [] },
-        previewTimer: null,
-        previewAbort: null,
+        previewTimer: null, previewAbort: null,
       };
 
       nameTouched = false;
@@ -2676,26 +4046,48 @@
       document.getElementById("nr-f-name").value = "";
       document.getElementById("nr-f-md-title").value = "";
       document.getElementById("nr-f-markdown").value = "";
+      document.getElementById("nr-f-subtitle").value = "";
       document.getElementById("nr-f-tmode").value = "aggregate";
       document.querySelectorAll("[data-tmode]").forEach((b) => b.classList.toggle("active", b.dataset.tmode === "aggregate"));
       document.getElementById("nr-f-limit").value = "15";
       document.getElementById("nr-f-grain").value = "";
+      document.getElementById("nr-f-other").checked = false;
       document.getElementById("nr-f-sort").value = "desc";
       document.getElementById("nr-f-kpi-trend").checked = false;
+      document.getElementById("nr-f-kpi-lag").value = "";
+      document.getElementById("nr-f-kpi-suffix").value = "";
+      document.getElementById("nr-f-kpi-invert").checked = false;
+      document.getElementById("nr-f-kpi-goal-on").checked = false;
+      document.getElementById("nr-f-kpi-target").value = "";
+      document.getElementById("nr-f-kpi-target-lbl").value = "";
       document.getElementById("nr-f-orient").value = "vertical";
       document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.orient === "vertical"));
       document.getElementById("nr-f-stack").value = "";
       document.querySelectorAll("#nr-seg-stack .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.stack === ""));
-      document.getElementById("nr-f-subheader").value = "";
+      document.getElementById("nr-f-donut").value = "1";
+      document.querySelectorAll("#nr-seg-donut .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.donut === "1"));
+      document.getElementById("nr-f-pie-lbl").value = "key_percent";
+      document.getElementById("nr-f-xtitle").value = "";
+      document.getElementById("nr-f-ytitle").value = "";
       document.getElementById("nr-f-ymin").value = "";
       document.getElementById("nr-f-ymax").value = "";
+      document.getElementById("nr-f-logaxis").checked = false;
+      document.getElementById("nr-f-y2title").value = "";
+      document.getElementById("nr-f-y2fmt").value = "";
+      document.getElementById("nr-f-y2min").value = "";
+      document.getElementById("nr-f-y2max").value = "";
+      document.getElementById("nr-f-legend").value = "auto";
+      document.querySelectorAll("#nr-seg-legend .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.leg === "auto"));
       document.getElementById("nr-f-values").checked = false;
-      const logCbNew = document.getElementById("nr-f-logaxis");
-      if (logCbNew) logCbNew.checked = false;
       document.getElementById("nr-f-cellbars").checked = false;
+      document.getElementById("nr-f-totals").checked = false;
+      document.getElementById("nr-f-ignore-cf").checked = false;
+      document.getElementById("nr-f-ignore-slicers").checked = false;
       document.getElementById("nr-f-where").value = "";
       document.getElementById("nr-where-fold").open = false;
       loadFormatUI("SMART_NUMBER", null);
+      renderRefLinesUI();
+      renderCondFmtUI();
       updateSqlViewer(null);
 
       const tblSel = document.getElementById("nr-f-table");
@@ -2732,6 +4124,7 @@
   }
 
   function closeDrawers(revert = true) {
+    closePopover();
     if (revert && editState) revertEditingChart();
     if (drawer) drawer.hidden = true;
     if (slicerDrawer) slicerDrawer.hidden = true;
@@ -2741,16 +4134,20 @@
   // ── Inspector Event Wiring ────────────────────────────────────────────────
 
   if (form) {
-    // 3-Tab switching
     document.querySelectorAll(".nr-tab").forEach((b) => {
       b.addEventListener("click", () => setActiveTab(b.dataset.tab));
     });
 
-    // Visual icon strip
     document.querySelectorAll(".nr-viz-ico").forEach((b) => {
       b.addEventListener("click", () => {
         const nextViz = b.dataset.viz;
         document.getElementById("nr-f-viz").value = nextViz;
+        if (nextViz === "combo" && editState && editState.metricRows.length < 2) {
+          const cols = (editState.colInfo && editState.colInfo.columns) || [];
+          const used = new Set(editState.metricRows.map((m) => m.col));
+          const nextNum = cols.find((c) => c.numeric && !used.has(c.name)) || cols.find((c) => c.numeric);
+          if (nextNum) editState.metricRows.push({ kind: "simple", agg: "AVG", col: nextNum.name, origLabel: "" });
+        }
         if (editState && editState.isNew) {
           const def = defaultSizeForViz(nextViz);
           editState.draftWidth = def.width;
@@ -2764,7 +4161,6 @@
       });
     });
 
-    // Table mode toggle
     document.querySelectorAll("[data-tmode]").forEach((b) => {
       b.addEventListener("click", () => {
         document.getElementById("nr-f-tmode").value = b.dataset.tmode;
@@ -2774,7 +4170,6 @@
       });
     });
 
-    // Raw table clear selection (All)
     document.getElementById("nr-raw-cols-clear")?.addEventListener("click", () => {
       document.querySelectorAll("#nr-raw-cols-list input:checked").forEach((cb) => {
         cb.checked = false;
@@ -2783,19 +4178,14 @@
       triggerLivePreview();
     });
 
-    // Add measure button
     document.getElementById("nr-add-metric")?.addEventListener("click", () => {
       if (!editState) return;
       const cols = (editState.colInfo && editState.colInfo.columns) || [];
       const used = new Set(editState.metricRows.map((m) => m.col));
       const nextNum = cols.find((c) => c.numeric && !used.has(c.name)) || cols.find((c) => c.numeric);
       editState.metricRows.push({
-        kind: "simple",
-        agg: nextNum ? "SUM" : "COUNT",
-        col: nextNum ? nextNum.name : "",
-        origLabel: "",
+        kind: "simple", agg: nextNum ? "SUM" : "COUNT", col: nextNum ? nextNum.name : "", origLabel: "",
       });
-      // When adding a 2nd series measure on a chart with Split-by set, clear Split-by so series stay unambiguous
       const dim2Sel = document.getElementById("nr-f-dim2");
       if (editState.metricRows.length > 1 && dim2Sel && dim2Sel.value && document.getElementById("nr-f-viz").value !== "table") {
         dim2Sel.value = "";
@@ -2804,55 +4194,76 @@
       triggerLivePreview();
     });
 
-    // Add visual filter row
+    document.getElementById("nr-add-formula")?.addEventListener("click", () => {
+      if (!editState) return;
+      const v = document.getElementById("nr-f-viz").value;
+      const multiAllowed = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter" || v === "table";
+      const row = { kind: "sql", label: "Formula", sqlExpression: "", orig: null, expanded: true };
+      if (multiAllowed) editState.metricRows.push(row);
+      else editState.metricRows = [row];
+      renderMetricRows();
+    });
+
     document.getElementById("nr-add-filter")?.addEventListener("click", () => {
       if (!editState) return;
       const cols = (editState.colInfo && editState.colInfo.columns) || [];
-      editState.filterRows.push({
-        subject: cols[0] ? cols[0].name : "",
-        operator: "==",
-        comparator: "",
-      });
+      editState.filterRows.push({ subject: cols[0] ? cols[0].name : "", operator: "==", comparator: "" });
       renderFilterRows();
     });
 
-    // Dataset change
+    document.getElementById("nr-add-refline")?.addEventListener("click", () => {
+      if (!editState) return;
+      editState.refLines.push({ value: "avg", label: "Average", color: "#dc2626", style: "dashed" });
+      renderRefLinesUI();
+      triggerLivePreview();
+    });
+
+    document.getElementById("nr-add-condfmt")?.addEventListener("click", () => {
+      if (!editState) return;
+      const v = document.getElementById("nr-f-viz").value;
+      const cols = (editState.latestPreviewData && editState.latestPreviewData.columns) || [];
+      editState.condRules.push({
+        column: v === "table" ? (cols[cols.length - 1] || "") : "",
+        operator: ">", targetValue: 0, colorScheme: "#059669", target: v === "table" ? "bg" : "text",
+      });
+      renderCondFmtUI();
+      triggerLivePreview();
+    });
+
     document.getElementById("nr-f-table").addEventListener("change", async (e) => {
       if (editState) {
         editState.metricRows = [{ kind: "simple", agg: "SUM", col: "", origLabel: "" }];
         editState.filterRows = [];
         editState.extraAdhocFilters = [];
+        editState.colConfigs = {};
       }
       await populateColumns(e.target.value);
       triggerLivePreview();
     });
 
-    // Data fields live preview
-    document.getElementById("nr-f-dim").addEventListener("change", () => {
-      syncTemporalGrain(true);
-      if (!nameTouched) suggestTitle();
-      triggerLivePreview();
-    });
-    document.getElementById("nr-f-dim2").addEventListener("change", () => {
-      if (!nameTouched) suggestTitle();
-      triggerLivePreview();
-    });
-    document.getElementById("nr-f-grain").addEventListener("change", () => {
-      syncTemporalGrain(false);
-      triggerLivePreview();
-    });
+    // Data tab inputs
+    document.getElementById("nr-f-dim").addEventListener("change", () => { syncTemporalGrain(true); if (!nameTouched) suggestTitle(); triggerLivePreview(); });
+    document.getElementById("nr-f-dim2").addEventListener("change", () => { if (!nameTouched) suggestTitle(); triggerLivePreview(); });
+    document.getElementById("nr-f-grain").addEventListener("change", () => { syncTemporalGrain(false); triggerLivePreview(); });
     document.getElementById("nr-f-limit").addEventListener("input", triggerLivePreview);
     document.getElementById("nr-f-sort").addEventListener("change", triggerLivePreview);
+    document.getElementById("nr-f-other").addEventListener("change", triggerLivePreview);
     document.getElementById("nr-f-raw-sort").addEventListener("change", triggerLivePreview);
     document.getElementById("nr-f-raw-dir").addEventListener("change", triggerLivePreview);
     document.getElementById("nr-f-kpi-trend").addEventListener("change", () => {
       document.getElementById("nr-wrap-kpi-trend-cols").hidden = !document.getElementById("nr-f-kpi-trend").checked;
       triggerLivePreview();
     });
-    document.getElementById("nr-f-kpi-x").addEventListener("change", triggerLivePreview);
-    document.getElementById("nr-f-kpi-grain").addEventListener("change", triggerLivePreview);
+    document.getElementById("nr-f-kpi-goal-on").addEventListener("change", () => {
+      document.getElementById("nr-wrap-kpi-goal").hidden = !document.getElementById("nr-f-kpi-goal-on").checked;
+      triggerLivePreview();
+    });
+    ["nr-f-kpi-x", "nr-f-kpi-grain", "nr-f-kpi-lag", "nr-f-kpi-suffix", "nr-f-kpi-invert", "nr-f-kpi-target", "nr-f-kpi-target-lbl"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener(el.tagName === "INPUT" && el.type !== "checkbox" ? "input" : "change", triggerLivePreview);
+    });
 
-    // Format fields -> 0ms instant preview!
+    // Format tab inputs -> 0ms instant preview!
     document.getElementById("nr-f-name").addEventListener("input", (e) => {
       nameTouched = e.target.value.trim() !== "";
       document.getElementById("nr-name-hint").hidden = nameTouched;
@@ -2865,12 +4276,17 @@
       triggerLivePreview();
     });
     document.getElementById("nr-f-markdown").addEventListener("input", triggerLivePreview);
-    document.getElementById("nr-f-subheader").addEventListener("input", triggerLivePreview);
-    document.getElementById("nr-f-ymin").addEventListener("input", triggerLivePreview);
-    document.getElementById("nr-f-ymax").addEventListener("input", triggerLivePreview);
+    document.getElementById("nr-f-subtitle").addEventListener("input", triggerLivePreview);
     document.getElementById("nr-f-values").addEventListener("change", triggerLivePreview);
-    document.getElementById("nr-f-logaxis")?.addEventListener("change", triggerLivePreview);
     document.getElementById("nr-f-cellbars").addEventListener("change", triggerLivePreview);
+    document.getElementById("nr-f-totals").addEventListener("change", () => { renderColumnsConfigUI(); triggerLivePreview(); });
+    document.getElementById("nr-f-pie-lbl").addEventListener("change", triggerLivePreview);
+
+    ["nr-f-xtitle", "nr-f-ytitle", "nr-f-ymin", "nr-f-ymax", "nr-f-y2title", "nr-f-y2min", "nr-f-y2max"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("input", () => { updateAccordionBadges(); triggerLivePreview(); });
+    });
+    document.getElementById("nr-f-logaxis")?.addEventListener("change", () => { updateAccordionBadges(); triggerLivePreview(); });
+    document.getElementById("nr-f-y2fmt")?.addEventListener("change", () => { updateAccordionBadges(); triggerLivePreview(); });
 
     document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((b) => {
       b.addEventListener("click", () => {
@@ -2886,8 +4302,22 @@
         triggerLivePreview();
       });
     });
+    document.querySelectorAll("#nr-seg-donut .nr-seg-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.getElementById("nr-f-donut").value = b.dataset.donut;
+        document.querySelectorAll("#nr-seg-donut .nr-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        triggerLivePreview();
+      });
+    });
+    document.querySelectorAll("#nr-seg-legend .nr-seg-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.getElementById("nr-f-legend").value = b.dataset.leg;
+        document.querySelectorAll("#nr-seg-legend .nr-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        updateAccordionBadges();
+        triggerLivePreview();
+      });
+    });
 
-    // Format pills
     document.querySelectorAll("#nr-fmt-kind .nr-pill").forEach((b) => {
       b.addEventListener("click", () => {
         fmtState.kind = b.dataset.fkind;
@@ -2911,18 +4341,14 @@
       syncFormatUI();
       triggerLivePreview();
     });
-    document.getElementById("nr-f-fmt-custom").addEventListener("input", () => {
-      syncFormatUI();
-      triggerLivePreview();
-    });
+    document.getElementById("nr-f-fmt-custom").addEventListener("input", () => { syncFormatUI(); triggerLivePreview(); });
 
-    // SQL WHERE input
-    document.getElementById("nr-f-where").addEventListener("input", () => {
-      updateFilterBadge();
-      triggerLivePreview();
-    });
+    // Filter tab inputs
+    document.getElementById("nr-f-where").addEventListener("input", () => { updateFilterBadge(); triggerLivePreview(); });
+    document.getElementById("nr-f-ignore-cf").addEventListener("change", triggerLivePreview);
+    document.getElementById("nr-f-ignore-slicers").addEventListener("change", triggerLivePreview);
 
-    // Save / Add (Single-Card Commit — zero full-report reload!)
+    // Save / Add (Single-Card Commit!)
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("nr-form-error");
@@ -2931,14 +4357,13 @@
       const editId = document.getElementById("nr-f-id").value;
       const draft = buildDraftChart();
       const payload = {
-        name: draft.name,
-        viz_type: draft.viz_type,
-        table_ref: draft.table_ref,
-        params: draft.params,
+        name: draft.name, viz_type: draft.viz_type, table_ref: draft.table_ref, params: draft.params,
       };
       if (!editId && editState) {
         payload.width = editState.draftWidth || defaultSizeForViz(vizShort(draft.viz_type)).width;
         payload.height = editState.draftHeight || defaultSizeForViz(vizShort(draft.viz_type)).height;
+        const pages = getPages();
+        if (pages.length && !pages[0]._implicit && activePageId) payload.page_id = activePageId;
       }
 
       if (editState && editState.previewTimer) clearTimeout(editState.previewTimer);
@@ -2950,9 +4375,7 @@
         const url = editId ? `${baseUrl}/charts/${editId}` : `${baseUrl}/charts`;
         const method = editId ? "PUT" : "POST";
         const r = await fetch(url, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
         });
         const d = await r.json();
         if (!r.ok || d.error) {
@@ -2966,8 +4389,7 @@
         spec = d.spec;
 
         if (editId) {
-          // Single-card commit! No teardown of any other chart on the report!
-          const activeFlt = activeFiltersFor(savedCid);
+          const activeFlt = activeFiltersFor(savedCid, savedChart);
           const card = document.querySelector(`.nr-card[data-chart-id="${savedCid}"]`);
           const body = document.getElementById(`nr-body-${savedCid}`);
           editState = null;
@@ -2975,9 +4397,7 @@
 
           if (card && body) {
             card.classList.remove("is-editing", "is-preview-loading");
-            const titleEl = card.querySelector(".nr-card-title");
-            if (titleEl) { titleEl.textContent = savedChart.name; titleEl.title = savedChart.name; }
-            applyCardHeight(card, Number(card.dataset.height || 50), savedChart.viz_type);
+            updateCardChromeLive(card, savedChart);
             if (!activeFlt.length && d.data && !d.data.error) {
               dataCache.set(savedCid, d.data);
               renderChartData(body, savedChart, d.data);
@@ -2990,11 +4410,10 @@
           }
           toast(`Saved "${savedChart.name}"`);
         } else {
-          // New chart added: remove draft, cache new chart's data, re-render layout from warm cache!
           removeDraftCard();
           editState = null;
           closeDrawers(false);
-          if (!activeFiltersFor(savedCid).length && d.data && !d.data.error) {
+          if (!activeFiltersFor(savedCid, savedChart).length && d.data && !d.data.error) {
             dataCache.set(savedCid, d.data);
           }
           renderCanvas(true);
@@ -3030,6 +4449,7 @@
     if (!r.ok) { toast(d.error || "Could not delete chart", "error"); return; }
     spec = d.spec;
     dataCache.delete(String(cid));
+    tableViewIds.delete(String(cid));
     renderCanvas(true);
     toast(`Removed "${name}"`);
   }
@@ -3038,6 +4458,7 @@
 
   async function openSlicerDrawer() {
     if (!slicerDrawer) return;
+    closePopover();
     if (editState) revertEditingChart();
     if (drawer) drawer.hidden = true;
     slicerDrawer.hidden = false;
@@ -3051,7 +4472,17 @@
   async function populateSlicerCols(table) {
     const info = await fetchColumns(table);
     const sel = document.getElementById("nr-sf-col");
-    sel.innerHTML = (info.columns || []).map((c) => `<option value="${esc(c.name)}">${esc(colLabel(c))}</option>`).join("");
+    const cols = info.columns || [];
+    sel.innerHTML = cols.map((c) => `<option value="${esc(c.name)}" data-temp="${c.temporal ? 1 : 0}">${esc(colLabel(c))}</option>`).join("");
+    syncSlicerTypeAuto();
+  }
+
+  function syncSlicerTypeAuto() {
+    const colSel = document.getElementById("nr-sf-col");
+    const typeSel = document.getElementById("nr-sf-type");
+    if (!colSel || !typeSel) return;
+    const opt = colSel.selectedOptions[0];
+    typeSel.value = (opt && opt.dataset.temp === "1") ? "date_range" : "multi_select";
   }
 
   function renderSlicerList() {
@@ -3065,10 +4496,12 @@
     filters.forEach((f, idx) => {
       const row = document.createElement("div");
       row.className = "nr-slicer-item";
-      row.innerHTML = `<span><b>${esc(f.label || humanize(f.column))}</b> <small class="muted">${esc(f.column)}</small></span>`;
+      const tag = f.type === "date_range" ? "date" : "multi";
+      row.innerHTML = `<span><b>${esc(f.label || humanize(f.column))}</b> <small class="muted">${esc(f.column)} · ${tag}</small></span>`;
       const del = iconBtn("×", "Remove filter", () => {
         const next = filters.filter((_, i) => i !== idx);
-        slicerValues.delete(`${f.table}::${f.column}`);
+        slicerState.delete(`${f.table}::${f.column}`);
+        syncFiltersToUrl();
         saveLayout({ filters: next }).then(() => renderSlicerList());
       }, "danger");
       row.append(del);
@@ -3077,15 +4510,17 @@
   }
 
   document.getElementById("nr-sf-table")?.addEventListener("change", (e) => populateSlicerCols(e.target.value));
+  document.getElementById("nr-sf-col")?.addEventListener("change", syncSlicerTypeAuto);
   document.getElementById("nr-slicer-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const table = document.getElementById("nr-sf-table").value;
     const column = document.getElementById("nr-sf-col").value;
+    const type = document.getElementById("nr-sf-type")?.value || "multi_select";
     const label = document.getElementById("nr-sf-label").value.trim() || humanize(column);
     if (!table || !column) return;
     const cur = (spec.settings && Array.isArray(spec.settings.filters)) ? spec.settings.filters.slice() : [];
     if (!cur.some((f) => f.table === table && f.column === column)) {
-      cur.push({ table, column, label });
+      cur.push({ table, column, label, type });
       await saveLayout({ filters: cur });
       document.getElementById("nr-sf-label").value = "";
       renderSlicerList();
@@ -3095,10 +4530,7 @@
 
   // ── Toolbar & Global Listeners ────────────────────────────────────────────
 
-  document.getElementById("nr-open-add")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    openChartDrawer(null);
-  });
+  document.getElementById("nr-open-add")?.addEventListener("click", (e) => { e.preventDefault(); openChartDrawer(null); });
   document.getElementById("nr-phone-add")?.addEventListener("click", () => openChartDrawer(null));
   document.getElementById("nr-empty-add")?.addEventListener("click", () => openChartDrawer(null));
   document.getElementById("nr-drawer-close")?.addEventListener("click", () => closeDrawers(true));
@@ -3106,23 +4538,17 @@
   document.getElementById("nr-open-slicers")?.addEventListener("click", openSlicerDrawer);
   document.getElementById("nr-slicer-close")?.addEventListener("click", () => closeDrawers(true));
   document.getElementById("nr-refresh-now")?.addEventListener("click", () => loadAllCharts(true));
-  document.getElementById("edit-layout")?.addEventListener("click", () => {
-    editMode = !editMode;
-    renderCanvas(true);
-  });
-  document.getElementById("nr-edit-done")?.addEventListener("click", () => {
-    editMode = false;
-    renderCanvas(true);
-  });
+  document.getElementById("edit-layout")?.addEventListener("click", () => { editMode = !editMode; renderCanvas(true); });
+  document.getElementById("nr-edit-done")?.addEventListener("click", () => { editMode = false; renderCanvas(true); });
 
-  // Esc closes drawer & reverts unsaved live preview immediately (0ms)
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && ((drawer && !drawer.hidden) || (slicerDrawer && !slicerDrawer.hidden))) {
-      closeDrawers(true);
-    }
+    if (e.key !== "Escape") return;
+    const focusOv = document.getElementById("nr-focus-overlay");
+    if (focusOv && !focusOv.hidden) { closeFocusModal(); return; }
+    if (popover && !popover.hidden) { closePopover(); return; }
+    if ((drawer && !drawer.hidden) || (slicerDrawer && !slicerDrawer.hidden)) closeDrawers(true);
   });
 
-  // Auto-refresh (silent in-place update, pauses when tab hidden or while editing)
   function updateLivePill() {
     const pill = document.getElementById("nr-live-pill");
     const lbl = document.getElementById("nr-live-label");
@@ -3141,9 +4567,7 @@
     const sec = Number(spec.refresh_frequency || 0);
     updateLivePill();
     if (sec > 0) {
-      refreshTimer = setInterval(() => {
-        if (!document.hidden && !editState) loadAllCharts(true);
-      }, sec * 1000);
+      refreshTimer = setInterval(() => { if (!document.hidden && !editState) loadAllCharts(true); }, sec * 1000);
       liveTickTimer = setInterval(updateLivePill, 2000);
     }
   }
@@ -3151,12 +4575,14 @@
   if (window.ResizeObserver) {
     const ro = new ResizeObserver(() => {
       echartsById.forEach((inst) => { try { inst.resize(); } catch (_e) {} });
+      if (focusInst) { try { focusInst.resize(); } catch (_e) {} }
     });
     ro.observe(document.getElementById("nr-canvas"));
   }
   window.addEventListener("resize", () => {
     syncDrawerHeight();
     echartsById.forEach((inst) => { try { inst.resize(); } catch (_e) {} });
+    if (focusInst) { try { focusInst.resize(); } catch (_e) {} }
   });
   window.addEventListener("scroll", syncDrawerHeight, { passive: true });
 
@@ -3168,6 +4594,7 @@
   });
 
   // Boot!
+  hydrateFiltersFromUrl();
   renderCanvas(false);
   startAutoRefresh();
   if (canWrite && shell.dataset.chartOf) {

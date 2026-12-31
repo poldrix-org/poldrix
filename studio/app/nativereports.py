@@ -32,6 +32,7 @@ GRAIN_TO_UNIT = {
     "P1D": "day",
     "P1W": "week",
     "P1M": "month",
+    "P3M": "quarter",
     "P1Y": "year",
 }
 
@@ -43,6 +44,7 @@ NATIVE_CHART_TYPES = {
     "bar": "Bar chart",
     "line": "Line over time",
     "area": "Area over time",
+    "combo": "Combo (Bar + Line)",
     "pie": "Pie / Donut",
     "table": "Table",
     "heatmap_v2": "Heatmap",
@@ -522,8 +524,9 @@ def export_definition(dash_id: int) -> dict:
         if isinstance(n.get("children"), list):
             n["children"] = [x for x in n["children"] if x in layout]
     settings = {k: r["settings"][k] for k in reportdefs.SETTINGS if r["settings"].get(k) not in (None, "", {}, [])}
-    if r["settings"].get("filters"):
-        settings["filters"] = r["settings"]["filters"]
+    for extra_k in ("filters", "pages", "label_colors"):
+        if r["settings"].get(extra_k):
+            settings[extra_k] = r["settings"][extra_k]
     if r["css"].strip():
         settings["css"] = r["css"].strip()
     return {"charts": charts_out, "layout": layout, "settings": settings, "columns": {}}
@@ -733,7 +736,12 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             if op in ("IS NULL", "IS NOT NULL"):
                 clauses.append(f"{_q(subj)} {op}")
             elif op in ("IN", "NOT IN"):
-                vals = comp if isinstance(comp, list) else [comp]
+                if isinstance(comp, list):
+                    vals = comp
+                elif isinstance(comp, str):
+                    vals = [x.strip() for x in comp.split(",") if x.strip()]
+                else:
+                    vals = [comp]
                 vals = [v for v in vals if v is not None and v != ""]
                 if vals:
                     clauses.append(f"{_q(subj)} {op} ({', '.join(_lit(v) for v in vals)})")
@@ -772,6 +780,8 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             sql_op = "=" if op == "==" else op
             if val is None:
                 clauses.append(f"{lhs} IS NULL" if sql_op == "=" else f"{lhs} IS NOT NULL")
+            elif ef.get("value_type") == "date" and isinstance(val, str) and re.match(r"^\d{4}-\d{2}-\d{2}$", val.strip()):
+                clauses.append(f"CAST({lhs} AS DATE) {sql_op} DATE '{val.strip()}'")
             elif grain in GRAIN_TO_UNIT and isinstance(val, str):
                 # Compare truncated timestamp/date cleanly via CAST
                 clauses.append(f"CAST({lhs} AS VARCHAR) LIKE {_lit(val[:19] + '%')}")
@@ -895,9 +905,10 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         d_expr, d_lbl = _compile_dim(gb[0])
         raw_m = params.get("metric") or (params.get("metrics") or [None])[0] or "count"
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
+        sql_lim = max(limit, 500) if params.get("other_bucket") else limit
         sql = (f"SELECT {d_expr} AS {_q(d_lbl)}, {m_expr} AS {_q(m_lbl)} "
-               f"FROM {from_sql}{where_sql} GROUP BY 1 ORDER BY 2 DESC LIMIT {limit}")
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+               f"FROM {from_sql}{where_sql} GROUP BY 1 ORDER BY 2 DESC LIMIT {sql_lim}")
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": sql_lim,
                 "dimensions": [d_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
 
     # 5. Bar, Line, Area, Scatter, Aggregate Table
@@ -1080,11 +1091,14 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
         if warn:
             from . import audit
             audit.record(user, "download.warn", f"report:{dash_id}:chart:{chart_id}", warn)
+    col_cfg = (chart.get("params") or {}).get("column_config") or {}
+    keep_idxs = [i for i, col in enumerate(res["columns"]) if (col_cfg.get(col) or {}).get("visible") is not False]
+    headers = [str((col_cfg.get(res["columns"][i]) or {}).get("label") or res["columns"][i]) for i in keep_idxs]
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(res["columns"])
+    w.writerow(headers)
     for row in res["rows"]:
-        w.writerow(["" if v is None else v for v in row])
+        w.writerow(["" if row[i] is None else row[i] for i in keep_idxs])
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", chart["name"]).strip("_") or f"chart_{chart_id}"
     return f"{safe_name}.csv", buf.getvalue().encode("utf-8")
 

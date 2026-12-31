@@ -394,6 +394,18 @@ async def report_add_chart(request: Request, pid: str, dash_id: int, user: User 
             cid = nr.create_chart(dash_id, name, viz_type, table_ref, params)
             if body.get("width") or body.get("height"):
                 nr.resize_chart(dash_id, cid, int(body.get("width") or rpt.CHART_WIDTH), int(body.get("height") or 0))
+            if body.get("page_id"):
+                r_cur = nr.get_report(dash_id)
+                pages = list((r_cur["settings"] or {}).get("pages") or [])
+                pid_pg = str(body["page_id"])
+                for pg in pages:
+                    if str(pg.get("id")) == pid_pg:
+                        cids = list(pg.get("chart_ids") or [])
+                        if cid not in cids:
+                            cids.append(cid)
+                        pg["chart_ids"] = cids
+                        nr.set_settings(dash_id, {"pages": pages})
+                        break
             return JSONResponse({"chart": nr.get_chart(dash_id, cid), "spec": nr.report_spec_for_ui(dash_id, pid), "check": check, "data": res})
         except ApiError as e:
             return _json_error(e)
@@ -721,7 +733,7 @@ async def native_save_layout(request: Request, pid: str, dash_id: int, user: Use
             nr.place_charts(dash_id)
         if isinstance(body.get("settings"), dict):
             allowed = {k: v for k, v in body["settings"].items()
-                       if k in ("refresh_frequency", "filters", "cross_filters_enabled", "filter_bar_orientation")}
+                       if k in ("refresh_frequency", "filters", "cross_filters_enabled", "filter_bar_orientation", "pages", "label_colors")}
             if allowed:
                 nr.set_settings(dash_id, allowed)
         return JSONResponse({"spec": nr.report_spec_for_ui(dash_id, pid)})

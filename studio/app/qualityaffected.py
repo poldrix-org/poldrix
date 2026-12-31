@@ -91,18 +91,23 @@ def _products(names: tuple[str, str, str]) -> list[dict]:
 
 async def _reports(user, names: tuple[str, str, str]) -> list[dict] | None:
     """The reports with a chart on this table; None when Superset didn't answer."""
+    from . import nativereports as nr
+    target_ref = ".".join(names).lower()
+    nr._ensure_tables()
+    ids: set[int] = {r["dashboard_id"] for r in db.q("select distinct dashboard_id from native_charts where lower(table_ref)=?", target_ref)}
     sets = db.q("select distinct dataset_id from datasets where catalog=? and schema_name=? and table_name=?", *names)
-    if not sets:
+    if sets:
+        try:
+            async with asyncio.timeout(8), reports.Superset(user) as sc:
+                for d in sets:
+                    r = await sc.call("GET", f"/api/v1/dataset/{d['dataset_id']}/related_objects")
+                    ids |= {x["id"] for x in ((r or {}).get("dashboards") or {}).get("result") or []}
+        except Exception as e:                                                 # noqa: BLE001 — the rest still shows
+            log.info("reports on %s: %s", ".".join(names), e)
+            if not ids:
+                return None
+    if not ids:
         return []
-    ids: set[int] = set()
-    try:
-        async with asyncio.timeout(8), reports.Superset(user) as sc:
-            for d in sets:
-                r = await sc.call("GET", f"/api/v1/dataset/{d['dataset_id']}/related_objects")
-                ids |= {x["id"] for x in ((r or {}).get("dashboards") or {}).get("result") or []}
-    except Exception as e:                                                 # noqa: BLE001 — the rest still shows
-        log.info("reports on %s: %s", ".".join(names), e)
-        return None
     return [{"kind": "report", "name": r["title"], "how": "reads this table live", "pid": r["project_id"], "url": f"/w/{r['project_id']}/report/{r['dashboard_id']}", "username": r["created_by"]}
             for r in db.q("select * from reports order by title") if r["dashboard_id"] in ids]
 

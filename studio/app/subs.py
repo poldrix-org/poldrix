@@ -157,8 +157,10 @@ async def save(user, pid: str, dash_id: int, title: str, recipients, fmt: str, s
     await mailer.check(pid, to)
     if pl.identity(pid) is None:
         raise ApiError("Subscriptions run as a pipeline: the workspace needs its identity first (Settings).")
-    if url := await rpt.authorize_url(user, dash_id):       # (opened as them: Superset's permission first, not a failing first run)
-        raise rpt.OAuth2Needed(url)
+    from . import nativereports as nr
+    if not nr.is_native(dash_id):
+        if url := await rpt.authorize_url(user, dash_id):   # (opened as them: Superset's permission first, not a failing first run)
+            raise rpt.OAuth2Needed(url)
     steps = [{"kind": "report", "name": "report", "target": str(dash_id)}]
     name = f"{title[:150]}: email to {to[0]}" + (f" + {len(to) - 1}" if len(to) > 1 else "")
     if pipeline_id is None:
@@ -283,6 +285,10 @@ async def for_run(pipeline_id: int, to: str = "") -> dict:
         await token_of(r["sub"])                           # (their permission still holds: said now, not as a blank page)
         return {"kind": "app", "token": "", "format": s["format"], **each,
                 "url": await apps.subscriber_ticket(r["sub"], s["project_id"], s["app_id"])}
+    from . import nativereports as nr
+    if nr.is_native(s["dashboard_id"]):
+        return {"kind": "native_report", "token": "", "format": s["format"], **each,
+                "url": await nr.subscriber_ticket(r["sub"], s["project_id"], s["dashboard_id"])}
     return {"token": await token_of(r["sub"]), "format": s["format"], **each,
             "url": f"{rpt.SUPERSET}/superset/dashboard/{s['dashboard_id']}/?standalone=3"}
 

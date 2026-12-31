@@ -14,9 +14,14 @@ router = APIRouter()
 
 @router.post("/w/{pid}/reports")
 async def new_report(request: Request, pid: str, title: str = Form(...), user: User = Depends(current_user)):
+    from .. import nativereports as nr
     await _writer(user, pid)
     if not title.strip() or len(title.strip()) > 250:
         raise ApiError("Give the report a name (up to 250 characters).")
+    if nr.use_native():
+        dash_id = nr.create_report(pid, title.strip(), user)
+        _file_new(request, pid, f"report:{dash_id}")
+        return RedirectResponse(f"/w/{pid}/report/{dash_id}", status_code=303)
     async with rpt.Superset(user) as sc:
         dash_id = await sc.create_dashboard(title.strip())
     rpt.link(pid, dash_id, title.strip(), user)

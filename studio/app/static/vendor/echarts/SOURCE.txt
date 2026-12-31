@@ -1,0 +1,4 @@
+Apache ECharts 5.6.0 (Apache License 2.0, Copyright Apache Software Foundation, see LICENSE), from
+https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js. Unchanged. report_native.html loads it with this sha384 as
+its integrity attribute (tests/unit/test_vendored_scripts.py keeps the two equal):
+echarts.min.js sha384-pPi0zxBAoDu6+JXW/C68UZLvBUUtU+7zonhif43rqj7pxsGyqyqzcian2Rj37Rss

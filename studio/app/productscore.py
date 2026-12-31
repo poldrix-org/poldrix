@@ -127,13 +127,21 @@ async def refresh_product(p: dict, older_than: float = 300) -> bool:
     r = db.q("select at from product_usage where product_id=?", p["id"])
     if r and time.time() - (r[0]["at"] or 0) < older_than and not _queried_since(p, r[0]["at"] or 0):
         return False
-    from . import productsubs as ps, reports as rpt
+    from . import nativereports as nr, productsubs as ps, reports as rpt
     pids = {p["project_id"]} | {s["to_pid"] for s in ps.of_product(p["id"], ("active",))}
     ids = [x["dashboard_id"] for pid in pids for x in rpt.linked(pid)]
+    native_ids = [i for i in ids if nr.is_native(i)]
+    superset_ids = [i for i in ids if i not in native_ids]
     datasets: list[dict] = []
-    if ids:
+    for dash in native_ids:
+        for t in nr.tables_of(dash):
+            if t.count(".") == 2 and not t.startswith(rpt.LIVE + "."):
+                lh, sch, tbl = t.split(".")
+                datasets.append({"dash": dash, "database": "Lakehouses", "name": t,
+                                 "sql": f'SELECT * FROM "{lh}"."{sch}"."{tbl}"'})
+    if superset_ids:
         try:
-            got = await rpt._sync_answer({"report_export": ids}) or {}
+            got = await rpt._sync_answer({"report_export": superset_ids}) or {}
             for dash, d in (got.get("reports") or {}).items():
                 datasets += [{**x, "dash": int(dash)} for x in d.get("datasets") or []]
         except Exception as e:                                       # noqa: BLE001 — reports unknown this time

@@ -361,6 +361,9 @@ def chart_error(err: str) -> str:
 # ── workspace associations ──
 async def tables_of(user: User, dash_id: int) -> list[str]:
     """The lakehouse tables a dashboard's charts read (its datasets are named <lakehouse>.<schema>.<table>)."""
+    from . import nativereports as nr
+    if nr.is_native(dash_id):
+        return nr.tables_of(dash_id)
     try:
         async with Superset(user) as sc:
             return sorted(set((await sc.datasets(dash_id)).values()))
@@ -401,9 +404,13 @@ def remember_dataset(pid, dataset_id, catalog, schema, table):
 
 
 async def purge(dashboards: list[int], datasets: list[int]):
-    """Delete dashboards (with the charts that are on no other) and datasets (with theirs) in
-    Superset for good, as Studio: whoever made them may be gone (superset_config)."""
-    if (dashboards or datasets) and not await _sync({"purge": {"dashboards": dashboards, "datasets": datasets}}):
+    """Delete dashboards (with the charts that are on no other) and datasets (with theirs) for good."""
+    from . import nativereports as nr
+    native_ids = [d for d in dashboards if nr.is_native(d)]
+    superset_ids = [d for d in dashboards if d not in native_ids]
+    if native_ids:
+        nr.delete_reports(native_ids)
+    if (superset_ids or datasets) and not await _sync({"purge": {"dashboards": superset_ids, "datasets": datasets}}):
         raise ApiError("The reports service didn't answer; try again later.")
 
 

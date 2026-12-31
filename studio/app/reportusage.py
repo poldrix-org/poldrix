@@ -1,13 +1,36 @@
-"""Who uses a workspace's reports: opens per report and day, from Superset's own log (opened in Studio or in Superset alike).
-
-Asked when the page is opened; Studio keeps nothing of it. Contributors see how often, workspace admins also who."""
+"""Who uses a workspace's reports: opens per report and day, combining native report opens in Studio's SQLite
+and legacy Superset opens. Contributors see how often, workspace admins also who."""
 import collections
 import datetime as dt
 
-from . import reports as rpt
+from . import db, reports as rpt
 from .services import ApiError
 
 DAYS = 90
+
+
+def _ensure_table():
+    db.x("""create table if not exists native_report_opens (
+      dashboard_id integer not null, sub text not null, name text not null, day text not null,
+      n integer not null default 0, last text not null,
+      primary key (dashboard_id, sub, day))""")
+
+
+def record_open(dash_id: int, user):
+    """Record a native report open (per user per UTC day; retains last DAYS days)."""
+    try:
+        _ensure_table()
+        now = dt.datetime.now(dt.timezone.utc)
+        day = now.date().isoformat()
+        ts = now.isoformat(timespec="seconds")
+        name = (getattr(user, "name", "") or getattr(user, "username", "") or "somebody")[:120]
+        db.x(
+            "insert into native_report_opens (dashboard_id, sub, name, day, n, last) values (?,?,?,?,1,?) "
+            "on conflict(dashboard_id, sub, day) do update set n=n+1, name=excluded.name, last=excluded.last",
+            int(dash_id), str(user.sub), name, day, ts,
+        )
+    except Exception:
+        pass
 
 
 def shape(rows: list[dict], reports: list[dict], names: bool, today: dt.date) -> list[dict]:
@@ -34,10 +57,26 @@ def shape(rows: list[dict], reports: list[dict], names: bool, today: dt.date) ->
 
 
 async def report(pid: str, names: bool) -> list[dict]:
+    from . import nativereports as nr
     reports = rpt.linked(pid)
     if not reports:
         return []
-    a = await rpt._sync_answer({"usage": {"dashboards": [r["dashboard_id"] for r in reports], "days": DAYS}})
-    if a is None or "usage" not in a:
-        raise ApiError("Superset doesn't answer right now: try again in a moment.")
-    return shape(a["usage"], reports, names, dt.datetime.now(dt.timezone.utc).date())
+    today = dt.datetime.now(dt.timezone.utc).date()
+    cutoff = (today - dt.timedelta(days=DAYS)).isoformat()
+    native_ids = [r["dashboard_id"] for r in reports if nr.is_native(r["dashboard_id"])]
+    superset_ids = [r["dashboard_id"] for r in reports if r["dashboard_id"] not in native_ids]
+    rows: list[dict] = []
+    if native_ids:
+        _ensure_table()
+        ph = ",".join("?" for _ in native_ids)
+        for x in db.q(f"select dashboard_id as dash, sub, name, day, n, last from native_report_opens "
+                      f"where dashboard_id in ({ph}) and day >= ?", *native_ids, cutoff):
+            rows.append(x)
+    if superset_ids:
+        a = await rpt._sync_answer({"usage": {"dashboards": superset_ids, "days": DAYS}})
+        if a is None or "usage" not in a:
+            if not native_ids:
+                raise ApiError("Superset doesn't answer right now: try again in a moment.")
+        else:
+            rows.extend(a["usage"])
+    return shape(rows, reports, names, today)

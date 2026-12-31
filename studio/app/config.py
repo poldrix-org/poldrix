@@ -39,6 +39,9 @@ DB_PATH = os.environ.get("STUDIO_DB", "/data/studio.db")
 FILER_URL = os.environ.get("FILER_URL", "http://seaweed-filer:8888")   # SeaweedFS's own tools only (remote mounts, the one-time move)
 S3_INTERNAL_ENDPOINT = os.environ.get("STUDIO_S3_ENDPOINT", "http://seaweed-s3:8333")   # S3 as the platform's services reach it
 SUPERSET_URL = f"https://reports.{DOMAIN}"
+# Reporting engine for newly created reports: "native" (Studio-built ECharts reports directly on Trino/RisingWave)
+# or "superset" (legacy external Superset iframe). Existing reports keep using whichever engine created them.
+REPORTS_ENGINE = (os.environ.get("REPORTS_ENGINE", "") or "native").strip().lower()
 # Keycloak's admin API directly on the core network: Traefik serves /admin and the master realm only
 # to the LAN / VPN (lan-only), not to any Docker network (user code lives on two of them)
 KC_ADMIN = os.environ.get("KC_ADMIN_URL", "http://keycloak:8080") + "/admin/realms/poldrix"

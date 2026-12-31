@@ -400,19 +400,22 @@ def dashboard_css(css: str, b: dict | None) -> str:
 
 
 async def apply_reports(pid: str, dash_ids: list[int] | None = None) -> dict:
-    """Bring the workspace's reports in line with its brand (or take a brand's look off them when it has none any more):
-    colour scheme, theme, CSS. As Studio (the reports service's sync: whoever made a report may not be able to change it).
-    {"brand", "reports": n changed}"""
-    from . import reports as rpt
+    """Bring the workspace's reports in line with its brand (or take a brand's look off them when it has none any more).
+    Native reports apply workspace brands live at render time; legacy Superset reports sync theme & CSS."""
+    from . import nativereports as nr, reports as rpt
     b = of_workspace(pid)
     ids = [int(i) for i in (dash_ids if dash_ids is not None else [r["dashboard_id"] for r in rpt.linked(pid)])]
     if not ids:
         return {"brand": b["name"] if b else None, "reports": 0}
-    got = await rpt._sync_answer({"report_export": ids})
+    native_ids = [i for i in ids if nr.is_native(i)]
+    superset_ids = [i for i in ids if i not in native_ids]
+    if not superset_ids:
+        return {"brand": b["name"] if b else None, "reports": len(native_ids)}
+    got = await rpt._sync_answer({"report_export": superset_ids})
     if got is None:
         raise ApiError("The reports service didn't answer; try again later.")
     todo = []
-    for i in ids:
+    for i in superset_ids:
         d = (got.get("reports") or {}).get(str(i))
         if d is None:
             continue
@@ -424,11 +427,11 @@ async def apply_reports(pid: str, dash_ids: list[int] | None = None) -> dict:
         if b is not None or new_meta != meta or new_css.strip() != (d.get("css") or "").strip():
             todo.append({"id": i, "metadata": new_meta, "css": new_css})
     if not todo:
-        return {"brand": b["name"] if b else None, "reports": 0}
+        return {"brand": b["name"] if b else None, "reports": len(native_ids)}
     out = await rpt._sync_answer({"brand_apply": {"theme": superset_theme(b) if b else None, "dashboards": todo}})
     if out is None:
         raise ApiError("The reports service didn't take the brand; try again later.")
-    return {"brand": b["name"] if b else None, "reports": int(out.get("branded") or 0)}
+    return {"brand": b["name"] if b else None, "reports": len(native_ids) + int(out.get("branded") or 0)}
 
 
 async def apply_all(pids) -> dict:

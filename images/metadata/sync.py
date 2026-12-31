@@ -102,11 +102,14 @@ def _om_delete(h, path, entity_id, what):
     print(f"reconcile: removed {what} ({r.status_code})", flush=True)
 
 
-def reconcile(tok):
+def reconcile(tok, native_reports=None):
     import trino
     from confluent_kafka.admin import AdminClient
     import psycopg2
     h = {"Authorization": f"Bearer {tok}"}
+    # H8: Never reconcile dashboards/charts if native reports couldn't be read from Studio (avoids wiping OM metadata!)
+    if native_reports is None:
+        native_reports = _native_reports()
     # lakehouses = Trino catalogs the scanner can see
     conn = trino.dbapi.connect(host=f"trino.{DOMAIN}", port=443, http_scheme="https", user=sub_of(tok),
                                auth=trino.auth.JWTAuthentication(tok))
@@ -123,13 +126,17 @@ def reconcile(tok):
             _om_delete(h, "databaseSchemas", e["id"], f"schema {e['fullyQualifiedName']}")
     for e in _om_list(h, "tables", include="deleted"):
         _om_delete(h, "tables", e["id"], f"table {e['fullyQualifiedName']}")
-    # reports = Superset dashboards (OpenMetadata names them by id)
+    # reports = Superset dashboards + Poldrix Native Reports (OpenMetadata names them by id)
     with psycopg2.connect(host="poldrix-db", dbname="superset", user="superset",
                           password=os.environ["SUPERSET_DB_PASSWORD"]) as pg, pg.cursor() as c:
         c.execute("select id from dashboards")
         dashboards = {str(i) for (i,) in c.fetchall()}
         c.execute("select id from slices")
         charts = {str(i) for (i,) in c.fetchall()}
+    for nr in native_reports:
+        dashboards.add(str(nr["id"]))
+        for ch in nr.get("charts") or []:
+            charts.add(f"native-{ch['id']}")
     for e in _om_list(h, "dashboards", service="reports", include="all"):
         if e["name"] not in dashboards or e.get("deleted"):
             _om_delete(h, "dashboards", e["id"], f"dashboard {e.get('displayName') or e['name']}")
@@ -238,7 +245,58 @@ def dataset_tables(row) -> list[tuple]:
         return []
 
 
-def report_lineage(tok):
+def _native_reports() -> list[dict]:
+    """H8: Read native reports & charts metadata from Studio for OpenMetadata ingestion & lineage.
+    Raises RuntimeError if Studio does not answer cleanly so reconcile() is skipped rather than
+    hard-deleting OpenMetadata dashboards/charts during a brief Studio outage."""
+    secret = os.environ.get("OPENMETADATA_SYNC_SECRET", "")
+    if not secret:
+        raise RuntimeError("OPENMETADATA_SYNC_SECRET is not set; cannot read native reports from Studio")
+    r = requests.get("http://studio:8000/api/v1/internal/native-reports",
+                     headers={"X-Poldrix-Sync": secret}, timeout=20)
+    if not r.ok:
+        raise RuntimeError(f"Studio native-reports endpoint answered {r.status_code}: {r.text[:160]}")
+    body = r.json()
+    if not isinstance(body, dict) or not isinstance(body.get("reports"), list):
+        raise RuntimeError("Studio native-reports endpoint returned an unexpected payload")
+    return body["reports"]
+
+
+def sync_native_reports(tok, native_reports: list[dict]):
+    """H8: Register Poldrix Native Reports and their charts inside OpenMetadata's `reports` dashboard service."""
+    if not native_reports:
+        return
+    h = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+    created_d = created_c = 0
+    for nr in native_reports:
+        report_url = f"https://{DOMAIN}/w/{nr['project_id']}/report/{nr['id']}"
+        chart_fqns = []
+        for ch in nr.get("charts") or []:
+            cname = f"native-{ch['id']}"
+            r = requests.put(f"{OM_API}/v1/charts", headers=h, timeout=30, json={
+                "name": cname,
+                "displayName": ch.get("name") or cname,
+                "service": "reports",
+                "sourceUrl": report_url,
+            })
+            if not r.ok:
+                raise RuntimeError(f"OpenMetadata PUT /v1/charts ({cname}) failed with {r.status_code}: {r.text[:160]}")
+            created_c += 1
+            chart_fqns.append(f"reports.{cname}")
+        rd = requests.put(f"{OM_API}/v1/dashboards", headers=h, timeout=30, json={
+            "name": str(nr["id"]),
+            "displayName": nr.get("title") or f"Report {nr['id']}",
+            "service": "reports",
+            "sourceUrl": report_url,
+            "charts": chart_fqns,
+        })
+        if not rd.ok:
+            raise RuntimeError(f"OpenMetadata PUT /v1/dashboards ({nr['id']}) failed with {rd.status_code}: {rd.text[:160]}")
+        created_d += 1
+    print(f"native reports: {created_d} dashboards, {created_c} charts synced to OpenMetadata", flush=True)
+
+
+def report_lineage(tok, native_reports: list[dict] | None = None):
     """table → report (dashboard) and table → chart edges, from Superset's own tables (every
     dashboard, laid out or not; physical or SQL datasets), by exact name; ours are marked, so
     edges for charts or datasets that changed are removed."""
@@ -269,6 +327,22 @@ def report_lineage(tok):
                 e = entity_id(path, fqn)
                 if e:
                     want.setdefault((kind, e), set()).add(t)
+    # H8: Include native reports -> lakehouse tables lineage edges
+    for nr in (native_reports if native_reports is not None else _native_reports()):
+        d_id = entity_id("dashboards", f"reports.{nr['id']}")
+        for ch in nr.get("charts") or []:
+            tref = str(ch.get("table_ref") or "")
+            if tref.count(".") != 2 or tref.startswith("~eventhouse."):
+                continue
+            cat, sch, tbl = tref.split(".")
+            t = entity_id("tables", f"lakehouses.{cat}.{sch}.{tbl}")
+            if not t:
+                continue
+            if d_id:
+                want.setdefault(("dashboard", d_id), set()).add(t)
+            c_id = entity_id("charts", f"reports.native-{ch['id']}")
+            if c_id:
+                want.setdefault(("chart", c_id), set()).add(t)
     added = removed = 0
     for (kind, to_id), tables in want.items():
         for t in tables:
@@ -328,7 +402,9 @@ def sync_round():
             "type": "Superset", "hostPort": f"https://reports.{DOMAIN}",
             "connection": {"type": "Postgres", "username": "superset",
                            "authType": {"password": os.environ["SUPERSET_DB_PASSWORD"]},
-                           "hostPort": "poldrix-db:5432", "database": "superset"}}),
+                           "hostPort": "poldrix-db:5432", "database": "superset"}},
+         # Native reports share the `reports` service; reconcile() handles deletions against both Superset and Studio
+         {"markDeletedDashboards": False, "markDeletedCharts": False}),
         ("Messaging", "event-streams", {
             "type": "Kafka", "bootstrapServers": "kafka:9092",
             "securityProtocol": "SASL_PLAINTEXT", "saslMechanism": "PLAIN",
@@ -343,16 +419,26 @@ def sync_round():
         except Exception:
             print(f"{name}: FAILED", flush=True)
             traceback.print_exc()
+    native_reports = None
+    native_sync_ok = False
     try:
-        report_lineage(tok)
+        native_reports = _native_reports()
+        sync_native_reports(tok, native_reports)
+        native_sync_ok = True
     except Exception:
-        print("report lineage: FAILED", flush=True)
+        print("native reports sync: FAILED (will skip reconcile to preserve OpenMetadata metadata)", flush=True)
         traceback.print_exc()
-    try:
-        reconcile(tok)
-    except Exception:
-        print("reconcile: FAILED", flush=True)
-        traceback.print_exc()
+    if native_sync_ok and native_reports is not None:
+        try:
+            report_lineage(tok, native_reports)
+        except Exception:
+            print("report lineage: FAILED", flush=True)
+            traceback.print_exc()
+        try:
+            reconcile(tok, native_reports)
+        except Exception:
+            print("reconcile: FAILED", flush=True)
+            traceback.print_exc()
     try:
         search_cleanup(tok)
     except Exception:

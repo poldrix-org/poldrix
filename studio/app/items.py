@@ -612,11 +612,15 @@ async def rename(user: User, pid: str, ref: str, new: str) -> dict:
         pl.update(pid, p["id"], new, p["steps"], p["schedule"] or "")
         return {"type": "pipeline", "old": p["name"], "new": new}
     if kind == "report":
+        from . import nativereports as nr
         r = [x for x in rpt.linked(pid) if x["dashboard_id"] == int(key)]
         if not r:
             raise ApiError("Report not found in this workspace.")
-        async with rpt.Superset(user) as sc:
-            await sc.call("PUT", f"/api/v1/dashboard/{int(key)}", json={"dashboard_title": new})
+        if nr.is_native(int(key)):
+            nr.rename_report(int(key), new)
+        else:
+            async with rpt.Superset(user) as sc:
+                await sc.call("PUT", f"/api/v1/dashboard/{int(key)}", json={"dashboard_title": new})
         db.x("update reports set title=? where project_id=? and dashboard_id=?", new, pid, int(key))
         from . import audit
         audit.renamed(r[0]["title"], new)

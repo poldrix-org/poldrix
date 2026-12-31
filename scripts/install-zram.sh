@@ -26,4 +26,4 @@ on_host 'set -e
   sudo install -m 644 /tmp/poldrix-zram.service /etc/systemd/system/
   sudo systemctl daemon-reload && sudo systemctl enable poldrix-zram.service >/dev/null 2>&1
   sudo systemctl start poldrix-zram.service || { sudo journalctl -u poldrix-zram.service -n 3 -o cat; exit 1; }
-  sudo journalctl -u poldrix-zram.service -n 1 -o cat'
+  awk "/^.dev.zram/ {printf \"compressed swap: %.1f GB on %s\\n\", \$3 / 1048576, \$1}" /proc/swaps'

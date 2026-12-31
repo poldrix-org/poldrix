@@ -11,6 +11,11 @@ SWAPS=${POLDRIX_ZRAM_SWAPS:-/proc/swaps}
 MEMINFO=${POLDRIX_ZRAM_MEMINFO:-/proc/meminfo}
 
 size_mb() { awk '/^MemTotal:/ {m = int($2 / 2048); print (m > 8192 ? 8192 : m)}' "$MEMINFO"; }
+settle() { udevadm settle --timeout=10 2>/dev/null || true; }
+# udev looks at a device that's new or changed, and while it does the device is busy (at boot this failed one time in
+# two): wait for it, and try for about 20 seconds
+retry() { n=0; until "$@"; do n=$((n + 1)); [ $n -lt 100 ] || return 1; sleep 0.2; settle; done; }
+reset() { { echo 1 > "/sys/block/$1/reset"; } 2>/dev/null; }     # (zramctl's fails when it's done twice)
 on() { grep -q '^/dev/zram' "$SWAPS"; }
 
 case "${1:-}" in
@@ -18,8 +23,11 @@ case "${1:-}" in
     if on; then echo "compressed swap is on already"; exit 0; fi
     modprobe zram || { echo "this kernel has no zram module (Ubuntu: apt install linux-modules-extra-$(uname -r))" >&2; exit 1; }
     mb=$(size_mb)
-    dev=$(zramctl --find --size "${mb}M" --algorithm zstd 2>/dev/null) || dev=$(zramctl --find --size "${mb}M")
-    mkswap "$dev" >/dev/null
+    settle
+    alg=zstd; grep -qs zstd /sys/block/zram0/comp_algorithm || alg=lzo-rle
+    dev=$(retry zramctl --find --size "${mb}M" --algorithm "$alg" 2>/dev/null) || { echo "no zram device to be had (zramctl)" >&2; exit 1; }
+    settle
+    retry mkswap "$dev" >/dev/null
     swapon --priority 100 "$dev"              # (ahead of a swap file or partition, which is far slower)
     # swap this fast is worth using early, one page at a time; the values from before come back with stop
     : > "$STATE"
@@ -33,7 +41,8 @@ case "${1:-}" in
     [ -f "$STATE" ] || { echo "not started by this script"; exit 0; }
     dev=$(sed -n 's/^dev //p' "$STATE")
     swapoff "$dev"
-    zramctl --reset "$dev"
+    settle
+    retry reset "${dev#/dev/}"
     sed -n 's/^sysctl //p' "$STATE" | while read -r kv; do sysctl -q "$kv"; done
     rm -f "$STATE"
     echo "compressed swap: off" ;;

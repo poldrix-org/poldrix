@@ -95,3 +95,23 @@ def test_the_stack_gets_them_and_env_still_wins(sz):
     assert any("task.min-drivers=${TRINO_MIN_DRIVERS:-19}" in str(c.get("content")) for c in out["configs"].values())
     plain = rc.render(COMPOSE.read_text(), root=COMPOSE.parent, env=ENV, tag="x", cpus=range(16))        # (memory unknown)
     assert "${TRINO_MEM_LIMIT:-3g}" in plain and "task.min-drivers=${TRINO_MIN_DRIVERS:-8}" in plain
+
+
+def test_the_compressed_swap_waits_while_the_device_is_busy(tmp_path):
+    """At boot udev still looks at the new device: the first tries find it busy, and one failure left the server without."""
+    import subprocess
+    script, bin_ = COMPOSE.parent / "deploy/host/poldrix-zram.sh", tmp_path / "bin"
+    bin_.mkdir()
+    (tmp_path / "swaps").write_text("Filename Type Size Used Priority\n")
+    (tmp_path / "meminfo").write_text("MemTotal:       16372000 kB\n")
+    for name, body in {"modprobe": "", "udevadm": "", "sleep": "", "mkswap": "", "swapon": f'echo "$@" > {tmp_path}/on',
+                       "sysctl": 'case "$1" in -n) echo 60;; esac',
+                       "zramctl": f'echo x >> {tmp_path}/tries; [ $(wc -l < {tmp_path}/tries) -ge 4 ] || exit 1; echo "$@" > {tmp_path}/args; echo /dev/zram0'}.items():
+        (bin_ / name).write_text("#!/bin/sh\n" + body + "\n")
+        (bin_ / name).chmod(0o755)
+    r = subprocess.run(["sh", str(script), "start"], capture_output=True, text=True, env={
+        "PATH": f"{bin_}:/usr/bin:/bin", "POLDRIX_ZRAM_SWAPS": str(tmp_path / "swaps"), "POLDRIX_ZRAM_STATE": str(tmp_path / "state"),
+        "POLDRIX_ZRAM_MEMINFO": str(tmp_path / "meminfo")})
+    assert r.returncode == 0, r.stderr
+    assert "--size 7994M" in (tmp_path / "args").read_text() and "/dev/zram0" in (tmp_path / "on").read_text()
+    assert "sysctl vm.swappiness=60" in (tmp_path / "state").read_text()          # (what stop puts back)

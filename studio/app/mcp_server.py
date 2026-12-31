@@ -5942,20 +5942,25 @@ VIZ_HELP = """Common viz_type + params (metric = {"expressionType": "SIMPLE", "c
 "aggregate": "SUM"|"AVG"|"COUNT"|"MAX"|"MIN"|"COUNT_DISTINCT", "label": "<label>"}; column names lowercase):
 - "big_number_total" / "big_number" (sparkline when x_axis set): {"metric": M, "subheader": "...", "compare_lag": 1, "compare_suffix": "vs prior", "invert_delta_color": false, "kpi_target": 100000, "conditional_formatting": [{"operator": "<", "targetValue": 0, "colorScheme": "#dc2626"}]}
 - "pie": {"groupby": ["<col>"], "metric": M, "donut": true, "label_type": "key_percent"|"key_value"|"percent"|"value"|"key", "other_bucket": true}
+- "funnel": {"groupby": ["<stage_col>"], "metric": M, "show_values": true, "x_axis_sort_asc": false}
+- "gauge": {"metric": M, "gauge_min": 0, "gauge_max": 100, "gauge_target": 90, "y_axis_format": ".1%"}
+- "treemap": {"groupby": ["<parent_col>", "<child_col>"], "metric": M, "y_axis_format": "$,.0f"}
 - "echarts_timeseries_line" / "echarts_timeseries_bar" / "echarts_area" / "combo" (Bar + Line dual-axis):
    {"x_axis": "<col>", "metrics": [M, ...], "time_grain_sqla": "P1D"|"P1W"|"P1M"|"P3M"|"P1Y",
-    "groupby": ["<series col>"], "series_limit": 10, "orientation": "horizontal", "stack": "Stack"|"percent", "logAxis": true,
+    "groupby": ["<series col>"], "series_limit": 10, "orientation": "horizontal", "stack": "Stack"|"percent", "logAxis": true, "drill_down": true,
     "subtitle": "...", "x_axis_title": "...", "y_axis_title": "...", "y_axis_2_title": "...", "y_axis_2_format": ".1%",
     "legendOrientation": "bottom"|"top"|"right", "show_legend": true,
     "series_config": {"<series>": {"type": "bar"|"line", "yAxisIndex": 0|1, "color": "#2563eb", "d3NumberFormat": ".1%"}},
     "reference_lines": [{"value": 500000|"avg"|"median", "label": "Target", "color": "#dc2626", "style": "dashed"}]}
+- "echarts_timeseries_scatter": {"x_axis": "<col>", "metrics": [M], "groupby": ["<col>"]}
+  or numeric X-vs-Y / Bubble: {"scatter_mode": "xy", "entity": "<point_col>", "groupby": ["<color_col>"], "x_metric": M1, "y_metric": M2, "size_metric": M3}
 - "table": {"query_mode": "aggregate", "groupby": [...], "metrics": [M], "order_desc": true, "row_limit": 20, "show_totals": true,
    "show_cell_bars": true, "column_config": {"<col>": {"label": "Display Name", "d3NumberFormat": "$,.0f", "horizontalAlign": "right", "visible": true, "totalAgg": "sum"|"avg"|"min"|"max"|"none"}},
    "conditional_formatting": [{"column": "<col>", "operator": "<", "targetValue": 0.15, "colorScheme": "#dc2626", "target": "bg"|"text"}]}
   or {"query_mode": "raw", "all_columns": [...], "order_by_cols": ["[\\"<col>\\", false]"], "row_limit": 100}
+- "pivot_table_v2": {"groupbyRows": ["<row_col>"], "groupbyColumns": ["<col_col>"], "metrics": [M], "show_totals": true, "pivot_heatmap": true}
 - "heatmap_v2": {"all_columns_x": "<x>", "all_columns_y": "<y>", "metric": M, "show_values": true, "y_axis_format": ".1%"}
-- "echarts_timeseries_scatter": {"x_axis": "<col>", "metrics": [M], "groupby": ["<col>"]}
-- "markdown": {"markdown": "## Heading\\n- Bullet"}
+- "markdown": {"markdown": "## Heading\\n- Bullet", "section_header": false}
 Metrics can be SQL: {"expressionType": "SQL", "sqlExpression": "SUM(profit)/NULLIF(SUM(revenue), 0)", "label": "Margin"}.
 Filters: "adhoc_filters": [{"expressionType": "SIMPLE", "subject": "<col>", "operator": "=="|"IN"|">", "comparator": ..., "clause": "WHERE"}] or SQL WHERE.
 Cross-filter opt-out: "ignore_cross_filters": true, "ignore_slicers": true. No subqueries in filters or metrics."""

@@ -81,16 +81,28 @@
             <button type="button" class="nr-viz-ico" data-viz="pie" title="Pie / Donut chart" aria-label="Pie">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5V10l5.2 3.8"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="table" title="Table" aria-label="Table">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 8.5h14M8.5 8.5V16"/></svg>
+            <button type="button" class="nr-viz-ico" data-viz="funnel" title="Funnel (conversion stages)" aria-label="Funnel">
+              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="2.5" y="3.5" width="15" height="3" rx="1"/><rect x="4.5" y="8.5" width="11" height="3" rx="1" opacity=".78"/><rect x="7" y="13.5" width="6" height="3" rx="1" opacity=".56"/></svg>
+            </button>
+            <button type="button" class="nr-viz-ico" data-viz="gauge" title="Gauge / Target meter" aria-label="Gauge">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 14a6.5 6.5 0 1 1 13 0"/><path d="M10 13.5l3.5-4.5"/><circle cx="10" cy="13.5" r="1.2" fill="currentColor"/></svg>
+            </button>
+            <button type="button" class="nr-viz-ico" data-viz="treemap" title="Treemap (hierarchy)" aria-label="Treemap">
+              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="3.5" width="8" height="13" rx="1.2" opacity=".88"/><rect x="12.2" y="3.5" width="4.8" height="6.5" rx="1.2" opacity=".6"/><rect x="12.2" y="11.2" width="4.8" height="5.3" rx="1.2" opacity=".38"/></svg>
+            </button>
+            <button type="button" class="nr-viz-ico" data-viz="scatter" title="Scatter / Bubble plot" aria-label="Scatter">
+              <svg viewBox="0 0 20 20" fill="currentColor"><circle cx="6" cy="13.5" r="1.8"/><circle cx="9.8" cy="9" r="2.3"/><circle cx="14.5" cy="5.8" r="1.8"/><circle cx="13.8" cy="12.5" r="1.5" opacity=".75"/><circle cx="6.8" cy="6.5" r="1.3" opacity=".55"/></svg>
             </button>
             <button type="button" class="nr-viz-ico" data-viz="heatmap_v2" title="Heatmap" aria-label="Heatmap">
               <svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="3" width="4" height="4" rx=".8" opacity=".3"/><rect x="8" y="3" width="4" height="4" rx=".8" opacity=".65"/><rect x="13" y="3" width="4" height="4" rx=".8"/><rect x="3" y="8" width="4" height="4" rx=".8" opacity=".75"/><rect x="8" y="8" width="4" height="4" rx=".8" opacity=".4"/><rect x="13" y="8" width="4" height="4" rx=".8" opacity=".8"/><rect x="3" y="13" width="4" height="4" rx=".8" opacity=".2"/><rect x="8" y="13" width="4" height="4" rx=".8" opacity=".9"/><rect x="13" y="13" width="4" height="4" rx=".8" opacity=".45"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="scatter" title="Scatter / Dot plot" aria-label="Scatter">
-              <svg viewBox="0 0 20 20" fill="currentColor"><circle cx="6" cy="13" r="1.8"/><circle cx="9.5" cy="9" r="1.8"/><circle cx="14" cy="6" r="1.8"/><circle cx="13" cy="12.5" r="1.8"/><circle cx="7" cy="6.5" r="1.4" opacity=".6"/></svg>
+            <button type="button" class="nr-viz-ico" data-viz="table" title="Table" aria-label="Table">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 8.5h14M8.5 8.5V16"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="markdown" title="Note / Markdown" aria-label="Note">
+            <button type="button" class="nr-viz-ico" data-viz="pivot_table_v2" title="Pivot matrix (Rows × Columns)" aria-label="Pivot">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3.5" width="14" height="13" rx="1.5"/><path d="M3 8h14M8 3.5V16.5"/><rect x="9.5" y="9.5" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none"/><rect x="13" y="9.5" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none" opacity=".55"/><rect x="9.5" y="12.8" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none" opacity=".55"/><rect x="13" y="12.8" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button type="button" class="nr-viz-ico" data-viz="markdown" title="Note / Section header" aria-label="Note">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3.5" y="3.5" width="13" height="13" rx="2"/><path d="M6.5 8h7M6.5 11h7M6.5 14h4"/></svg>
             </button>
           </div>
@@ -108,12 +120,13 @@
             <span><b>Pivot matrix</b> — row &amp; column layout is preserved automatically. Pick a visual above to convert it.</span>
           </div>
 
-          <!-- Markdown / Note Mode -->
+          <!-- Markdown / Note / Section Header Mode -->
           <div id="nr-sec-markdown" class="nr-panel" hidden>
             <label class="nr-field">
               <span>Title</span>
               <input type="text" id="nr-f-md-title" placeholder="Executive summary" maxlength="250">
             </label>
+            <label class="nr-check"><input type="checkbox" id="nr-f-md-section"> Borderless section header <small class="muted">(clean divider)</small></label>
             <label class="nr-field">
               <span>Note text <small class="muted">(# headings, **bold**, *italic*, - lists)</small></span>
               <textarea id="nr-f-markdown" rows="10" placeholder="## How to read this page&#10;Figures exclude canceled orders."></textarea>
@@ -138,6 +151,30 @@
                 <button type="button" class="nr-seg-btn" data-tmode="raw">Raw rows</button>
               </div>
               <input type="hidden" id="nr-f-tmode" value="aggregate">
+            </div>
+
+            <div class="nr-field" id="nr-wrap-scatter-mode" hidden>
+              <span>Scatter mode</span>
+              <div class="nr-seg" id="nr-seg-smode">
+                <button type="button" class="nr-seg-btn active" data-smode="category">Category</button>
+                <button type="button" class="nr-seg-btn" data-smode="xy">X vs Y Bubble</button>
+              </div>
+              <input type="hidden" id="nr-f-smode" value="category">
+            </div>
+
+            <div id="nr-wrap-scatter-xy" class="nr-stack nr-inline-box" hidden>
+              <div class="nr-row-2">
+                <label class="nr-field"><span>X-axis agg</span><select id="nr-f-sx-agg"><option value="SUM">Sum</option><option value="AVG">Avg</option><option value="COUNT">Count</option><option value="MAX">Max</option><option value="MIN">Min</option></select></label>
+                <label class="nr-field"><span>X-axis metric</span><select id="nr-f-sx-col"></select></label>
+              </div>
+              <div class="nr-row-2">
+                <label class="nr-field"><span>Y-axis agg</span><select id="nr-f-sy-agg"><option value="SUM">Sum</option><option value="AVG">Avg</option><option value="COUNT">Count</option><option value="MAX">Max</option><option value="MIN">Min</option></select></label>
+                <label class="nr-field"><span>Y-axis metric</span><select id="nr-f-sy-col"></select></label>
+              </div>
+              <div class="nr-row-2">
+                <label class="nr-field"><span>Bubble agg</span><select id="nr-f-ss-agg"><option value="SUM">Sum</option><option value="AVG">Avg</option><option value="COUNT">Count</option><option value="MAX">Max</option></select></label>
+                <label class="nr-field"><span>Bubble size <small class="muted">(opt)</small></span><select id="nr-f-ss-col"><option value="">(fixed size)</option></select></label>
+              </div>
             </div>
 
             <div id="nr-wrap-raw-cols" class="nr-stack" hidden>
@@ -224,6 +261,8 @@
                 <span id="nr-dim2-label">Split by <small class="muted">(optional)</small></span>
                 <select id="nr-f-dim2"><option value="">(none)</option></select>
               </label>
+
+              <label class="nr-check" id="nr-wrap-drill" hidden><input type="checkbox" id="nr-f-drill"> Enable click drill-down <small class="muted">(Year→Qtr→Mo or Dim1→Dim2)</small></label>
             </div>
 
             <div class="nr-stack" id="nr-wrap-limit">
@@ -325,10 +364,19 @@
               </details>
             </div>
 
+            <div id="nr-wrap-gauge-style" class="nr-stack" hidden>
+              <div class="nr-row-3">
+                <label class="nr-field"><span>Min</span><input type="number" step="any" id="nr-f-gmin" placeholder="0"></label>
+                <label class="nr-field"><span>Max</span><input type="number" step="any" id="nr-f-gmax" placeholder="100"></label>
+                <label class="nr-field"><span>Target</span><input type="number" step="any" id="nr-f-gtarget" placeholder="85"></label>
+              </div>
+            </div>
+
             <div class="nr-checks" id="nr-wrap-toggles">
               <label class="nr-check" id="nr-wrap-values" hidden><input type="checkbox" id="nr-f-values"> Show value labels</label>
               <label class="nr-check" id="nr-wrap-bars" hidden><input type="checkbox" id="nr-f-cellbars"> Show inline cell bars</label>
               <label class="nr-check" id="nr-wrap-totals" hidden><input type="checkbox" id="nr-f-totals"> Show summary totals row</label>
+              <label class="nr-check" id="nr-wrap-pivot-heat" hidden><input type="checkbox" id="nr-f-pivot-heat"> Heatmap cell shading</label>
             </div>
 
             <!-- Accordion 1: Table Column Overrides -->

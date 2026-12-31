@@ -46,10 +46,14 @@ NATIVE_CHART_TYPES = {
     "area": "Area over time",
     "combo": "Combo (Bar + Line)",
     "pie": "Pie / Donut",
-    "table": "Table",
+    "funnel": "Funnel",
+    "gauge": "Gauge / Target meter",
+    "treemap": "Treemap",
+    "scatter": "Scatter / Bubble plot",
     "heatmap_v2": "Heatmap",
-    "scatter": "Scatter / Dot plot",
-    "markdown": "Note / Markdown",
+    "table": "Table",
+    "pivot_table_v2": "Pivot matrix",
+    "markdown": "Note / Section header",
 }
 
 
@@ -883,8 +887,14 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
 
     # 3b. Pivot Table (groupbyRows x groupbyColumns + metrics)
     if viz_type == "pivot_table_v2":
-        row_dims = [_compile_dim(c) for c in (params.get("groupbyRows") or [])]
-        col_dims = [_compile_dim(c) for c in (params.get("groupbyColumns") or [])]
+        raw_rows = list(params.get("groupbyRows") or [])
+        if not raw_rows and params.get("x_axis"):
+            raw_rows = [params["x_axis"]]
+        raw_cols = list(params.get("groupbyColumns") or [])
+        if not raw_cols and params.get("groupby"):
+            raw_cols = [g for g in params["groupby"] if g not in raw_rows]
+        row_dims = [_compile_dim(c) for c in raw_rows]
+        col_dims = [_compile_dim(c) for c in raw_cols]
         dims = row_dims + [d for d in col_dims if all(d[1] != r[1] for r in row_dims)]
         raw_metrics = list(params.get("metrics") or []) or ([params["metric"]] if params.get("metric") else ["count"])
         compiled_metrics = [_compile_metric(m, measures) for m in raw_metrics]
@@ -895,6 +905,76 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql}{order_sql} LIMIT {limit}"
         return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
                 "dimensions": [lbl for _, lbl in dims], "metrics": [lbl for _, lbl, _ in compiled_metrics],
+                "measure_formats": measure_formats}
+
+    # 3c. Gauge / Target Meter (single scalar metric)
+    if viz_type == "gauge":
+        raw_m = params.get("metric") or (params.get("metrics") or [None])[0] or "count"
+        m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
+        sql = f"SELECT {m_expr} AS {_q(m_lbl)} FROM {from_sql}{where_sql} LIMIT 1"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": 1,
+                "dimensions": [], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+
+    # 3d. Funnel (1 stage dimension + 1 metric)
+    if viz_type == "funnel":
+        gb = params.get("groupby") or ([params["x_axis"]] if params.get("x_axis") else [])
+        if not gb:
+            raise ApiError("Funnel chart needs a stage / group-by column.")
+        d_expr, d_lbl = _compile_dim(gb[0])
+        raw_m = params.get("metric") or (params.get("metrics") or [None])[0] or "count"
+        m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
+        order_sql = " ORDER BY 1 ASC" if params.get("x_axis_sort_asc") else " ORDER BY 2 DESC"
+        sql = (f"SELECT {d_expr} AS {_q(d_lbl)}, {m_expr} AS {_q(m_lbl)} "
+               f"FROM {from_sql}{where_sql} GROUP BY 1{order_sql} LIMIT {limit}")
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+                "dimensions": [d_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+
+    # 3e. Treemap (1 or 2 hierarchy levels + 1 metric)
+    if viz_type == "treemap":
+        raw_dims = []
+        if params.get("x_axis"):
+            raw_dims.append(params["x_axis"])
+        for g in params.get("groupby") or []:
+            if g not in raw_dims:
+                raw_dims.append(g)
+        if not raw_dims:
+            raise ApiError("Treemap needs at least one category column.")
+        dims = [_compile_dim(c) for c in raw_dims[:2]]
+        raw_m = params.get("metric") or (params.get("metrics") or [None])[0] or "count"
+        m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
+        sel_parts = [f"{e} AS {_q(lbl)}" for e, lbl in dims] + [f"{m_expr} AS {_q(m_lbl)}"]
+        group_sql = " GROUP BY " + ", ".join(str(i) for i in range(1, len(dims) + 1))
+        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql} ORDER BY {len(dims) + 1} DESC LIMIT {limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+                "dimensions": [lbl for _, lbl in dims], "metrics": [m_lbl],
+                "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+
+    # 3f. True Numeric X-vs-Y & Bubble Scatter
+    if viz_type in ("scatter", "echarts_timeseries_scatter") and (
+        params.get("scatter_mode") == "xy" or (params.get("x_metric") and params.get("y_metric"))
+    ):
+        dims: list[tuple[str, str]] = []
+        entity = params.get("entity") or params.get("x_axis")
+        if entity:
+            dims.append(_compile_dim(entity))
+        for g in params.get("groupby") or []:
+            g_name = g.get("column_name") if isinstance(g, dict) else str(g)
+            if any(lbl == g_name for _, lbl in dims):
+                continue
+            dims.append(_compile_dim(g))
+        xm = params.get("x_metric") or (params.get("metrics") or [None])[0] or "count"
+        ym = params.get("y_metric") or (params.get("metrics")[1] if len(params.get("metrics") or []) > 1 else xm)
+        raw_ms = [xm, ym]
+        if params.get("size_metric"):
+            raw_ms.append(params["size_metric"])
+        compiled_ms = [_compile_metric(m, measures) for m in raw_ms]
+        measure_formats = {lbl: fmt for _, lbl, fmt in compiled_ms if fmt}
+        sel_parts = [f"{e} AS {_q(lbl)}" for e, lbl in dims] + [f"{e} AS {_q(lbl)}" for e, lbl, _ in compiled_ms]
+        group_sql = (" GROUP BY " + ", ".join(str(i) for i in range(1, len(dims) + 1))) if dims else ""
+        order_idx = len(dims) + 2  # order by Y metric DESC
+        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql} ORDER BY {order_idx} DESC LIMIT {limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+                "dimensions": [lbl for _, lbl in dims], "metrics": [lbl for _, lbl, _ in compiled_ms],
                 "measure_formats": measure_formats}
 
     # 4. Pie / Donut

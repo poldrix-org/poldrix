@@ -299,3 +299,56 @@ def test_pro_bi_features_quarter_combo_daterange_in_csv_pages(fresh_db, monkeypa
     exp = nr.export_definition(did)
     assert len(exp["settings"]["pages"]) == 2
     assert exp["settings"]["label_colors"]["Won"] == "#059669"
+
+
+def test_wave4_visuals_funnel_gauge_treemap_bubble_pivot(fresh_db):
+    # 1. Funnel (stage conversion)
+    cf = nr.compile_chart_sql("lh.dbo.deals", "funnel", {
+        "groupby": ["stage"],
+        "metric": {"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Pipeline"},
+        "row_limit": 10,
+    })
+    assert 'SELECT "stage" AS "stage", SUM("amount") AS "Pipeline"' in cf["sql"]
+    assert "ORDER BY 2 DESC LIMIT 10" in cf["sql"]
+
+    # 2. Gauge (scalar target meter)
+    cg = nr.compile_chart_sql("lh.dbo.sla", "gauge", {
+        "metric": {"expressionType": "SIMPLE", "column": {"column_name": "on_time_pct"}, "aggregate": "AVG", "label": "On-time %"},
+        "gauge_min": 0, "gauge_max": 1, "gauge_target": 0.9,
+    })
+    assert 'SELECT AVG("on_time_pct") AS "On-time %"' in cg["sql"]
+    assert cg["limit"] == 1 and cg["dimensions"] == []
+
+    # 3. 2-level hierarchical Treemap
+    ct = nr.compile_chart_sql("lh.dbo.deals", "treemap", {
+        "groupby": ["region", "product"],
+        "metric": {"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Revenue"},
+        "row_limit": 50,
+    })
+    assert 'SELECT "region" AS "region", "product" AS "product", SUM("amount") AS "Revenue"' in ct["sql"]
+    assert "GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 50" in ct["sql"]
+    assert ct["dimensions"] == ["region", "product"]
+
+    # 4. True Numeric X-vs-Y Bubble Scatter
+    cs = nr.compile_chart_sql("lh.dbo.deals", "echarts_timeseries_scatter", {
+        "scatter_mode": "xy",
+        "entity": "account",
+        "groupby": ["region"],
+        "x_metric": {"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Revenue"},
+        "y_metric": {"expressionType": "SIMPLE", "column": {"column_name": "profit"}, "aggregate": "SUM", "label": "Profit"},
+        "size_metric": {"expressionType": "SIMPLE", "column": {"column_name": "seats"}, "aggregate": "SUM", "label": "Seats"},
+        "row_limit": 100,
+    })
+    assert 'SELECT "account" AS "account", "region" AS "region", SUM("amount") AS "Revenue", SUM("profit") AS "Profit", SUM("seats") AS "Seats"' in cs["sql"]
+    assert "GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 100" in cs["sql"]
+    assert cs["dimensions"] == ["account", "region"]
+    assert cs["metrics"] == ["Revenue", "Profit", "Seats"]
+
+    # 5. Pivot Table with x_axis fallback (smooth visual switching)
+    cpv = nr.compile_chart_sql("lh.dbo.deals", "pivot_table_v2", {
+        "x_axis": "region",
+        "groupby": ["quarter"],
+        "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Amount"}],
+    })
+    assert 'SELECT "region" AS "region", "quarter" AS "quarter", SUM("amount") AS "Amount"' in cpv["sql"]
+    assert "GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC" in cpv["sql"]

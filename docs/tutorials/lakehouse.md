@@ -27,7 +27,7 @@ a four-chart sales report.
 | 4 | Notebook *02 - Data Transformation - Business Aggregates* | same |
 | 5 | Pipeline: **Copy data** (Azure Blob `WideWorldImportersDW/parquet/full/` → `Files/wwi-raw-data/full`) then the two notebooks | **+ New item → Pipeline** (canvas editor): **+ Add step → Copy data** (source URL ending in `/` = a folder; target `Files/wwi-raw-data/full`), **+ Add step → Notebook** ×2, name it on the Trigger box → **Create pipeline** → **Run now**; the run page shows each step's state and log (about 7 minutes) |
 | 6 | SQL analytics endpoint: query the aggregates | Lakehouse → **SQL** pane; or **+ New item → SQL query** and save it |
-| 7 | Power BI report on the aggregates | **+ New item → Report**, then **+ Add chart** on the report (table, chart type, group-by column, aggregate) ×4; **Open in Superset** for anything fancier |
+| 7 | Power BI report on the aggregates | **+ New item → Report**, then **+ Add chart** on the report (table, chart type, group-by column, aggregate) ×4; **Edit** to format axes, colors, slicers, and multi-page layout |
 
 ## Notes
 
@@ -70,8 +70,8 @@ sales by territory (pie), total profit (big number).
 
 - Tables are Iceberg, not Delta (Fabric's Delta/V-Order settings in the notebook are harmless no-ops).
 - The SQL endpoint is Trino: column names come back lowercase (`sumofprofit`, not `SumOfProfit`).
-- No semantic model / DAX / Direct Lake: the report is a Superset dashboard whose charts query the
-  lakehouse live, as the viewer.
+- No semantic model / DAX / Direct Lake: the report is built natively into Studio and its charts query
+  the lakehouse live over Trino, as the viewer.
 - Copy data takes the Azure Blob folder URL directly; there's no connection object for public blobs.
 
 ## Every step over MCP

@@ -324,7 +324,7 @@ TOUR = Tour(
              "on <code>dbo.aggregate_sale_by_date_city</code> (e.g. line chart of <code>sumofprofit</code> by <code>date</code>, "
              "bar chart by <code>stateprovince</code>, or pie by <code>salesterritory</code>).",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title",
+             highlight='#nr-open-add, #nr-empty-add, #add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title",
              check=report_check, do=report_do, fabric="Power BI report (semantic model → report)"),
     ],
 )

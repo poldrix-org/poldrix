@@ -253,15 +253,18 @@ def _aside(rid: int) -> str:
 
 
 async def report(user, pid: str, dash_id: int) -> str:
-    from . import reports as rpt
+    from . import nativereports as nr, reports as rpt
     r = [x for x in rpt.linked(pid) if x["dashboard_id"] == dash_id]
     if not r:
         raise ApiError("Report not found in this workspace.")
-    async with rpt.Superset(user) as sc:                   # as the person: Superset says whether they may
-        d = await sc.dashboard(dash_id)
-        if d is not None:
-            await sc.call("PUT", f"/api/v1/dashboard/{dash_id}", json={"published": False})
-    payload = {"rows": {"reports": r}, "published": bool(d and d.get("published"))}
+    if nr.is_native(dash_id):
+        payload = {"rows": {"reports": r}, "published": True, "native": True}
+    else:
+        async with rpt.Superset(user) as sc:                   # as the person: Superset says whether they may
+            d = await sc.dashboard(dash_id)
+            if d is not None:
+                await sc.call("PUT", f"/api/v1/dashboard/{dash_id}", json={"published": False})
+        payload = {"rows": {"reports": r}, "published": bool(d and d.get("published"))}
     rid = add(pid, "report", f"report:{dash_id}", r[0]["title"], payload, user)
     rpt.unlink(pid, dash_id)
     subs = []
@@ -458,13 +461,20 @@ async def _restore(user, pid: str, r: dict):
         await _after_lakehouses(pid)
         svc.forget_access()
     elif kind == "report":
-        async with rpt.Superset(user) as sc:
-            if await sc.dashboard(p["rows"]["reports"][0]["dashboard_id"]) is None:
-                raise ApiError("Superset doesn't have this report any more (or you may not see it).")
-            if p.get("published"):
-                await sc.call("PUT", f"/api/v1/dashboard/{p['rows']['reports'][0]['dashboard_id']}", json={"published": True})
-        _insert("reports", p["rows"]["reports"])
-        await rpt.sync_workspaces([pid])
+        from . import nativereports as nr
+        did = p["rows"]["reports"][0]["dashboard_id"]
+        if p.get("native") or nr.is_native(did):
+            if nr.get_report(did) is None:
+                raise ApiError("This report is no longer in Studio.")
+            _insert("reports", p["rows"]["reports"])
+        else:
+            async with rpt.Superset(user) as sc:
+                if await sc.dashboard(did) is None:
+                    raise ApiError("Superset doesn't have this report any more (or you may not see it).")
+                if p.get("published"):
+                    await sc.call("PUT", f"/api/v1/dashboard/{did}", json={"published": True})
+            _insert("reports", p["rows"]["reports"])
+            await rpt.sync_workspaces([pid])
     elif kind == "eventstream":                           # (it was only hidden; its Kafka keys get their rights back)
         from . import kafkakeys
         await kafkakeys.resume(pid, r["name"])

@@ -1012,15 +1012,36 @@ async def give(user, dataset: int, catalog: str, schema: str, view: str):
             return
 
 
+def _expand_view_expr(m, fact: str, name: str) -> str:
+    """Expand a measure's expression for its published base view (resolving [measure] references recursively)."""
+    e = m.measures[name]["expression"]
+    if refs(e):
+        parts = []
+        for k in TOKEN.findall(e):
+            if k.startswith("["):
+                inner = _expand_view_expr(m, fact, k[1:-1].strip().lower())
+                parts.append(f"({inner})")
+            else:
+                parts.append(k)
+        return "".join(parts)
+    # In a published base view, fact columns keep their bare name; joined table cols are prefixed <table_col>
+    return re.sub(r'\b([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)\b',
+                  lambda k: q(k[2]) if k[1] == fact else q(f"{k[1]}_{k[2]}"), e)
+
+
 def measures_of(catalog: str, schema: str, view: str) -> list[dict]:
-    """The measures a report can use on a published view."""
+    """The measures a report can use on a published view (with compiled SQL expression and format)."""
     ref = f"{catalog}.{schema}.{view}"
     for r in db.q("select * from semantic_models where lakehouse=? and schema_name=?", catalog, schema):
         x = _row(r)
         if ref in x["published"] and view.startswith(x["name"] + "_"):
             m, fact = model(x), view[len(x["name"]) + 1:]
             if fact in m.tables:
-                return [{"name": n, "description": v["description"]} for n, v in m.measures.items() if set(m.measures[b]["table"] for b in m._base(n)) == {fact} and not any(m.measures[b].get("use") for b in m._base(n)) and not m.over_time(n)]
+                return [{"name": n, "description": v["description"], "format": v.get("format") or "",
+                         "expression": _expand_view_expr(m, fact, n)}
+                        for n, v in m.measures.items()
+                        if set(m.measures[b]["table"] for b in m._base(n)) == {fact}
+                        and not any(m.measures[b].get("use") for b in m._base(n)) and not m.over_time(n)]
     return []
 
 

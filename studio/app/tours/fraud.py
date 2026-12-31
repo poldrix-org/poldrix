@@ -241,6 +241,6 @@ TOUR = Tour(
              "<code>dbo.fraud_predictions</code>: a <b>big number</b> with <b>SUM</b> of <code>prediction</code> (how many were flagged), and a "
              "<b>table</b> grouped by <code>class</code>, then by <code>prediction</code>, with <b>COUNT</b> of rows (actual against predicted).",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
+             highlight='#nr-open-add, #nr-empty-add, #add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
     ],
 )

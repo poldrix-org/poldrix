@@ -15,6 +15,7 @@ class Guard:
     # runs' reports, questions with a body. (What an assistant changes at /mcp goes through services, which says so.)
     QUIET = re.compile(r"/(mcp|recent/gone$|data-line$|find/star$|me/|account/theme$|mlflow/|git/[^/]+/git-upload-pack$|tours/run/[^/]+/(check|panel|step)$|"
                        r"api/v1/(internal|openlineage|trino-events|events|pipelines/runs|ai)\b|w/[^/]+/(sql-(ai|download|explain|format|profile|refine|stop)$|"
+                       r"report/[^/]+/charts/([^/]+/data|preview)$|"
                        r"qs/(ask|check|counts|from-sql|preview)$|nb/[^/]+/(ai|complete)$|(agents|models)/[^/]+/ask$|storage/count$))")
 
     def __init__(self, app):

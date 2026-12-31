@@ -65,7 +65,7 @@ ones that need bikes.
 - The sample source runs inside Studio for up to a day (it resumes after a Studio restart).
   Real sources send to the eventstream's Kafka topic (Studio shows the bootstrap server and
   credentials) or through `send_events`.
-- The dashboard is a Superset dashboard on the lakehouse table the eventhouse streams into.
+- The dashboard is a native Studio report on the lakehouse table the eventhouse streams into, with auto-refresh.
 - The alert is polled on a schedule (cron), not evaluated per event.
 
 ## Every step over MCP

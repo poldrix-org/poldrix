@@ -80,6 +80,31 @@ with sync_playwright() as p:
             page.screenshot(path=job["out"], clip={"x": 0, "y": 0, "width": WIDTH, "height": h})
         b.close()
         done(charts=parts, errors=errors, height=h)
+    if job.get("kind") == "native_report":
+        try:
+            page.wait_for_selector('#nr-canvas[data-nr-ready="true"]', timeout=120_000)
+        except Exception:
+            done(error="the report didn't finish loading: " + " ".join(page.inner_text("body").split())[:200])
+        page.add_style_tag(content=".nr-filter-bar, .nr-card-actions, .nr-edit-bar, .nr-resize-handle, .nr-page-bar { display: none !important }")
+        time.sleep(0.5)
+        info = page.evaluate("""() => {
+            const cards = [...document.querySelectorAll('.nr-card')];
+            const bad = cards.filter(c => c.querySelector('.nr-err'));
+            const bottom = Math.max(...cards.map(c => c.getBoundingClientRect().bottom + 24), 400);
+            return {charts: cards.length, errors: bad.length, first: bad.length ? bad[0].innerText.slice(0, 300) : '', height: bottom};
+        }""")
+        if info["charts"] and info["errors"] == info["charts"]:
+            done(error="no chart could be loaded: " + " ".join(info["first"].split())[:250])
+        h = min(MAX_HEIGHT, max(400, int(info["height"])))
+        page.set_viewport_size({"width": WIDTH, "height": h})
+        time.sleep(0.5)
+        if job["format"] == "pdf":
+            page.emulate_media(media="screen", color_scheme="light")
+            page.pdf(path=job["out"], width=f"{WIDTH}px", height=f"{h}px", print_background=True, page_ranges="1")
+        else:
+            page.screenshot(path=job["out"], clip={"x": 0, "y": 0, "width": WIDTH, "height": h})
+        b.close()
+        done(charts=info["charts"], errors=info["errors"], height=h)
     if "/login" in urllib.parse.urlparse(page.url).path:
         done(error="Superset didn't accept the subscriber")
     try:

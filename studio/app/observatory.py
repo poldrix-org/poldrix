@@ -512,6 +512,14 @@ async def graph(hint: str = "", keep: tuple = (), tests_on: bool = False, open_:
         t = f"tbl:{d['catalog']}.{d['schema_name']}.{d['table_name']}".lower()
         if t in nodes and d["project_id"] in first_report:
             edge(t, f"rep:{first_report[d['project_id']]}", "serves")
+    try:
+        for nc in db.q("select distinct dashboard_id, table_ref from native_charts where table_ref != ''"):
+            if f"rep:{nc['dashboard_id']}" in nodes and nc["table_ref"].count(".") == 2:
+                t = f"tbl:{nc['table_ref']}".lower()
+                if t in nodes:
+                    edge(t, f"rep:{nc['dashboard_id']}", "serves")
+    except Exception:                                      # noqa: BLE001 — (no native_charts table yet)
+        pass
     for m in db.q("select id, project_id, name, definition from semantic_models"):
         if f"ws:{m['project_id']}" not in nodes:
             continue

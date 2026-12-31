@@ -247,6 +247,6 @@ TOUR = Tour(
              "<code>dbo.aggregate_sale_by_city</code>: a <b>pie</b> grouped by <code>salesterritory</code>, and a <b>table</b> grouped by "
              "<code>city</code>, then by <code>stateprovince</code>. Both show <b>SUM</b> of <code>sumofprofit</code>.",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
+             highlight='#nr-open-add, #nr-empty-add, #add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
     ],
 )

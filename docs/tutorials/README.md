@@ -44,7 +44,7 @@ characters of your tour workspace's id. Use your own names when you work by hand
 | Delta tables, schema `dbo` | Iceberg tables `<lakehouse>.<schema>.<table>`; `dbo` is the default schema. Notebook code that writes `format("delta")` to `Tables/x` writes Iceberg `dbo.x`. |
 | SQL analytics endpoint (T-SQL) | Trino SQL. Unquoted names are lowercased: `SumOfProfit` is `sumofprofit`. |
 | KQL database / eventhouse | RisingWave (PostgreSQL-dialect streaming SQL) |
-| Power BI report / real-time dashboard | Superset dashboard ("Report"), opened inside Studio |
+| Power BI report / real-time dashboard | Report (built natively into Studio, querying Trino directly as the viewer) |
 | Activator | Alert (SQL condition → webhook) |
 | ML experiment / model | MLflow, behind Studio's sign-in |
 

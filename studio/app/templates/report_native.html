@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs %}
+{% block item_meta %}<meta name="poldrix-item" content='{{ {"type": "report", "title": title, "ws": ws["project-name"], "url": request.url.path} | tojson | forceescape }}'>{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block contentclass %}full nr-page{% endblock %}
+{% block crumbs %}<a href="/workspaces">Workspaces</a><span class="sep">/</span><a href="/w/{{ ws['project-id'] }}">{{ ws['project-name'] }}</a><span class="sep">/</span>{{ folder_crumbs(ws['project-id'], 'report:' ~ dash_id) }}{{ icon('report', 'sm') }}<span class="here">{{ title }}</span>{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/report-native.css?v={{ static_v }}">
+{% if member is defined and not member %}<div class="notice error">You can see this workspace as a platform admin, but you're not a member,
+  so its data is closed to you (charts and queries will say "Access Denied").
+  <a href="/w/{{ ws['project-id'] }}/settings">Add yourself under Settings → Members</a> (viewer to read, contributor to change things).</div>{% endif %}
+<div class="embed-bar slim nr-topbar">
+  <span class="ib-title">
+    {% if logo %}<img class="bar-logo" src="{{ logo }}" alt="{{ brand }}">{% else %}{{ icon('report', 'sm') }}{% endif %}
+    <h1>{{ title }}</h1>
+    {% include "_data_day.html" %}
+    <span class="nr-live-pill" id="nr-live-pill" hidden><span class="nr-live-dot" aria-hidden="true"></span><span id="nr-live-label"></span></span>
+  </span>
+  <span class="bar-buttons">
+    <details class="menu right" id="report-numbers"><summary role="button" class="btn small secondary">About these numbers</summary>
+      <div class="menu-list rn-box" hx-get="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/numbers" hx-trigger="toggle from:#report-numbers once"><small class="muted">Loading…</small></div></details>
+    <button type="button" class="btn small secondary" id="nr-refresh-now" title="Refresh all charts now">Refresh</button>
+    {% if can_write %}
+    <details class="menu nr-add-trigger" id="add-chart"><summary role="button" class="btn small" id="nr-open-add">+ Add chart</summary></details>
+    <button type="button" class="btn small secondary" id="nr-open-slicers" title="Add or manage interactive report filters">Filters</button>
+    <button type="button" class="btn small secondary" id="edit-layout" aria-pressed="{{ 'true' if edit else 'false' }}">{{ 'Done' if edit else 'Edit layout' }}</button>
+    {% endif %}
+    {% call item_menu(ws['project-id'], 'report:' ~ dash_id, title, 'report', can_rename=can_write, can_delete=can_write, move=can_write, return_to=request.url.path) %}
+      <div class="im-links phone-only">
+        <button type="button" class="as-link" data-bar-panel="report-numbers">About these numbers</button>
+        {% if can_write %}<button type="button" class="as-link" id="nr-phone-add">Add a chart</button>{% endif %}
+      </div>
+      {% if sharing %}<details class="im-more" id="share"><summary>Share with other workspaces <small class="muted">{{ sharing.shares | length or 'none' }}</small></summary>
+        {% include "_share_box.html" %}</details>{% endif %}
+      {% if can_write %}<details class="im-more" id="chart-alert"><summary>Set an alert on a chart</summary>
+        <div class="ca-box" hx-get="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/alert" hx-trigger="toggle from:#chart-alert once"><small class="muted">Loading…</small></div></details>{% endif %}
+      {% if not shared_from %}<details class="im-more" id="embed-code"><summary>Embed in another site</summary>
+        {% set embed_url = public_url ~ '/embed/w/' ~ ws['project-id'] ~ '/report/' ~ dash_id %}
+        <label>Put this in a page of a site your platform admins allow (Tenant settings){% if not embed_sites %} <small class="error">: none is allowed yet</small>{% endif %}
+          <textarea rows="3" readonly onclick="this.select()">&lt;iframe src="{{ embed_url }}" width="100%" height="640" style="border:0" title="{{ title|forceescape|forceescape }}"&gt;&lt;/iframe&gt;</textarea></label>
+        <small class="muted">People sign in with their own account and see what they may see; nothing is public.</small></details>{% endif %}
+      {% if can_write %}<form method="post" action="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/refresh" class="im-sec">
+        <label class="im-label" for="report-refresh">Auto-refresh</label>
+        <select id="report-refresh" name="seconds" onchange="this.form.submit()">
+          {% for s, l in [(0, 'off'), (2, '2 s'), (5, '5 s'), (10, '10 s'), (30, '30 s'), (60, '1 min'), (300, '5 min'), (1800, '30 min')] %}
+          <option value="{{ s }}" {{ 'selected' if refresh == s }}>{{ l }}</option>{% endfor %}
+        </select></form>{% endif %}
+      <div class="im-links">{% if not shared_from and tenant_on('subscriptions') and (can_write or mail_on()) %}<a href="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/subscriptions">Subscriptions</a>{% endif %}</div>
+    {% endcall %}
+  </span>
+</div>
+{% if shared_from %}<p class="notice nr-banner" role="status">Shared from <b>{{ shared_from }}</b>: you can look and filter, not change it here.</p>{% endif %}
+{% include "_share_gap.html" %}
+{% set reads = 'this report' %}{% include "_data_line.html" %}
+{% if added %}<p class="notice nr-banner">Added chart <b>{{ added }}</b>.</p>{% endif %}
+{% include "_report_native_body.html" %}
+{% endblock %}

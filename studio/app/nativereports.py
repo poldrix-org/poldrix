@@ -7,17 +7,23 @@ start at 100001 so they share the exact same `reports` table, URLs, folders, mar
 subscriptions, alerts, usage tracking, recycle bin, and MCP tools without ID collisions."""
 from __future__ import annotations
 
-import csv
+import asyncio
+import calendar
 import datetime as _dt
 import decimal
-import io
 import json
+import math
 import re
+import secrets
 import sqlite3
 import time
+import urllib.parse
 from typing import Any
 
-from . import config, db, lakefiles, realtime as rt, semantic, services as svc
+import sqlglot
+from sqlglot import exp
+
+from . import config, db, lakefiles, realtime as rt, results, semantic, services as svc
 from .auth import User
 from .services import ApiError
 
@@ -57,11 +63,31 @@ NATIVE_CHART_TYPES = {
 }
 
 
+SUPPORTED_VIZ_TYPES = {
+    "big_number_total", "big_number",
+    "bar", "echarts_timeseries_bar",
+    "line", "echarts_timeseries_line",
+    "area", "echarts_area",
+    "combo",
+    "pie", "funnel", "gauge", "treemap",
+    "scatter", "echarts_timeseries_scatter",
+    "heatmap_v2",
+    "table", "pivot_table_v2",
+    "markdown", "note",
+}
+
+_TABLES_ENSURED_FOR: str | None = None
+
+
 def use_native() -> bool:
     return config.REPORTS_ENGINE != "superset"
 
 
 def _ensure_tables():
+    global _TABLES_ENSURED_FOR
+    cur_db = str(config.DB_PATH)
+    if _TABLES_ENSURED_FOR == cur_db:
+        return
     with db.conn() as c:
         c.execute("""create table if not exists native_reports (
           dashboard_id integer primary key, project_id text not null, title text not null,
@@ -72,6 +98,8 @@ def _ensure_tables():
           viz_type text not null, table_ref text not null default '',
           params_json text not null default '{}', created_at real, updated_at real)""")
         c.execute("create index if not exists ix_native_charts_dash on native_charts(dashboard_id)")
+        c.execute("create table if not exists native_report_seq (k integer primary key check (k = 1), last_id integer not null)")
+    _TABLES_ENSURED_FOR = cur_db
 
 
 def is_native(dash_id: int) -> bool:
@@ -80,11 +108,12 @@ def is_native(dash_id: int) -> bool:
 
 
 def _next_dashboard_id(c) -> int:
-    """Allocate a positive dashboard_id >= NATIVE_ID_START that collides with neither active nor recycled reports."""
+    """Allocate a monotonically increasing dashboard_id >= NATIVE_ID_START that is never reused after deletion."""
     hi = NATIVE_ID_START - 1
     for sql in (
         "select coalesce(max(dashboard_id), 0) from reports",
         "select coalesce(max(dashboard_id), 0) from native_reports",
+        "select coalesce(max(last_id), 0) from native_report_seq",
     ):
         row = c.execute(sql).fetchone()
         if row and row[0]:
@@ -99,7 +128,118 @@ def _next_dashboard_id(c) -> int:
                 pass
     except Exception:
         pass
-    return hi + 1
+    nxt = hi + 1
+    c.execute("insert or replace into native_report_seq (k, last_id) values (1, ?)", (nxt,))
+    return nxt
+
+
+# ── Security & Access Scope Helpers (B1) + Subscriber Tickets (B2) ────────
+
+def configured_filter_pairs(dash_id: int) -> set[tuple[str, str]]:
+    """Allowed (table_ref, column_lower) pairs explicitly configured as slicers on this report."""
+    r = get_report(dash_id)
+    if not r:
+        return set()
+    out: set[tuple[str, str]] = set()
+    for f in (r["settings"].get("filters") or []):
+        if isinstance(f, dict) and f.get("table") and f.get("column"):
+            out.add((str(f["table"]).strip(), str(f["column"]).strip().lower()))
+    return out
+
+
+def allowed_filter_columns(dash_id: int) -> set[str]:
+    """Column names (lowercase) a viewer/shared reader may filter on: configured slicers + dimensions shown by charts."""
+    r = get_report(dash_id)
+    if not r:
+        return set()
+    cols = {col for _, col in configured_filter_pairs(dash_id)}
+    for c in r["charts"]:
+        p = c.get("params") or {}
+        for k in ("x_axis", "granularity_sqla", "all_columns_x", "all_columns_y", "entity"):
+            v = p.get(k)
+            if isinstance(v, str) and v.strip():
+                cols.add(v.strip().lower())
+            elif isinstance(v, dict) and v.get("column_name"):
+                cols.add(str(v["column_name"]).strip().lower())
+        for k in ("groupby", "groupbyRows", "groupbyColumns", "all_columns"):
+            for item in (p.get(k) or []):
+                if isinstance(item, str) and item.strip():
+                    cols.add(item.strip().lower())
+                elif isinstance(item, dict) and item.get("column_name"):
+                    cols.add(str(item["column_name"]).strip().lower())
+    return cols
+
+
+SUB_COOKIE = "poldrix_nr_sub"
+_sub_tickets: dict[str, tuple[str, str, int, float]] = {}   # token -> (sub, pid, dash_id, expires)
+_sub_sessions: dict[str, tuple[str, str, int, float]] = {}  # sub_sid -> (sub, pid, dash_id, expires)
+_sub_user_cache: dict[str, tuple[User, float]] = {}         # sub -> (User, expires)
+_sub_lock = asyncio.Lock()
+
+
+async def _subscriber_user(sub: str) -> User:
+    hit = _sub_user_cache.get(sub)
+    if hit and hit[1] > time.time():
+        return hit[0]
+    async with _sub_lock:
+        hit = _sub_user_cache.get(sub)
+        if hit and hit[1] > time.time():
+            return hit[0]
+        from . import auth, subs
+        if not subs.granted(sub):
+            raise ApiError("the subscriber withdrew their permission to open reports while they're away")
+        tok = await subs.token_of(sub)
+        claims = auth.User(sid="", sub="", username="", name="", token=tok).claims
+        u = auth.User(sid="", sub=claims["sub"], username=claims.get("preferred_username", claims["sub"]),
+                      name=claims.get("name", ""), token=tok)
+        if u.sub != sub:
+            raise ApiError("not the subscriber")
+        _sub_user_cache[sub] = (u, time.time() + 30)
+        return u
+
+
+async def subscriber_ticket(sub: str, pid: str, dash_id: int) -> str:
+    """One-time URL ticket opening a native report as its subscriber for email renders (mirrors apps.subscriber_ticket)."""
+    from . import reports as rpt, subs
+    if not subs.granted(sub):
+        raise ApiError("the subscriber withdrew their permission to open reports while they're away")
+    if not is_native(dash_id) or not any(r["dashboard_id"] == int(dash_id) for r in rpt.linked(pid)):
+        raise ApiError("This report isn't part of the workspace.")
+    await subs.token_of(sub)  # verify offline permission still holds now
+    now = time.time()
+    for k in [k for k, v in _sub_tickets.items() if v[3] < now]:
+        _sub_tickets.pop(k, None)
+    t = secrets.token_urlsafe(24)
+    _sub_tickets[t] = (sub, pid, int(dash_id), now + 180)
+    return f"{config.PUBLIC_URL}/embed/w/{pid}/report/{int(dash_id)}?t={urllib.parse.quote(t)}&all_pages=1"
+
+
+async def redeem_subscriber_ticket(token: str, pid: str, dash_id: int) -> tuple[User, str]:
+    """Redeem a one-time subscriber ticket and return (User, report-scoped sub_sid)."""
+    now = time.time()
+    v = _sub_tickets.pop(token, None)
+    if not v or v[3] < now or v[1] != pid or v[2] != int(dash_id):
+        raise ApiError("This report link expired.")
+    sub = v[0]
+    u = await _subscriber_user(sub)
+    for k in [k for k, sv in _sub_sessions.items() if sv[3] < now]:
+        _sub_sessions.pop(k, None)
+    sub_sid = secrets.token_urlsafe(24)
+    _sub_sessions[sub_sid] = (sub, pid, int(dash_id), now + 900)
+    return u, sub_sid
+
+
+async def subscriber_user_from_cookie(sub_sid: str | None, pid: str, dash_id: int) -> User | None:
+    """Resolve a report-scoped subscriber cookie (only valid for this exact (pid, dash_id) read)."""
+    if not sub_sid:
+        return None
+    v = _sub_sessions.get(sub_sid)
+    if not v or v[3] < time.time() or v[1] != pid or v[2] != int(dash_id):
+        return None
+    try:
+        return await _subscriber_user(v[0])
+    except Exception:
+        return None
 
 
 def _jload(raw: str | None, default: Any):
@@ -528,9 +668,19 @@ def export_definition(dash_id: int) -> dict:
         if isinstance(n.get("children"), list):
             n["children"] = [x for x in n["children"] if x in layout]
     settings = {k: r["settings"][k] for k in reportdefs.SETTINGS if r["settings"].get(k) not in (None, "", {}, [])}
-    for extra_k in ("filters", "pages", "label_colors"):
+    for extra_k in ("filters", "label_colors"):
         if r["settings"].get(extra_k):
             settings[extra_k] = r["settings"][extra_k]
+    if r["settings"].get("pages"):
+        # H3: serialize pages using portable chart names (not workspace-specific chart IDs)
+        pages_out = []
+        for pg in r["settings"]["pages"]:
+            if not isinstance(pg, dict):
+                continue
+            cnames = [called[int(cid)] for cid in (pg.get("chart_ids") or []) if int(cid) in called]
+            pages_out.append({"id": str(pg.get("id") or ""), "title": str(pg.get("title") or "Page"), "chart_names": cnames})
+        if pages_out:
+            settings["pages"] = pages_out
     if r["css"].strip():
         settings["css"] = r["css"].strip()
     return {"charts": charts_out, "layout": layout, "settings": settings, "columns": {}}
@@ -595,7 +745,19 @@ def apply_definition(user: User, pid: str, title: str, d: dict) -> int:
         elif n.get("type") == "HEADER":
             n.setdefault("meta", {})["text"] = title
 
-    settings = dict(d.get("settings") or {})
+    settings = json.loads(json.dumps(d.get("settings") or {}))
+    if isinstance(settings.get("pages"), list):
+        remapped_pages = []
+        for idx, pg in enumerate(settings["pages"]):
+            if not isinstance(pg, dict):
+                continue
+            if "chart_names" in pg:
+                cids = [chart_ids_by_name[cn] for cn in (pg.get("chart_names") or []) if cn in chart_ids_by_name]
+            else:
+                valid = set(chart_ids_by_name.values())
+                cids = [int(x) for x in (pg.get("chart_ids") or []) if int(x) in valid]
+            remapped_pages.append({"id": str(pg.get("id") or f"p{idx + 1}"), "title": str(pg.get("title") or f"Page {idx + 1}"), "chart_ids": cids})
+        settings["pages"] = remapped_pages
     css = str(settings.pop("css", "") or "")
     db.x("update native_reports set settings_json=?, layout_json=?, css=?, updated_at=? where dashboard_id=?",
          json.dumps(settings), json.dumps(raw_layout), css, db.now(), dash_id)
@@ -613,6 +775,33 @@ def _q(ident: str) -> str:
     return '"' + s.replace('"', '""') + '"'
 
 
+def _assert_safe_expr(expr: str, kind: str = "expression"):
+    """M1: Validate SQL metric/dim/WHERE expressions via sqlglot AST so subqueries, (TABLE x),
+    comment-injected FROM clauses, and multi-statements cannot bypass lineage/table scope."""
+    from . import reports as rpt
+    s = str(expr or "").strip()
+    if not s:
+        raise ApiError(f"Empty SQL {kind}.")
+    if rpt.subquery_in({"sqlExpression": s}):
+        raise ApiError(rpt.SUBQUERY_HINT)
+    wrapper = f"SELECT 1 FROM __poldrix_t WHERE ({s})" if kind == "filter" else f"SELECT ({s}) FROM __poldrix_t"
+    try:
+        parsed = sqlglot.parse(wrapper, read="trino")
+    except Exception as e:
+        raise ApiError(f"Invalid SQL {kind}: {str(e)[:140]}")
+    if len(parsed) != 1 or not isinstance(parsed[0], exp.Select):
+        raise ApiError(f"Only a single SQL {kind} is allowed.")
+    root = parsed[0]
+    # Ensure no extra SELECT/Subquery/Union/Values/Table outside our single sentinel FROM __poldrix_t
+    tables = list(root.find_all(exp.Table))
+    if len(tables) != 1 or tables[0].name != "__poldrix_t" or tables[0].db or tables[0].catalog:
+        raise ApiError(rpt.SUBQUERY_HINT)
+    if any(True for _ in root.find_all(exp.Subquery)) or len(list(root.find_all(exp.Select))) != 1:
+        raise ApiError(rpt.SUBQUERY_HINT)
+    if any(True for _ in root.find_all((exp.Union, exp.Command, exp.CTE))):
+        raise ApiError(rpt.SUBQUERY_HINT)
+
+
 def _lit(val: Any) -> str:
     """Safely render a SQL literal value for filters."""
     if val is None:
@@ -623,6 +812,157 @@ def _lit(val: Any) -> str:
         return str(val)
     s = str(val)
     return "'" + s.replace("'", "''") + "'"
+
+
+_ISO_DATE_ONLY = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_ISO_TS_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?")
+_NUM_STR_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
+_NUM_TYPES = ("int", "bigint", "smallint", "tinyint", "double", "real", "float", "decimal", "numeric")
+
+
+def _is_numeric_type(t: str) -> bool:
+    tl = (t or "").lower()
+    return any(k in tl for k in _NUM_TYPES)
+
+
+def _typed_lit(val: Any, col_type: str = "") -> str:
+    """B3: Emit a properly typed Trino/RisingWave SQL literal matching the target column's SQL type."""
+    if val is None:
+        return "NULL"
+    tl = (col_type or "").lower()
+    if tl.startswith("bool"):
+        if isinstance(val, bool):
+            return "TRUE" if val else "FALSE"
+        s = str(val).strip().lower()
+        if s in ("true", "1", "yes"):
+            return "TRUE"
+        if s in ("false", "0", "no"):
+            return "FALSE"
+    if _is_numeric_type(tl):
+        if isinstance(val, (int, float, decimal.Decimal)) and not isinstance(val, bool):
+            return str(val)
+        s = str(val).strip()
+        if _NUM_STR_RE.match(s):
+            return s
+    if tl == "date" or (tl.startswith("date") and "time" not in tl):
+        s = str(val).strip()
+        m = _ISO_DATE_ONLY.match(s) or _ISO_TS_RE.match(s)
+        if m:
+            return f"DATE '{m.group(1)}-{m.group(2)}-{m.group(3)}'"
+    if "timestamp" in tl:
+        s = str(val).strip()
+        mt = _ISO_TS_RE.match(s)
+        if mt:
+            sec = mt.group(6) or "00"
+            return f"TIMESTAMP '{mt.group(1)}-{mt.group(2)}-{mt.group(3)} {mt.group(4)}:{mt.group(5)}:{sec}'"
+        md = _ISO_DATE_ONLY.match(s)
+        if md:
+            return f"TIMESTAMP '{md.group(1)}-{md.group(2)}-{md.group(3)} 00:00:00'"
+    return _lit(val)
+
+
+def _period_bounds(val: str, grain: str) -> tuple[_dt.datetime, _dt.datetime] | None:
+    """Compute [start, end) UTC bounds for clicking a time-grain period (B3: sargable & partition-pruning)."""
+    s = str(val or "").strip()
+    mt = _ISO_TS_RE.match(s)
+    md = _ISO_DATE_ONLY.match(s) if not mt else None
+    if mt:
+        y, mo, dy = int(mt.group(1)), int(mt.group(2)), int(mt.group(3))
+        hh, mm, ss = int(mt.group(4)), int(mt.group(5)), int(mt.group(6) or 0)
+    elif md:
+        y, mo, dy = int(md.group(1)), int(md.group(2)), int(md.group(3))
+        hh = mm = ss = 0
+    else:
+        return None
+    try:
+        if grain == "P1Y":
+            return _dt.datetime(y, 1, 1), _dt.datetime(y + 1, 1, 1)
+        if grain == "P3M":
+            q_mo = ((mo - 1) // 3) * 3 + 1
+            ny, nmo = (y + 1, 1) if q_mo == 10 else (y, q_mo + 3)
+            return _dt.datetime(y, q_mo, 1), _dt.datetime(ny, nmo, 1)
+        if grain == "P1M":
+            ny, nmo = (y + 1, 1) if mo == 12 else (y, mo + 1)
+            return _dt.datetime(y, mo, 1), _dt.datetime(ny, nmo, 1)
+        if grain == "P1W":
+            start = _dt.datetime(y, mo, dy)
+            return start, start + _dt.timedelta(days=7)
+        if grain == "P1D":
+            start = _dt.datetime(y, mo, dy)
+            return start, start + _dt.timedelta(days=1)
+        if grain == "PT1H":
+            start = _dt.datetime(y, mo, dy, hh, 0, 0)
+            return start, start + _dt.timedelta(hours=1)
+        if grain == "PT1M":
+            start = _dt.datetime(y, mo, dy, hh, mm, 0)
+            return start, start + _dt.timedelta(minutes=1)
+        if grain == "PT1S":
+            start = _dt.datetime(y, mo, dy, hh, mm, ss)
+            return start, start + _dt.timedelta(seconds=1)
+    except ValueError:
+        return None
+    return None
+
+
+def _period_range_clause(col_sql: str, val: str, grain: str, col_type: str = "") -> str | None:
+    bounds = _period_bounds(val, grain)
+    if not bounds:
+        return None
+    start, end = bounds
+    tl = (col_type or "").lower()
+    if tl == "date" or (tl.startswith("date") and "time" not in tl):
+        return f"{col_sql} >= DATE '{start.strftime('%Y-%m-%d')}' AND {col_sql} < DATE '{end.strftime('%Y-%m-%d')}'"
+    return (f"{col_sql} >= TIMESTAMP '{start.strftime('%Y-%m-%d %H:%M:%S')}' "
+            f"AND {col_sql} < TIMESTAMP '{end.strftime('%Y-%m-%d %H:%M:%S')}'")
+
+
+TIME_DRILL_CHAIN = ("P1Y", "P3M", "P1M", "P1D")
+
+
+def apply_drill(chart: dict, drill: list | None) -> tuple[dict, list[dict]]:
+    """H2: Safely apply viewer click-to-drill-down steps on the server (no write permission needed)."""
+    if not drill or not isinstance(drill, list):
+        return chart, []
+    p = dict(chart.get("params") or {})
+    if not p.get("drill_down"):
+        raise ApiError("Drill-down is not enabled on this chart.")
+    drilled = {**chart, "params": p}
+    extra: list[dict] = []
+    for step in drill[:4]:
+        if not isinstance(step, dict):
+            continue
+        col = str(step.get("col") or "").strip()
+        val = step.get("val")
+        cur_grain = str(p.get("time_grain_sqla") or "").strip()
+        if cur_grain in TIME_DRILL_CHAIN and step.get("nextGrain") in TIME_DRILL_CHAIN:
+            idx = TIME_DRILL_CHAIN.index(cur_grain)
+            expected_next = TIME_DRILL_CHAIN[min(idx + 1, len(TIME_DRILL_CHAIN) - 1)]
+            if step.get("nextGrain") != expected_next:
+                continue
+            bounds = _period_bounds(str(val or ""), cur_grain)
+            if not bounds:
+                continue
+            # Inclusive end date for DATE slicer consistency, or exact [start, end) via grain!
+            extra.append({"table": chart["table_ref"], "column": col, "op": "=", "value": str(val), "grain": cur_grain})
+            p["time_grain_sqla"] = expected_next
+        else:
+            # Category 2-level hierarchy: only allow drilling from chart's own dim1 -> dim2
+            dim1 = p.get("x_axis") or ((p.get("groupby") or [None])[0])
+            gb = list(p.get("groupby") or [])
+            dim2 = gb[0] if (p.get("x_axis") and gb) else (gb[1] if len(gb) >= 2 else None)
+            if isinstance(dim1, dict):
+                dim1 = dim1.get("column_name")
+            if isinstance(dim2, dict):
+                dim2 = dim2.get("column_name")
+            if not dim1 or not dim2 or col != str(dim1):
+                continue
+            extra.append({"table": chart["table_ref"], "column": str(dim1), "op": "=", "value": val})
+            if p.get("x_axis"):
+                p["x_axis"] = str(dim2)
+                p.pop("groupby", None)
+            else:
+                p["groupby"] = [str(dim2)]
+    return drilled, extra
 
 
 def _parse_table_ref(table_ref: str) -> tuple[str, str, str, bool]:
@@ -658,19 +998,14 @@ def _compile_metric(m: Any, measures: dict[str, dict]) -> tuple[str, str, str | 
         hit = measures.get(s.lower())
         if hit:
             expr = str(hit["expression"]).strip()
-            if rpt.subquery_in({"sqlExpression": expr}):
-                raise ApiError(rpt.SUBQUERY_HINT)
+            _assert_safe_expr(expr, "metric")
             return expr, hit["name"], hit.get("format") or None
-        # Fallback: treat bare string as COUNT(*) if count-like else error
         raise ApiError(f"Unknown saved measure {s!r} on this table.")
     if isinstance(m, dict):
         etype = (m.get("expressionType") or "").upper()
         if etype == "SQL" or (m.get("sqlExpression") and etype != "SIMPLE"):
             expr = str(m.get("sqlExpression") or "").strip()
-            if not expr:
-                raise ApiError("Empty SQL metric expression.")
-            if rpt.subquery_in({"sqlExpression": expr}):
-                raise ApiError(rpt.SUBQUERY_HINT)
+            _assert_safe_expr(expr, "metric")
             label = str(m.get("label") or expr).strip()
             return expr, label, None
         col = ((m.get("column") or {}).get("column_name") if isinstance(m.get("column"), dict) else m.get("column")) or ""
@@ -696,8 +1031,7 @@ def _compile_dim(col: Any, grain: str | None = None) -> tuple[str, str]:
     if isinstance(col, dict):
         if col.get("sqlExpression"):
             expr = str(col["sqlExpression"]).strip()
-            if rpt.subquery_in({"sqlExpression": expr}):
-                raise ApiError(rpt.SUBQUERY_HINT)
+            _assert_safe_expr(expr, "dimension")
             lbl = str(col.get("label") or expr).strip()
             g = col.get("timeGrain") or grain
             if g and g in GRAIN_TO_UNIT:
@@ -713,9 +1047,19 @@ def _compile_dim(col: Any, grain: str | None = None) -> tuple[str, str]:
 
 
 def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table_ref: str,
-                   known_cols: set[str] | None = None) -> str:
-    from . import reports as rpt
+                   known_cols: set[str] | dict[str, str] | None = None) -> tuple[str, list[str]]:
+    """Compile WHERE clauses with column-type awareness (B3) and track skipped extra filters (M5)."""
+    col_types: dict[str, str] = {}
+    col_names: set[str] | None = None
+    if isinstance(known_cols, dict):
+        col_types = {k.lower(): str(v or "").lower() for k, v in known_cols.items()}
+        col_names = set(col_types.keys())
+    elif known_cols is not None:
+        col_names = {c.lower() for c in known_cols}
+
     clauses: list[str] = []
+    skipped: list[str] = []
+
     for f in adhoc_filters or []:
         if not isinstance(f, dict):
             continue
@@ -726,8 +1070,7 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             expr = str(f.get("sqlExpression") or "").strip()
             if not expr:
                 continue
-            if rpt.subquery_in({"sqlExpression": expr}):
-                raise ApiError(rpt.SUBQUERY_HINT)
+            _assert_safe_expr(expr, "filter")
             clauses.append(f"({expr})")
         elif etype == "SIMPLE":
             subj = str(f.get("subject") or "").strip()
@@ -736,7 +1079,8 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             if not subj or op == "TEMPORAL_RANGE":
                 continue
             if op not in SIMPLE_OPS:
-                continue
+                raise ApiError(f"Unsupported filter operator {op!r}.")
+            ctype = col_types.get(subj.lower(), "")
             if op in ("IS NULL", "IS NOT NULL"):
                 clauses.append(f"{_q(subj)} {op}")
             elif op in ("IN", "NOT IN"):
@@ -748,53 +1092,77 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
                     vals = [comp]
                 vals = [v for v in vals if v is not None and v != ""]
                 if vals:
-                    clauses.append(f"{_q(subj)} {op} ({', '.join(_lit(v) for v in vals)})")
+                    clauses.append(f"{_q(subj)} {op} ({', '.join(_typed_lit(v, ctype) for v in vals)})")
             elif op == "ILIKE":
                 clauses.append(f"LOWER(CAST({_q(subj)} AS VARCHAR)) LIKE LOWER({_lit(comp)})")
             else:
                 sql_op = "=" if op == "==" else op
-                clauses.append(f"{_q(subj)} {sql_op} {_lit(comp)}")
+                clauses.append(f"{_q(subj)} {sql_op} {_typed_lit(comp, ctype)}")
 
     # Interactive dashboard slicers & click-to-cross-filters
     for ef in extra_filters or []:
         if not isinstance(ef, dict):
             continue
-        ftable = str(ef.get("table") or "").strip()
-        if ftable and ftable != table_ref:
-            # Allow cross-table filtering when column name matches a known column of this chart's table
-            if not (known_cols and str(ef.get("column") or "").lower() in known_cols):
-                continue
         col = str(ef.get("column") or "").strip()
         if not col:
             continue
-        if known_cols is not None and col.lower() not in known_cols:
+        ftable = str(ef.get("table") or "").strip()
+        if ftable and ftable != table_ref:
+            # Allow cross-table filtering when column name matches a known column of this chart's table
+            if not (col_names is not None and col.lower() in col_names):
+                if col not in skipped:
+                    skipped.append(col)
+                continue
+        if col_names is not None and col.lower() not in col_names:
+            if col not in skipped:
+                skipped.append(col)
             continue
         op = str(ef.get("op") or "=").upper()
         val = ef.get("value")
         grain = str(ef.get("grain") or "").strip()
-        lhs = f"date_trunc('{GRAIN_TO_UNIT[grain]}', {_q(col)})" if grain in GRAIN_TO_UNIT else _q(col)
+        ctype = col_types.get(col.lower(), "")
+        col_sql = _q(col)
         if op in ("IN", "NOT IN"):
             vals = val if isinstance(val, list) else [val]
             vals = [v for v in vals if v is not None and v != ""]
             if vals:
-                clauses.append(f"{lhs} {op} ({', '.join(_lit(v) for v in vals)})")
+                clauses.append(f"{col_sql} {op} ({', '.join(_typed_lit(v, ctype) for v in vals)})")
         elif op in ("IS NULL", "IS NOT NULL"):
-            clauses.append(f"{lhs} {op}")
+            clauses.append(f"{col_sql} {op}")
         elif op in SIMPLE_OPS:
             sql_op = "=" if op == "==" else op
             if val is None:
-                clauses.append(f"{lhs} IS NULL" if sql_op == "=" else f"{lhs} IS NOT NULL")
-            elif ef.get("value_type") == "date" and isinstance(val, str) and re.match(r"^\d{4}-\d{2}-\d{2}$", val.strip()):
-                clauses.append(f"CAST({lhs} AS DATE) {sql_op} DATE '{val.strip()}'")
-            elif grain in GRAIN_TO_UNIT and isinstance(val, str):
-                # Compare truncated timestamp/date cleanly via CAST
-                clauses.append(f"CAST({lhs} AS VARCHAR) LIKE {_lit(val[:19] + '%')}")
+                clauses.append(f"{col_sql} IS NULL" if sql_op == "=" else f"{col_sql} IS NOT NULL")
+            elif ef.get("value_type") == "date" and isinstance(val, str) and _ISO_DATE_ONLY.match(val.strip()):
+                ds = val.strip()
+                if "timestamp" in ctype:
+                    if sql_op == "<=":
+                        # Inclusive end date on timestamp: < next day 00:00:00
+                        b = _period_bounds(ds, "P1D")
+                        if b:
+                            clauses.append(f"{col_sql} < TIMESTAMP '{b[1].strftime('%Y-%m-%d %H:%M:%S')}'")
+                        else:
+                            clauses.append(f"CAST({col_sql} AS DATE) <= DATE '{ds}'")
+                    elif sql_op == ">=":
+                        clauses.append(f"{col_sql} >= TIMESTAMP '{ds} 00:00:00'")
+                    else:
+                        clauses.append(f"CAST({col_sql} AS DATE) {sql_op} DATE '{ds}'")
+                else:
+                    clauses.append(f"CAST({col_sql} AS DATE) {sql_op} DATE '{ds}'")
+            elif grain in GRAIN_TO_UNIT and sql_op == "=" and isinstance(val, str):
+                # B3: sargable half-open range (works on Trino date/timestamp AND RisingWave, enables partition pruning)
+                rng = _period_range_clause(col_sql, val, grain, ctype)
+                if rng:
+                    clauses.append(f"({rng})")
+                else:
+                    lhs = f"date_trunc('{GRAIN_TO_UNIT[grain]}', {col_sql})"
+                    clauses.append(f"{lhs} = {_typed_lit(val, ctype)}")
             elif op == "ILIKE":
-                clauses.append(f"LOWER(CAST({lhs} AS VARCHAR)) LIKE LOWER({_lit(val)})")
+                clauses.append(f"LOWER(CAST({col_sql} AS VARCHAR)) LIKE LOWER({_lit(val)})")
             else:
-                clauses.append(f"{lhs} {sql_op} {_lit(val)}")
+                clauses.append(f"{col_sql} {sql_op} {_typed_lit(val, ctype)}")
 
-    return (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    return ((" WHERE " + " AND ".join(clauses)) if clauses else ""), skipped
 
 
 def _parse_order_by_col(o: Any) -> tuple[str, bool] | None:
@@ -809,24 +1177,36 @@ def _parse_order_by_col(o: Any) -> tuple[str, bool] | None:
 
 def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
                       extra_filters: list | None = None,
-                      known_cols: set[str] | None = None) -> dict:
+                      known_cols: set[str] | dict[str, str] | None = None) -> dict:
     """Compile a chart definition into executable Trino or RisingWave SQL.
 
     Returns:
-      {"sql": str | None, "catalog": str, "live": bool, "limit": int,
-       "dimensions": [str], "metrics": [str], "measure_formats": {label: fmt}}
+      {"sql": str | None, "catalog": str, "live": bool, "limit": int, "reverse_rows": bool,
+       "dimensions": [str], "metrics": [str], "measure_formats": {label: fmt}, "skipped_filters": [str]}
     """
     from . import reports as rpt
     params = params or {}
     if viz_type in ("markdown", "note") or not table_ref:
-        return {"sql": None, "catalog": "", "live": False, "limit": 0, "dimensions": [], "metrics": [], "measure_formats": {}}
+        return {"sql": None, "catalog": "", "live": False, "limit": 0, "reverse_rows": False,
+                "dimensions": [], "metrics": [], "measure_formats": {}, "skipped_filters": []}
+    if viz_type not in SUPPORTED_VIZ_TYPES:
+        raise ApiError(f"Unsupported chart type {viz_type!r}.")
     if (sub := rpt.subquery_in(params)) is not None:
         raise ApiError(f"{sub[:160]!r}: {rpt.SUBQUERY_HINT}")
 
     from_sql, catalog, _tbl, is_live = _parse_table_ref(table_ref)
     measures = _measures_map(table_ref)
-    where_sql = _compile_where(params.get("adhoc_filters"), extra_filters, table_ref, known_cols)
-    limit = max(1, min(int(params.get("row_limit") or (10000 if params.get("time_grain_sqla") else 1000)), MAX_ROWS))
+    where_sql, skipped_filters = _compile_where(params.get("adhoc_filters"), extra_filters, table_ref, known_cols)
+    raw_lim = params.get("row_limit")
+    if raw_lim in (None, ""):
+        parsed_lim = 10000 if params.get("time_grain_sqla") else 1000
+    else:
+        try:
+            parsed_lim = int(raw_lim)
+        except (ValueError, TypeError):
+            raise ApiError("row_limit must be a whole number.")
+    limit = max(1, min(parsed_lim, MAX_ROWS))
+    fetch_limit = limit + 1  # H9: request +1 row to detect truncation honestly
 
     # 1. Raw Table mode
     if viz_type == "table" and params.get("query_mode") == "raw":
@@ -838,9 +1218,9 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
             if parsed:
                 orders.append(f"{_q(parsed[0])} {'ASC' if parsed[1] else 'DESC'}")
         order_sql = (" ORDER BY " + ", ".join(orders)) if orders else ""
-        sql = f"SELECT {sel} FROM {from_sql}{where_sql}{order_sql} LIMIT {limit}"
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
-                "dimensions": cols, "metrics": [], "measure_formats": {}}
+        sql = f"SELECT {sel} FROM {from_sql}{where_sql}{order_sql} LIMIT {fetch_limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
+                "dimensions": cols, "metrics": [], "measure_formats": {}, "skipped_filters": skipped_filters}
 
     # 2. Big Number / KPI (scalar OR trendline sparkline when x_axis / granularity_sqla present)
     if rpt.is_kpi(viz_type):
@@ -852,13 +1232,16 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         if viz_type == "big_number" and x_col:
             grain = params.get("time_grain_sqla") or None
             x_expr, x_lbl = _compile_dim(x_col, grain=grain)
+            # H9: keep newest periods when trendline exceeds limit, then reverse chronologically
             sql = (f"SELECT {x_expr} AS {_q(x_lbl)}, {m_expr} AS {_q(m_lbl)} "
-                   f"FROM {from_sql}{where_sql} GROUP BY 1 ORDER BY 1 ASC LIMIT {limit}")
-            return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
-                    "dimensions": [x_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+                   f"FROM {from_sql}{where_sql} GROUP BY 1 ORDER BY 1 DESC LIMIT {fetch_limit}")
+            return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": True,
+                    "dimensions": [x_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {},
+                    "skipped_filters": skipped_filters}
         sql = f"SELECT {m_expr} AS {_q(m_lbl)} FROM {from_sql}{where_sql} LIMIT 1"
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": 1,
-                "dimensions": [], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": 1, "reverse_rows": False,
+                "dimensions": [], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {},
+                "skipped_filters": skipped_filters}
 
     # 3. Heatmap (2 dimensions + 1 metric; supports both all_columns_x/y and x_axis + groupby[0])
     if viz_type == "heatmap_v2":
@@ -881,9 +1264,10 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         y_expr, y_lbl = _compile_dim(y_col)
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
         sql = (f"SELECT {x_expr} AS {_q(x_lbl)}, {y_expr} AS {_q(y_lbl)}, {m_expr} AS {_q(m_lbl)} "
-               f"FROM {from_sql}{where_sql} GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC LIMIT {limit}")
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
-                "dimensions": [x_lbl, y_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+               f"FROM {from_sql}{where_sql} GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC LIMIT {fetch_limit}")
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
+                "dimensions": [x_lbl, y_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {},
+                "skipped_filters": skipped_filters}
 
     # 3b. Pivot Table (groupbyRows x groupbyColumns + metrics)
     if viz_type == "pivot_table_v2":
@@ -902,18 +1286,19 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         sel_parts = [f"{e} AS {_q(lbl)}" for e, lbl in dims] + [f"{e} AS {_q(lbl)}" for e, lbl, _ in compiled_metrics]
         group_sql = (" GROUP BY " + ", ".join(str(i) for i in range(1, len(dims) + 1))) if dims else ""
         order_sql = (" ORDER BY " + ", ".join(f"{i} ASC" for i in range(1, len(dims) + 1))) if dims else ""
-        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql}{order_sql} LIMIT {limit}"
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql}{order_sql} LIMIT {fetch_limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
                 "dimensions": [lbl for _, lbl in dims], "metrics": [lbl for _, lbl, _ in compiled_metrics],
-                "measure_formats": measure_formats}
+                "measure_formats": measure_formats, "skipped_filters": skipped_filters}
 
     # 3c. Gauge / Target Meter (single scalar metric)
     if viz_type == "gauge":
         raw_m = params.get("metric") or (params.get("metrics") or [None])[0] or "count"
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
         sql = f"SELECT {m_expr} AS {_q(m_lbl)} FROM {from_sql}{where_sql} LIMIT 1"
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": 1,
-                "dimensions": [], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": 1, "reverse_rows": False,
+                "dimensions": [], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {},
+                "skipped_filters": skipped_filters}
 
     # 3d. Funnel (1 stage dimension + 1 metric)
     if viz_type == "funnel":
@@ -925,9 +1310,10 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
         order_sql = " ORDER BY 1 ASC" if params.get("x_axis_sort_asc") else " ORDER BY 2 DESC"
         sql = (f"SELECT {d_expr} AS {_q(d_lbl)}, {m_expr} AS {_q(m_lbl)} "
-               f"FROM {from_sql}{where_sql} GROUP BY 1{order_sql} LIMIT {limit}")
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
-                "dimensions": [d_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+               f"FROM {from_sql}{where_sql} GROUP BY 1{order_sql} LIMIT {fetch_limit}")
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
+                "dimensions": [d_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {},
+                "skipped_filters": skipped_filters}
 
     # 3e. Treemap (1 or 2 hierarchy levels + 1 metric)
     if viz_type == "treemap":
@@ -944,10 +1330,10 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
         sel_parts = [f"{e} AS {_q(lbl)}" for e, lbl in dims] + [f"{m_expr} AS {_q(m_lbl)}"]
         group_sql = " GROUP BY " + ", ".join(str(i) for i in range(1, len(dims) + 1))
-        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql} ORDER BY {len(dims) + 1} DESC LIMIT {limit}"
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql} ORDER BY {len(dims) + 1} DESC LIMIT {fetch_limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
                 "dimensions": [lbl for _, lbl in dims], "metrics": [m_lbl],
-                "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+                "measure_formats": {m_lbl: m_fmt} if m_fmt else {}, "skipped_filters": skipped_filters}
 
     # 3f. True Numeric X-vs-Y & Bubble Scatter
     if viz_type in ("scatter", "echarts_timeseries_scatter") and (
@@ -972,10 +1358,10 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         sel_parts = [f"{e} AS {_q(lbl)}" for e, lbl in dims] + [f"{e} AS {_q(lbl)}" for e, lbl, _ in compiled_ms]
         group_sql = (" GROUP BY " + ", ".join(str(i) for i in range(1, len(dims) + 1))) if dims else ""
         order_idx = len(dims) + 2  # order by Y metric DESC
-        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql} ORDER BY {order_idx} DESC LIMIT {limit}"
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit,
+        sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql} ORDER BY {order_idx} DESC LIMIT {fetch_limit}"
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
                 "dimensions": [lbl for _, lbl in dims], "metrics": [lbl for _, lbl, _ in compiled_ms],
-                "measure_formats": measure_formats}
+                "measure_formats": measure_formats, "skipped_filters": skipped_filters}
 
     # 4. Pie / Donut
     if viz_type == "pie":
@@ -987,9 +1373,10 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
         sql_lim = max(limit, 500) if params.get("other_bucket") else limit
         sql = (f"SELECT {d_expr} AS {_q(d_lbl)}, {m_expr} AS {_q(m_lbl)} "
-               f"FROM {from_sql}{where_sql} GROUP BY 1 ORDER BY 2 DESC LIMIT {sql_lim}")
-        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": sql_lim,
-                "dimensions": [d_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {}}
+               f"FROM {from_sql}{where_sql} GROUP BY 1 ORDER BY 2 DESC LIMIT {sql_lim + 1}")
+        return {"sql": sql, "catalog": catalog, "live": is_live, "limit": sql_lim, "reverse_rows": False,
+                "dimensions": [d_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {},
+                "skipped_filters": skipped_filters}
 
     # 5. Bar, Line, Area, Scatter, Aggregate Table
     raw_metrics = list(params.get("metrics") or [])
@@ -1028,13 +1415,18 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
     group_sql = (" GROUP BY " + ", ".join(str(i) for i in range(1, len(dims) + 1))) if dims else ""
 
     # Ordering logic:
-    # - Timed line/area/bar/scatter charts order chronologically by X ASC (so time flows left-to-right and isn't truncated).
+    # - Timed line/area/bar/scatter charts keep the NEWEST rows (H9: ORDER BY 1 DESC LIMIT limit+1, reversed in Python).
     # - Explicit x_axis_sort honors the named column/metric.
     # - Categorical bars & aggregate tables with order_desc order by first metric DESC.
     is_line_like = viz_type in ("echarts_timeseries_line", "echarts_area", "echarts_timeseries_scatter", "scatter")
     x_sort = params.get("x_axis_sort")
+    reverse_rows = False
     if grain or (is_line_like and dims and not params.get("order_desc")):
-        order_sql = " ORDER BY 1 ASC" if dims else ""
+        if dims:
+            order_sql = " ORDER BY 1 DESC"
+            reverse_rows = True
+        else:
+            order_sql = ""
     elif x_sort:
         all_labels = [lbl for _, lbl in dims] + [lbl for _, lbl, _ in compiled_metrics]
         asc = bool(params.get("x_axis_sort_asc"))
@@ -1052,22 +1444,29 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
     else:
         order_sql = ""
 
-    sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql}{order_sql} LIMIT {limit}"
+    sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql}{order_sql} LIMIT {fetch_limit}"
     return {
         "sql": sql,
         "catalog": catalog,
         "live": is_live,
         "limit": limit,
+        "reverse_rows": reverse_rows,
         "dimensions": [lbl for _, lbl in dims],
         "metrics": [lbl for _, lbl, _ in compiled_metrics],
         "measure_formats": measure_formats,
+        "skipped_filters": skipped_filters,
     }
 
 
 def _json_val(v: Any) -> Any:
-    if v is None or isinstance(v, (bool, int, float, str)):
+    if v is None or isinstance(v, (bool, int, str)):
         return v
+    if isinstance(v, float):
+        # H7: NaN / Infinity cannot serialize to RFC-8259 JSON -> return None
+        return None if (math.isnan(v) or math.isinf(v)) else v
     if isinstance(v, decimal.Decimal):
+        if not v.is_finite():
+            return None
         return float(v)
     if isinstance(v, (_dt.datetime, _dt.date)):
         return v.isoformat()
@@ -1079,80 +1478,123 @@ def _json_val(v: Any) -> Any:
     return str(v)
 
 
-async def _table_columns(user: User, pid: str, table_ref: str) -> set[str] | None:
+def _csv_val(v: Any) -> Any:
+    """M3: Preserve exact Decimal / large-int precision in CSV exports without float64 rounding."""
+    if v is None:
+        return ""
+    if isinstance(v, float):
+        return "" if (math.isnan(v) or math.isinf(v)) else v
+    if isinstance(v, decimal.Decimal):
+        return "" if not v.is_finite() else format(v, "f")
+    if isinstance(v, (_dt.datetime, _dt.date)):
+        return v.isoformat()
+    if isinstance(v, bytes):
+        try:
+            return v.decode("utf-8")
+        except UnicodeDecodeError:
+            return v.hex()
+    return v
+
+
+async def _table_columns(user: User, pid: str, table_ref: str) -> dict[str, str] | None:
+    """B3: Return {col_lower: sql_type_lower} so filter literals match Trino/RisingWave column types."""
     from . import reports as rpt
     parts = (table_ref or "").split(".")
     if len(parts) != 3:
         return None
     try:
         cols = await (rt.columns(pid, parts[2]) if parts[0] == rpt.LIVE else svc.describe(user, *parts))
-        return {c["name"].lower() for c in cols}
+        return {c["name"].lower(): str(c.get("type") or "").lower() for c in cols}
     except Exception:
         return None
 
 
 async def run_chart_query(user: User, pid: str, chart: dict,
-                          extra_filters: list | None = None) -> dict:
+                          extra_filters: list | None = None,
+                          drill: list | None = None,
+                          keep_raw: bool = False) -> dict:
     """Execute a native chart's query as the signed-in user (Trino/OPA or RisingWave)."""
     t0 = time.monotonic()
-    viz = chart["viz_type"]
-    table_ref = chart["table_ref"]
-    params = chart["params"]
+    active_chart, drill_filters = apply_drill(chart, drill) if drill else (chart, [])
+    all_extra = list(extra_filters or []) + drill_filters
+    viz = active_chart["viz_type"]
+    table_ref = active_chart["table_ref"]
+    params = active_chart["params"]
     if viz in ("markdown", "note"):
         return {
-            "columns": [], "rows": [], "rowcount": 0, "sql": None,
-            "dimensions": [], "metrics": [], "measure_formats": {},
+            "columns": [], "rows": [], "rowcount": 0, "truncated": False, "sql": None,
+            "dimensions": [], "metrics": [], "measure_formats": {}, "skipped_filters": [],
             "elapsed_ms": 0, "error": None,
         }
-    known_cols = await _table_columns(user, pid, table_ref) if extra_filters else None
-    compiled = compile_chart_sql(table_ref, viz, params, extra_filters=extra_filters, known_cols=known_cols)
+    needs_types = bool(all_extra or (params or {}).get("adhoc_filters"))
+    known_cols = await _table_columns(user, pid, table_ref) if needs_types else None
+    compiled = compile_chart_sql(table_ref, viz, params, extra_filters=all_extra, known_cols=known_cols)
     sql = compiled["sql"]
     if not sql:
-        return {"columns": [], "rows": [], "rowcount": 0, "sql": None, "dimensions": [], "metrics": [],
-                "measure_formats": {}, "elapsed_ms": 0, "error": None}
+        return {"columns": [], "rows": [], "rowcount": 0, "truncated": False, "sql": None,
+                "dimensions": [], "metrics": [], "measure_formats": {}, "skipped_filters": [],
+                "elapsed_ms": 0, "error": None}
+    fetch_cap = compiled["limit"] + 1
     try:
         if compiled["live"]:
-            cols, rows = await rt.sql(pid, False, sql, limit=compiled["limit"])
+            cols, rows = await rt.sql(pid, False, sql, limit=fetch_cap)
         else:
-            cols, rows = await svc.run_sql(user, sql, catalog=compiled["catalog"], limit=compiled["limit"])
+            cols, rows = await svc.run_sql(user, sql, catalog=compiled["catalog"], limit=fetch_cap)
     except ApiError as e:
         return {
-            "columns": [], "rows": [], "rowcount": 0, "sql": sql,
+            "columns": [], "rows": [], "rowcount": 0, "truncated": False, "sql": sql,
             "dimensions": compiled["dimensions"], "metrics": compiled["metrics"],
             "measure_formats": compiled["measure_formats"],
+            "skipped_filters": compiled.get("skipped_filters") or [],
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
             "error": str(e),
         }
+    truncated = len(rows) > compiled["limit"]
+    rows = list(rows[:compiled["limit"]])
+    if compiled.get("reverse_rows"):
+        rows.reverse()
     clean_rows = [[_json_val(cell) for cell in row] for row in rows]
-    return {
+    out = {
         "columns": list(cols),
         "rows": clean_rows,
         "rowcount": len(clean_rows),
+        "truncated": truncated,
         "sql": sql,
         "dimensions": compiled["dimensions"],
         "metrics": compiled["metrics"],
         "measure_formats": compiled["measure_formats"],
+        "skipped_filters": compiled.get("skipped_filters") or [],
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
         "error": None,
     }
+    if keep_raw:
+        out["_raw_rows"] = rows
+    return out
 
 
-async def filter_values(user: User, pid: str, table_ref: str, column: str, limit: int = 200) -> list[Any]:
-    """Distinct sorted values of a column for dashboard slicer dropdowns (respects per-user RLS/CLS)."""
+async def filter_values_info(user: User, pid: str, table_ref: str, column: str, limit: int = 200) -> tuple[list[Any], bool]:
+    """Distinct sorted values + truncated flag (M4) for dashboard slicer dropdowns (respects per-user RLS/CLS)."""
     from_sql, catalog, _tbl, is_live = _parse_table_ref(table_ref)
     col = _q(column)
     lim = max(1, min(int(limit), 500))
-    sql = f"SELECT DISTINCT {col} FROM {from_sql} WHERE {col} IS NOT NULL ORDER BY 1 ASC LIMIT {lim}"
+    fetch_lim = lim + 1
+    sql = f"SELECT DISTINCT {col} FROM {from_sql} WHERE {col} IS NOT NULL ORDER BY 1 ASC LIMIT {fetch_lim}"
     if is_live:
-        _, rows = await rt.sql(pid, False, sql, limit=lim)
+        _, rows = await rt.sql(pid, False, sql, limit=fetch_lim)
     else:
-        _, rows = await svc.run_sql(user, sql, catalog=catalog, limit=lim)
-    return [_json_val(r[0]) for r in rows]
+        _, rows = await svc.run_sql(user, sql, catalog=catalog, limit=fetch_lim)
+    truncated = len(rows) > lim
+    return [_json_val(r[0]) for r in rows[:lim]], truncated
+
+
+async def filter_values(user: User, pid: str, table_ref: str, column: str, limit: int = 200) -> list[Any]:
+    vals, _ = await filter_values_info(user, pid, table_ref, column, limit=limit)
+    return vals
 
 
 async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
                     extra_filters: list | None = None) -> tuple[str, bytes]:
-    """Export a native chart's data as CSV, enforcing tenant downloads & DLP policies."""
+    """Export a native chart's data as CSV (M2 formula-safe + UTF-8 BOM via results.as_csv, M3 exact Decimals)."""
     from . import dlp, reports as rpt, tenant
     from .services import Forbidden
     if not tenant.on("downloads"):
@@ -1160,7 +1602,7 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
     chart = get_chart(dash_id, chart_id)
     if chart is None:
         raise ApiError("That chart isn't on this report.")
-    res = await run_chart_query(user, pid, chart, extra_filters=extra_filters)
+    res = await run_chart_query(user, pid, chart, extra_filters=extra_filters, keep_raw=True)
     if res.get("error"):
         raise ApiError(res["error"])
     # DLP check for lakehouse tables (exact compiled SQL, per signed-in user)
@@ -1174,20 +1616,79 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
     col_cfg = (chart.get("params") or {}).get("column_config") or {}
     keep_idxs = [i for i, col in enumerate(res["columns"]) if (col_cfg.get(col) or {}).get("visible") is not False]
     headers = [str((col_cfg.get(res["columns"][i]) or {}).get("label") or res["columns"][i]) for i in keep_idxs]
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(headers)
-    for row in res["rows"]:
-        w.writerow(["" if row[i] is None else row[i] for i in keep_idxs])
+    raw_rows = res.get("_raw_rows") if res.get("_raw_rows") is not None else res["rows"]
+    csv_rows = [[_csv_val(row[i]) for i in keep_idxs] for row in raw_rows]
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", chart["name"]).strip("_") or f"chart_{chart_id}"
-    return f"{safe_name}.csv", buf.getvalue().encode("utf-8")
+    return f"{safe_name}.csv", results.as_csv(headers, csv_rows)
+
+
+def _validate_convertible(defn: dict) -> list[dict]:
+    """H5: Refuse unsupported Superset constructs explicitly instead of silently dropping them."""
+    issues: list[str] = []
+    for cname, spec in (defn.get("charts") or {}).items():
+        viz = str(spec.get("type") or "")
+        params = spec.get("params") or {}
+        if viz not in SUPPORTED_VIZ_TYPES:
+            issues.append(f'chart "{cname}" uses unsupported visual type "{viz}"')
+            continue
+        tr = str(params.get("time_range") or "").strip()
+        if tr and tr.lower() != "no filter":
+            issues.append(f'chart "{cname}" uses Superset time range "{tr}" (set it to "No filter" or a WHERE filter first)')
+        for f in (params.get("adhoc_filters") or []):
+            if not isinstance(f, dict):
+                continue
+            clause = str(f.get("clause") or "WHERE").upper()
+            if clause != "WHERE":
+                issues.append(f'chart "{cname}" uses a {clause} filter')
+            etype = str(f.get("expressionType") or "").upper()
+            op = str(f.get("operator") or "==").upper()
+            if etype == "SIMPLE":
+                if op == "TEMPORAL_RANGE":
+                    comp = str(f.get("comparator") or "").strip()
+                    if comp and comp.lower() != "no filter":
+                        issues.append(f'chart "{cname}" uses a TEMPORAL_RANGE filter "{comp}"')
+                elif op not in SIMPLE_OPS:
+                    issues.append(f'chart "{cname}" uses unsupported filter operator "{op}"')
+        try:
+            compile_chart_sql(spec.get("table") or "", viz, params)
+        except ApiError as e:
+            issues.append(f'chart "{cname}": {e}')
+
+    # Map Superset native_filter_configuration -> Native slicer shape (or refuse incompatible ones)
+    converted_filters: list[dict] = []
+    for nf in ((defn.get("settings") or {}).get("filters") or []):
+        if not isinstance(nf, dict):
+            continue
+        if nf.get("table") and nf.get("column"):
+            converted_filters.append(nf)
+            continue
+        ftype = str(nf.get("filterType") or "")
+        targets = nf.get("targets") or []
+        t0 = targets[0] if targets and isinstance(targets[0], dict) else {}
+        tbl = t0.get("table") or ""
+        col = (t0.get("column") or {}).get("name") if isinstance(t0.get("column"), dict) else ""
+        if ftype in ("filter_select", "filter_time") and tbl and col:
+            if (nf.get("defaultDataMask") or {}).get("filterState", {}).get("value"):
+                issues.append(f'filter "{nf.get("name") or col}" has a default value not yet supported on conversion')
+            converted_filters.append({
+                "table": tbl,
+                "column": col,
+                "label": str(nf.get("name") or col),
+                "type": "date_range" if ftype == "filter_time" else "multi_select",
+            })
+        else:
+            issues.append(f'dashboard filter "{nf.get("name") or ftype or "unknown"}" cannot be converted automatically')
+
+    if issues:
+        raise ApiError("Cannot convert cleanly without losing fidelity: " + "; ".join(issues[:5]) + (" …" if len(issues) > 5 else ""))
+    return converted_filters
 
 
 async def convert_from_superset(user: User, pid: str, dash_id: int, replace: bool = False) -> dict:
-    """Convert a legacy Superset report in this workspace to a Native Report.
+    """Convert a legacy Superset report in this workspace to a Native Report atomically (H5 + M9).
 
     - `replace=False` (default): creates a side-by-side "<Title> (Native)" copy so users can compare safely.
-    - `replace=True`: converts `dash_id` in-place (preserving exact URL, shares, folders, marks & subscriptions).
+    - `replace=True`: converts `dash_id` in-place inside one transaction (cannot be undone; preserves URL/shares/subs).
     """
     from . import reportdefs as rd, reports as rpt
     row = next((r for r in rpt.linked(pid) if r["dashboard_id"] == int(dash_id)), None)
@@ -1200,20 +1701,16 @@ async def convert_from_superset(user: User, pid: str, dash_id: int, replace: boo
     if not raw:
         raise ApiError("Could not read this report from Superset right now.")
     defn = rd.text_of(raw)
-    for cname, spec in (defn.get("charts") or {}).items():
-        compile_chart_sql(spec.get("table") or "", spec.get("type") or "table", spec.get("params") or {})
+    converted_filters = _validate_convertible(defn)
 
     _ensure_tables()
     now = db.now()
     base_title = row["title"]
+    existing_titles = {r["title"].lower() for r in rpt.linked(pid)}
     if replace:
         new_id = int(dash_id)
         new_title = base_title
     else:
-        with db.conn() as c:
-            new_id = _next_dashboard_id(c)
-        # Avoid colliding titles if converted more than once
-        existing_titles = {r["title"].lower() for r in rpt.linked(pid)}
         cand = f"{base_title} (Native)"
         k = 2
         while cand.lower() in existing_titles:
@@ -1221,7 +1718,11 @@ async def convert_from_superset(user: User, pid: str, dash_id: int, replace: boo
             k += 1
         new_title = cand
 
+    # M9: Single atomic transaction so a failure halfway never leaves a partial report
+    chart_ids_by_name: dict[str, int] = {}
     with db.conn() as c:
+        if not replace:
+            new_id = _next_dashboard_id(c)
         c.execute(
             "insert or replace into native_reports "
             "(dashboard_id, project_id, title, settings_json, layout_json, css, created_by, created_at, updated_at) "
@@ -1233,40 +1734,44 @@ async def convert_from_superset(user: User, pid: str, dash_id: int, replace: boo
                 "insert or ignore into reports (project_id, dashboard_id, title, created_by, created_at) values (?,?,?,?,?)",
                 (pid, new_id, new_title, user.username, now),
             )
+        c.execute("delete from native_charts where dashboard_id=?", (new_id,))
+        for cname, spec in (defn.get("charts") or {}).items():
+            viz = str(spec.get("type") or "table")
+            table_ref = str(spec.get("table") or "")
+            params = _clean_params(viz, spec.get("params") or {})
+            cur = c.execute(
+                "insert into native_charts (dashboard_id, name, viz_type, table_ref, params_json, created_at, updated_at) "
+                "values (?,?,?,?,?,?,?)",
+                (new_id, cname, viz, table_ref, json.dumps(params), now, now),
+            )
+            chart_ids_by_name[cname] = int(cur.lastrowid)
 
-    db.x("delete from native_charts where dashboard_id=?", new_id)
-    chart_ids_by_name: dict[str, int] = {}
-    for cname, spec in (defn.get("charts") or {}).items():
-        viz = str(spec.get("type") or "table")
-        table_ref = str(spec.get("table") or "")
-        params = _clean_params(viz, spec.get("params") or {})
-        cid = int(db.x(
-            "insert into native_charts (dashboard_id, name, viz_type, table_ref, params_json, created_at, updated_at) "
-            "values (?,?,?,?,?,?,?)",
-            new_id, cname, viz, table_ref, json.dumps(params), now, now,
-        ))
-        chart_ids_by_name[cname] = cid
+        raw_layout = json.loads(json.dumps(defn.get("layout") or {}))
+        for k, n in list(raw_layout.items()):
+            if not isinstance(n, dict):
+                continue
+            if n.get("type") == "CHART":
+                m = n.get("meta") or {}
+                cname = m.pop("chart", None)
+                if cname in chart_ids_by_name:
+                    m["chartId"] = chart_ids_by_name[cname]
+                    m["sliceName"] = cname
+                    n["meta"] = m
+                else:
+                    del raw_layout[k]
+            elif n.get("type") == "HEADER":
+                n.setdefault("meta", {})["text"] = new_title
 
-    raw_layout = json.loads(json.dumps(defn.get("layout") or {}))
-    for k, n in list(raw_layout.items()):
-        if not isinstance(n, dict):
-            continue
-        if n.get("type") == "CHART":
-            m = n.get("meta") or {}
-            cname = m.pop("chart", None)
-            if cname in chart_ids_by_name:
-                m["chartId"] = chart_ids_by_name[cname]
-                m["sliceName"] = cname
-                n["meta"] = m
-            else:
-                del raw_layout[k]
-        elif n.get("type") == "HEADER":
-            n.setdefault("meta", {})["text"] = new_title
-
-    settings = dict(defn.get("settings") or {})
-    css = str(settings.pop("css", "") or "")
-    db.x("update native_reports set settings_json=?, layout_json=?, css=?, updated_at=? where dashboard_id=?",
-         json.dumps(settings), json.dumps(raw_layout), css, db.now(), new_id)
+        settings = dict(defn.get("settings") or {})
+        if converted_filters:
+            settings["filters"] = converted_filters
+        else:
+            settings.pop("filters", None)
+        css = str(settings.pop("css", "") or "")
+        c.execute(
+            "update native_reports set settings_json=?, layout_json=?, css=?, updated_at=? where dashboard_id=?",
+            (json.dumps(settings), json.dumps(raw_layout), css, now, new_id),
+        )
     place_charts(new_id)
     return {"dashboard_id": new_id, "title": new_title, "charts": len(chart_ids_by_name), "replaced": replace}
 

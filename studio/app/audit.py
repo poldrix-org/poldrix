@@ -261,6 +261,11 @@ NAMES.update({
     "POST /realtime/ingest": "Sent events to the eventhouse",
     "POST /realtime/sink": "Wrote an eventhouse table to a lakehouse",
     "POST /report/{dash_id}/charts": "Added a chart to a report",
+    "PUT /report/{dash_id}/charts/{chart_id}": "Changed a chart on a report",
+    "DELETE /report/{dash_id}/charts/{chart_id}": "Removed a chart from a report",
+    "POST /report/{dash_id}/charts/{chart_id}/duplicate": "Duplicated a chart on a report",
+    "PUT /report/{dash_id}/layout": "Changed a report's layout or filters",
+    "POST /report/{dash_id}/convert-native": "Converted a report to a native report",
     "POST /report/{dash_id}/refresh": "Refreshed a report",
     "POST /report/{dash_id}/subscriptions/allow": "Allowed subscriptions to a report",
     "POST /report/{dash_id}/subscriptions/withdraw": "Stopped subscriptions to a report",
@@ -283,9 +288,10 @@ NAMES.update({
     "POST /sqldb/{did}/mirror": "Mirrored a SQL database",
     "POST /writebacks/{rid}": "Answered a write-back request",
 })
-READS = ("GET /w/{pid}/lh/{catalog}/files/download", "GET /w/{pid}/export")     # data leaving the platform
+READS = ("GET /w/{pid}/lh/{catalog}/files/download", "GET /w/{pid}/export",
+         "GET /w/{pid}/report/{dash_id}/charts/{chart_id}/csv")     # data leaving the platform
 # changes nothing, or is somebody's own comfort, or is the platform talking to itself
-SKIP = re.compile(r"/(complete|data-line|inline-ai|anomalies/alert|find/star|workspaces/\{pid\}/pin|git-(?:upload|receive)-pack|settings/history/(?:search|remove|wipe)|status/needs/(?:hide|show)|modeling/\{what\}|recent/gone|report/\{dash_id\}/alert|sql|files-sql|sql-ai|ask|explain|ai|close|code|panel|check|step|theme|table/preview|discover|test|notify-test|produce|realtime/sql|"
+SKIP = re.compile(r"/(complete|data-line|inline-ai|anomalies/alert|find/star|workspaces/\{pid\}/pin|git-(?:upload|receive)-pack|settings/history/(?:search|remove|wipe)|status/needs/(?:hide|show)|modeling/\{what\}|recent/gone|report/\{dash_id\}/alert|report/\{dash_id\}/charts/(?:\{chart_id\}/data|preview)|sql|files-sql|sql-ai|ask|explain|ai|close|code|panel|check|step|theme|table/preview|discover|test|notify-test|produce|realtime/sql|"
                   r"queries/\{qid\}/run|sql-history/clear)$|^\S+ /(tours|monitor/explain|mlflow|mcp)|^\S+ /api/v1/(openlineage|ai|events|pipelines|internal|lakehouses|trino)|^\S+ /api/(rest|cli)/|/lake-views/sql$|/governance/several/.*/people$")        # (the last: an entry per table, web/governance.py)
 
 

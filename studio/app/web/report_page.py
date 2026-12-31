@@ -17,14 +17,23 @@ router = APIRouter()
 
 # ── reports in other sites (embed.py) ──
 @router.get("/embed/w/{pid}/report/{dash_id}", response_class=HTMLResponse)
-async def embed_report(request: Request, pid: str, dash_id: int):
-    """The page another site puts in an iframe: the report as the person sees it, or a "Sign in" button."""
+async def embed_report(request: Request, pid: str, dash_id: int, t: str = ""):
+    """The page another site puts in an iframe: the report as the person sees it, or a "Sign in" button.
+    Also accepts a one-time subscriber ticket (?t=...) for emailed native report snapshots (B2)."""
     from .. import embed
     csp = {"Content-Security-Policy": f"frame-ancestors {embed.frame_ancestors()}", "Cache-Control": "no-store"}
-    try:
-        user = await auth.user_from_sid(request.cookies.get(auth.COOKIE))
-    except auth.LoginRequired:
-        return tpl.TemplateResponse(request, "embed.html", {"signin": True, "title": "", "src": "", "public": config.PUBLIC_URL}, headers=csp)
+    sub_sid = None
+    if t and nr.is_native(dash_id):
+        try:
+            user, sub_sid = await nr.redeem_subscriber_ticket(t, pid, dash_id)
+        except ApiError as e:
+            return tpl.TemplateResponse(request, "embed.html", {"signin": False, "error": str(e), "title": "", "src": "", "public": config.PUBLIC_URL},
+                                        headers=csp, status_code=403)
+    else:
+        try:
+            user = await auth.user_from_sid(request.cookies.get(auth.COOKIE))
+        except auth.LoginRequired:
+            return tpl.TemplateResponse(request, "embed.html", {"signin": True, "title": "", "src": "", "public": config.PUBLIC_URL}, headers=csp)
     try:
         await _workspace(user, pid)
         await _no_reader(user, pid)
@@ -34,20 +43,25 @@ async def embed_report(request: Request, pid: str, dash_id: int):
             d = nr.get_report(dash_id)
             if d is None:
                 raise ApiError("You can't see this report.")
-            reportusage.record_open(dash_id, user)
+            if not sub_sid:
+                reportusage.record_open(dash_id, user)
             spec = nr.report_spec_for_ui(dash_id, pid)
             from .. import brands
             brand = brands.of_workspace(pid) or {}
-            return tpl.TemplateResponse(request, "report_native_embed.html", {
+            resp = tpl.TemplateResponse(request, "report_native_embed.html", {
                 "request": request, "user": user, "embedded": True,
                 "ws": {"project-id": pid, "project-name": ""}, "title": d["title"],
-                "dash_id": dash_id, "can_write": False, "can_download": tenant.on("downloads"),
+                "dash_id": dash_id, "can_write": False, "can_download": tenant.on("downloads") and not sub_sid,
                 "spec": spec, "tables": [], "chart_types": nr.NATIVE_CHART_TYPES,
                 "refresh": d["refresh_frequency"], "edit": 0, "chart_of": "", "added": "",
                 "logo": brands.data_uri(brand["logo"]) if brand.get("logo") else "",
                 "brand": brand.get("name") or "", "public_url": config.PUBLIC_URL,
                 "embed_sites": [], "sharing": None, "shared_from": "", "member": True, "line": None,
             }, headers=csp)
+            if sub_sid:
+                resp.set_cookie(nr.SUB_COOKIE, sub_sid, httponly=True, secure=True, samesite="lax",
+                                max_age=900, path=f"/w/{pid}/report/{dash_id}")
+            return resp
         async with rpt.Superset(user) as sc:
             d = await sc.dashboard(dash_id)
         if d is None:
@@ -513,8 +527,8 @@ async def report_convert_native(pid: str, dash_id: int, mode: str = Form("copy")
 
 # ── Native report JSON/data/edit endpoints ──
 
-async def _native_read_access(user: User, pid: str, dash_id: int) -> tuple[str, bool]:
-    """Verify viewer access to a native report (own or shared read-only). Returns (data_pid, can_write)."""
+async def _native_read_access(user: User, pid: str, dash_id: int) -> tuple[str, bool, bool]:
+    """Verify viewer access to a native report (own or shared read-only). Returns (data_pid, can_write, is_shared)."""
     await _workspace(user, pid)
     await _no_reader(user, pid)
     if not nr.is_native(dash_id):
@@ -525,13 +539,32 @@ async def _native_read_access(user: User, pid: str, dash_id: int) -> tuple[str, 
         if not shared:
             raise ApiError("This report isn't part of the workspace.")
     _, writer = await nbstore.access(user, pid)
-    return (shared["project_id"] if shared else pid), (writer and not shared)
+    return (shared["project_id"] if shared else pid), (writer and not shared), bool(shared)
+
+
+async def _native_read_user(request: Request, pid: str, dash_id: int) -> User:
+    """Normal session user OR report-scoped subscriber ticket cookie (B2, read-only for this report)."""
+    sub_u = await nr.subscriber_user_from_cookie(request.cookies.get(nr.SUB_COOKIE), pid, dash_id)
+    if sub_u is not None:
+        return sub_u
+    return await current_user(request)
+
+
+def _restrict_shared_filters(dash_id: int, chart: dict, filters: list | None, is_shared: bool) -> list | None:
+    """B1: On shared reports (especially live eventhouse charts), only allow filtering on configured
+    slicer columns or dimensions already shown by charts on this report."""
+    if not filters:
+        return filters
+    if not is_shared and not str(chart.get("table_ref") or "").startswith(rpt.LIVE + "."):
+        return filters
+    allowed = nr.allowed_filter_columns(dash_id)
+    return [f for f in filters if isinstance(f, dict) and str(f.get("column") or "").strip().lower() in allowed]
 
 
 @router.get("/w/{pid}/report/{dash_id}/spec")
 async def native_report_spec(pid: str, dash_id: int, user: User = Depends(current_user)):
     try:
-        data_pid, _ = await _native_read_access(user, pid, dash_id)
+        data_pid, _, _ = await _native_read_access(user, pid, dash_id)
         return JSONResponse(nr.report_spec_for_ui(dash_id, data_pid))
     except ApiError as e:
         return _json_error(e)
@@ -539,13 +572,15 @@ async def native_report_spec(pid: str, dash_id: int, user: User = Depends(curren
 
 @router.get("/w/{pid}/report/{dash_id}/table-columns")
 async def native_table_columns(pid: str, dash_id: int, table: str, user: User = Depends(current_user)):
-    """JSON columns + semantic measures for the native Chart Inspector drawer."""
+    """JSON columns + semantic measures for the native Chart Inspector drawer (authors only)."""
     try:
-        await _native_read_access(user, pid, dash_id)
+        data_pid, can_write, is_shared = await _native_read_access(user, pid, dash_id)
+        if not can_write or is_shared:
+            raise Forbidden("Only workspace contributors and admins can inspect table schemas for editing.")
         parts = table.split(".")
         if len(parts) != 3:
             return JSONResponse({"columns": [], "measures": []})
-        cols = await (rt.columns(pid, parts[2]) if parts[0] == rpt.LIVE else svc.describe(user, *parts))
+        cols = await (rt.columns(data_pid, parts[2]) if parts[0] == rpt.LIVE else svc.describe(user, *parts))
         measures = [] if parts[0] == rpt.LIVE else [
             {"name": m["name"], "format": m.get("format") or "", "description": m.get("description") or ""}
             for m in semantic.measures_of(*parts)
@@ -653,23 +688,28 @@ async def native_delete_chart(pid: str, dash_id: int, chart_id: int, user: User 
 
 
 @router.api_route("/w/{pid}/report/{dash_id}/charts/{chart_id}/data", methods=["GET", "POST"])
-async def native_chart_data(request: Request, pid: str, dash_id: int, chart_id: int, user: User = Depends(current_user)):
+async def native_chart_data(request: Request, pid: str, dash_id: int, chart_id: int):
     try:
-        data_pid, _ = await _native_read_access(user, pid, dash_id)
+        user = await _native_read_user(request, pid, dash_id)
+        data_pid, _, is_shared = await _native_read_access(user, pid, dash_id)
         chart = nr.get_chart(dash_id, chart_id)
         if chart is None:
             raise ApiError("That chart isn't on this report.")
         filters = None
+        drill = None
         if request.method == "POST":
             body = await _asked(request)
             if isinstance(body.get("filters"), list):
                 filters = body["filters"]
+            if isinstance(body.get("drill"), list):
+                drill = body["drill"]
         elif request.query_params.get("filters"):
             try:
                 filters = json.loads(request.query_params["filters"])
             except ValueError:
                 filters = None
-        res = await nr.run_chart_query(user, data_pid, chart, extra_filters=filters)
+        filters = _restrict_shared_filters(dash_id, chart, filters, is_shared)
+        res = await nr.run_chart_query(user, data_pid, chart, extra_filters=filters, drill=drill)
         return JSONResponse(res)
     except ApiError as e:
         return _json_error(e)
@@ -677,13 +717,17 @@ async def native_chart_data(request: Request, pid: str, dash_id: int, chart_id: 
 
 @router.get("/w/{pid}/report/{dash_id}/charts/{chart_id}/csv")
 async def native_chart_csv(request: Request, pid: str, dash_id: int, chart_id: int, user: User = Depends(current_user)):
-    data_pid, _ = await _native_read_access(user, pid, dash_id)
+    data_pid, _, is_shared = await _native_read_access(user, pid, dash_id)
+    chart = nr.get_chart(dash_id, chart_id)
+    if chart is None:
+        raise ApiError("That chart isn't on this report.")
     filters = None
     if request.query_params.get("filters"):
         try:
             filters = json.loads(request.query_params["filters"])
         except ValueError:
             filters = None
+    filters = _restrict_shared_filters(dash_id, chart, filters, is_shared)
     filename, data = await nr.chart_csv(user, data_pid, dash_id, chart_id, extra_filters=filters)
     return Response(content=data, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
@@ -744,11 +788,52 @@ async def native_save_layout(request: Request, pid: str, dash_id: int, user: Use
 @router.get("/w/{pid}/report/{dash_id}/filter-values")
 async def native_filter_values(pid: str, dash_id: int, table: str, column: str, user: User = Depends(current_user)):
     try:
-        data_pid, _ = await _native_read_access(user, pid, dash_id)
-        vals = await nr.filter_values(user, data_pid, table, column)
-        return JSONResponse({"values": vals})
+        data_pid, can_write, is_shared = await _native_read_access(user, pid, dash_id)
+        table_clean = (table or "").strip()
+        col_clean = (column or "").strip()
+        configured = nr.configured_filter_pairs(dash_id)
+        # B1: Viewers & shared report readers may ONLY read distinct values for slicers configured on this report!
+        if (table_clean, col_clean.lower()) not in configured:
+            if not can_write or is_shared:
+                raise Forbidden("That column isn't a configured filter on this report.")
+            # Even for workspace authors editing a chart filter, verify live eventhouse tables belong to this workspace
+            parts = table_clean.split(".")
+            if len(parts) != 3:
+                raise ApiError("Invalid table reference.")
+            if parts[0] == rpt.LIVE:
+                if parts[1] != "public" or parts[2] not in await rt.relations(data_pid):
+                    raise Forbidden("That eventhouse table isn't in this workspace.")
+        vals, truncated = await nr.filter_values_info(user, data_pid, table_clean, col_clean)
+        return JSONResponse({"values": vals, "truncated": truncated})
     except ApiError as e:
         return _json_error(e)
+
+
+@router.get("/api/v1/internal/native-reports")
+async def internal_native_reports(request: Request):
+    """H8: Metadata-only listing of native reports & charts for OpenMetadata lineage sync (authenticated by shared secret)."""
+    import hmac
+    import os
+    want = os.environ.get("OPENMETADATA_SYNC_SECRET", "")
+    got = request.headers.get("x-poldrix-sync", "")
+    if not want or not got or not hmac.compare_digest(got, want):
+        raise HTTPException(403, "Forbidden")
+    nr._ensure_tables()
+    from .. import db as _db
+    reports = _db.q("select dashboard_id, project_id, title from native_reports order by dashboard_id")
+    charts = _db.q("select id, dashboard_id, name, viz_type, table_ref from native_charts order by id")
+    by_dash: dict[int, list[dict]] = {}
+    for c in charts:
+        by_dash.setdefault(int(c["dashboard_id"]), []).append({
+            "id": int(c["id"]), "name": c["name"], "viz_type": c["viz_type"], "table_ref": c["table_ref"] or "",
+        })
+    return JSONResponse({
+        "reports": [
+            {"id": int(r["dashboard_id"]), "project_id": r["project_id"], "title": r["title"],
+             "charts": by_dash.get(int(r["dashboard_id"]), [])}
+            for r in reports
+        ]
+    })
 
 
 @router.get("/w/{pid}/lh/{catalog}/visualize", response_class=HTMLResponse)

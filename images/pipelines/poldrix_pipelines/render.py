@@ -85,7 +85,7 @@ with sync_playwright() as p:
             page.wait_for_selector('#nr-canvas[data-nr-ready="true"]', timeout=120_000)
         except Exception:
             done(error="the report didn't finish loading: " + " ".join(page.inner_text("body").split())[:200])
-        page.add_style_tag(content=".nr-filter-bar, .nr-card-actions, .nr-edit-bar, .nr-resize-handle { display: none !important }")
+        page.add_style_tag(content=".nr-filter-bar, .nr-card-actions, .nr-edit-bar, .nr-resize-handle, .nr-page-bar { display: none !important }")
         time.sleep(0.5)
         info = page.evaluate("""() => {
             const cards = [...document.querySelectorAll('.nr-card')];

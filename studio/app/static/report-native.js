@@ -20,15 +20,19 @@
   const dataCache = new Map();       // chartId -> last query result
   const tableViewIds = new Set();    // chartIds currently toggled to inline "Show as table"
   const drillState = new Map();      // chartId -> [{col, val, label, grain, nextGrain, from, to}]
+  const chartAbort = new Map();      // B6: chartId -> AbortController (cancel superseded fetches)
+  const chartGen = new Map();        // B6: chartId -> monotonic request counter
   const crossFilters = [];           // [{sourceId, column, value, table, grain}]
   const TIME_DRILL_CHAIN = ["P1Y", "P3M", "P1M", "P1D"];
   const slicerState = new Map();     // slicerKey -> {type, values?: string[], preset?: string, from?: string, to?: string}
   const colCache = new Map();        // table -> {columns, measures}
-  const filterValCache = new Map();  // table::col -> values[]
+  const filterValCache = new Map();  // table::col -> {values[], truncated: bool}
   let activePageId = null;
   let refreshTimer = null;
+  let refreshInFlight = false;       // M8: prevent overlapping auto-refresh rounds
   let lastRefreshAt = null;
   let liveTickTimer = null;
+  const ALL_PAGES_MODE = new URLSearchParams(window.location.search).get("all_pages") === "1";
 
   const DEFAULT_PALETTE = [
     "#0f7b6c", "#2563eb", "#d97706", "#dc2626", "#7c3aed",
@@ -49,7 +53,7 @@
   const COND_OPS = [[">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"], ["==", "="]];
   const DATE_PRESETS = [
     ["all", "All time"], ["last_7d", "Last 7d"], ["last_30d", "Last 30d"],
-    ["last_90d", "Last 90d"], ["mtd", "MTD"], ["qtd", "QTD"], ["ytd", "YTD"], ["this_year", "This year"],
+    ["last_90d", "Last 90d"], ["mtd", "MTD"], ["qtd", "QTD"], ["ytd", "YTD"], ["last_12m", "Last 12m"],
   ];
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -183,18 +187,19 @@
 
   function resolveDatePreset(preset) {
     const now = new Date();
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
     if (!preset || preset === "all") return { from: "", to: "" };
     const to = isoDate(today);
-    if (preset === "last_7d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 7); return { from: isoDate(f), to }; }
-    if (preset === "last_30d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 30); return { from: isoDate(f), to }; }
-    if (preset === "last_90d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 90); return { from: isoDate(f), to }; }
+    if (preset === "last_7d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 6); return { from: isoDate(f), to }; }
+    if (preset === "last_30d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 29); return { from: isoDate(f), to }; }
+    if (preset === "last_90d") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 89); return { from: isoDate(f), to }; }
     if (preset === "mtd") return { from: isoDate(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))), to };
     if (preset === "qtd") {
       const qm = Math.floor(today.getUTCMonth() / 3) * 3;
       return { from: isoDate(new Date(Date.UTC(today.getUTCFullYear(), qm, 1))), to };
     }
     if (preset === "ytd" || preset === "this_year") return { from: `${today.getUTCFullYear()}-01-01`, to };
+    if (preset === "last_12m") { const f = new Date(today); f.setUTCDate(f.getUTCDate() - 364); return { from: isoDate(f), to }; }
     return { from: "", to: "" };
   }
 
@@ -435,7 +440,7 @@
   function openMultiSlicerPopover(anchorEl, f, key) {
     openPopover(anchorEl, (pop) => {
       pop.innerHTML = `<div class="muted small" style="padding:10px">Loading values…</div>`;
-      fetchFilterValues(f.table, f.column).then((vals) => {
+      fetchFilterValuesInfo(f.table, f.column).then(({ values: vals, truncated }) => {
         if (popoverAnchor !== anchorEl || popover.hidden) return;
         pop.innerHTML = "";
         const st = slicerState.get(key) || { type: "multi_select", values: [] };
@@ -474,6 +479,14 @@
         const list = document.createElement("div");
         list.className = "nr-pop-list";
         pop.append(list);
+
+        if (truncated) {
+          const hint = document.createElement("div");
+          hint.className = "muted small";
+          hint.style.cssText = "padding:5px 7px 2px;border-top:1px solid var(--border);margin-top:4px;font-size:11px";
+          hint.textContent = `Showing first ${vals.length.toLocaleString()} distinct values`;
+          pop.append(hint);
+        }
 
         function commit() {
           slicerState.set(key, { type: "multi_select", values: [...sel] });
@@ -554,19 +567,24 @@
     loadAllCharts(true);
   });
 
-  async function fetchFilterValues(table, column) {
-    if (!table || !column) return [];
+  async function fetchFilterValuesInfo(table, column) {
+    if (!table || !column) return { values: [], truncated: false };
     const key = `${table}::${column}`;
     if (filterValCache.has(key)) return filterValCache.get(key);
     try {
       const r = await fetch(`${baseUrl}/filter-values?table=${encodeURIComponent(table)}&column=${encodeURIComponent(column)}`);
-      const d = r.ok ? await r.json() : { values: [] };
-      const vals = d.values || [];
-      filterValCache.set(key, vals);
-      return vals;
+      const d = r.ok ? await r.json() : { values: [], truncated: false };
+      const res = { values: d.values || [], truncated: !!d.truncated };
+      filterValCache.set(key, res);
+      return res;
     } catch (_e) {
-      return [];
+      return { values: [], truncated: false };
     }
+  }
+
+  async function fetchFilterValues(table, column) {
+    const info = await fetchFilterValuesInfo(table, column);
+    return info.values;
   }
 
   // ── Multi-Page Report Tabs ────────────────────────────────────────────────
@@ -747,6 +765,7 @@
   }
 
   function visibleChartIdSet() {
+    if (ALL_PAGES_MODE) return null; // B2: email/PDF snapshots render all pages cleanly
     const pages = ensureActivePage();
     const pg = pages.find((p) => p.id === activePageId) || pages[0];
     if (!pg || pg._implicit) return null; // all charts visible
@@ -779,26 +798,53 @@
     canvas.innerHTML = "";
 
     let renderedCount = 0;
-    rows.forEach((rowItems, rIdx) => {
-      const rowEl = document.createElement("div");
-      rowEl.className = "nr-row";
-      rowEl.dataset.row = String(rIdx);
-      wireRowDrop(rowEl, rIdx);
-
-      rowItems.forEach((slot) => {
-        const sid = String(slot.chart_id);
-        if (visSet && !visSet.has(sid)) return;
-        const c = charts[sid];
-        if (!c) return;
-        const card = buildCard(c, slot, rIdx);
-        if (editState && !editState.isNew && String(editState.chartId) === sid) {
-          card.classList.add("is-editing");
-        }
-        rowEl.append(card);
-        renderedCount++;
+    const pages = ensureActivePage();
+    if (ALL_PAGES_MODE && pages.length > 1) {
+      // B2: Render every report page stacked with clear page headings for email/PDF snapshots
+      pages.forEach((pg) => {
+        const pgSet = new Set((pg.chart_ids || []).map(String));
+        let pgAdded = false;
+        rows.forEach((rowItems, rIdx) => {
+          const matched = rowItems.filter((slot) => pgSet.has(String(slot.chart_id)) && charts[String(slot.chart_id)]);
+          if (!matched.length) return;
+          if (!pgAdded) {
+            const h = document.createElement("h2");
+            h.className = "nr-pdf-page-title";
+            h.textContent = pg.title;
+            canvas.append(h);
+            pgAdded = true;
+          }
+          const rowEl = document.createElement("div");
+          rowEl.className = "nr-row";
+          matched.forEach((slot) => {
+            rowEl.append(buildCard(charts[String(slot.chart_id)], slot, rIdx));
+            renderedCount++;
+          });
+          canvas.append(rowEl);
+        });
       });
-      if (rowEl.children.length) canvas.append(rowEl);
-    });
+    } else {
+      rows.forEach((rowItems, rIdx) => {
+        const rowEl = document.createElement("div");
+        rowEl.className = "nr-row";
+        rowEl.dataset.row = String(rIdx);
+        wireRowDrop(rowEl, rIdx);
+
+        rowItems.forEach((slot) => {
+          const sid = String(slot.chart_id);
+          if (visSet && !visSet.has(sid)) return;
+          const c = charts[sid];
+          if (!c) return;
+          const card = buildCard(c, slot, rIdx);
+          if (editState && !editState.isNew && String(editState.chartId) === sid) {
+            card.classList.add("is-editing");
+          }
+          rowEl.append(card);
+          renderedCount++;
+        });
+        if (rowEl.children.length) canvas.append(rowEl);
+      });
+    }
 
     empty.hidden = renderedCount > 0 || (editState && editState.isNew);
     renderFilterBar();
@@ -1338,7 +1384,21 @@
       return;
     }
     if (!mode) canvas.dataset.nrReady = "false";
-    await Promise.all(ids.map((id) => loadChart(id, mode)));
+    refreshInFlight = true;
+    try {
+      // M8: Bound simultaneous queries per page (max 6) so large reports don't flood Trino
+      const MAX_CONCURRENT = 6;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < ids.length) {
+          const id = ids[cursor++];
+          await loadChart(id, mode);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT, ids.length) }, worker));
+    } finally {
+      refreshInFlight = false;
+    }
     canvas.dataset.nrReady = "true";
     if (mode !== "cache") {
       lastRefreshAt = Date.now();
@@ -1347,7 +1407,8 @@
   }
 
   async function loadChart(cid, mode) {
-    const chart = (spec.charts || {})[String(cid)];
+    const key = String(cid);
+    const chart = (spec.charts || {})[key];
     const body = document.getElementById(`nr-body-${cid}`);
     if (!chart || !body) return;
 
@@ -1356,43 +1417,51 @@
       return;
     }
 
-    if (mode === "cache" && dataCache.has(String(cid))) {
-      renderChartData(body, chart, dataCache.get(String(cid)));
+    if (mode === "cache" && dataCache.has(key)) {
+      renderChartData(body, chart, dataCache.get(key));
       return;
     }
 
-    if (!mode && !dataCache.has(String(cid))) {
+    if (!mode && !dataCache.has(key)) {
       body.innerHTML = `<div class="nr-skel"></div>`;
     }
 
-    const stack = drillState.get(String(cid)) || [];
+    // B6: Cancel any previous in-flight request for this chart and bump generation counter
+    const prevCtrl = chartAbort.get(key);
+    if (prevCtrl) { try { prevCtrl.abort(); } catch (_e) {} }
+    const ctrl = new AbortController();
+    chartAbort.set(key, ctrl);
+    const gen = (chartGen.get(key) || 0) + 1;
+    chartGen.set(key, gen);
+
+    const stack = drillState.get(key) || [];
     const drilled = drilledChartAndFilters(chart, stack);
     const activeChart = drilled.chart;
-    const filters = [...activeFiltersFor(cid, chart), ...drilled.extraFilters];
+    const filters = activeFiltersFor(cid, chart);
     const card = body.closest(".nr-card");
-    if (card) card.classList.toggle("is-filtered", crossFilters.some((f) => String(f.sourceId) === String(cid)));
+    if (card) card.classList.toggle("is-filtered", crossFilters.some((f) => String(f.sourceId) === key));
 
     try {
-      const resp = stack.length
-        ? await fetch(`${baseUrl}/charts/preview`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ viz_type: activeChart.viz_type, table_ref: activeChart.table_ref, params: activeChart.params, filters }),
-          })
-        : await fetch(`${baseUrl}/charts/${cid}/data`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ filters }),
-          });
+      // H2: Always hit the viewer-accessible /charts/{cid}/data endpoint (passing drill stack cleanly!)
+      const payload = stack.length ? { filters, drill: stack } : { filters };
+      const resp = await fetch(`${baseUrl}/charts/${cid}/data`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify(payload),
+      });
       const data = await resp.json();
+      if (ctrl.signal.aborted || chartGen.get(key) !== gen) return;
       if (!resp.ok || data.error) {
         disposeChart(cid);
         body.innerHTML = `<div class="nr-err">${esc(data.error || "Chart query failed.")}</div>`;
         return;
       }
-      dataCache.set(String(cid), data);
+      dataCache.set(key, data);
       renderChartData(body, activeChart, data, chart);
     } catch (e) {
+      if (e && e.name === "AbortError") return;
+      if (chartGen.get(key) !== gen) return;
       disposeChart(cid);
       body.innerHTML = `<div class="nr-err">Could not load chart data: ${esc(e.message || e)}</div>`;
     }
@@ -1542,6 +1611,39 @@
     if (!existing) body.prepend(bar);
   }
 
+  function isAdditiveMetric(chart, metricIdx = 0) {
+    // B5: Only SUM and COUNT can be summed safely across rows; AVG, COUNT_DISTINCT, MIN, MAX, SQL & semantic ratios cannot
+    const p = (chart && chart.params) || {};
+    const list = (Array.isArray(p.metrics) && p.metrics.length) ? p.metrics : (p.metric ? [p.metric] : []);
+    const m = list[metricIdx] !== undefined ? list[metricIdx] : list[0];
+    if (!m) return false;
+    if (typeof m === "string") return m.toLowerCase() === "count" || m.toLowerCase() === "count(*)";
+    if (typeof m === "object") {
+      if ((m.expressionType || "").toUpperCase() === "SQL" || (m.sqlExpression && (m.expressionType || "").toUpperCase() !== "SIMPLE")) {
+        return /^\s*count\s*\(\s*\*\s*\)\s*$/i.test(String(m.sqlExpression || ""));
+      }
+      const agg = String(m.aggregate || "SUM").toUpperCase();
+      return agg === "SUM" || agg === "COUNT";
+    }
+    return false;
+  }
+
+  function renderCardNotices(body, data) {
+    const existing = body.querySelector(".nr-card-notices");
+    const items = [];
+    if (data && data.truncated) {
+      items.push(`Showing ${(data.rowcount || 0).toLocaleString()} rows (limit reached)`);
+    }
+    if (data && Array.isArray(data.skipped_filters) && data.skipped_filters.length) {
+      items.push(`Not filtered by ${data.skipped_filters.map(humanize).join(", ")}`);
+    }
+    if (!items.length) { if (existing) existing.remove(); return; }
+    const wrap = existing || document.createElement("div");
+    wrap.className = "nr-card-notices";
+    wrap.innerHTML = items.map((t) => `<span class="nr-card-notice">${esc(t)}</span>`).join("");
+    if (!existing) body.prepend(wrap);
+  }
+
   function renderChartData(body, chart, data, origChart = null) {
     const baseChart = origChart || chart;
     const cid = String(baseChart.id);
@@ -1570,25 +1672,29 @@
     if (viz.startsWith("big_number")) {
       disposeChart(cid);
       renderKpi(body, chart, data, (inst) => echartsById.set(cid, inst));
+      renderCardNotices(body, data);
       return;
     }
 
     if (viz === "pivot_table_v2") {
       disposeChart(cid);
       renderPivotTable(body, chart, data);
+      renderCardNotices(body, data);
       return;
     }
 
     if (viz === "table") {
       disposeChart(cid);
       renderTable(body, chart, data);
+      renderCardNotices(body, data);
       renderDrillBar(body, baseChart);
       return;
     }
 
-    if (!rows.length) {
+    if (!rows.length || (viz === "gauge" && (rows[0][0] == null || isNaN(Number(rows[0][0]))))) {
       disposeChart(cid);
       body.innerHTML = `<div class="nr-nodata">No data</div>`;
+      renderCardNotices(body, data);
       renderDrillBar(body, baseChart);
       return;
     }
@@ -1602,6 +1708,7 @@
       inst = echarts.init(box, null, { renderer: "canvas" });
       echartsById.set(cid, inst);
     }
+    renderCardNotices(body, data);
     renderDrillBar(body, baseChart);
 
     const opt = buildEChartOption(chart, data);
@@ -1713,19 +1820,21 @@
       textStyle: { color: dark ? "#f3f4f6" : "#111827", fontSize: 12 },
     };
 
-    // 1. Pie / Donut
+    // 1. Pie / Donut (M7: drop null values instead of plotting 0; B5: only fold "Other" when additive)
     if (viz === "pie") {
-      let pieRows = rows;
+      let pieRows = rows.filter((r) => r[1] != null && !isNaN(Number(r[1])));
       const lim = Math.max(1, Number(p.row_limit || 15));
-      if (p.other_bucket && rows.length > lim) {
-        const head = rows.slice(0, lim - 1);
-        const restSum = rows.slice(lim - 1).reduce((acc, r) => acc + Number(r[1] || 0), 0);
+      if (p.other_bucket && pieRows.length > lim && isAdditiveMetric(chart, 0)) {
+        const head = pieRows.slice(0, lim - 1);
+        const restSum = pieRows.slice(lim - 1).reduce((acc, r) => acc + Number(r[1]), 0);
         pieRows = [...head, ["Other", restSum]];
+      } else {
+        pieRows = pieRows.slice(0, lim);
       }
       const seriesData = pieRows.map((r, i) => {
         const nm = r[0] == null ? "(blank)" : String(r[0]);
         const c = seriesColorFor(nm, i, p);
-        return { name: nm, value: Number(r[1] || 0), _rawX: r[0], itemStyle: { color: c } };
+        return { name: nm, value: Number(r[1]), _rawX: r[0], itemStyle: { color: c } };
       });
       const showLbls = p.show_labels !== false && p.show_values !== false;
       const lblType = p.label_type || "key_percent";
@@ -1760,12 +1869,14 @@
       };
     }
 
-    // 1b. Funnel (Conversion / Pipeline Stages)
+    // 1b. Funnel (Conversion / Pipeline Stages; M7: skip null rows)
     if (viz === "funnel") {
-      const fData = rows.map((r, i) => {
-        const nm = r[0] == null ? "(blank)" : String(r[0]);
-        return { name: nm, value: Number(r[1] || 0), _rawX: r[0], itemStyle: { color: seriesColorFor(nm, i, p) } };
-      });
+      const fData = rows
+        .filter((r) => r[1] != null && !isNaN(Number(r[1])))
+        .map((r, i) => {
+          const nm = r[0] == null ? "(blank)" : String(r[0]);
+          return { name: nm, value: Number(r[1]), _rawX: r[0], itemStyle: { color: seriesColorFor(nm, i, p) } };
+        });
       const topVal = Math.max(...fData.map((d) => d.value), 1);
       const showLbls = p.show_values !== false;
       const leg = buildLegendOption(p, fData.length, mutedCol);
@@ -1989,18 +2100,19 @@
       };
     }
 
-    // 2. Heatmap
+    // 2. Heatmap (M7: skip null cells instead of rendering 0)
     if (viz === "heatmap_v2") {
+      const validRows = rows.filter((r) => r[2] != null && !isNaN(Number(r[2])));
       const xs = [...new Set(rows.map((r) => String(r[0] == null ? "" : r[0])))];
       const ys = [...new Set(rows.map((r) => String(r[1] == null ? "" : r[1])))];
-      const vals = rows.map((r) => Number(r[2] || 0));
-      const vmin = Math.min(...vals), vmax = Math.max(...vals);
+      const vals = validRows.map((r) => Number(r[2]));
+      const vmin = vals.length ? Math.min(...vals) : 0, vmax = vals.length ? Math.max(...vals) : 1;
       const span = vmax === vmin ? 1 : (vmax - vmin);
-      const showLbls = p.show_values === true || p.show_value === true || (p.show_values !== false && p.show_value !== false && rows.length <= 80);
+      const showLbls = p.show_values === true || p.show_value === true || (p.show_values !== false && p.show_value !== false && validRows.length <= 80);
       const lblSize = xs.length >= 20 ? 8.5 : (xs.length > 14 ? 9.5 : 10.5);
       const cellBorder = dark ? "#111827" : "#ffffff";
-      const points = rows.map((r) => {
-        const v = Number(r[2] || 0);
+      const points = validRows.map((r) => {
+        const v = Number(r[2]);
         const norm = (v - vmin) / span;
         const txtCol = dark ? (norm > 0.65 ? "#0f172a" : "#f3f4f6") : (norm > 0.58 ? "#ffffff" : "#111827");
         return {
@@ -2075,7 +2187,18 @@
         catMap.get(xKey).vals[sName] = r[2] == null ? null : Number(r[2]);
       });
       const sLim = Number(p.series_limit || 0);
-      const keptSeries = sLim > 0 ? seriesNames.slice(0, sLim) : seriesNames;
+      let keptSeries = seriesNames;
+      if (sLim > 0 && seriesNames.length > sLim) {
+        // H9: Rank series by total magnitude descending so top-N keeps the largest series, not first-seen
+        const totalsBySeries = new Map(seriesNames.map((sn) => [sn, 0]));
+        for (const entry of catMap.values()) {
+          for (const sn of seriesNames) {
+            const v = entry.vals[sn];
+            if (v != null && !isNaN(v)) totalsBySeries.set(sn, totalsBySeries.get(sn) + Math.abs(v));
+          }
+        }
+        keptSeries = seriesNames.slice().sort((a, b) => (totalsBySeries.get(b) || 0) - (totalsBySeries.get(a) || 0)).slice(0, sLim);
+      }
       const entries = [...catMap.values()];
       rawCats = entries.map((x) => x.rawX);
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
@@ -2322,8 +2445,7 @@
       .map((c) => (typeof c === "string" ? c : c.column_name));
     const colCols = (p.groupbyColumns && p.groupbyColumns.length ? p.groupbyColumns : (dims.length > 1 ? [dims[1]] : []))
       .map((c) => (typeof c === "string" ? c : c.column_name));
-    const fmt = makeFormatter(p.valueFormat || p.y_axis_format, p.currency_format);
-    const showTotals = p.show_totals !== false;
+    const baseFmt = makeFormatter(p.valueFormat || p.y_axis_format, p.currency_format);
     const useHeat = !!p.pivot_heatmap;
     if (!rows.length) {
       body.innerHTML = `<div class="nr-nodata">No data</div>`;
@@ -2331,53 +2453,90 @@
     }
     const rIdxs = rowCols.map((n) => cols.indexOf(n)).filter((i) => i >= 0);
     const cIdxs = colCols.map((n) => cols.indexOf(n)).filter((i) => i >= 0);
-    const mIdx = cols.length - 1;
+    const dimIdxSet = new Set([...rIdxs, ...cIdxs]);
+    // B4: Render ALL measure columns (not just cols.length - 1!)
+    const mIdxs = cols.map((_, i) => i).filter((i) => !dimIdxSet.has(i));
+    if (!mIdxs.length) mIdxs.push(cols.length - 1);
+
+    const mFmts = mIdxs.map((mi) => {
+      const mName = cols[mi];
+      const mf = data.measure_formats && data.measure_formats[mName];
+      return mf && !p.valueFormat && !p.y_axis_format ? makeFormatter(mf, p.currency_format) : baseFmt;
+    });
+    const mAdditive = mIdxs.map((_, k) => isAdditiveMetric(chart, k));
+    const anyAdditive = mAdditive.some(Boolean);
+    const showTotals = (p.show_totals !== false) && anyAdditive;
+
     const rowKeys = [], rowSet = new Set();
     const colKeys = [], colSet = new Set();
     const grid = new Map();
     const rowRawFirst = new Map();
-    let maxAbs = 0;
+    const maxAbsByM = mIdxs.map(() => 0);
+
     for (const r of rows) {
       const rk = rIdxs.map((i) => r[i] == null ? "" : String(r[i])).join(" · ");
-      const ck = cIdxs.length ? cIdxs.map((i) => r[i] == null ? "" : String(r[i])).join(" · ") : cols[mIdx];
+      const ck = cIdxs.length ? cIdxs.map((i) => r[i] == null ? "" : String(r[i])).join(" · ") : "";
       if (!rowSet.has(rk)) { rowSet.add(rk); rowKeys.push(rk); rowRawFirst.set(rk, rIdxs.length ? r[rIdxs[0]] : rk); }
       if (!colSet.has(ck)) { colSet.add(ck); colKeys.push(ck); }
-      const v = r[mIdx];
-      grid.set(`${rk}|||${ck}`, v);
-      if (typeof v === "number" && !isNaN(v)) maxAbs = Math.max(maxAbs, Math.abs(v));
+      mIdxs.forEach((mi, k) => {
+        const v = r[mi];
+        grid.set(`${rk}|||${ck}|||${k}`, v);
+        if (typeof v === "number" && !isNaN(v)) maxAbsByM[k] = Math.max(maxAbsByM[k], Math.abs(v));
+      });
     }
-    const colTotals = new Map(colKeys.map((ck) => [ck, 0]));
+
+    // Build flat display columns: (ck, mPos)
+    const dispCols = [];
+    for (const ck of colKeys) {
+      mIdxs.forEach((mi, k) => {
+        const label = ck ? (mIdxs.length > 1 ? `${ck} · ${cols[mi]}` : ck) : cols[mi];
+        dispCols.push({ ck, k, mi, label });
+      });
+    }
+
+    const colTotals = dispCols.map((dc) => {
+      if (!mAdditive[dc.k]) return null;
+      let s = 0, any = false;
+      for (const rk of rowKeys) {
+        const v = grid.get(`${rk}|||${dc.ck}|||${dc.k}`);
+        if (typeof v === "number" && !isNaN(v)) { s += v; any = true; }
+      }
+      return any ? s : null;
+    });
+
+    // Row totals only when single-measure additive + >1 column group
+    const showRowTotal = showTotals && mIdxs.length === 1 && mAdditive[0] && colKeys.length > 1;
     const rowTotals = new Map();
     let grandTotal = 0;
-    for (const rk of rowKeys) {
-      let rt = 0;
-      for (const ck of colKeys) {
-        const v = grid.get(`${rk}|||${ck}`);
-        if (typeof v === "number" && !isNaN(v)) {
-          rt += v;
-          colTotals.set(ck, (colTotals.get(ck) || 0) + v);
-          grandTotal += v;
+    if (showRowTotal) {
+      for (const rk of rowKeys) {
+        let rt = 0;
+        for (const ck of colKeys) {
+          const v = grid.get(`${rk}|||${ck}|||0`);
+          if (typeof v === "number" && !isNaN(v)) { rt += v; grandTotal += v; }
         }
+        rowTotals.set(rk, rt);
       }
-      rowTotals.set(rk, rt);
     }
 
     const headTitle = rowCols.map(humanize).join(" / ") || "Row";
-    const tfootHtml = showTotals ? `<tfoot><tr><td><b>Total</b></td>${colKeys.map((ck) =>
-      `<td class="num">${esc(fmt(colTotals.get(ck)))}</td>`
-    ).join("")}${colKeys.length > 1 ? `<td class="num nr-pivot-total">${esc(fmt(grandTotal))}</td>` : ""}</tr></tfoot>` : "";
+    const totalLbl = data.truncated ? "Total (shown)" : "Total";
+    const tfootHtml = showTotals ? `<tfoot><tr><td><b>${esc(totalLbl)}</b></td>${dispCols.map((dc, di) => {
+      const tv = colTotals[di];
+      return `<td class="num"${tv == null ? ' title="Summed total omitted for non-additive metric"' : ""}>${tv == null ? "–" : esc(mFmts[dc.k](tv))}</td>`;
+    }).join("")}${showRowTotal ? `<td class="num nr-pivot-total">${esc(mFmts[0](grandTotal))}</td>` : ""}</tr></tfoot>` : "";
 
     body.innerHTML = `<div class="nr-tbl-wrap"><table class="nr-tbl nr-pivot">
-      <thead><tr><th>${esc(headTitle)}</th>${colKeys.map((ck) => `<th class="num">${esc(ck)}</th>`).join("")}${showTotals && colKeys.length > 1 ? `<th class="num nr-pivot-total">Total</th>` : ""}</tr></thead>
-      <tbody>${rowKeys.map((rk, ri) => `<tr class="${rIdxs.length ? "is-clickable" : ""}" data-pri="${ri}"><td><b>${esc(rk)}</b></td>${colKeys.map((ck) => {
-        const v = grid.get(`${rk}|||${ck}`);
+      <thead><tr><th>${esc(headTitle)}</th>${dispCols.map((dc) => `<th class="num">${esc(dc.label)}</th>`).join("")}${showRowTotal ? `<th class="num nr-pivot-total">${esc(totalLbl)}</th>` : ""}</tr></thead>
+      <tbody>${rowKeys.map((rk, ri) => `<tr class="${rIdxs.length ? "is-clickable" : ""}" data-pri="${ri}"><td><b>${esc(rk)}</b></td>${dispCols.map((dc) => {
+        const v = grid.get(`${rk}|||${dc.ck}|||${dc.k}`);
         let st = "";
-        if (useHeat && typeof v === "number" && !isNaN(v) && maxAbs > 0) {
-          const alpha = Math.max(5, Math.min(34, Math.round((Math.abs(v) / maxAbs) * 32)));
+        if (useHeat && typeof v === "number" && !isNaN(v) && maxAbsByM[dc.k] > 0) {
+          const alpha = Math.max(5, Math.min(34, Math.round((Math.abs(v) / maxAbsByM[dc.k]) * 32)));
           st = ` style="background:color-mix(in srgb, var(--nr-primary, var(--accent)) ${alpha}%, transparent)"`;
         }
-        return `<td class="num"${st}${typeof v === "number" ? ` title="${esc(v.toLocaleString())}"` : ""}>${v == null ? "–" : esc(fmt(v))}</td>`;
-      }).join("")}${showTotals && colKeys.length > 1 ? `<td class="num nr-pivot-total">${esc(fmt(rowTotals.get(rk)))}</td>` : ""}</tr>`).join("")}</tbody>
+        return `<td class="num"${st}${typeof v === "number" ? ` title="${esc(v.toLocaleString())}"` : ""}>${v == null ? "–" : esc(mFmts[dc.k](v))}</td>`;
+      }).join("")}${showRowTotal ? `<td class="num nr-pivot-total">${esc(mFmts[0](rowTotals.get(rk)))}</td>` : ""}</tr>`).join("")}</tbody>
       ${tfootHtml}
     </table></div>`;
 
@@ -2521,11 +2680,17 @@
       }
 
       if (tfoot) {
+        const isPartial = !!(data.truncated || (query && view.length < allRows.length));
+        const totalTitle = isPartial ? "Total (shown)" : "Total";
         tfoot.innerHTML = `<tr>${visIdxs.map((oi, vi) => {
-          if (vi === 0 && !isNum[vi]) return `<td>Total</td>`;
+          if (vi === 0 && !isNum[vi]) return `<td>${esc(totalTitle)}</td>`;
           if (!isNum[vi]) return `<td></td>`;
           const c = allCols[oi];
-          const agg = (colCfg[c] && colCfg[c].totalAgg) || (plainColRe.test(c) ? "none" : "sum");
+          const mPos = oi - dims.length;
+          // B5: Auto-default to "sum" ONLY for additive metrics (SUM/COUNT) or raw non-id numeric cols; non-additive metrics default to "none"
+          const explicitAgg = colCfg[c] && colCfg[c].totalAgg;
+          const autoAdditive = dims.length === 0 ? !plainColRe.test(c) : (mPos >= 0 && isAdditiveMetric(chart, mPos));
+          const agg = explicitAgg || (autoAdditive ? "sum" : "none");
           if (agg === "none") return `<td class="${alignCls[vi]}"></td>`;
           const nums = view.map((r) => r[oi]).filter((x) => typeof x === "number" && !isNaN(x));
           if (!nums.length) return `<td class="${alignCls[vi]}">–</td>`;
@@ -3003,7 +3168,7 @@
     const cols = (editState.colInfo && editState.colInfo.columns) || [];
     const measures = (editState.colInfo && editState.colInfo.measures) || [];
     const v = document.getElementById("nr-f-viz").value;
-    const multiAllowed = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter" || v === "table";
+    const multiAllowed = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter" || v === "table" || v === "pivot_table_v2";
     const addBtn = document.getElementById("nr-add-metric");
     if (addBtn) addBtn.hidden = !multiAllowed;
 
@@ -4012,7 +4177,7 @@
       delete params.markdown; delete params.x_axis; delete params.groupby;
       params.groupbyRows = dim ? [dim] : (baseParams.groupbyRows || []);
       params.groupbyColumns = (dim2 && dim2 !== dim) ? [dim2] : [];
-      params.metrics = compiledMetrics.slice(0, 1);
+      params.metrics = compiledMetrics;
       params.row_limit = Math.max(1, Math.min(10000, Number(document.getElementById("nr-f-limit").value || 200)));
       params.show_totals = document.getElementById("nr-f-totals").checked;
       if (document.getElementById("nr-f-pivot-heat")?.checked) params.pivot_heatmap = true;
@@ -4872,7 +5037,7 @@
     document.getElementById("nr-add-formula")?.addEventListener("click", () => {
       if (!editState) return;
       const v = document.getElementById("nr-f-viz").value;
-      const multiAllowed = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter" || v === "table";
+      const multiAllowed = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter" || v === "table" || v === "pivot_table_v2";
       const row = { kind: "sql", label: "Formula", sqlExpression: "", orig: null, expanded: true };
       if (multiAllowed) editState.metricRows.push(row);
       else editState.metricRows = [row];
@@ -5242,7 +5407,8 @@
     const sec = Number(spec.refresh_frequency || 0);
     updateLivePill();
     if (sec > 0) {
-      refreshTimer = setInterval(() => { if (!document.hidden && !editState) loadAllCharts(true); }, sec * 1000);
+      // M8: Skip refresh tick while a previous round is still in flight
+      refreshTimer = setInterval(() => { if (!document.hidden && !editState && !refreshInFlight) loadAllCharts(true); }, sec * 1000);
       liveTickTimer = setInterval(updateLivePill, 2000);
     }
   }

@@ -287,8 +287,8 @@ async def for_run(pipeline_id: int, to: str = "") -> dict:
                 "url": await apps.subscriber_ticket(r["sub"], s["project_id"], s["app_id"])}
     from . import nativereports as nr
     if nr.is_native(s["dashboard_id"]):
-        return {"kind": "native_report", "token": await token_of(r["sub"]), "format": s["format"], **each,
-                "url": f"{config.PUBLIC_URL}/embed/w/{s['project_id']}/report/{s['dashboard_id']}"}
+        return {"kind": "native_report", "token": "", "format": s["format"], **each,
+                "url": await nr.subscriber_ticket(r["sub"], s["project_id"], s["dashboard_id"])}
     return {"token": await token_of(r["sub"]), "format": s["format"], **each,
             "url": f"{rpt.SUPERSET}/superset/dashboard/{s['dashboard_id']}/?standalone=3"}
 

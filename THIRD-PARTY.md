@@ -61,6 +61,7 @@ version it was tested with. RisingWave's documentation on its premium features h
 | Ace (ace-builds) | 1.36.5 | BSD-3-Clause | Studio's code editor for apps and the SQL editors (Query Studio) (`studio/app/static/vendor/ace/`, see its `VERSION` and `LICENSE`) |
 | htmx | 2.0.4 | 0BSD | every Studio page (`studio/app/static/vendor/htmx/`, see its `SOURCE.txt` and `LICENSE`) |
 | d3-format | 3.1.0 | ISC | number formats on report charts (`studio/app/static/vendor/d3-format/`, see its `SOURCE.txt` and `LICENSE`) |
+| Apache ECharts | 5.6.0 | Apache-2.0 | native report visualizations (`studio/app/static/vendor/echarts/`, see its `SOURCE.txt` and `LICENSE`) |
 | Lakekeeper's OPA bridge policies | 0.15.1 (commit 10c251c) | Apache-2.0 | Trino's permission checks (`deploy/opa-policies-lakekeeper.sh`, its licence in `deploy/opa-policies-lakekeeper.LICENSE`); `deploy/opa-policies.sh` changes four of them when it installs them |
 | us-atlas, world-atlas (TopoJSON map outlines) | 3.0.1, 2.0.2 | ISC; the underlying US Census and Natural Earth data are public domain | the apps image (`images/apps/geo/`, see its [README](images/apps/geo/README.md)) |
 

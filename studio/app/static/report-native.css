@@ -188,6 +188,22 @@
 .nr-drill-crumb.is-cur:hover { text-decoration: none; }
 .nr-drill-sep { color: var(--muted); font-size: 11px; }
 
+/* Subtle data-honesty badges (M5 skipped filters, H9 row-limit truncation) & PDF page dividers */
+.nr-card-notices {
+  display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; flex: 0 0 auto;
+}
+.nr-card-notice {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; color: var(--muted);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+.nr-pdf-page-title {
+  margin: 14px 0 2px; padding-bottom: 5px; font-size: 15px; font-weight: 700;
+  color: var(--nr-primary, var(--text)); border-bottom: 1px solid var(--border);
+}
+.nr-pdf-page-title:first-child { margin-top: 0; }
+
 /* Table pagination footer */
 .nr-tbl-pager {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto;

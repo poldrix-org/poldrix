@@ -169,7 +169,7 @@ def check(d: dict):
     for n, c in d["charts"].items():
         if not n.strip() or len(n) > 250 or not isinstance(c, dict) or not isinstance(c.get("type"), str) or not isinstance(c.get("params", {}), dict) or not isinstance(c.get("query", []), list):
             raise ApiError(f"chart {n}: type, table, params and query")
-        if len(str(c.get("table") or "").split(".")) != 3:
+        if c.get("type") not in ("markdown", "note") and len(str(c.get("table") or "").split(".")) != 3:
             raise ApiError(f"chart {n}: a table as lakehouse.schema.table")
 
 

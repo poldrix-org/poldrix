@@ -77,12 +77,12 @@ def test_compile_all_eight_chart_types_and_grains(fresh_db, monkeypatch):
     assert 'SUM(CASE WHEN pred = 1 THEN 1 ELSE 0 END) AS "Flagged"' in c1["sql"]
     assert 'FROM "lh"."dbo"."fraud"' in c1["sql"]
 
-    # 2. Monthly Line over time (Lakehouse tour)
+    # 2. Monthly Line over time (Lakehouse tour) — H9 orders DESC to keep newest rows then reverses in Python
     c2 = nr.compile_chart_sql("lh.dbo.sales", "echarts_timeseries_line",
                               {"x_axis": "order_date", "time_grain_sqla": "P1M",
                                "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "profit"}, "aggregate": "SUM", "label": "Profit"}]})
     assert "date_trunc('month', \"order_date\")" in c2["sql"]
-    assert "ORDER BY 1 ASC" in c2["sql"]
+    assert "ORDER BY 1 DESC" in c2["sql"] and c2["reverse_rows"] is True
 
     # 3. Stacked Bar with groupby + adhoc SQL filter (Release 2027.01 Monday Revenue Review)
     c3 = nr.compile_chart_sql("lh.dbo.deals", "echarts_timeseries_bar",
@@ -92,23 +92,23 @@ def test_compile_all_eight_chart_types_and_grains(fresh_db, monkeypatch):
     assert 'WHERE (stage = \'Won\')' in c3["sql"]
     assert 'GROUP BY 1, 2' in c3["sql"]
 
-    # 4. Pie chart
+    # 4. Pie chart (H9: fetches limit+1 to detect truncation)
     c4 = nr.compile_chart_sql("lh.dbo.sales", "pie",
                               {"groupby": ["territory"], "metric": "count", "row_limit": 10})
-    assert 'GROUP BY 1 ORDER BY 2 DESC LIMIT 10' in c4["sql"]
+    assert 'GROUP BY 1 ORDER BY 2 DESC LIMIT 11' in c4["sql"] and c4["limit"] == 10
 
     # 5. Raw table with order_by_cols (Realtime London bikes tour)
     c5 = nr.compile_chart_sql("lh.rt.bikes", "table",
                               {"query_mode": "raw", "all_columns": ["station", "no_bikes"],
                                "order_by_cols": ['["no_bikes", false]'], "row_limit": 50})
-    assert 'SELECT "station", "no_bikes" FROM "lh"."rt"."bikes" ORDER BY "no_bikes" DESC LIMIT 50' == c5["sql"]
+    assert 'SELECT "station", "no_bikes" FROM "lh"."rt"."bikes" ORDER BY "no_bikes" DESC LIMIT 51' == c5["sql"]
 
     # 6. Aggregate table with 2-level groupby (Warehouse Top cities)
     c6 = nr.compile_chart_sql("lh.dbo.agg", "table",
                               {"query_mode": "aggregate", "groupby": ["city", "state"],
                                "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "profit"}, "aggregate": "SUM", "label": "Profit"}],
                                "order_desc": True, "row_limit": 15})
-    assert 'GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 15' in c6["sql"]
+    assert 'GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 16' in c6["sql"]
 
     # 7. Heatmap (Rail Train Punctuality weekday x hour)
     c7 = nr.compile_chart_sql("rail.dbo.trains", "heatmap_v2",
@@ -287,7 +287,7 @@ def test_pro_bi_features_quarter_combo_daterange_in_csv_pages(fresh_db, monkeypa
         return ["internal_id", "account", "amount"], [[1, "Acme", 50000]]
     monkeypatch.setattr(svc, "run_sql", _fake_sql)
     fname, raw_csv = asyncio.run(nr.chart_csv(u, "ws-1", did, cid))
-    text = raw_csv.decode("utf-8").splitlines()
+    text = raw_csv.decode("utf-8-sig").splitlines()
     assert text[0] == "Customer Name,Deal Value (USD)"
     assert text[1] == "Acme,50000"
 
@@ -309,7 +309,7 @@ def test_wave4_visuals_funnel_gauge_treemap_bubble_pivot(fresh_db):
         "row_limit": 10,
     })
     assert 'SELECT "stage" AS "stage", SUM("amount") AS "Pipeline"' in cf["sql"]
-    assert "ORDER BY 2 DESC LIMIT 10" in cf["sql"]
+    assert "ORDER BY 2 DESC LIMIT 11" in cf["sql"]
 
     # 2. Gauge (scalar target meter)
     cg = nr.compile_chart_sql("lh.dbo.sla", "gauge", {
@@ -326,7 +326,7 @@ def test_wave4_visuals_funnel_gauge_treemap_bubble_pivot(fresh_db):
         "row_limit": 50,
     })
     assert 'SELECT "region" AS "region", "product" AS "product", SUM("amount") AS "Revenue"' in ct["sql"]
-    assert "GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 50" in ct["sql"]
+    assert "GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 51" in ct["sql"]
     assert ct["dimensions"] == ["region", "product"]
 
     # 4. True Numeric X-vs-Y Bubble Scatter
@@ -340,7 +340,7 @@ def test_wave4_visuals_funnel_gauge_treemap_bubble_pivot(fresh_db):
         "row_limit": 100,
     })
     assert 'SELECT "account" AS "account", "region" AS "region", SUM("amount") AS "Revenue", SUM("profit") AS "Profit", SUM("seats") AS "Seats"' in cs["sql"]
-    assert "GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 100" in cs["sql"]
+    assert "GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 101" in cs["sql"]
     assert cs["dimensions"] == ["account", "region"]
     assert cs["metrics"] == ["Revenue", "Profit", "Seats"]
 
@@ -352,3 +352,205 @@ def test_wave4_visuals_funnel_gauge_treemap_bubble_pivot(fresh_db):
     })
     assert 'SELECT "region" AS "region", "quarter" AS "quarter", SUM("amount") AS "Amount"' in cpv["sql"]
     assert "GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC" in cpv["sql"]
+
+
+def test_peer_review_security_types_sqlglot_and_accuracy(fresh_db, monkeypatch):
+    """Regression suite covering Claude's peer-review findings: B1, B2, B3, H2, H3, H4, H5, H7, H9, M1, M2, M3, M5, M10."""
+    import json as _json
+    import math
+    u = _user()
+
+    # B3: Typed SQL filters for timestamp period range, DATE, and integer columns
+    c_b3 = nr.compile_chart_sql(
+        "lh.dbo.orders", "echarts_timeseries_bar",
+        {"x_axis": "region", "metrics": ["count"]},
+        extra_filters=[
+            {"table": "lh.dbo.orders", "column": "ts", "op": "=", "value": "2026-01-01T00:00:00", "grain": "P1M"},
+            {"table": "lh.dbo.orders", "column": "order_date", "op": "=", "value": "2026-01-15"},
+            {"table": "lh.dbo.orders", "column": "yr", "op": "=", "value": "2026"},
+            {"table": "lh.dbo.orders", "column": "missing_col", "op": "=", "value": "foo"},
+        ],
+        known_cols={"region": "varchar", "ts": "timestamp(3)", "order_date": "date", "yr": "integer"},
+    )
+    assert "TIMESTAMP '2026-01-01 00:00:00'" in c_b3["sql"]
+    assert "TIMESTAMP '2026-02-01 00:00:00'" in c_b3["sql"]
+    assert "LIKE '2026-01-01T" not in c_b3["sql"]
+    assert '"order_date" = DATE \'2026-01-15\'' in c_b3["sql"]
+    assert '"yr" = 2026' in c_b3["sql"]
+    assert c_b3["skipped_filters"] == ["missing_col"]  # M5
+
+    # M1: sqlglot AST blocks (TABLE other) and comment-injected FROM bypasses
+    with pytest.raises(ApiError, match="subquery|Invalid"):
+        nr.compile_chart_sql("lh.dbo.t", "big_number_total", {
+            "metric": {"expressionType": "SQL", "sqlExpression": "max(salary) FROM hr.pay.staff --", "label": "Leak"}
+        })
+    with pytest.raises(ApiError, match="subquery|Invalid"):
+        nr.compile_chart_sql("lh.dbo.t", "big_number_total", {
+            "metric": "count",
+            "adhoc_filters": [{"expressionType": "SQL", "sqlExpression": "id IN (TABLE other_tbl)", "clause": "WHERE"}],
+        })
+
+    # Unknown viz_type & invalid row_limit rejected cleanly
+    with pytest.raises(ApiError, match="Unsupported chart type"):
+        nr.compile_chart_sql("lh.dbo.t", "word_cloud", {})
+    with pytest.raises(ApiError, match="row_limit"):
+        nr.compile_chart_sql("lh.dbo.t", "table", {"row_limit": "not-a-number"})
+
+    # H7: NaN / Infinity converted safely to None -> valid JSON
+    assert nr._json_val(float("nan")) is None
+    assert nr._json_val(float("inf")) is None
+    assert nr._json_val(decimal.Decimal("NaN")) is None
+    assert _json.dumps([nr._json_val(float("nan")), nr._json_val(decimal.Decimal("12.34"))], allow_nan=False) == "[null, 12.34]"
+
+    # M2 + M3: CSV export neutralizes Excel formulas, adds UTF-8 BOM, and preserves 18-digit Decimal precision
+    did = nr.create_report("ws-1", "Finance", u)
+    cid = nr.create_chart(did, "Ledger", "table", "lh.dbo.ledger", {"query_mode": "raw", "all_columns": ["note", "amt"]})
+    from app import dlp, services as svc, tenant
+    monkeypatch.setattr(tenant, "on", lambda k: True)
+    async def _no_dlp(*_a, **_kw):
+        return None
+    monkeypatch.setattr(dlp, "check_download_now", _no_dlp)
+    async def _fake_sql(user, sql, catalog="", limit=1000):
+        return ["note", "amt"], [["=CMD|' /C calc'!A0", decimal.Decimal("12345678901234567.89")]]
+    monkeypatch.setattr(svc, "run_sql", _fake_sql)
+    _, raw_bytes = asyncio.run(nr.chart_csv(u, "ws-1", did, cid))
+    assert raw_bytes.startswith(b"\xef\xbb\xbf")
+    lines = raw_bytes.decode("utf-8-sig").splitlines()
+    assert lines[1].startswith("'=CMD")
+    assert "12345678901234567.89" in lines[1]
+
+    # H3 + H4: Multi-page report WITH a markdown tile exports by chart name and remaps IDs cleanly on apply
+    note_id = nr.create_chart(did, "Exec Note", "markdown", "", {"markdown": "## Summary"})
+    nr.set_settings(did, {
+        "pages": [
+            {"id": "p1", "title": "Overview", "chart_ids": [cid]},
+            {"id": "p2", "title": "Notes", "chart_ids": [note_id]},
+        ]
+    })
+    exported, notes = asyncio.run(reportdefs.export("ws-1"))
+    assert "Finance" in exported and not notes
+    assert exported["Finance"]["settings"]["pages"][0]["chart_names"] == ["Ledger"]
+    assert exported["Finance"]["settings"]["pages"][1]["chart_names"] == ["Exec Note"]
+    reportdefs.check(exported["Finance"])  # H4: markdown tile with table="" passes check!
+    st = asyncio.run(reportdefs.apply(u, "ws-2", "Finance", exported["Finance"]))
+    assert st == "added"
+    ws2_did = rpt.linked("ws-2")[0]["dashboard_id"]
+    ws2_rpt = nr.get_report(ws2_did)
+    ws2_by_name = {c["name"]: c["id"] for c in ws2_rpt["charts"]}
+    assert ws2_rpt["settings"]["pages"][0]["chart_ids"] == [ws2_by_name["Ledger"]]
+    assert ws2_rpt["settings"]["pages"][1]["chart_ids"] == [ws2_by_name["Exec Note"]]
+
+    # H2: Server-side drill-down works for viewers (both temporal & 2-level category)
+    drill_chart = {
+        "id": 1, "name": "Rev", "viz_type": "echarts_timeseries_bar", "table_ref": "lh.dbo.deals",
+        "params": {"x_axis": "region", "groupby": ["account"], "drill_down": True, "metrics": ["count"]},
+    }
+    drilled, d_extra = nr.apply_drill(drill_chart, [{"col": "region", "val": "EMEA"}])
+    assert drilled["params"]["x_axis"] == "account"
+    assert d_extra == [{"table": "lh.dbo.deals", "column": "region", "op": "=", "value": "EMEA"}]
+
+    # B1: configured_filter_pairs & allowed_filter_columns scope shared reports strictly
+    nr.set_settings(did, {"filters": [{"table": "~eventhouse.public.metrics", "column": "region", "label": "Region"}]})
+    assert ("~eventhouse.public.metrics", "region") in nr.configured_filter_pairs(did)
+    assert ("~eventhouse.public.secret", "email") not in nr.configured_filter_pairs(did)
+    assert "region" in nr.allowed_filter_columns(did)
+    assert "email" not in nr.allowed_filter_columns(did)
+
+    # B2: Subscriber one-time ticket mint -> redeem -> report-scoped cookie -> single-use enforced
+    from app import subs
+    monkeypatch.setattr(subs, "granted", lambda sub: sub == "sub-alice")
+    async def _fake_tok(sub):
+        import base64
+        p = base64.urlsafe_b64encode(_json.dumps({"sub": sub, "preferred_username": "alice", "name": "Alice"}).encode()).decode().rstrip("=")
+        return f"hdr.{p}.sig"
+    monkeypatch.setattr(subs, "token_of", _fake_tok)
+    t_url = asyncio.run(nr.subscriber_ticket("sub-alice", "ws-1", did))
+    assert f"/embed/w/ws-1/report/{did}?t=" in t_url and "all_pages=1" in t_url
+    tok_val = t_url.split("?t=")[1].split("&")[0]
+    redeemed_u, sub_sid = asyncio.run(nr.redeem_subscriber_ticket(tok_val, "ws-1", did))
+    assert redeemed_u.sub == "sub-alice"
+    # Second redemption fails (one-time)
+    with pytest.raises(ApiError, match="expired"):
+        asyncio.run(nr.redeem_subscriber_ticket(tok_val, "ws-1", did))
+    # Cookie works ONLY for (ws-1, did), NEVER for another report!
+    assert asyncio.run(nr.subscriber_user_from_cookie(sub_sid, "ws-1", did)).sub == "sub-alice"
+    assert asyncio.run(nr.subscriber_user_from_cookie(sub_sid, "ws-1", did + 1)) is None
+    assert asyncio.run(nr.subscriber_user_from_cookie(sub_sid, "ws-2", did)) is None
+
+    # H5: Converter explicitly refuses unsupported Superset constructs instead of silently losing them
+    with pytest.raises(ApiError, match="HAVING"):
+        nr._validate_convertible({"charts": {"C": {"type": "table", "table": "lh.s.t", "params": {
+            "adhoc_filters": [{"clause": "HAVING", "expressionType": "SQL", "sqlExpression": "count(*) > 5"}]
+        }}}, "settings": {}})
+    with pytest.raises(ApiError, match="time range"):
+        nr._validate_convertible({"charts": {"C": {"type": "table", "table": "lh.s.t", "params": {"time_range": "Last week"}}}, "settings": {}})
+    with pytest.raises(ApiError, match="unsupported visual type"):
+        nr._validate_convertible({"charts": {"C": {"type": "word_cloud", "table": "lh.s.t", "params": {}}}, "settings": {}})
+
+    # M10: Deleting the newest report NEVER reuses its dashboard_id
+    d_new = nr.create_report("ws-1", "Temp Report", u)
+    nr.delete_reports([d_new])
+    db.x("delete from reports where dashboard_id=?", d_new)
+    d_after = nr.create_report("ws-1", "Next Report", u)
+    assert d_after > d_new
+
+    # H9: Time chart truncation keeps NEWEST rows in chronological order
+    async def _many_dates(user, sql, catalog="", limit=1000):
+        # Simulate ORDER BY 1 DESC LIMIT 4 returning newest 4 months (2026-12 down to 2026-09)
+        return ["m", "v"], [["2026-12-01", 40], ["2026-11-01", 30], ["2026-10-01", 20], ["2026-09-01", 10]]
+    monkeypatch.setattr(svc, "run_sql", _many_dates)
+    res_t = asyncio.run(nr.run_chart_query(u, "ws-1", {
+        "viz_type": "echarts_timeseries_line", "table_ref": "lh.dbo.s",
+        "params": {"x_axis": "m", "time_grain_sqla": "P1M", "metrics": ["count"], "row_limit": 3},
+    }))
+    assert res_t["truncated"] is True
+    assert [r[0] for r in res_t["rows"]] == ["2026-10-01", "2026-11-01", "2026-12-01"]
+
+
+def test_compiled_sql_executes_accurately_on_real_sql_engine(fresh_db):
+    """Execute compiled SQL (typed timestamp period range, DATE, INTEGER, multi-metric, newest-row ordering)
+    directly on DuckDB and compare exact numbers against known ground truth (B3, H9)."""
+    import duckdb
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE SCHEMA dbo")
+    con.execute("CREATE TABLE dbo.orders (ts TIMESTAMP, order_date DATE, yr INTEGER, region VARCHAR, amount DOUBLE)")
+    con.execute("""
+        INSERT INTO dbo.orders VALUES
+        (TIMESTAMP '2026-01-10 09:30:00', DATE '2026-01-10', 2026, 'EMEA', 100.0),
+        (TIMESTAMP '2026-01-22 14:15:00', DATE '2026-01-22', 2026, 'APAC', 250.0),
+        (TIMESTAMP '2026-02-05 11:00:00', DATE '2026-02-05', 2026, 'EMEA', 400.0),
+        (TIMESTAMP '2025-01-15 08:00:00', DATE '2025-01-15', 2025, 'EMEA', 999.0)
+    """)
+
+    # 1. Clicking Jan 2026 period on TIMESTAMP column matches ONLY the 2 Jan 2026 rows (350.0 total!)
+    c1 = nr.compile_chart_sql(
+        "memory.dbo.orders", "echarts_timeseries_bar",
+        {"x_axis": "region", "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Total"}]},
+        extra_filters=[{"table": "memory.dbo.orders", "column": "ts", "op": "=", "value": "2026-01-01T00:00:00", "grain": "P1M"}],
+        known_cols={"ts": "timestamp(3)", "order_date": "date", "yr": "integer", "region": "varchar", "amount": "double"},
+    )
+    rows1 = con.execute(c1["sql"]).fetchall()
+    assert dict(rows1) == {"APAC": 250.0, "EMEA": 100.0}
+
+    # 2. Filtering on INTEGER yr='2026' (string from UI) + DATE order_date='2026-02-05' executes with zero type error!
+    c2 = nr.compile_chart_sql(
+        "memory.dbo.orders", "big_number_total",
+        {"metric": {"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Total"}},
+        extra_filters=[
+            {"table": "memory.dbo.orders", "column": "yr", "op": "=", "value": "2026"},
+            {"table": "memory.dbo.orders", "column": "order_date", "op": "=", "value": "2026-02-05"},
+        ],
+        known_cols={"ts": "timestamp(3)", "order_date": "date", "yr": "integer", "region": "varchar", "amount": "double"},
+    )
+    assert con.execute(c2["sql"]).fetchall() == [(400.0,)]
+
+    # 3. Time-series query with row_limit=2 keeps the 2 NEWEST months (Jan 2026 & Feb 2026, NOT 2025!)
+    c3 = nr.compile_chart_sql(
+        "memory.dbo.orders", "echarts_timeseries_line",
+        {"x_axis": "ts", "time_grain_sqla": "P1M", "row_limit": 2,
+         "metrics": [{"expressionType": "SIMPLE", "column": {"column_name": "amount"}, "aggregate": "SUM", "label": "Total"}]},
+    )
+    raw3 = con.execute(c3["sql"]).fetchall()
+    assert len(raw3) == 3  # limit+1 detected truncation!
+    kept3 = list(reversed(raw3[:c3["limit"]]))
+    assert [(r[0].strftime("%Y-%m"), r[1]) for r in kept3] == [("2026-01", 350.0), ("2026-02", 400.0)]

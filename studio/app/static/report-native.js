@@ -1783,15 +1783,15 @@
         legend: leg,
         series: [{
           type: "funnel",
-          left: "10%", right: leg._pos === "right" ? "26%" : "10%",
-          top: leg._pos === "top" ? 36 : 14, bottom: leg._pos === "bottom" ? 36 : 14,
-          minSize: "18%", maxSize: "100%",
+          left: "8%", right: leg._pos === "right" ? "26%" : "8%",
+          top: leg._pos === "top" ? 36 : 12, bottom: leg._pos === "bottom" ? 36 : 12,
+          minSize: "32%", maxSize: "100%",
           sort: p.x_axis_sort_asc ? "none" : "descending",
           gap: 3,
           itemStyle: { borderColor: dark ? "#111827" : "#ffffff", borderWidth: 1.5, borderRadius: 4 },
           label: {
             show: showLbls, position: "inside", color: "#ffffff", fontSize: 11.5, fontWeight: 600,
-            textShadowColor: "rgba(0,0,0,0.35)", textShadowBlur: 3,
+            textShadowColor: "rgba(0,0,0,0.45)", textShadowBlur: 4,
             formatter: (d) => {
               const conv = topVal > 0 ? Math.round((d.value / topVal) * 100) : 0;
               return `${d.name}: ${fmt(d.value)} (${conv}%)`;
@@ -1828,17 +1828,18 @@
           type: "gauge",
           startAngle: 205, endAngle: -25,
           min: gmin, max: gmax === gmin ? gmin + 1 : gmax,
-          radius: "92%", center: ["50%", "60%"],
-          progress: { show: true, roundCap: true, width: 16, itemStyle: { color: arcCol } },
-          pointer: { show: true, length: "56%", width: 5, itemStyle: { color: arcCol } },
-          axisLine: { roundCap: true, lineStyle: { width: 16, color: [[1, trackCol]] } },
+          splitNumber: 4,
+          radius: "88%", center: ["50%", "60%"],
+          progress: { show: true, roundCap: true, width: 15, itemStyle: { color: arcCol } },
+          pointer: { show: true, length: "54%", width: 5, itemStyle: { color: arcCol } },
+          axisLine: { roundCap: true, lineStyle: { width: 15, color: [[1, trackCol]] } },
           axisTick: { show: false },
-          splitLine: { distance: -22, length: 6, lineStyle: { width: 1.5, color: mutedCol } },
-          axisLabel: { distance: 22, color: mutedCol, fontSize: 10.5, formatter: (v) => fmt(v) },
+          splitLine: { distance: 6, length: 5, lineStyle: { width: 1.5, color: mutedCol } },
+          axisLabel: { distance: 14, color: mutedCol, fontSize: 10.5, formatter: (v) => fmt(v) },
           anchor: { show: true, size: 10, itemStyle: { borderWidth: 3, borderColor: arcCol, color: dark ? "#1a2028" : "#ffffff" } },
-          title: { show: true, offsetCenter: [0, "52%"], color: mutedCol, fontSize: 12 },
+          title: { show: true, offsetCenter: [0, "54%"], color: mutedCol, fontSize: 12 },
           detail: {
-            valueAnimation: true, offsetCenter: [0, "26%"],
+            valueAnimation: true, offsetCenter: [0, "28%"],
             fontSize: 24, fontWeight: 700, color: textCol,
             formatter: (v) => fmt(v),
           },
@@ -1898,7 +1899,7 @@
           itemStyle: { borderColor: dark ? "#111827" : "#ffffff", borderWidth: 2, gapWidth: 2, borderRadius: 4 },
           levels: dims.length >= 2 ? [
             { itemStyle: { borderColor: dark ? "#111827" : "#ffffff", borderWidth: 2, gapWidth: 3 } },
-            { colorSaturation: [0.45, 0.85], itemStyle: { borderColorSaturation: 0.6, gapWidth: 1, borderWidth: 1 } },
+            { colorAlpha: [0.76, 1], itemStyle: { borderColorSaturation: 0.72, gapWidth: 1, borderWidth: 1 } },
           ] : undefined,
           data: treeData,
         }],
@@ -1949,6 +1950,7 @@
           itemStyle: { color: col, opacity: 0.82, borderColor: dark ? "#111827" : "#ffffff", borderWidth: 1.5 },
           emphasis: { scale: 1.18 },
           label: (p.show_values || p.show_value) ? { show: true, position: "top", formatter: (d) => d.name, color: mutedCol, fontSize: 10.5 } : undefined,
+          labelLayout: { hideOverlap: true },
           data: pts,
         });
       }

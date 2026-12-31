@@ -374,6 +374,29 @@ def _temporal(trino_type: str) -> bool:
     return base in ("date", "timestamp", "timestamp with time zone", "timestamp without time zone", "timestamptz", "time", "time with time zone", "time without time zone")
 
 
+def _conflict_if_stale(dash_id: int, pid: str, body: dict) -> JSONResponse | None:
+    """M6 optimistic concurrency check: if expected_updated_at does not match the current report,
+    return 409 Conflict along with the latest spec so the UI can cleanly reload it."""
+    exp_ts = body.get("expected_updated_at")
+    if exp_ts is None:
+        return None
+    r = nr.get_report(dash_id)
+    if not r or r.get("updated_at") is None:
+        return None
+    try:
+        if abs(float(exp_ts) - float(r["updated_at"])) > 1e-4:
+            return JSONResponse(
+                {
+                    "error": "Someone else updated this report — reloaded the latest version.",
+                    "spec": nr.report_spec_for_ui(dash_id, pid),
+                },
+                status_code=409,
+            )
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
 @router.post("/w/{pid}/report/{dash_id}/charts")
 async def report_add_chart(request: Request, pid: str, dash_id: int, user: User = Depends(current_user)):
     from urllib.parse import quote as q
@@ -385,6 +408,9 @@ async def report_add_chart(request: Request, pid: str, dash_id: int, user: User 
     if is_json and nr.is_native(dash_id):
         try:
             body = await _asked(request)
+            conflict = _conflict_if_stale(dash_id, pid, body)
+            if conflict is not None:
+                return conflict
             name = str(body.get("name") or "Chart").strip()
             viz_type = str(body.get("viz_type") or "echarts_timeseries_bar").strip()
             table_ref = str(body.get("table_ref") or "").strip()
@@ -632,6 +658,9 @@ async def native_update_chart(request: Request, pid: str, dash_id: int, chart_id
         if existing is None:
             raise ApiError("That chart isn't on this report.")
         body = await _asked(request)
+        conflict = _conflict_if_stale(dash_id, pid, body)
+        if conflict is not None:
+            return conflict
         name = str(body["name"]).strip() if "name" in body else existing["name"]
         viz_type = str(body["viz_type"]).strip() if "viz_type" in body else existing["viz_type"]
         table_ref = str(body["table_ref"]).strip() if "table_ref" in body else existing["table_ref"]
@@ -750,17 +779,10 @@ async def native_save_layout(request: Request, pid: str, dash_id: int, user: Use
         if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) or not nr.is_native(dash_id):
             raise ApiError("This report isn't part of the workspace.")
         body = await _asked(request)
+        conflict = _conflict_if_stale(dash_id, pid, body)
+        if conflict is not None:
+            return conflict
         r = nr.get_report(dash_id)
-        exp_ts = body.get("expected_updated_at")
-        if exp_ts is not None and r.get("updated_at") is not None:
-            try:
-                if abs(float(exp_ts) - float(r["updated_at"])) > 1e-3:
-                    return JSONResponse(
-                        {"error": "Someone else updated this report — refresh to load their changes before saving."},
-                        status_code=409,
-                    )
-            except (ValueError, TypeError):
-                pass
         if isinstance(body.get("rows"), list):
             by_id = {c["id"]: c for c in r["charts"]}
             pos = {

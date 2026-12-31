@@ -279,9 +279,10 @@ def sync_native_reports(tok, native_reports: list[dict]):
                 "service": "reports",
                 "sourceUrl": report_url,
             })
-            if r.ok:
-                created_c += 1
-                chart_fqns.append(f"reports.{cname}")
+            if not r.ok:
+                raise RuntimeError(f"OpenMetadata PUT /v1/charts ({cname}) failed with {r.status_code}: {r.text[:160]}")
+            created_c += 1
+            chart_fqns.append(f"reports.{cname}")
         rd = requests.put(f"{OM_API}/v1/dashboards", headers=h, timeout=30, json={
             "name": str(nr["id"]),
             "displayName": nr.get("title") or f"Report {nr['id']}",
@@ -289,8 +290,9 @@ def sync_native_reports(tok, native_reports: list[dict]):
             "sourceUrl": report_url,
             "charts": chart_fqns,
         })
-        if rd.ok:
-            created_d += 1
+        if not rd.ok:
+            raise RuntimeError(f"OpenMetadata PUT /v1/dashboards ({nr['id']}) failed with {rd.status_code}: {rd.text[:160]}")
+        created_d += 1
     print(f"native reports: {created_d} dashboards, {created_c} charts synced to OpenMetadata", flush=True)
 
 
@@ -400,7 +402,9 @@ def sync_round():
             "type": "Superset", "hostPort": f"https://reports.{DOMAIN}",
             "connection": {"type": "Postgres", "username": "superset",
                            "authType": {"password": os.environ["SUPERSET_DB_PASSWORD"]},
-                           "hostPort": "poldrix-db:5432", "database": "superset"}}),
+                           "hostPort": "poldrix-db:5432", "database": "superset"}},
+         # Native reports share the `reports` service; reconcile() handles deletions against both Superset and Studio
+         {"markDeletedDashboards": False, "markDeletedCharts": False}),
         ("Messaging", "event-streams", {
             "type": "Kafka", "bootstrapServers": "kafka:9092",
             "securityProtocol": "SASL_PLAINTEXT", "saslMechanism": "PLAIN",
@@ -416,13 +420,15 @@ def sync_round():
             print(f"{name}: FAILED", flush=True)
             traceback.print_exc()
     native_reports = None
+    native_sync_ok = False
     try:
         native_reports = _native_reports()
         sync_native_reports(tok, native_reports)
+        native_sync_ok = True
     except Exception:
         print("native reports sync: FAILED (will skip reconcile to preserve OpenMetadata metadata)", flush=True)
         traceback.print_exc()
-    if native_reports is not None:
+    if native_sync_ok and native_reports is not None:
         try:
             report_lineage(tok, native_reports)
         except Exception:

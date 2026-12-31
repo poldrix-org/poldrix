@@ -32,7 +32,42 @@
   let refreshInFlight = false;       // M8: prevent overlapping auto-refresh rounds
   let lastRefreshAt = null;
   let liveTickTimer = null;
+  let saveQueue = Promise.resolve(); // M6: serialize report saves so quick moves / renames chain cleanly
+  let saveQueueDepth = 0;
+  let saveQueueAborted = false;
   const ALL_PAGES_MODE = new URLSearchParams(window.location.search).get("all_pages") === "1";
+
+  function handleSaveConflict(d) {
+    toast((d && d.error) || "Someone else updated this report — reloaded the latest version.", "error");
+    if (d && d.spec) {
+      spec = d.spec;
+      dataCache.clear();
+      renderPageBar();
+      renderFilterBar();
+      renderCanvas(false);
+      loadAllCharts();
+    } else {
+      window.location.reload();
+    }
+  }
+
+  function enqueueSave(fn) {
+    if (saveQueueDepth === 0) saveQueueAborted = false;
+    saveQueueDepth += 1;
+    const task = async () => {
+      try {
+        if (saveQueueAborted) return false;
+        const ok = await fn();
+        if (ok === false) saveQueueAborted = true;
+        return ok;
+      } finally {
+        saveQueueDepth = Math.max(0, saveQueueDepth - 1);
+        if (saveQueueDepth === 0) saveQueueAborted = false;
+      }
+    };
+    saveQueue = saveQueue.then(task, task);
+    return saveQueue;
+  }
 
   const DEFAULT_PALETTE = [
     "#0f7b6c", "#2563eb", "#d97706", "#dc2626", "#7c3aed",
@@ -1276,23 +1311,34 @@
         return;
       }
       if (next !== curTitle) {
-        try {
-          const r = await fetch(`${baseUrl}/charts/${cid}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: next }),
-          });
-          const d = await r.json();
-          if (r.ok && d.chart) {
-            spec.charts[String(cid)] = d.chart;
-            toast(`Renamed to "${next}"`);
-          } else {
+        await enqueueSave(async () => {
+          try {
+            const payload = { name: next };
+            if (spec.updated_at != null) payload.expected_updated_at = spec.updated_at;
+            const r = await fetch(`${baseUrl}/charts/${cid}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const d = await r.json();
+            if (r.status === 409) {
+              handleSaveConflict(d);
+              return false;
+            }
+            if (r.ok && d.chart) {
+              if (d.spec) spec = d.spec;
+              else spec.charts[String(cid)] = d.chart;
+              toast(`Renamed to "${next}"`);
+              return true;
+            }
             titleEl.textContent = curTitle;
             toast(d.error || "Could not rename chart", "error");
+            return false;
+          } catch (_e) {
+            titleEl.textContent = curTitle;
+            return false;
           }
-        } catch (_e) {
-          titleEl.textContent = curTitle;
-        }
+        });
       }
     }
 
@@ -1343,24 +1389,36 @@
       nextParams.column_config[origCol] = { ...(nextParams.column_config[origCol] || {}) };
       if (nextLabel) nextParams.column_config[origCol].label = nextLabel;
       else delete nextParams.column_config[origCol].label;
-      try {
-        const r = await fetch(`${baseUrl}/charts/${cid}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ params: nextParams }),
-        });
-        const d = await r.json();
-        if (r.ok && d.chart) {
-          spec.charts[cid] = d.chart;
-          const body = document.getElementById(`nr-body-${cid}`);
-          if (body && dataCache.has(cid)) renderTable(body, d.chart, dataCache.get(cid));
-          toast(`Column header updated`);
-        } else {
+      await enqueueSave(async () => {
+        try {
+          const payload = { params: nextParams };
+          if (spec.updated_at != null) payload.expected_updated_at = spec.updated_at;
+          const r = await fetch(`${baseUrl}/charts/${cid}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const d = await r.json();
+          if (r.status === 409) {
+            handleSaveConflict(d);
+            return false;
+          }
+          if (r.ok && d.chart) {
+            if (d.spec) spec = d.spec;
+            else spec.charts[cid] = d.chart;
+            const body = document.getElementById(`nr-body-${cid}`);
+            if (body && dataCache.has(cid)) renderTable(body, d.chart, dataCache.get(cid));
+            toast(`Column header updated`);
+            return true;
+          }
           th.textContent = prevText;
+          toast(d.error || "Could not update column header", "error");
+          return false;
+        } catch (_e) {
+          th.textContent = prevText;
+          return false;
         }
-      } catch (_e) {
-        th.textContent = prevText;
-      }
+      });
     }
     inp.onclick = (e) => e.stopPropagation();
     inp.onkeydown = (e) => {
@@ -2939,23 +2997,40 @@
     });
   }
 
-  async function saveLayout(settingsPatch) {
-    const payload = { rows: spec.rows };
-    if (spec.updated_at != null) payload.expected_updated_at = spec.updated_at;
-    if (settingsPatch) payload.settings = settingsPatch;
-    try {
-      const r = await fetch(`${baseUrl}/layout`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const d = await r.json();
-      if (!r.ok) { toast(d.error || "Could not save layout", "error"); return; }
-      spec = d.spec;
-      renderCanvas(true);
-    } catch (_e) {
-      toast("Could not save layout", "error");
-    }
+  function saveLayout(settingsPatch) {
+    const rowsSnapshot = deepClone(spec.rows);
+    const patchSnapshot = settingsPatch ? deepClone(settingsPatch) : null;
+    return enqueueSave(async () => {
+      const payload = { rows: rowsSnapshot };
+      if (spec.updated_at != null) payload.expected_updated_at = spec.updated_at;
+      if (patchSnapshot) payload.settings = patchSnapshot;
+      try {
+        const r = await fetch(`${baseUrl}/layout`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const d = await r.json();
+        if (r.status === 409) {
+          handleSaveConflict(d);
+          return false;
+        }
+        if (!r.ok) {
+          toast(d.error || "Could not save layout", "error");
+          return false;
+        }
+        if (saveQueueDepth <= 1) {
+          spec = d.spec;
+          renderCanvas(true);
+        } else if (d.spec && d.spec.updated_at != null) {
+          spec.updated_at = d.spec.updated_at;
+        }
+        return true;
+      } catch (_e) {
+        toast("Could not save layout", "error");
+        return false;
+      }
+    });
   }
 
   // ── Streamlined 3-Tab Pro Chart Inspector ─────────────────────────────────
@@ -5221,53 +5296,63 @@
       saveBtn.disabled = true;
       saveBtn.textContent = editId ? "Saving…" : "Adding…";
       try {
-        const url = editId ? `${baseUrl}/charts/${editId}` : `${baseUrl}/charts`;
-        const method = editId ? "PUT" : "POST";
-        const r = await fetch(url, {
-          method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-        });
-        const d = await r.json();
-        if (!r.ok || d.error) {
-          errBox.textContent = d.error || "Could not save chart.";
-          errBox.hidden = false;
-          return;
-        }
+        await enqueueSave(async () => {
+          if (spec.updated_at != null) payload.expected_updated_at = spec.updated_at;
+          const url = editId ? `${baseUrl}/charts/${editId}` : `${baseUrl}/charts`;
+          const method = editId ? "PUT" : "POST";
+          const r = await fetch(url, {
+            method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+          });
+          const d = await r.json();
+          if (r.status === 409) {
+            editState = null;
+            closeDrawers(false);
+            handleSaveConflict(d);
+            return false;
+          }
+          if (!r.ok || d.error) {
+            errBox.textContent = d.error || "Could not save chart.";
+            errBox.hidden = false;
+            return true;
+          }
 
-        const savedChart = d.chart;
-        const savedCid = String(savedChart.id);
-        spec = d.spec;
+          const savedChart = d.chart;
+          const savedCid = String(savedChart.id);
+          spec = d.spec;
 
-        if (editId) {
-          const activeFlt = activeFiltersFor(savedCid, savedChart);
-          const card = document.querySelector(`.nr-card[data-chart-id="${savedCid}"]`);
-          const body = document.getElementById(`nr-body-${savedCid}`);
-          editState = null;
-          closeDrawers(false);
+          if (editId) {
+            const activeFlt = activeFiltersFor(savedCid, savedChart);
+            const card = document.querySelector(`.nr-card[data-chart-id="${savedCid}"]`);
+            const body = document.getElementById(`nr-body-${savedCid}`);
+            editState = null;
+            closeDrawers(false);
 
-          if (card && body) {
-            card.classList.remove("is-editing", "is-preview-loading");
-            updateCardChromeLive(card, savedChart);
-            if (!activeFlt.length && d.data && !d.data.error) {
-              dataCache.set(savedCid, d.data);
-              renderChartData(body, savedChart, d.data);
+            if (card && body) {
+              card.classList.remove("is-editing", "is-preview-loading");
+              updateCardChromeLive(card, savedChart);
+              if (!activeFlt.length && d.data && !d.data.error) {
+                dataCache.set(savedCid, d.data);
+                renderChartData(body, savedChart, d.data);
+              } else {
+                dataCache.delete(savedCid);
+                loadChart(savedCid, true);
+              }
             } else {
-              dataCache.delete(savedCid);
-              loadChart(savedCid, true);
+              renderCanvas(true);
             }
+            toast(`Saved "${savedChart.name}"`);
           } else {
+            removeDraftCard();
+            editState = null;
+            closeDrawers(false);
+            if (!activeFiltersFor(savedCid, savedChart).length && d.data && !d.data.error) {
+              dataCache.set(savedCid, d.data);
+            }
             renderCanvas(true);
+            toast(`Added "${savedChart.name}"`);
           }
-          toast(`Saved "${savedChart.name}"`);
-        } else {
-          removeDraftCard();
-          editState = null;
-          closeDrawers(false);
-          if (!activeFiltersFor(savedCid, savedChart).length && d.data && !d.data.error) {
-            dataCache.set(savedCid, d.data);
-          }
-          renderCanvas(true);
-          toast(`Added "${savedChart.name}"`);
-        }
+          return true;
+        });
       } catch (err) {
         errBox.textContent = err.message || "Network error";
         errBox.hidden = false;
@@ -5279,12 +5364,15 @@
   }
 
   async function duplicateChart(cid) {
-    const r = await fetch(`${baseUrl}/charts/${cid}/duplicate`, { method: "POST" });
-    const d = await r.json();
-    if (!r.ok) { toast(d.error || "Could not duplicate chart", "error"); return; }
-    spec = d.spec;
-    renderCanvas(true);
-    toast(`Duplicated "${d.chart.name}"`);
+    await enqueueSave(async () => {
+      const r = await fetch(`${baseUrl}/charts/${cid}/duplicate`, { method: "POST" });
+      const d = await r.json();
+      if (!r.ok) { toast(d.error || "Could not duplicate chart", "error"); return false; }
+      spec = d.spec;
+      renderCanvas(true);
+      toast(`Duplicated "${d.chart.name}"`);
+      return true;
+    });
   }
 
   async function deleteChart(cid, name) {
@@ -5293,14 +5381,17 @@
       : window.confirm(`Remove "${name}" from this report?`);
     if (!ok) return;
     if (editState && String(editState.chartId) === String(cid)) closeDrawers(false);
-    const r = await fetch(`${baseUrl}/charts/${cid}`, { method: "DELETE" });
-    const d = await r.json();
-    if (!r.ok) { toast(d.error || "Could not delete chart", "error"); return; }
-    spec = d.spec;
-    dataCache.delete(String(cid));
-    tableViewIds.delete(String(cid));
-    renderCanvas(true);
-    toast(`Removed "${name}"`);
+    await enqueueSave(async () => {
+      const r = await fetch(`${baseUrl}/charts/${cid}`, { method: "DELETE" });
+      const d = await r.json();
+      if (!r.ok) { toast(d.error || "Could not delete chart", "error"); return false; }
+      spec = d.spec;
+      dataCache.delete(String(cid));
+      tableViewIds.delete(String(cid));
+      renderCanvas(true);
+      toast(`Removed "${name}"`);
+      return true;
+    });
   }
 
   // ── Slicer Drawer ─────────────────────────────────────────────────────────

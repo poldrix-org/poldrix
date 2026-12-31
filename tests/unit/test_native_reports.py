@@ -675,3 +675,190 @@ def test_peer_review_round2_fixes(fresh_db, monkeypatch):
     _, raw_csv = asyncio.run(nr.chart_csv(u, "ws-1", did, cid, drill=[{"col": "region", "val": "EMEA"}]))
     assert '"region" = \'EMEA\'' in seen_sql[0]
     assert "Acme,3" in raw_csv.decode("utf-8-sig")
+
+
+def test_peer_review_round3_fixes(tmp_path, monkeypatch):
+    """Covers peer review round 3 fixes:
+    1) M6 optimistic concurrency on BOTH layout and chart saves (rename-then-move, two quick moves,
+       two editors racing on same chart, and 409 returning fresh spec for clean UI reload)
+    2) Converter accepts harmless Superset editor defaults while refusing stack=Expand/Stream and extra HEADER blocks
+    3) Date filter on a text column of its own table still works; only cross-table non-temporal filters are skipped.
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import auth, reports as rpt
+    from app.web import report_page
+
+    u = _user()
+    did = nr.create_report("ws-1", "M6 Test Report", u)
+    c1 = nr.create_chart(did, "Chart One", "markdown", "", {"markdown": "hello"})
+    c2 = nr.create_chart(did, "Chart Two", "markdown", "", {"markdown": "world"})
+
+    async def _allow_writer(*_a, **_kw): return True
+    monkeypatch.setattr(report_page, "_writer", _allow_writer)
+    monkeypatch.setattr(rpt, "linked", lambda pid: [{"dashboard_id": did, "title": "M6 Test Report"}] if pid == "ws-1" else [])
+
+    app = FastAPI()
+    app.include_router(report_page.router)
+    app.dependency_overrides[auth.current_user] = lambda: u
+    client = TestClient(app)
+
+    spec0 = nr.report_spec_for_ui(did, "ws-1")
+    t0 = spec0["updated_at"]
+    assert t0 is not None
+
+    # 1a. Rename a chart on its card, then move a card (one person -> 200 then 200!)
+    r_ren = client.put(
+        f"/w/ws-1/report/{did}/charts/{c1}",
+        json={"name": "Chart One Renamed", "expected_updated_at": t0},
+    )
+    assert r_ren.status_code == 200, r_ren.text
+    d_ren = r_ren.json()
+    t1 = d_ren["spec"]["updated_at"]
+    assert t1 > t0
+    assert d_ren["chart"]["name"] == "Chart One Renamed"
+
+    r_move1 = client.put(
+        f"/w/ws-1/report/{did}/layout",
+        json={
+            "rows": [[{"chart_id": c2, "width": 6, "height": 50}, {"chart_id": c1, "width": 6, "height": 50}]],
+            "expected_updated_at": t1,
+        },
+    )
+    assert r_move1.status_code == 200, r_move1.text
+    t2 = r_move1.json()["spec"]["updated_at"]
+    assert t2 > t1
+
+    # 1b. Second quick move chained with fresh t2 -> 200; stale t1 -> 409 with latest spec!
+    r_move2 = client.put(
+        f"/w/ws-1/report/{did}/layout",
+        json={
+            "rows": [[{"chart_id": c1, "width": 12, "height": 50}], [{"chart_id": c2, "width": 12, "height": 50}]],
+            "expected_updated_at": t2,
+        },
+    )
+    assert r_move2.status_code == 200, r_move2.text
+    t3 = r_move2.json()["spec"]["updated_at"]
+    assert t3 > t2
+
+    r_stale_move = client.put(
+        f"/w/ws-1/report/{did}/layout",
+        json={
+            "rows": [[{"chart_id": c2, "width": 12, "height": 50}]],
+            "expected_updated_at": t1,
+        },
+    )
+    assert r_stale_move.status_code == 409
+    assert r_stale_move.json()["spec"]["updated_at"] == pytest.approx(t3)
+
+    # 1c. Two people editing the same chart -> second save with stale timestamp gets 409 + fresh spec, no overwrite!
+    r_ed_a = client.put(
+        f"/w/ws-1/report/{did}/charts/{c1}",
+        json={"name": "Editor A Title", "expected_updated_at": t3},
+    )
+    assert r_ed_a.status_code == 200
+    t4 = r_ed_a.json()["spec"]["updated_at"]
+
+    r_ed_b = client.put(
+        f"/w/ws-1/report/{did}/charts/{c1}",
+        json={"name": "Editor B Overwrite", "expected_updated_at": t3},
+    )
+    assert r_ed_b.status_code == 409
+    assert r_ed_b.json()["spec"]["updated_at"] == pytest.approx(t4)
+    assert nr.get_chart(did, c1)["name"] == "Editor A Title"
+
+    # 1d. Add chart with stale timestamp -> 409
+    r_add_stale = client.post(
+        f"/w/ws-1/report/{did}/charts",
+        json={"name": "Late Note", "viz_type": "markdown", "params": {"markdown": "x"}, "expected_updated_at": t3},
+    )
+    assert r_add_stale.status_code == 409
+
+    # 2. Converter: harmless Superset defaults accepted; Expand/Stream stack & extra HEADER refused
+    base_chart = {"type": "echarts_timeseries_line", "table": "lh.s.t", "params": {"x_axis": "d", "metrics": ["count"]}}
+    assert nr._validate_convertible({
+        "charts": {"C": {
+            **base_chart,
+            "params": {
+                **base_chart["params"],
+                "rolling_type": "None",
+                "comparison_type": "values",
+                "forecastEnabled": False,
+                "forecastPeriods": 10,
+                "forecastInterval": 0.8,
+                "opacity": 0.2,
+                "time_compare": [],
+                "stack": "Stack",
+            },
+        }},
+        "layout": {"ROOT_ID": {"type": "ROOT"}, "HEADER_ID": {"type": "HEADER"}, "ROW-1": {"type": "ROW"}},
+        "settings": {},
+    }) == []
+
+    for bad_stack in ("Expand", "Stream"):
+        with pytest.raises(ApiError, match="stack mode"):
+            nr._validate_convertible({
+                "charts": {"C": {**base_chart, "params": {**base_chart["params"], "stack": bad_stack}}},
+                "layout": {}, "settings": {},
+            })
+
+    with pytest.raises(ApiError, match="extra HEADER"):
+        nr._validate_convertible({
+            "charts": {"C": base_chart},
+            "layout": {"HEADER_ID": {"type": "HEADER"}, "HEADER-section": {"type": "HEADER"}},
+            "settings": {},
+        })
+
+    # 3. Date filter on a text column of its OWN table works; cross-table text column is skipped
+    same_tbl = nr.compile_chart_sql(
+        "lh.dbo.events", "big_number_total", {"metric": "count"},
+        extra_filters=[{"table": "lh.dbo.events", "column": "event_day", "op": ">=", "value": "2026-01-01", "value_type": "date"}],
+        known_cols={"event_day": "varchar"},
+    )
+    assert "CAST(\"event_day\" AS DATE) >= DATE '2026-01-01'" in same_tbl["sql"]
+    assert same_tbl["skipped_filters"] == []
+
+    cross_tbl = nr.compile_chart_sql(
+        "lh.dbo.other", "big_number_total", {"metric": "count"},
+        extra_filters=[{"table": "lh.dbo.events", "column": "event_day", "op": ">=", "value": "2026-01-01", "value_type": "date"}],
+        known_cols={"event_day": "varchar"},
+    )
+    assert "WHERE" not in cross_tbl["sql"]
+    assert cross_tbl["skipped_filters"] == ["event_day"]
+
+    # 4. OpenMetadata sync: Superset workflow disables markDeletedDashboards & markDeletedCharts,
+    #    and failed PUT in sync_native_reports raises so sync_round skips reconcile()
+    import importlib.util
+    from pathlib import Path
+    monkeypatch.setenv("POLDRIX_DOMAIN", "example.poldrix.org")
+    monkeypatch.setenv("OPENMETADATA_SYNC_SECRET", "sync-secret")
+    monkeypatch.setenv("OPS_CLIENT_SECRET", "ops-secret")
+    monkeypatch.setenv("SUPERSET_DB_PASSWORD", "ss-pass")
+    monkeypatch.setenv("KAFKA_ADMIN_PASSWORD", "kf-pass")
+    sync_path = Path(__file__).resolve().parents[2] / "images" / "metadata" / "sync.py"
+    spec_mod = importlib.util.spec_from_file_location("poldrix_om_sync_r3", sync_path)
+    om_sync = importlib.util.module_from_spec(spec_mod)
+    spec_mod.loader.exec_module(om_sync)
+
+    class _BadPut:
+        ok = False
+        status_code = 500
+        text = "om error"
+    monkeypatch.setattr(om_sync.requests, "put", lambda *a, **k: _BadPut())
+    with pytest.raises(RuntimeError, match="500"):
+        om_sync.sync_native_reports("tok", [{"id": 100001, "project_id": "ws-1", "title": "Exec", "charts": []}])
+
+    seen_wf = {}
+    reconcile_called = []
+    monkeypatch.setattr(om_sync, "token", lambda *a, **k: "tok")
+    monkeypatch.setattr(om_sync, "sub_of", lambda *a, **k: "scanner")
+    monkeypatch.setattr(om_sync, "name_in_lakekeeper", lambda *a, **k: None)
+    monkeypatch.setattr(om_sync, "grant_describe", lambda *a, **k: None)
+    monkeypatch.setattr(om_sync, "_retype", lambda *a, **k: None)
+    monkeypatch.setattr(om_sync, "workflow", lambda kind, name, cfg, tok, flt=None: (seen_wf.setdefault(name, flt), "SUCCESS")[1])
+    monkeypatch.setattr(om_sync, "_native_reports", lambda: [{"id": 100001, "project_id": "ws-1", "title": "Exec", "charts": []}])
+    monkeypatch.setattr(om_sync, "reconcile", lambda *a, **k: reconcile_called.append(True))
+    monkeypatch.setattr(om_sync, "search_cleanup", lambda *a, **k: None)
+    om_sync.sync_round()
+    assert seen_wf["reports"] == {"markDeletedDashboards": False, "markDeletedCharts": False}
+    assert reconcile_called == []  # failed PUT skipped reconcile!

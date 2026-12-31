@@ -302,6 +302,14 @@ def get_report(dash_id: int) -> dict | None:
     }
 
 
+def _next_ts(prev: float | None) -> float:
+    """Monotonic timestamp bump so back-to-back saves within the same millisecond still advance updated_at."""
+    now = db.now()
+    if prev is not None and (now - float(prev)) < 0.002:
+        return round(float(prev) + 0.002, 6)
+    return now
+
+
 def rename_report(dash_id: int, title: str):
     _ensure_tables()
     title = title.strip()
@@ -312,7 +320,7 @@ def rename_report(dash_id: int, title: str):
     if isinstance(layout.get("HEADER_ID"), dict):
         layout["HEADER_ID"].setdefault("meta", {})["text"] = title
     db.x("update native_reports set title=?, layout_json=?, updated_at=? where dashboard_id=?",
-         title, json.dumps(layout), db.now(), int(dash_id))
+         title, json.dumps(layout), _next_ts(r.get("updated_at")), int(dash_id))
 
 
 def delete_reports(dash_ids: list[int]):
@@ -328,7 +336,7 @@ def set_settings(dash_id: int, patch: dict) -> dict:
         raise ApiError("Report not found.")
     settings = {**r["settings"], **patch}
     db.x("update native_reports set settings_json=?, updated_at=? where dashboard_id=?",
-         json.dumps(settings), db.now(), int(dash_id))
+         json.dumps(settings), _next_ts(r.get("updated_at")), int(dash_id))
     return settings
 
 
@@ -345,7 +353,7 @@ def set_layout(dash_id: int, layout: dict) -> dict:
     if r is None:
         raise ApiError("Report not found.")
     db.x("update native_reports set layout_json=?, updated_at=? where dashboard_id=?",
-         json.dumps(layout), db.now(), int(dash_id))
+         json.dumps(layout), _next_ts(r.get("updated_at")), int(dash_id))
     return layout
 
 
@@ -419,7 +427,7 @@ def update_chart(dash_id: int, chart_id: int, *, name: str | None = None, viz_ty
         "update native_charts set name=?, viz_type=?, table_ref=?, params_json=?, updated_at=? where dashboard_id=? and id=?",
         new_name, new_viz, new_table, json.dumps(new_params), db.now(), int(dash_id), int(chart_id),
     )
-    # Keep sliceName in layout in sync
+    # Keep sliceName in layout in sync and always advance report updated_at (M6)
     r = get_report(dash_id)
     if r and r["layout"]:
         layout = r["layout"]
@@ -427,6 +435,9 @@ def update_chart(dash_id: int, chart_id: int, *, name: str | None = None, viz_ty
             if isinstance(node, dict) and node.get("type") == "CHART" and (node.get("meta") or {}).get("chartId") == int(chart_id):
                 node["meta"]["sliceName"] = new_name
         set_layout(dash_id, layout)
+    elif r:
+        db.x("update native_reports set updated_at=? where dashboard_id=?",
+             _next_ts(r.get("updated_at")), int(dash_id))
     if width is not None or height is not None:
         resize_chart(dash_id, chart_id, width or _chart_width(dash_id, chart_id), height or 0)
     return get_chart(dash_id, chart_id)
@@ -1137,7 +1148,8 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
         if not col:
             continue
         ftable = str(ef.get("table") or "").strip()
-        if ftable and ftable != table_ref:
+        is_cross_table = bool(ftable and ftable != table_ref)
+        if is_cross_table:
             # Allow cross-table filtering when column name matches a known column of this chart's table
             if not (col_names is not None and col.lower() in col_names):
                 if col not in skipped:
@@ -1151,8 +1163,9 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
         val = ef.get("value")
         grain = str(ef.get("grain") or "").strip()
         ctype = col_types.get(col.lower(), "")
-        # Skip cross-table temporal filters when target table has same column name with a non-temporal type
-        if (grain in GRAIN_TO_UNIT or ef.get("value_type") == "date") and ctype and not _is_temporal_type(ctype):
+        # Skip ONLY cross-table temporal filters when target table has same column name with a non-temporal type
+        # (a date filter on a text column of its OWN table continues to work via CAST(col AS DATE))
+        if is_cross_table and (grain in GRAIN_TO_UNIT or ef.get("value_type") == "date") and ctype and not _is_temporal_type(ctype):
             if col not in skipped:
                 skipped.append(col)
             continue
@@ -1694,12 +1707,29 @@ CONVERTIBLE_PARAM_KEYS = {
     "x_ticks_layout", "bottom_margin", "left_margin", "normalize_across", "xscale_interval", "yscale_interval",
     "include_search", "page_length", "server_page_length", "order_bars", "show_controls", "only_total",
     "zoomable", "minorTicks", "minorSplitLine", "y_axis_title_margin", "y_axis_title_position",
-    "x_axis_title_margin", "legendType", "legendMargin", "color_pn", "show_timestamp",
+    "x_axis_title_margin", "x_axis_title_position", "legendType", "legendMargin", "color_pn", "show_timestamp",
+    "opacity", "truncateXAxis", "truncate_metric", "tooltipSortByMetric", "show_extra_controls",
+}
+
+# Known harmless Superset editor defaults that do nothing when left at their default value
+_HARMLESS_PARAM_DEFAULTS = {
+    "rolling_type": {"none"},
+    "comparison_type": {"values"},
+    "contributionMode": {"none"},
+    "resample_method": {"none"},
+    "resample_rule": {"none"},
 }
 
 
-def _is_active_param(v: Any) -> bool:
+def _is_active_param(k: str, v: Any, params: dict | None = None) -> bool:
     if v is None or v is False or v == "" or v == [] or v == {}:
+        return False
+    # Forecast period/interval are stored by Superset's UI even when forecasting is turned off
+    if k in ("forecastPeriods", "forecastInterval") and not (params or {}).get("forecastEnabled"):
+        return False
+    if k in _HARMLESS_PARAM_DEFAULTS and isinstance(v, str) and v.strip().lower() in _HARMLESS_PARAM_DEFAULTS[k]:
+        return False
+    if k == "time_compare" and isinstance(v, list) and all(str(x).strip().lower() in ("", "no comparison") for x in v):
         return False
     return True
 
@@ -1709,13 +1739,15 @@ def _validate_convertible(defn: dict) -> list[dict]:
     or analytical transforms explicitly instead of silently changing numbers or dropping content."""
     issues: list[str] = []
 
-    # 1. Check layout for unsupported content blocks (e.g. Superset MARKDOWN text blocks, TABS)
+    # 1. Check layout for unsupported content blocks (e.g. Superset MARKDOWN text blocks, TABS, extra HEADERs)
     for k, node in (defn.get("layout") or {}).items():
         if not isinstance(node, dict):
             continue
         ntype = str(node.get("type") or "").upper()
         if ntype and ntype not in CONVERTIBLE_LAYOUT_TYPES:
             issues.append(f'layout uses unsupported {ntype} block "{k}"')
+        elif ntype == "HEADER" and k != "HEADER_ID":
+            issues.append(f'layout uses extra HEADER block "{k}"')
 
     # 2. Check each chart against supported viz types, grains, filters, and param allowlist
     for cname, spec in (defn.get("charts") or {}).items():
@@ -1733,8 +1765,11 @@ def _validate_convertible(defn: dict) -> list[dict]:
         agg_fn = str(params.get("aggregateFunction") or "").strip()
         if agg_fn and agg_fn.lower() not in ("sum", ""):
             issues.append(f'chart "{cname}" uses pivot aggregateFunction "{agg_fn}"')
-        # Strict allowlist check: refuse any non-empty param key not in CONVERTIBLE_PARAM_KEYS
-        unknown_keys = sorted(k for k, v in params.items() if k not in CONVERTIBLE_PARAM_KEYS and _is_active_param(v))
+        stack_val = params.get("stack")
+        if isinstance(stack_val, str) and stack_val.strip().lower() not in ("", "false", "true", "stack"):
+            issues.append(f'chart "{cname}" uses unsupported stack mode "{stack_val}"')
+        # Strict allowlist check: refuse any active param key not in CONVERTIBLE_PARAM_KEYS
+        unknown_keys = sorted(k for k, v in params.items() if k not in CONVERTIBLE_PARAM_KEYS and _is_active_param(k, v, params))
         if unknown_keys:
             issues.append(f'chart "{cname}" uses unsupported setting(s): {", ".join(unknown_keys)}')
         for f in (params.get("adhoc_filters") or []):

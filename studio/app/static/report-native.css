@@ -99,6 +99,30 @@
   outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 10px;
 }
 
+/* Between-row drop zones (visible when dragging a card in Edit mode) */
+.nr-row-dropzone {
+  height: 4px; margin: -6px 0; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  border: 1.5px dashed transparent; background: transparent;
+  transition: height 0.14s ease, margin 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  overflow: hidden; pointer-events: none;
+}
+.nr-row-dropzone-lbl {
+  font-size: 11px; font-weight: 600; color: var(--accent); opacity: 0;
+  transition: opacity 0.12s ease; pointer-events: none; user-select: none;
+}
+.nr-canvas.nr-dragging-card .nr-row-dropzone {
+  height: 22px; margin: -2px 0; pointer-events: auto;
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.nr-canvas.nr-dragging-card .nr-row-dropzone-lbl { opacity: 0.72; }
+.nr-canvas.nr-dragging-card .nr-row-dropzone.nr-drop-over {
+  height: 30px; border-style: solid; border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.nr-canvas.nr-dragging-card .nr-row-dropzone.nr-drop-over .nr-row-dropzone-lbl { opacity: 1; }
+
 /* Bottom Multi-Page Tab Strip (Power BI style) */
 .nr-page-bar {
   display: flex; align-items: center; gap: 4px; flex: 0 0 auto;

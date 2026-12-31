@@ -862,17 +862,27 @@
         });
       });
     } else {
+      const visibleRows = [];
       rows.forEach((rowItems, rIdx) => {
+        const matched = rowItems.filter((slot) => {
+          const sid = String(slot.chart_id);
+          return (!visSet || visSet.has(sid)) && charts[sid];
+        });
+        if (matched.length) visibleRows.push({ rIdx, matched });
+      });
+
+      if (editMode && visibleRows.length) {
+        canvas.append(makeRowDropZone(visibleRows[0].rIdx));
+      }
+      visibleRows.forEach(({ rIdx, matched }, vPos) => {
         const rowEl = document.createElement("div");
         rowEl.className = "nr-row";
         rowEl.dataset.row = String(rIdx);
         wireRowDrop(rowEl, rIdx);
 
-        rowItems.forEach((slot) => {
+        matched.forEach((slot) => {
           const sid = String(slot.chart_id);
-          if (visSet && !visSet.has(sid)) return;
           const c = charts[sid];
-          if (!c) return;
           const card = buildCard(c, slot, rIdx);
           if (editState && !editState.isNew && String(editState.chartId) === sid) {
             card.classList.add("is-editing");
@@ -880,7 +890,11 @@
           rowEl.append(card);
           renderedCount++;
         });
-        if (rowEl.children.length) canvas.append(rowEl);
+        canvas.append(rowEl);
+        if (editMode) {
+          const nextIdx = (vPos + 1 < visibleRows.length) ? visibleRows[vPos + 1].rIdx : rows.length;
+          canvas.append(makeRowDropZone(nextIdx));
+        }
       });
     }
 
@@ -1048,6 +1062,15 @@
           const sep = document.createElement("div");
           sep.className = "nr-pop-sep";
           pop.append(sep);
+        }
+        if (editMode && (spec.rows || []).length > 0) {
+          const curRowIdx = (spec.rows || []).findIndex((row) => row.some((s) => s.chart_id === chart.id));
+          if (curRowIdx > 0 || (curRowIdx === 0 && (spec.rows[0] || []).length > 1)) {
+            add("Move up a row", () => moveCardRow(chart.id, -1));
+          }
+          if (curRowIdx >= 0 && (curRowIdx < (spec.rows || []).length - 1 || (spec.rows[curRowIdx] || []).length > 1)) {
+            add("Move down a row", () => moveCardRow(chart.id, 1));
+          }
         }
         add("Duplicate", () => duplicateChart(chart.id));
         add("Delete", () => deleteChart(chart.id, chart.name), "danger");
@@ -1697,11 +1720,24 @@
     return false;
   }
 
-  function renderCardNotices(body, data) {
+  function renderCardNotices(body, data, chart = null) {
     const existing = body.querySelector(".nr-card-notices");
     const items = [];
     if (data && data.truncated) {
       items.push(`Showing ${(data.rowcount || 0).toLocaleString()} rows (limit reached)`);
+    }
+    if (chart && chart.viz_type === "pie" && data && Array.isArray(data.rows)) {
+      const p = chart.params || {};
+      const validCnt = data.rows.filter((r) => r[1] != null && !isNaN(Number(r[1]))).length;
+      const lim = Math.max(1, Number(p.row_limit || 15));
+      if (validCnt > lim && !(p.other_bucket && isAdditiveMetric(chart, 0))) {
+        const omitted = validCnt - lim;
+        items.push(
+          p.other_bucket
+            ? `Top ${lim} of ${validCnt} slices (${omitted} omitted — non-additive metric; % reflects shown slices)`
+            : `Showing top ${lim} of ${validCnt} slices (% reflects shown slices)`
+        );
+      }
     }
     if (data && Array.isArray(data.skipped_filters) && data.skipped_filters.length) {
       items.push(`Not filtered by ${data.skipped_filters.map(humanize).join(", ")}`);
@@ -1741,21 +1777,21 @@
     if (viz.startsWith("big_number")) {
       disposeChart(cid);
       renderKpi(body, chart, data, (inst) => echartsById.set(cid, inst));
-      renderCardNotices(body, data);
+      renderCardNotices(body, data, chart);
       return;
     }
 
     if (viz === "pivot_table_v2") {
       disposeChart(cid);
       renderPivotTable(body, chart, data);
-      renderCardNotices(body, data);
+      renderCardNotices(body, data, chart);
       return;
     }
 
     if (viz === "table") {
       disposeChart(cid);
       renderTable(body, chart, data);
-      renderCardNotices(body, data);
+      renderCardNotices(body, data, chart);
       renderDrillBar(body, baseChart);
       return;
     }
@@ -1763,7 +1799,7 @@
     if (!rows.length || (viz === "gauge" && (rows[0][0] == null || isNaN(Number(rows[0][0]))))) {
       disposeChart(cid);
       body.innerHTML = `<div class="nr-nodata">No data</div>`;
-      renderCardNotices(body, data);
+      renderCardNotices(body, data, chart);
       renderDrillBar(body, baseChart);
       return;
     }
@@ -1777,7 +1813,7 @@
       inst = echarts.init(box, null, { renderer: "canvas" });
       echartsById.set(cid, inst);
     }
-    renderCardNotices(body, data);
+    renderCardNotices(body, data, chart);
     renderDrillBar(body, baseChart);
 
     const opt = buildEChartOption(chart, data);
@@ -2882,11 +2918,13 @@
       }
       dragChartId = cid;
       card.classList.add("is-dragging");
+      document.getElementById("nr-canvas")?.classList.add("nr-dragging-card");
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", String(cid));
     });
     head.addEventListener("dragend", () => {
       dragChartId = null;
+      document.getElementById("nr-canvas")?.classList.remove("nr-dragging-card");
       document.querySelectorAll(".is-dragging, .is-drop-target, .nr-drop-over").forEach((el) => {
         el.classList.remove("is-dragging", "is-drop-target", "nr-drop-over");
       });
@@ -2952,6 +2990,53 @@
     }
     spec.rows = reflowRows(spec.rows);
     saveLayout();
+  }
+
+  function makeRowDropZone(insertRowIdx) {
+    const dz = document.createElement("div");
+    dz.className = "nr-row-dropzone";
+    dz.dataset.insertRow = String(insertRowIdx);
+    dz.innerHTML = `<span class="nr-row-dropzone-lbl">Drop here for new row</span>`;
+    dz.addEventListener("dragover", (e) => {
+      if (!editMode || dragChartId == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.add("nr-drop-over");
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("nr-drop-over"));
+    dz.addEventListener("drop", (e) => {
+      if (!editMode || dragChartId == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.remove("nr-drop-over");
+      insertAsNewRow(dragChartId, insertRowIdx);
+    });
+    return dz;
+  }
+
+  function insertAsNewRow(srcId, insertRowIdx) {
+    const rows = spec.rows || [];
+    const srcRowIdx = rows.findIndex((r) => r.some((s) => s.chart_id === srcId));
+    const srcWasSole = srcRowIdx >= 0 && rows[srcRowIdx].length === 1;
+    let adjIdx = insertRowIdx;
+    if (srcWasSole && srcRowIdx < insertRowIdx) adjIdx -= 1;
+    const moved = extractSlot(srcId);
+    adjIdx = Math.max(0, Math.min(adjIdx, (spec.rows || []).length));
+    spec.rows.splice(adjIdx, 0, [moved]);
+    spec.rows = reflowRows(spec.rows);
+    saveLayout();
+  }
+
+  function moveCardRow(srcId, delta) {
+    const rows = spec.rows || [];
+    const rIdx = rows.findIndex((r) => r.some((s) => s.chart_id === srcId));
+    if (rIdx < 0) return;
+    if (delta < 0) {
+      // If card shares its row, lift it into a new row right above; if alone, move it above the preceding row
+      insertAsNewRow(srcId, rows[rIdx].length > 1 ? rIdx : Math.max(0, rIdx - 1));
+    } else {
+      insertAsNewRow(srcId, rows[rIdx].length > 1 ? rIdx + 1 : Math.min(rows.length, rIdx + 2));
+    }
   }
 
   function moveToRowEnd(srcId, rIdx) {

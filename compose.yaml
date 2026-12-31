@@ -744,7 +744,7 @@ services:
       STUDIO_ENCRYPTION_KEY: ${STUDIO_ENCRYPTION_KEY:?set STUDIO_ENCRYPTION_KEY (scripts/gen-env.sh)}
       STUDIO_LINEAGE_SIGNING_KEY: ${STUDIO_LINEAGE_SIGNING_KEY:?set STUDIO_LINEAGE_SIGNING_KEY (scripts/gen-env.sh)}   # Spark/PyIceberg lineage keys (openlineage.py)
       POLDRIX_SUPERSET_SYNC_SECRET: ${POLDRIX_SUPERSET_SYNC_SECRET:?set POLDRIX_SUPERSET_SYNC_SECRET (scripts/gen-env.sh)}
-      REPORTS_ENGINE: ${REPORTS_ENGINE:-superset}
+      REPORTS_ENGINE: ${REPORTS_ENGINE:-native}
       OPS_CLIENT_SECRET: ${OPS_CLIENT_SECRET}            # creates workspaces for creators (quota-checked)
       RESEND_API_KEY: ${RESEND_API_KEY:-}   # outgoing mail (mailer.py; Keycloak gets the same): SMTP_* (any server), or RESEND_API_KEY alone for Resend's
       SMTP_HOST: ${SMTP_HOST:-}

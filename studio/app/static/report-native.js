@@ -2023,7 +2023,7 @@
         return { name: nm, value: Number(r[1]), _rawX: r[0], itemStyle: { color: c } };
       });
       const showLbls = p.show_labels !== false && p.show_values !== false;
-      const lblType = p.label_type || "key_percent";
+      const lblType = p.label_type || (p.show_legend === false ? "key_percent" : "percent");
       const lblFmt = (d) => {
         if (lblType === "key") return d.name;
         if (lblType === "value") return fmt(d.value);
@@ -5195,7 +5195,7 @@
       const donutVal = p.donut === false ? "0" : "1";
       document.getElementById("nr-f-donut").value = donutVal;
       document.querySelectorAll("#nr-seg-donut .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.donut === donutVal));
-      document.getElementById("nr-f-pie-lbl").value = p.label_type || "key_percent";
+      document.getElementById("nr-f-pie-lbl").value = p.label_type || (p.show_legend === false ? "key_percent" : "percent");
 
       // Axes & Scale
       document.getElementById("nr-f-xtitle").value = p.x_axis_title || "";
@@ -5300,7 +5300,7 @@
       document.querySelectorAll("#nr-seg-stack .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.stack === ""));
       document.getElementById("nr-f-donut").value = "1";
       document.querySelectorAll("#nr-seg-donut .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.donut === "1"));
-      document.getElementById("nr-f-pie-lbl").value = "key_percent";
+      document.getElementById("nr-f-pie-lbl").value = "percent";
       document.getElementById("nr-f-xtitle").value = "";
       document.getElementById("nr-f-ytitle").value = "";
       if (document.getElementById("nr-f-xfmt")) document.getElementById("nr-f-xfmt").value = "";

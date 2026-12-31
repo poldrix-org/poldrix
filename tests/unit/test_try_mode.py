@@ -58,6 +58,22 @@ def test_jupyterhub_config_local_ca_no_lazy_unpack():
     assert "getattr(c.DockerSpawner" not in src
 
 
+def test_jupyterhub_signs_in_through_the_evaluation_certificate():
+    """The hub calls Keycloak through curl, which reads no certificate variables: without ca_certs nobody can open a
+    notebook on a --try install. With a real certificate the setting must stay away."""
+    import ast
+    import types
+
+    src = (ROOT / "images" / "jupyterhub" / "jupyterhub_config.py").read_text(encoding="utf-8")
+    node = [n for n in ast.parse(src).body if isinstance(n, ast.If) and "http_request_kwargs" in ast.unparse(n)]
+    assert len(node) == 1
+    code = compile(ast.Module(body=node, type_ignores=[]), "jupyterhub_config.py", "exec")
+    for mode, expected in (("local", {"ca_certs": "/etc/poldrix-local-ca/ca-certificates.crt"}), (None, None)):
+        c = types.SimpleNamespace(GenericOAuthenticator=types.SimpleNamespace())
+        exec(code, {"c": c, "os": types.SimpleNamespace(environ={"POLDRIX_TLS_MODE": mode} if mode else {})})
+        assert getattr(c.GenericOAuthenticator, "http_request_kwargs", None) == expected
+
+
 def _ca(d: Path, **k):
     return local_ca.generate_local_ca("192-0-2-7.sslip.io", d, build_jvm=False, sync_volume=False, **k)
 

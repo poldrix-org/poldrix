@@ -145,6 +145,21 @@
   border-top-color: var(--nr-primary, var(--accent));
   background: color-mix(in srgb, var(--nr-primary, var(--accent)) 6%, transparent);
 }
+.nr-shell.nr-dragging-card .nr-page-tab:not(.active),
+.nr-shell.nr-dragging-card .nr-page-add {
+  outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+  outline-offset: -3px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--text);
+}
+.nr-page-tab.nr-drop-over,
+.nr-page-add.nr-drop-over {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: -2px !important;
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+  color: var(--accent) !important;
+  font-weight: 700;
+}
 .nr-page-tab-caret {
   display: inline-flex; align-items: center; justify-content: center;
   width: 18px; height: 18px; border-radius: 4px; font-size: 10px; opacity: .7;

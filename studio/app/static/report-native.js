@@ -652,6 +652,30 @@
     return pages;
   }
 
+  function moveChartToPage(cid, targetPageId) {
+    const idNum = Number(cid);
+    const pages = getPages().map((p) => ({ id: p.id, title: p.title, chart_ids: p.chart_ids.filter((x) => Number(x) !== idNum) }));
+    const target = pages.find((p) => p.id === targetPageId);
+    if (!target) return;
+    target.chart_ids.push(idNum);
+    if (editState && !editState.isNew && Number(editState.chartId) === idNum) closeDrawers(false);
+    const cName = (spec.charts && spec.charts[String(idNum)] && spec.charts[String(idNum)].name) || "Chart";
+    saveLayout({ pages });
+    toast(`Moved "${cName}" to "${target.title}"`);
+  }
+
+  function moveChartToNewPage(cid) {
+    const idNum = Number(cid);
+    const pages = getPages().map((p) => ({ id: p.id, title: p.title, chart_ids: p.chart_ids.filter((x) => Number(x) !== idNum) }));
+    const newId = "p" + (Date.now() % 100000);
+    const newTitle = `Page ${pages.length + 1}`;
+    pages.push({ id: newId, title: newTitle, chart_ids: [idNum] });
+    if (editState && !editState.isNew && Number(editState.chartId) === idNum) closeDrawers(false);
+    const cName = (spec.charts && spec.charts[String(idNum)] && spec.charts[String(idNum)].name) || "Chart";
+    saveLayout({ pages });
+    toast(`Moved "${cName}" to new page "${newTitle}"`);
+  }
+
   function renderPageBar() {
     const bar = document.getElementById("nr-page-bar");
     const tabsEl = document.getElementById("nr-page-tabs");
@@ -667,6 +691,7 @@
       const tab = document.createElement("button");
       tab.type = "button";
       tab.className = "nr-page-tab" + (isAct ? " active" : "");
+      tab.dataset.pageId = pg.id;
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-selected", String(isAct));
       const lbl = document.createElement("span");
@@ -681,6 +706,23 @@
       };
 
       if (canWrite) {
+        if (!isAct) {
+          tab.addEventListener("dragover", (e) => {
+            if (!editMode || dragChartId == null) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+            tab.classList.add("nr-drop-over");
+          });
+          tab.addEventListener("dragleave", () => tab.classList.remove("nr-drop-over"));
+          tab.addEventListener("drop", (e) => {
+            if (!editMode || dragChartId == null) return;
+            e.preventDefault();
+            e.stopPropagation();
+            tab.classList.remove("nr-drop-over");
+            moveChartToPage(dragChartId, pg.id);
+          });
+        }
         tab.ondblclick = (e) => {
           e.stopPropagation();
           startInlinePageRename(tab, lbl, pg);
@@ -775,7 +817,8 @@
     });
   }
 
-  document.getElementById("nr-page-add")?.addEventListener("click", async () => {
+  const pageAddBtn = document.getElementById("nr-page-add");
+  pageAddBtn?.addEventListener("click", async () => {
     const pages = getPages().map((p) => ({ id: p.id, title: p.title, chart_ids: p.chart_ids }));
     const newId = "p" + (Date.now() % 100000);
     const newTitle = `Page ${pages.length + 1}`;
@@ -785,6 +828,23 @@
     const actTab = document.querySelector(".nr-page-tab.active");
     if (actTab) startInlinePageRename(actTab, actTab.querySelector("span"), pages[pages.length - 1]);
   });
+  if (pageAddBtn && canWrite) {
+    pageAddBtn.addEventListener("dragover", (e) => {
+      if (!editMode || dragChartId == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      pageAddBtn.classList.add("nr-drop-over");
+    });
+    pageAddBtn.addEventListener("dragleave", () => pageAddBtn.classList.remove("nr-drop-over"));
+    pageAddBtn.addEventListener("drop", (e) => {
+      if (!editMode || dragChartId == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pageAddBtn.classList.remove("nr-drop-over");
+      moveChartToNewPage(dragChartId);
+    });
+  }
 
   // ── Canvas Rendering ──────────────────────────────────────────────────────
 
@@ -1071,6 +1131,12 @@
           if (curRowIdx >= 0 && (curRowIdx < (spec.rows || []).length - 1 || (spec.rows[curRowIdx] || []).length > 1)) {
             add("Move down a row", () => moveCardRow(chart.id, 1));
           }
+          const pages = ensureActivePage();
+          const otherPages = pages.filter((pg) => pg.id !== activePageId);
+          otherPages.forEach((pg) => {
+            add(`Move to "${pg.title}"`, () => moveChartToPage(chart.id, pg.id));
+          });
+          add("Move to new page", () => moveChartToNewPage(chart.id));
         }
         add("Duplicate", () => duplicateChart(chart.id));
         add("Delete", () => deleteChart(chart.id, chart.name), "danger");
@@ -2918,12 +2984,14 @@
       }
       dragChartId = cid;
       card.classList.add("is-dragging");
+      shell.classList.add("nr-dragging-card");
       document.getElementById("nr-canvas")?.classList.add("nr-dragging-card");
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", String(cid));
     });
     head.addEventListener("dragend", () => {
       dragChartId = null;
+      shell.classList.remove("nr-dragging-card");
       document.getElementById("nr-canvas")?.classList.remove("nr-dragging-card");
       document.querySelectorAll(".is-dragging, .is-drop-target, .nr-drop-over").forEach((el) => {
         el.classList.remove("is-dragging", "is-drop-target", "nr-drop-over");

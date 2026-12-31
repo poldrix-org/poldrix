@@ -228,6 +228,6 @@ TOUR = Tour(
              "expected to leave), and a <b>bar</b> by <code>age</code> with <b>SUM</b> of <code>predictions</code>. <b>Do this step for me</b> also "
              "puts the customers who really left beside them.",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
+             highlight='#nr-open-add, #nr-empty-add, #add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do, fabric="Power BI report"),
     ],
 )

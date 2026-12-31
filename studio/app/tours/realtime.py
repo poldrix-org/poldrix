@@ -233,7 +233,7 @@ TOUR = Tour(
              "on <code>rt.bikes</code> (e.g. a bar chart of <code>no_bikes</code> by <code>neighbourhood</code> and a table of bike points), "
              "then open <b>⋯ → Auto-refresh → 10 s</b>.",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart > summary, .bar-buttons details.item-menu > summary, form[action$="/reports"]',
+             highlight='#nr-open-add, #nr-empty-add, #add-chart > summary, .bar-buttons details.item-menu > summary, form[action$="/reports"]',
              snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do,
              fabric="Real-Time Dashboard"),
         Step("alert", "An alert",

@@ -507,13 +507,13 @@ TOUR = Tour(
              check=query_check, do=query_do, tools=("SQL endpoint", "SQL query"),
              fabric="SQL analytics endpoint, saved query"),
         Step("report", "Report on gold",
-             "Last, a <b>report</b> (Superset, querying as whoever looks at it). Create a report called "
+             "Last, a <b>report</b> (querying Trino directly as whoever looks at it). Create a report called "
              "<code>Sales (gold)</code> (+ New item → Report), then press <b>+ Add chart</b> (top bar) for at least <b>2 charts</b>: a <b>pie</b> on "
              "<code>gold.orderpriority</code> grouped by <code>order_priority</code>, and a <b>bar</b> on <code>gold.sales_products</code> by "
              "<code>product_category</code>. Set <b>Aggregate</b> to <b>COUNT</b> for both: they count rows, there's no number to add up. (The sample's location rows match "
              "no order, so region and segment come out empty: another thing the data quality pass tells you.)",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart > summary, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do,
+             highlight='#add-chart > summary, #nr-open-add, #nr-empty-add, form[action$="/reports"]', snippet=REPORT, snippet_label="Report title", check=report_check, do=report_do,
              tools=("Report",), fabric="Power BI report on the gold layer"),
     ],
 )

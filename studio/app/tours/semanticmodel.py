@@ -370,9 +370,9 @@ TOUR = Tour(
              where=model_page, highlight="#ask-c, #mb-save-view, #v-n, #mb-publish", snippet=[("View 1: Name", VIEWS[0]["name"]), ("View 2: Name", VIEWS[1]["name"]), ("Schema", SCHEMA)],
              check=publish_check, do=publish_do, fabric="(the model is what reports connect to)"),
         Step("report", "Report",
-             "Create a report called <code>Sales model</code> and add charts on the views in schema <code>model</code>: total sales by category (the <b>measure</b>, under <i>Of column</i>), "
+             "Create a report called <code>Sales model</code> and add charts on the views in schema <code>model</code>: total sales by category (pick the semantic model <b>measure</b> in the Chart Inspector), "
              "and year to date next to last year from <code>sales_over_time</code>. By ship date, some sales fall in 2025: the date table ends in 2024, so those have no year (NaN).",
              where=lambda ctx: f"/w/{{pid}}/report/{ctx.state['report_id']}" if ctx.state.get("report_id") else "/w/{pid}/new/report",
-             highlight='#add-chart, form[action$="/reports"]', check=report_check, do=report_do, fabric="Report: Total Sales by Category with Time Period"),
+             highlight='#nr-open-add, #nr-empty-add, #add-chart, form[action$="/reports"]', check=report_check, do=report_do, fabric="Report: Total Sales by Category with Time Period"),
     ],
 )

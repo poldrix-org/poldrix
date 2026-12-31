@@ -18,7 +18,7 @@ Poldrix is independent of Microsoft.
 | Warehouse, SQL endpoint | **Trino**, a catalog per lakehouse, every query checked for the calling person |
 | Notebooks, Spark | **JupyterHub**: a container per person with Spark, Iceberg, PyIceberg, DuckDB and the Trino client |
 | Data Factory | **Pipelines**: Studio's own queue and schedules, every run in its own container, as the workspace identity |
-| Power BI | **Superset**: every query runs as the viewer (per-person OAuth2 to Trino) |
+| Power BI | **Native Reports** in Studio (Apache ECharts directly on Trino, every query as the viewer); **Superset** kept as an opt-in fallback (`REPORTS_ENGINE=superset`) and for upgraded legacy reports |
 | Real-Time Intelligence | **Apache Kafka** eventstreams and a **RisingWave** eventhouse, streaming into the lakehouse |
 | Microsoft Purview | **Studio** governance (`studio/app/datagov.py`); **OpenMetadata** as an optional copy |
 | Fabric portal | **Studio** (`studio/`, FastAPI) behind one **Traefik** TLS edge, with **oauth2-proxy** for admin-only tools |
@@ -89,7 +89,7 @@ The routes are in `deploy/traefik-dynamic.yml`.
 | **Studio** | `https://<domain>` | Keycloak |
 | Apps | `https://app-<id>-<workspace>.<domain>`, an origin per app | Keycloak, through Studio |
 | Notebooks (JupyterHub) | `https://notebooks.<domain>` (`NOTEBOOKS_HOST`) | Keycloak |
-| Reports (Superset) | `https://reports.<domain>` (also inside Studio) | Keycloak |
+| Reports (legacy Superset, optional) | `https://reports.<domain>` (native reports run inside Studio at `/w/<id>/report/<rid>`) | Keycloak |
 | Kafka | `kafka.<domain>:9093`, `SASL_SSL` with `SCRAM-SHA-256` | a Kafka key per app |
 | Governance catalog (OpenMetadata, optional) | `https://governance.<domain>` | SSO, `poldrix-admins` |
 | MCP, REST API, command line | `https://<domain>/mcp`, `/api/rest/<tool>`, `/api/cli/poldrix.py` (described at `/api`) | personal access token |
@@ -174,8 +174,8 @@ Groups, Workspaces, Brands & Theme, Gateway, AI & Runtime, Platform policy) in t
 | SQL endpoint (automatic) | Trino `CREATE CATALOG <name>`, issued as `poldrix-ops` (the only identity OPA lets create catalogs) right after the person made the warehouse as themselves. The catalog-to-warehouse mapping goes to OPA's data (`opa-data`); Trino's service account gets `data_admin` and `security_admin` in the workspace. |
 | Explorer, SQL editor | Trino queries as the person, so OPA checks every one |
 | Notebook | stored with the workspace and shared by its members; opened in your own JupyterLab at `shared/<workspace>/` |
-| Report | Superset dashboards linked to the workspace, opened inside Studio |
-| Visualize (on a table) | a Superset *virtual* dataset `"<lakehouse>"."<schema>"."<table>"`, made once as the person |
+| Report | Native reports built into Studio (PostgreSQL spec + Apache ECharts directly on Trino as the viewer); legacy Superset dashboards also open inside Studio |
+| Visualize (on a table) | opens a new native report chart on `"<lakehouse>"."<schema>"."<table>"` (or a Superset virtual dataset when `REPORTS_ENGINE=superset`) |
 | Delete lakehouse or workspace | drops the SQL endpoint, purges the tables, deletes the warehouse or project; a workspace takes its dashboards, charts and datasets with it |
 
 Lakehouse names are global, because each is also a Trino catalog ([decision 0001](decisions/0001-tenancy-and-lakehouse-names.md)).
@@ -338,7 +338,30 @@ Pipelines are built in Studio on a canvas (`studio/app/pipelines.py`); Studio qu
   tables come in as copies (a notebook's Snippets → *Copy in from outside*; [decision
   0004](decisions/0004-external-tables-and-catalogs.md)).
 
-## Reports (Superset)
+## Reports (Native — default)
+
+Since `2027.01`, newly created reports use Studio's built-in **Native Reports** engine (`REPORTS_ENGINE=native`,
+default in `compose.yaml` and `studio/app/config.py`). Report layouts, pages, slicers, and chart specs live in
+Studio's PostgreSQL database (`studio/app/native_reports.py`) and render directly in the browser with Apache ECharts
+(`studio/app/static/report-native.js`).
+
+- **Permissions & data:** every chart executes directly against Trino (or a workspace semantic model) using the
+  signed-in viewer's own Keycloak bearer token. Lakekeeper, OpenFGA, and OPA row/column rules apply automatically with
+  no separate BI user sync or OAuth2 database authorization prompt.
+- **Authoring & interactivity:** 14 native chart types (big number, bar, horizontal bar, line, area, scatter, bubble,
+  pie, funnel, treemap, heatmap, pivot table, table, markdown/KPI text), a 0ms live Chart Inspector (number formatting
+  and decimals, X-axis formatting, grouping order, dual Y-axis, conditional formatting, reference lines), drag-and-drop
+  canvas with between-row drop zones, multi-page tabs (including dragging charts onto another page tab or `+`),
+  slicers, cross-filtering, drill-down, auto-refresh, and automatic workspace/brand theme inheritance.
+- **Subscriptions & lineage:** scheduled email reports render headless Chromium in the pipelines container against
+  Studio's native report view with a short-lived one-time per-recipient ticket; `metadata-sync` pushes native reports
+  and charts to OpenMetadata alongside any legacy Superset dashboards.
+- **Migration & fallback:** Superset dashboards upgraded from earlier releases keep opening seamlessly inside Studio.
+  Contributors can migrate any legacy report with **⋯ → Convert to Native** (or in batch with
+  `scripts/migrate_reports_to_native.py`). Set `REPORTS_ENGINE=superset` in `.env` if you want newly created reports to
+  use Superset instead.
+
+## Reports (Superset — legacy & opt-in fallback)
 
 - **Sign-in:** Keycloak. The Superset username is the Keycloak `sub`, so it matches the principal Trino takes from the
   token; people see their real names.
@@ -403,7 +426,7 @@ answers.
 - **Access:** platform admins only (the `sso` gate in Traefik); data access is governed by Lakekeeper and OPA anyway.
 - **Sync:** `metadata-sync` runs every 15 minutes (`METADATA_SYNC_INTERVAL`, in seconds) as the Keycloak service account `openmetadata-sync`, which OpenMetadata
   accepts as an admin. Each round it reads the lakehouses through Trino (with `describe` only: metadata, no data),
-  Superset's dashboards and Kafka topics (pipelines appear through lineage).
+  Studio's native reports, Superset's legacy dashboards and Kafka topics (pipelines appear through lineage).
 
 ## SQL databases
 

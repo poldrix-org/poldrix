@@ -6,7 +6,7 @@ description: Build and operate data workloads on Poldrix, a self-hosted data pla
 # Poldrix via MCP
 
 Poldrix is a self-hosted data platform: SeaweedFS + Iceberg (Lakekeeper) storage, Trino as the SQL endpoint,
-Spark notebooks (JupyterHub), pipelines (Studio runs each in its own container), Kafka + RisingWave for real-time, Superset reports,
+Spark notebooks (JupyterHub), pipelines (Studio runs each in its own container), Kafka + RisingWave for real-time, native reports (Apache ECharts directly on Trino),
 MLflow; governance is kept in Studio. Each organisation runs its own server: `<domain>` below is its
 address (the one in the MCP server's address below). Studio (`https://<domain>`) is the web UI; the MCP
 server at `https://<domain>/mcp` exposes the same operations as tools. **Every tool runs as the person
@@ -111,7 +111,7 @@ affiliated with Microsoft).
 | Spark job definition, streaming | a workspace .py run with Spark; `mode="streaming"` always on | `save_spark_job`, `start_streaming_job` |
 | Eventstream | Kafka topic; HTTP with a send-only key | `create_eventstream`, `send_events`, `start_sample`, `add_stream_source` |
 | Eventhouse / KQL | RisingWave streaming SQL (PostgreSQL), materialized views | `ingest_eventstream`, `eventhouse_sql`, `sink_to_lakehouse` |
-| Power BI report / RT dashboard | Superset dashboard | `create_report`, `add_chart`, `set_report_refresh` |
+| Power BI report / RT dashboard | Native Studio report | `create_report`, `add_chart`, `set_report_refresh` |
 | Activator | alert: SQL condition → webhook, email, pipeline, notebook; streaming alerts on events | `create_alert`, `save_streaming_alert` |
 | Semantic model | measures in Trino SQL; Apache Ossie YAML in/out (DAX translated) | `suggest_semantic_model`, `save_semantic_model`, `query_semantic_model` |
 | Data agent, user data functions | same (`fabric.functions` in Python) | `save_data_agent`, `ask_data_agent`, `save_functions`, `run_function` |

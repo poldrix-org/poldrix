@@ -207,7 +207,7 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
   - A ranking of many items: horizontal bars, sorted, the top N.
   - When something happens (weekday by hour): a heatmap.
   - Exact figures to look up: a plain table, below the charts that tell the story.
-- **No bars inside table cells** (Superset's *cell bars*, on by default). Each column is scaled to its own largest value,
+- **No bars inside table cells** (legacy Superset's *cell bars*, on by default; off by default in native reports). Each column is scaled to its own largest value,
   so 6% and 43% look alike and close values (88 to 95%) fill every cell. Turn them off (`"show_cell_bars": false`); a
   figure worth comparing gets its own chart. *guidance*
 - **A chart's title says what it shows,** with its unit and period ("Returned orders per month, % of orders shipped"), and a

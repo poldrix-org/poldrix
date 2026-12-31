@@ -7,7 +7,7 @@ formats (Apache Iceberg, Parquet) that any other tool can read.
 
 - **Lakehouse**: tables and files in object storage, one catalog, permissions per workspace, row and column security.
 - **Notebooks** (Spark, Python, SQL) and **pipelines** (schedules, triggers, copy jobs, dataflows without code).
-- **SQL endpoint** and **reports**: Trino for SQL from anything, Superset dashboards, semantic models.
+- **SQL endpoint** and **reports**: Trino for SQL from anything, native reports directly on Trino, semantic models.
 - **Real-time**: Kafka eventstreams and a streaming-SQL eventhouse, streaming into the lakehouse.
 - **Governance**: descriptions, glossary, certification, domains, lineage, data products, audit.
 - **Apps and agents**: Streamlit data apps, data agents, an MCP server for AI assistants, a REST API and command line.
@@ -72,7 +72,7 @@ Studio is then at `https://<domain>`; every other service is at `https://<servic
 | Warehouse, SQL endpoint | **Trino**, one catalog per lakehouse |
 | Notebooks, Spark | **JupyterHub**: a container per person with Spark, PyIceberg, DuckDB |
 | Data Factory | Pipelines queued, scheduled and started by **Studio**, each run in its own container as the workspace identity |
-| Power BI | **Superset**, every query as the viewer |
+| Power BI | **Native Reports** in Studio (Apache ECharts on Trino), every query as the viewer; Superset kept for legacy reports |
 | Real-Time Intelligence | **Apache Kafka** eventstreams and a **RisingWave** eventhouse |
 | Purview | Governance in **Studio**; **OpenMetadata** as an optional copy |
 | Fabric portal | **Studio** (FastAPI), behind one **Traefik** TLS edge |

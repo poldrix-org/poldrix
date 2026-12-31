@@ -1255,8 +1255,18 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
 
     # 1. Raw Table mode
     if viz_type == "table" and params.get("query_mode") == "raw":
-        cols = [str(c).strip() for c in (params.get("all_columns") or []) if str(c).strip()]
-        sel = ", ".join(_q(c) for c in cols) if cols else "*"
+        sel_parts: list[str] = []
+        cols: list[str] = []
+        for raw_c in (params.get("all_columns") or []):
+            if isinstance(raw_c, dict):
+                expr, lbl = _compile_dim(raw_c)
+                sel_parts.append(f"{expr} AS {_q(lbl)}")
+                cols.append(lbl)
+            elif str(raw_c).strip():
+                cname = str(raw_c).strip()
+                sel_parts.append(_q(cname))
+                cols.append(cname)
+        sel = ", ".join(sel_parts) if sel_parts else "*"
         orders = []
         for o in params.get("order_by_cols") or []:
             parsed = _parse_order_by_col(o)

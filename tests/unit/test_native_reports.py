@@ -862,3 +862,25 @@ def test_peer_review_round3_fixes(tmp_path, monkeypatch):
     om_sync.sync_round()
     assert seen_wf["reports"] == {"markDeletedDashboards": False, "markDeletedCharts": False}
     assert reconcile_called == []  # failed PUT skipped reconcile!
+
+
+def test_raw_table_adhoc_sql_column():
+    """Migrated Superset raw tables may contain SQL dict expressions in all_columns."""
+    compiled = nr.compile_chart_sql(
+        "wwi.gold.customer_360",
+        "table",
+        {
+            "query_mode": "raw",
+            "all_columns": [
+                "customer_name",
+                {
+                    "expressionType": "SQL",
+                    "label": "delivery_address",
+                    "sqlExpression": "concat_ws(', ', address_line_1, city)",
+                },
+            ],
+            "row_limit": 25,
+        },
+    )
+    assert '"customer_name", concat_ws(\', \', address_line_1, city) AS "delivery_address"' in compiled["sql"]
+    assert compiled["dimensions"] == ["customer_name", "delivery_address"]

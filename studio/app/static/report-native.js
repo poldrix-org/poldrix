@@ -1867,6 +1867,18 @@
     return data.length ? { silent: true, symbol: ["none", "none"], data } : undefined;
   }
 
+  function applySeriesOrder(items, orderList, nameFn = (x) => x) {
+    if (!Array.isArray(orderList) || !orderList.length) return items;
+    const rank = new Map(orderList.map((nm, i) => [String(nm), i]));
+    return items
+      .map((item, idx) => {
+        const key = String(nameFn(item));
+        return { item, idx, r: rank.has(key) ? rank.get(key) : (1e9 + idx) };
+      })
+      .sort((a, b) => a.r - b.r)
+      .map((x) => x.item);
+  }
+
   function buildEChartOption(chart, data) {
     const viz = chart.viz_type;
     const p = chart.params || {};
@@ -1900,7 +1912,10 @@
       } else {
         pieRows = pieRows.slice(0, lim);
       }
-      const seriesData = pieRows.map((r, i) => {
+      const orderedPieRows = (Array.isArray(p.series_order) && p.series_order.length)
+        ? applySeriesOrder(pieRows, p.series_order, (r) => (r[0] == null ? "(blank)" : String(r[0])))
+        : pieRows;
+      const seriesData = orderedPieRows.map((r, i) => {
         const nm = r[0] == null ? "(blank)" : String(r[0]);
         const c = seriesColorFor(nm, i, p);
         return { name: nm, value: Number(r[1]), _rawX: r[0], itemStyle: { color: c } };
@@ -1940,12 +1955,15 @@
 
     // 1b. Funnel (Conversion / Pipeline Stages; M7: skip null rows)
     if (viz === "funnel") {
-      const fData = rows
-        .filter((r) => r[1] != null && !isNaN(Number(r[1])))
-        .map((r, i) => {
-          const nm = r[0] == null ? "(blank)" : String(r[0]);
-          return { name: nm, value: Number(r[1]), _rawX: r[0], itemStyle: { color: seriesColorFor(nm, i, p) } };
-        });
+      const fRows = applySeriesOrder(
+        rows.filter((r) => r[1] != null && !isNaN(Number(r[1]))),
+        p.series_order,
+        (r) => (r[0] == null ? "(blank)" : String(r[0]))
+      );
+      const fData = fRows.map((r, i) => {
+        const nm = r[0] == null ? "(blank)" : String(r[0]);
+        return { name: nm, value: Number(r[1]), _rawX: r[0], itemStyle: { color: seriesColorFor(nm, i, p) } };
+      });
       const topVal = Math.max(...fData.map((d) => d.value), 1);
       const showLbls = p.show_values !== false;
       const leg = buildLegendOption(p, fData.length, mutedCol);
@@ -1966,7 +1984,7 @@
           left: "8%", right: leg._pos === "right" ? "26%" : "8%",
           top: leg._pos === "top" ? 36 : 12, bottom: leg._pos === "bottom" ? 36 : 12,
           minSize: "32%", maxSize: "100%",
-          sort: p.x_axis_sort_asc ? "none" : "descending",
+          sort: ((p.series_order && p.series_order.length) || p.x_axis_sort_asc) ? "none" : "descending",
           gap: 3,
           itemStyle: { borderColor: dark ? "#111827" : "#ffffff", borderWidth: 1.5, borderRadius: 4 },
           label: {
@@ -2043,12 +2061,12 @@
           groups.get(parent).push({ name: child, value: val, _rawX: r[0] });
         });
         let gi = 0;
-        for (const [parent, children] of groups.entries()) {
+        for (const [parent, children] of applySeriesOrder([...groups.entries()], p.series_order, ([k]) => k)) {
           const c = seriesColorFor(parent, gi++, p);
           treeData.push({ name: parent, _rawX: parent, itemStyle: { color: c }, children });
         }
       } else {
-        treeData = rows.map((r, i) => {
+        treeData = applySeriesOrder(rows, p.series_order, (r) => (r[0] == null ? "(blank)" : String(r[0]))).map((r, i) => {
           const nm = r[0] == null ? "(blank)" : String(r[0]);
           const val = Math.max(0, Number(r[1] || 0));
           totalVal += val;
@@ -2121,7 +2139,7 @@
 
       const sList = [];
       let gi = 0;
-      for (const [gName, pts] of groups.entries()) {
+      for (const [gName, pts] of applySeriesOrder([...groups.entries()], p.series_order, ([k]) => k)) {
         const col = seriesColorFor(gName, gi++, p);
         sList.push({
           name: gName,
@@ -2268,6 +2286,7 @@
         }
         keptSeries = seriesNames.slice().sort((a, b) => (totalsBySeries.get(b) || 0) - (totalsBySeries.get(a) || 0)).slice(0, sLim);
       }
+      keptSeries = applySeriesOrder(keptSeries, p.series_order);
       const entries = [...catMap.values()];
       rawCats = entries.map((x) => x.rawX);
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
@@ -2316,7 +2335,7 @@
       rawCats = rows.map((r) => dimCount ? r[0] : "");
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
       const dense = rawCats.length > 40;
-      const mIndices = cols.map((c, idx) => ({ name: c, idx })).slice(dimCount);
+      const mIndices = applySeriesOrder(cols.map((c, idx) => ({ name: c, idx })).slice(dimCount), p.series_order, (m) => m.name);
       const rowTotals = isPercent ? rows.map((r) =>
         mIndices.reduce((acc, m) => acc + Math.abs(Number(r[m.idx] || 0)), 0) || 1
       ) : null;
@@ -3609,24 +3628,100 @@
     const list = document.getElementById("nr-series-colors-list");
     if (!list || !editState) return;
     const v = document.getElementById("nr-f-viz").value;
+    const smode = document.getElementById("nr-f-smode") ? document.getElementById("nr-f-smode").value : "category";
     const data = editState.latestPreviewData;
-    let names = [];
-    if (v === "pie" && data && data.rows) {
-      names = data.rows.slice(0, 12).map((r) => String(r[0] == null ? "(blank)" : r[0]));
+    let rawNames = [];
+    if ((v === "pie" || v === "funnel" || v === "treemap") && data && data.rows) {
+      rawNames = [...new Set(data.rows.map((r) => String(r[0] == null ? "(blank)" : r[0])))].slice(0, 30);
+    } else if (v === "scatter" && smode === "xy" && data && data.dimensions && data.dimensions.length >= 2) {
+      rawNames = [...new Set((data.rows || []).map((r) => String(r[1] == null ? "(blank)" : r[1])))].slice(0, 30);
     } else if (data && data.dimensions && data.dimensions.length >= 2 && data.metrics && data.metrics.length === 1) {
-      names = [...new Set((data.rows || []).map((r) => String(r[1] == null ? "(blank)" : r[1])))].slice(0, 12);
+      rawNames = [...new Set((data.rows || []).map((r) => String(r[1] == null ? "(blank)" : r[1])))].slice(0, 30);
     } else if (editState.metricRows && editState.metricRows.length) {
-      names = editState.metricRows.map(metricDisplayName);
+      rawNames = editState.metricRows.map(metricDisplayName);
     }
+    const names = applySeriesOrder(rawNames, editState.seriesOrder);
     list.innerHTML = "";
+
+    const setOrder = (nextOrder) => {
+      editState.seriesOrder = nextOrder;
+      renderSeriesColorsUI();
+      updateAccordionBadges();
+      triggerLivePreview();
+    };
+
+    if (names.length > 1) {
+      const bar = document.createElement("div");
+      bar.className = "nr-series-order-bar";
+      const mkBtn = (label, title, onClick) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nr-series-order-btn";
+        b.textContent = label;
+        b.title = title;
+        b.onclick = onClick;
+        return b;
+      };
+      bar.append(
+        mkBtn("A→Z", "Sort groupings alphabetically", () => setOrder(names.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))),
+        mkBtn("Z→A", "Sort groupings reverse-alphabetically", () => setOrder(names.slice().sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" })))),
+        mkBtn("Reverse", "Flip current grouping order", () => setOrder(names.slice().reverse())),
+      );
+      if (editState.seriesOrder && editState.seriesOrder.length) {
+        bar.append(mkBtn("Reset", "Restore default order", () => setOrder([])));
+      }
+      list.append(bar);
+    }
+
     const pal = palette();
+    let dragFromIdx = -1;
     names.forEach((nm, idx) => {
       const sc = editState.seriesConfig[nm] || {};
       const curCol = sc.color || editState.labelColors[nm] || pal[idx % pal.length];
       const row = document.createElement("div");
       row.className = "nr-series-color-row";
+
+      if (names.length > 1) {
+        row.draggable = true;
+        row.addEventListener("dragstart", (e) => {
+          dragFromIdx = idx;
+          row.classList.add("is-dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(idx));
+          }
+        });
+        row.addEventListener("dragend", () => {
+          dragFromIdx = -1;
+          row.classList.remove("is-dragging");
+          list.querySelectorAll(".is-drop-over").forEach((el) => el.classList.remove("is-drop-over"));
+        });
+        row.addEventListener("dragover", (e) => {
+          if (dragFromIdx < 0 || dragFromIdx === idx) return;
+          e.preventDefault();
+          row.classList.add("is-drop-over");
+        });
+        row.addEventListener("dragleave", () => row.classList.remove("is-drop-over"));
+        row.addEventListener("drop", (e) => {
+          e.preventDefault();
+          row.classList.remove("is-drop-over");
+          if (dragFromIdx < 0 || dragFromIdx === idx) return;
+          const next = names.slice();
+          const [moved] = next.splice(dragFromIdx, 1);
+          next.splice(idx, 0, moved);
+          setOrder(next);
+        });
+      }
+
       const left = document.createElement("div");
       left.className = "nr-series-color-left";
+      if (names.length > 1) {
+        const grip = document.createElement("span");
+        grip.className = "nr-series-grip";
+        grip.textContent = "⋮⋮";
+        grip.title = "Drag to reorder";
+        left.append(grip);
+      }
       const sw = document.createElement("button");
       sw.type = "button";
       sw.className = "nr-swatch-btn";
@@ -3649,8 +3744,39 @@
       const txt = document.createElement("span");
       txt.className = "nr-series-color-name";
       txt.textContent = nm;
+      txt.title = nm;
       left.append(sw, txt);
       row.append(left);
+
+      const right = document.createElement("div");
+      right.className = "nr-series-color-right";
+      if (names.length > 1) {
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "nr-series-move-btn";
+        upBtn.textContent = "↑";
+        upBtn.title = "Move up";
+        upBtn.disabled = idx === 0;
+        upBtn.onclick = () => {
+          if (idx === 0) return;
+          const next = names.slice();
+          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+          setOrder(next);
+        };
+        const dnBtn = document.createElement("button");
+        dnBtn.type = "button";
+        dnBtn.className = "nr-series-move-btn";
+        dnBtn.textContent = "↓";
+        dnBtn.title = "Move down";
+        dnBtn.disabled = idx === names.length - 1;
+        dnBtn.onclick = () => {
+          if (idx >= names.length - 1) return;
+          const next = names.slice();
+          [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+          setOrder(next);
+        };
+        right.append(upBtn, dnBtn);
+      }
       if (sc.color || editState.labelColors[nm]) {
         const rst = document.createElement("button");
         rst.type = "button";
@@ -3664,8 +3790,9 @@
           updateAccordionBadges();
           triggerLivePreview();
         };
-        row.append(rst);
+        right.append(rst);
       }
+      if (right.childElementCount) row.append(right);
       list.append(row);
     });
   }
@@ -3844,7 +3971,8 @@
     if (bCol) {
       const leg = document.getElementById("nr-f-legend").value;
       const customCols = Object.values(editState.seriesConfig || {}).filter((s) => s && s.color).length;
-      bCol.textContent = [leg !== "auto" ? leg : "", customCols ? `${customCols} colors` : ""].filter(Boolean).join(" · ");
+      const hasOrder = Array.isArray(editState.seriesOrder) && editState.seriesOrder.length > 0;
+      bCol.textContent = [leg !== "auto" ? leg : "", hasOrder ? "ordered" : "", customCols ? `${customCols} colors` : ""].filter(Boolean).join(" · ");
     }
     const bRef = document.getElementById("nr-badge-reflines");
     if (bRef) bRef.textContent = editState.refLines.length ? String(editState.refLines.length) : "";
@@ -4549,6 +4677,12 @@
       }
       if (Object.keys(cleanLc).length) params.label_colors = cleanLc;
       else delete params.label_colors;
+
+      if (editState && Array.isArray(editState.seriesOrder) && editState.seriesOrder.length) {
+        params.series_order = editState.seriesOrder.slice();
+      } else {
+        delete params.series_order;
+      }
     }
 
     if (d3Fmt && d3Fmt !== "SMART_NUMBER") {
@@ -4803,6 +4937,7 @@
         extraAdhocFilters: parsedFilters.extraAdhoc,
         colConfigs: deepClone(p.column_config || {}),
         seriesConfig: deepClone(p.series_config || {}),
+        seriesOrder: Array.isArray(p.series_order) ? p.series_order.slice() : [],
         labelColors: deepClone(p.label_colors || {}),
         refLines: deepClone(p.reference_lines || []),
         condRules: deepClone(p.conditional_formatting || []),
@@ -4965,7 +5100,7 @@
         draftWidth: defSize.width, draftHeight: defSize.height,
         metricRows: [{ kind: "simple", agg: "SUM", col: "", origLabel: "" }],
         filterRows: [], extraAdhocFilters: [],
-        colConfigs: {}, seriesConfig: {}, labelColors: {}, refLines: [], condRules: [],
+        colConfigs: {}, seriesConfig: {}, seriesOrder: [], labelColors: {}, refLines: [], condRules: [],
         colInfo: { columns: [], measures: [] },
         previewTimer: null, previewAbort: null,
       };
@@ -5198,6 +5333,7 @@
         editState.filterRows = [];
         editState.extraAdhocFilters = [];
         editState.colConfigs = {};
+        editState.seriesOrder = [];
       }
       await populateColumns(e.target.value);
       triggerLivePreview();
@@ -5205,7 +5341,7 @@
 
     // Data tab inputs
     document.getElementById("nr-f-dim").addEventListener("change", () => { syncTemporalGrain(true); if (!nameTouched) suggestTitle(); triggerLivePreview(); });
-    document.getElementById("nr-f-dim2").addEventListener("change", () => { if (!nameTouched) suggestTitle(); triggerLivePreview(); });
+    document.getElementById("nr-f-dim2").addEventListener("change", () => { if (editState) editState.seriesOrder = []; if (!nameTouched) suggestTitle(); triggerLivePreview(); });
     document.getElementById("nr-f-grain").addEventListener("change", () => { syncTemporalGrain(false); triggerLivePreview(); });
     document.getElementById("nr-f-limit").addEventListener("input", triggerLivePreview);
     document.getElementById("nr-f-sort").addEventListener("change", triggerLivePreview);

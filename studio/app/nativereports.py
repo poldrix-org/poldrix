@@ -1692,7 +1692,7 @@ CONVERTIBLE_PARAM_KEYS = {
     "show_legend", "legendOrientation", "show_value", "show_values", "show_labels",
     "show_cell_bars", "show_totals", "show_metric_name",
     "subheader", "subtitle", "conditional_formatting", "column_config",
-    "series_config", "label_colors", "reference_lines",
+    "series_config", "series_order", "label_colors", "reference_lines",
     "compare_lag", "compare_suffix", "invert_delta_color", "kpi_target", "kpi_target_label",
     "ignore_cross_filters", "ignore_slicers", "drill_down", "pivot_heatmap",
     "gauge_min", "gauge_max", "gauge_target",

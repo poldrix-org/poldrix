@@ -309,7 +309,7 @@ def render(text: str, root: Path = ROOT, env: dict | None = None, cpus=None, tag
     if cpus is not None:
         vals["RISINGWAVE_CPUSET"] = cpuset(cpus)
         if memory:
-            vals.update(sizes.defaults(memory, len(list(cpus))))
+            vals.update(sizes.defaults(memory, len(list(cpus)), env.get("TRINO_MEM_LIMIT", "")))
     text = local_ca_trust(edge(tls(defaults(text, vals), env), env), env)
     out, in_configs, names, current = [], False, {}, None
     for line in text.split("\n"):

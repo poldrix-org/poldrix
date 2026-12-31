@@ -1,0 +1,14 @@
+[Unit]
+Description=poldrix: compressed swap in memory (zram)
+# Before Docker, so it's there when the stack starts (and goes after it at shutdown)
+Before=docker.service
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/poldrix-zram.sh start
+ExecStop=/usr/local/sbin/poldrix-zram.sh stop
+
+[Install]
+WantedBy=multi-user.target

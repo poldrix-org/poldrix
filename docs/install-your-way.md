@@ -15,7 +15,7 @@ Find your situation in the headings; everything not mentioned works as in instal
 
 | Situation | |
 |---|---|
-| ✅ A VM on Proxmox, VMware, Hyper-V, KVM | Any of them. 4 cores and 16 GB (the platform itself takes about 10; the rest is room for notebooks, pipelines and ML training). |
+| ✅ A VM on Proxmox, VMware, Hyper-V, KVM | Any of them. 4 cores and 16 GB (the platform itself takes about 10) for trying it out or a small team; 8 cores and 32 GB for real use. |
 | ✅ A cloud VM | AWS `m7i.xlarge`, Azure `D4s_v5`, Google Cloud `e2-standard-4` (all 4 vCPU and 16 GB), or any provider's equivalent. Open 80 and 443 (and 9093 if Kafka clients outside the server send events) in the provider's firewall or security group, not only on the server. |
 | ✅ Ubuntu 24.04 or 26.04 | The tested path: `scripts/setup-host.sh` installs Docker (`--auto-updates`: and nightly security updates). |
 | 🔧 Debian, RHEL, Rocky, AlmaLinux, another distribution | Install Docker Engine and the Compose plugin **from Docker's own repository** (docs.docker.com/engine/install: the distribution's own `docker` package is usually too old), plus `python3`, `openssl` and `curl`; add your user to the `docker` group; then `./poldrix setup`. `setup-host.sh` is Ubuntu-only, so set up the operating system's updates your usual way. With SELinux enforcing (RHEL family), Docker's own SELinux policy package is needed; this combination is less tested: run `./poldrix check` and tell us what it says. |

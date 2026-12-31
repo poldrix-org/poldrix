@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Compressed swap in memory on the stack's host (deploy/host/poldrix-zram.*): now and at every boot.
+#   scripts/install-zram.sh            # install + start
+#   scripts/install-zram.sh --remove   # off, and out again
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/lib/site.sh
+case "${1:-}" in
+  --remove)
+    on_host 'sudo systemctl disable --now poldrix-zram.service 2>/dev/null || true
+      sudo rm -f /etc/systemd/system/poldrix-zram.service /usr/local/sbin/poldrix-zram.sh
+      sudo systemctl daemon-reload; echo removed'
+    exit ;;
+  "") ;;
+  *) sed -n '3,5p' "$0"; exit 2 ;;
+esac
+to_host deploy/host/poldrix-zram.sh deploy/host/poldrix-zram.service /tmp/
+on_host 'set -e
+  if systemd-detect-virt --quiet --container; then echo "a container has no swap of its own: set it up on its host"; exit 1; fi
+  # (some cloud kernels keep the module in a package of its own)
+  if ! sudo modprobe zram 2>/dev/null && command -v apt-get >/dev/null; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || true
+  fi
+  sudo install -m 755 /tmp/poldrix-zram.sh /usr/local/sbin/poldrix-zram.sh
+  sudo install -m 644 /tmp/poldrix-zram.service /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable poldrix-zram.service >/dev/null 2>&1
+  sudo systemctl start poldrix-zram.service || { sudo journalctl -u poldrix-zram.service -n 3 -o cat; exit 1; }
+  sudo journalctl -u poldrix-zram.service -n 1 -o cat'

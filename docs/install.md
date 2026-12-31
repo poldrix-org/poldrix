@@ -27,7 +27,7 @@ bash scripts/setup-host.sh
 
 | | |
 |---|---|
-| A server | Linux (tested on Ubuntu 24.04 and 26.04), 4 cores or more, **16 GB of memory or more** (the platform itself takes about 10; the rest is room for notebooks, pipelines and ML training), **60 GB free for Docker plus your data (100 GB+ disk recommended)**. A VM is fine. |
+| A server | Linux (tested on Ubuntu 24.04 and 26.04), 4 cores or more, **16 GB of memory or more** (the platform itself takes about 10; 16 GB is for trying it out or a small team, 32 GB for real use), **60 GB free for Docker plus your data (100 GB+ disk recommended)**. A VM is fine. |
 | Docker | Docker Engine with the Compose plugin **2.23.1 or newer**; also `python3`, `openssl` and `curl`. On Ubuntu, `scripts/setup-host.sh` installs Docker and the tools (below). |
 | A domain | A name you control, e.g. `data.example.com`. Studio is served at `https://data.example.com`, every other service at `https://<service>.data.example.com`. |
 | DNS | An A record for the name **and** one for `*.` the name, both pointing at the server. |
@@ -59,7 +59,7 @@ Run `./poldrix setup` on the server itself, as a user that may use Docker. It as
 4. **Mail** (below): none, Resend, or any SMTP server.
 5. **AI** (optional): no Ollama or GPU server is required — press Enter to skip, then add Anthropic (Claude), OpenAI, or any OpenAI-compatible key in Studio (**Configuration › AI**), or point Claude Code / Claude Desktop / Cursor directly at Poldrix's 300+ MCP tools. If you do run an Ollama server on your network, you can supply its URL here.
 
-Then it checks the server and DNS, puts the firewall for people's code in place (it asks for your `sudo` password;
+Then it checks the server and DNS, puts the firewall for people's code in place (it asks for your `sudo` password, also for the [compressed swap](operate.md#sizing);
 [operate.md](operate.md#the-firewall-for-peoples-code)), starts the stack (the first start downloads the images:
 several GB) and waits until every part answers, typically 5 to 15 minutes. It ends with the address and the first
 admin's password. Without that firewall it doesn't start the stack: notebooks and pipeline runs would reach your

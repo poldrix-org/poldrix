@@ -213,17 +213,29 @@ two networks try the LAN, the host and the internet).
 ## Sizing
 
 The platform needs about 10 GB of memory when idle and settles there; notebooks, pipeline runs and Spark jobs take
-more while they run (each person's notebook server up to a few GB). 16 GB is comfortable for a team; more for heavy
-Spark work. Disk: the lakehouses' files plus about 20 GB for the images.
+more while they run (each person's notebook server up to a few GB). 16 GB is for trying it out or a small team; for real
+use by a team, with several Spark jobs, reports and open notebooks at once, take 32 GB (under such a load a 16 GB server
+stayed up, but about one in five SQL queries and reports failed; on 32 GB none did). Disk: the lakehouses' files plus about 20 GB for the images.
 
 The memory and CPU settings follow the server: every deploy works them out (`scripts/sizes.py`), and `./poldrix size` shows
 them with the reason for each. For example:
 
-| Server | SQL engine | Per notebook server | A run (at most) | All runs together |
-|---|---|---|---|---|
-| 16 GB, 4 cores | 3 GB | 2 GB | 3.5 GB (7) | 10.5 GB |
-| 32 GB, 8 cores | 6 GB | 4 GB | 4 GB (8) | 19 GB |
-| 64 GB, 16 cores | 12 GB | 8 GB | 8 GB (16) | 45 GB |
+| Server | SQL engine | One query (at most) | Per notebook server | A run (at most) | All runs together |
+|---|---|---|---|---|---|
+| 16 GB, 4 cores | 3 GB | 0.8 GB | 2 GB | 3.5 GB (7) | 10.5 GB |
+| 32 GB, 8 cores | 8 GB | 2.5 GB | 4 GB | 5 GB (8) | 20 GB |
+| 64 GB, 16 cores | 16 GB | 5 GB | 8 GB | 8 GB (16) | 41 GB |
+
+The 16 and 32 GB values were measured with 30 minutes of SQL, reports, Spark jobs and notebooks at once; larger servers
+follow from them. The sums are more than the server has, on purpose: runs seldom use all they may, and a run waits in the
+queue while the server is short of memory. From 8 GB for the SQL engine, large queries may write to disk while they run
+(`/tmp/spill` in Trino's container, until the disk is 90% full).
+
+**Compressed swap** (zram, `deploy/host/poldrix-zram.sh`): half the memory, 8 GB at most, holds what programs keep but
+don't touch, at about a third of its size and without writing to disk. A full server then slows down a little; without
+it the kernel stops someone's run. `./poldrix setup` and `scripts/setup-host.sh` put it in place, `./poldrix check` says
+whether it's on, `scripts/install-zram.sh` adds it to an existing server and `--remove` takes it out. Trino, Studio and
+the sign-in services never go to swap.
 
 A value in `.env` wins. Installations from before 2027.01 have the 16 GB values written there: `./poldrix size --apply`
 empties the ones that differ, so they follow the server from the next deploy on. After adding memory to the server,

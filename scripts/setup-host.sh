@@ -108,6 +108,8 @@ sudo docker ps --format '{{.Names}} {{.Status}}' | grep portainer_agent
 fi
 echo "docker $(sudo docker version --format '{{.Server.Version}}'), $(nproc) cores, $(awk '/MemTotal/ {printf "%d", $2 / 1048576 + 0.5}' /proc/meminfo) GB, $(df -h / | awk 'NR==2 {print $4}') free"
 REMOTE
+echo "── compressed swap in memory"
+"$(dirname "$0")/install-zram.sh" || echo "not in place: a full server stops people's runs instead of slowing down (scripts/install-zram.sh tries again)"
 if [ -z "$AUTO" ]; then
   : # (no reboot unless asked for: --auto-updates)
 elif on_host test -e /var/run/reboot-required && [ -z "$POLDRIX_HOST" ]; then

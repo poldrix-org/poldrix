@@ -44,7 +44,7 @@ for name, extra in {"dns": {"TLS_MODE": "dns:cloudflare", "CF_DNS_API_TOKEN": "x
 PY
 ok "every certificate mode renders and validates"
 
-docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning -s sh deploy/db-init.sh deploy/init.sh deploy/opa-policies*.sh deploy/host/poldrix-egress.sh
+docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning -s sh deploy/db-init.sh deploy/init.sh deploy/opa-policies*.sh deploy/host/poldrix-egress.sh deploy/host/poldrix-zram.sh
 docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning -s bash deploy/risingwave-run.sh
 shopt -s nullglob     # (upgrades/ may have no steps)
 docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" -S warning poldrix scripts/*.sh scripts/lib/*.sh upgrades/*.sh

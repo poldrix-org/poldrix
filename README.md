@@ -17,7 +17,7 @@ passkeys, your company's identity provider), and backs itself up, encrypted, to 
 
 ## Install
 
-You need a Linux server with 4 CPU cores and 16 GB of memory or more and 60 GB of free disk (100 GB recommended). On Ubuntu, `scripts/setup-host.sh` installs Docker (`--auto-updates` also sets up nightly security updates); elsewhere, install Docker Engine with Compose 2.23.1 or newer yourself.
+You need a Linux server with 4 CPU cores and 16 GB of memory or more (32 GB for real use by a team) and 60 GB of free disk (100 GB recommended). On Ubuntu, `scripts/setup-host.sh` installs Docker (`--auto-updates` also sets up nightly security updates); elsewhere, install Docker Engine with Compose 2.23.1 or newer yourself.
 
 ```bash
 git clone https://github.com/poldrix-org/poldrix.git poldrix && cd poldrix

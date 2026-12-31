@@ -513,6 +513,7 @@ setup() {
   if [ "$PROBLEMS" -gt 0 ]; then die "$PROBLEMS problem(s) above: fix them and run ./poldrix setup again (your answers are kept)"; fi
   [ -n "$NO_START" ] && { say "not started (--no-start): ./poldrix setup starts it"; return; }
   user_code_firewall
+  compressed_swap
 
   say "starting (the first time downloads the images: several GB)"
   local t0; t0=$(date +%s)
@@ -540,6 +541,15 @@ user_code_firewall() {
   fi
   egress_ensure || die "it isn't in place, so the stack doesn't start: people's notebooks and pipeline runs could reach your network and this server. Fix what the lines above say and run ./poldrix setup again (your answers are kept); on a host that keeps them off another way: --no-firewall"
   good "in place (deploy/host/poldrix-egress.sh; ./poldrix harden also checks it from the inside)"
+}
+
+# Compressed swap in memory: with it a full server slows down a little instead of the kernel stopping someone's run. Good
+# to have, so a kernel without it doesn't stop setup.
+compressed_swap() {
+  deploy/host/poldrix-zram.sh status 2>/dev/null && return
+  say "compressed swap in memory (scripts/install-zram.sh --remove takes it out)"
+  if POLDRIX_HOST='' POLDRIX_SITE='' scripts/install-zram.sh; then good "in place"
+  else warn "not in place: the platform runs, but a full server stops people's runs (scripts/install-zram.sh tries again)"; fi
 }
 
 checks() {
@@ -999,6 +1009,8 @@ case "${1:-help}" in
   check)
     [ -f .env ] || die "no .env yet: ./poldrix setup"
     checks
+    if deploy/host/poldrix-zram.sh status 2>/dev/null; then good "compressed swap in memory"
+    else warn "no compressed swap: a full server stops people's runs instead of slowing down (scripts/install-zram.sh)"; fi
     if [ "$PROBLEMS" -gt 0 ]; then die "$PROBLEMS problem(s)"; fi
     say "ok$( [ "$WARNINGS" -gt 0 ] && echo " ($WARNINGS warning(s))")" ;;
   help|-h|--help) sed -n '3,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; echo; echo "$FLAGS" ;;

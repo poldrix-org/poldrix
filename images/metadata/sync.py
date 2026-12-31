@@ -102,11 +102,14 @@ def _om_delete(h, path, entity_id, what):
     print(f"reconcile: removed {what} ({r.status_code})", flush=True)
 
 
-def reconcile(tok):
+def reconcile(tok, native_reports=None):
     import trino
     from confluent_kafka.admin import AdminClient
     import psycopg2
     h = {"Authorization": f"Bearer {tok}"}
+    # H8: Never reconcile dashboards/charts if native reports couldn't be read from Studio (avoids wiping OM metadata!)
+    if native_reports is None:
+        native_reports = _native_reports()
     # lakehouses = Trino catalogs the scanner can see
     conn = trino.dbapi.connect(host=f"trino.{DOMAIN}", port=443, http_scheme="https", user=sub_of(tok),
                                auth=trino.auth.JWTAuthentication(tok))
@@ -130,7 +133,7 @@ def reconcile(tok):
         dashboards = {str(i) for (i,) in c.fetchall()}
         c.execute("select id from slices")
         charts = {str(i) for (i,) in c.fetchall()}
-    for nr in _native_reports():
+    for nr in native_reports:
         dashboards.add(str(nr["id"]))
         for ch in nr.get("charts") or []:
             charts.add(f"native-{ch['id']}")
@@ -243,28 +246,30 @@ def dataset_tables(row) -> list[tuple]:
 
 
 def _native_reports() -> list[dict]:
-    """H8: Read native reports & charts metadata from Studio for OpenMetadata ingestion & lineage."""
+    """H8: Read native reports & charts metadata from Studio for OpenMetadata ingestion & lineage.
+    Raises RuntimeError if Studio does not answer cleanly so reconcile() is skipped rather than
+    hard-deleting OpenMetadata dashboards/charts during a brief Studio outage."""
     secret = os.environ.get("OPENMETADATA_SYNC_SECRET", "")
     if not secret:
-        return []
-    try:
-        r = requests.get("http://studio:8000/api/v1/internal/native-reports",
-                         headers={"X-Poldrix-Sync": secret}, timeout=20)
-        if r.ok:
-            return r.json().get("reports") or []
-    except Exception:
-        pass
-    return []
+        raise RuntimeError("OPENMETADATA_SYNC_SECRET is not set; cannot read native reports from Studio")
+    r = requests.get("http://studio:8000/api/v1/internal/native-reports",
+                     headers={"X-Poldrix-Sync": secret}, timeout=20)
+    if not r.ok:
+        raise RuntimeError(f"Studio native-reports endpoint answered {r.status_code}: {r.text[:160]}")
+    body = r.json()
+    if not isinstance(body, dict) or not isinstance(body.get("reports"), list):
+        raise RuntimeError("Studio native-reports endpoint returned an unexpected payload")
+    return body["reports"]
 
 
-def sync_native_reports(tok):
+def sync_native_reports(tok, native_reports: list[dict]):
     """H8: Register Poldrix Native Reports and their charts inside OpenMetadata's `reports` dashboard service."""
-    nrs = _native_reports()
-    if not nrs:
+    if not native_reports:
         return
     h = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
     created_d = created_c = 0
-    for nr in nrs:
+    for nr in native_reports:
+        report_url = f"https://{DOMAIN}/w/{nr['project_id']}/report/{nr['id']}"
         chart_fqns = []
         for ch in nr.get("charts") or []:
             cname = f"native-{ch['id']}"
@@ -272,7 +277,7 @@ def sync_native_reports(tok):
                 "name": cname,
                 "displayName": ch.get("name") or cname,
                 "service": "reports",
-                "sourceUrl": f"https://studio.{DOMAIN}/w/{nr['project_id']}/report/{nr['id']}",
+                "sourceUrl": report_url,
             })
             if r.ok:
                 created_c += 1
@@ -281,7 +286,7 @@ def sync_native_reports(tok):
             "name": str(nr["id"]),
             "displayName": nr.get("title") or f"Report {nr['id']}",
             "service": "reports",
-            "sourceUrl": f"https://studio.{DOMAIN}/w/{nr['project_id']}/report/{nr['id']}",
+            "sourceUrl": report_url,
             "charts": chart_fqns,
         })
         if rd.ok:
@@ -289,7 +294,7 @@ def sync_native_reports(tok):
     print(f"native reports: {created_d} dashboards, {created_c} charts synced to OpenMetadata", flush=True)
 
 
-def report_lineage(tok):
+def report_lineage(tok, native_reports: list[dict] | None = None):
     """table → report (dashboard) and table → chart edges, from Superset's own tables (every
     dashboard, laid out or not; physical or SQL datasets), by exact name; ours are marked, so
     edges for charts or datasets that changed are removed."""
@@ -321,7 +326,7 @@ def report_lineage(tok):
                 if e:
                     want.setdefault((kind, e), set()).add(t)
     # H8: Include native reports -> lakehouse tables lineage edges
-    for nr in _native_reports():
+    for nr in (native_reports if native_reports is not None else _native_reports()):
         d_id = entity_id("dashboards", f"reports.{nr['id']}")
         for ch in nr.get("charts") or []:
             tref = str(ch.get("table_ref") or "")
@@ -410,21 +415,24 @@ def sync_round():
         except Exception:
             print(f"{name}: FAILED", flush=True)
             traceback.print_exc()
+    native_reports = None
     try:
-        sync_native_reports(tok)
+        native_reports = _native_reports()
+        sync_native_reports(tok, native_reports)
     except Exception:
-        print("native reports sync: FAILED", flush=True)
+        print("native reports sync: FAILED (will skip reconcile to preserve OpenMetadata metadata)", flush=True)
         traceback.print_exc()
-    try:
-        report_lineage(tok)
-    except Exception:
-        print("report lineage: FAILED", flush=True)
-        traceback.print_exc()
-    try:
-        reconcile(tok)
-    except Exception:
-        print("reconcile: FAILED", flush=True)
-        traceback.print_exc()
+    if native_reports is not None:
+        try:
+            report_lineage(tok, native_reports)
+        except Exception:
+            print("report lineage: FAILED", flush=True)
+            traceback.print_exc()
+        try:
+            reconcile(tok, native_reports)
+        except Exception:
+            print("reconcile: FAILED", flush=True)
+            traceback.print_exc()
     try:
         search_cleanup(tok)
     except Exception:

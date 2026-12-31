@@ -628,6 +628,7 @@ def report_spec_for_ui(dash_id: int, pid: str) -> dict:
         "id": r["dashboard_id"],
         "project_id": r["project_id"],
         "title": r["title"],
+        "updated_at": r["updated_at"],
         "refresh_frequency": r["refresh_frequency"],
         "settings": r["settings"],
         "brand": brand_info,
@@ -775,6 +776,9 @@ def _q(ident: str) -> str:
     return '"' + s.replace('"', '""') + '"'
 
 
+_EXPR_HINT = "Subqueries and references to other tables aren't allowed in chart expressions; use a view or table instead."
+
+
 def _assert_safe_expr(expr: str, kind: str = "expression"):
     """M1: Validate SQL metric/dim/WHERE expressions via sqlglot AST so subqueries, (TABLE x),
     comment-injected FROM clauses, and multi-statements cannot bypass lineage/table scope."""
@@ -783,7 +787,7 @@ def _assert_safe_expr(expr: str, kind: str = "expression"):
     if not s:
         raise ApiError(f"Empty SQL {kind}.")
     if rpt.subquery_in({"sqlExpression": s}):
-        raise ApiError(rpt.SUBQUERY_HINT)
+        raise ApiError(_EXPR_HINT)
     wrapper = f"SELECT 1 FROM __poldrix_t WHERE ({s})" if kind == "filter" else f"SELECT ({s}) FROM __poldrix_t"
     try:
         parsed = sqlglot.parse(wrapper, read="trino")
@@ -795,11 +799,11 @@ def _assert_safe_expr(expr: str, kind: str = "expression"):
     # Ensure no extra SELECT/Subquery/Union/Values/Table outside our single sentinel FROM __poldrix_t
     tables = list(root.find_all(exp.Table))
     if len(tables) != 1 or tables[0].name != "__poldrix_t" or tables[0].db or tables[0].catalog:
-        raise ApiError(rpt.SUBQUERY_HINT)
+        raise ApiError(_EXPR_HINT)
     if any(True for _ in root.find_all(exp.Subquery)) or len(list(root.find_all(exp.Select))) != 1:
-        raise ApiError(rpt.SUBQUERY_HINT)
+        raise ApiError(_EXPR_HINT)
     if any(True for _ in root.find_all((exp.Union, exp.Command, exp.CTE))):
-        raise ApiError(rpt.SUBQUERY_HINT)
+        raise ApiError(_EXPR_HINT)
 
 
 def _lit(val: Any) -> str:
@@ -815,7 +819,9 @@ def _lit(val: Any) -> str:
 
 
 _ISO_DATE_ONLY = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-_ISO_TS_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?")
+_ISO_TS_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:\s*(Z|[+-]\d{2}:?\d{2}))?$"
+)
 _NUM_STR_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
 _NUM_TYPES = ("int", "bigint", "smallint", "tinyint", "double", "real", "float", "decimal", "numeric")
 
@@ -825,8 +831,14 @@ def _is_numeric_type(t: str) -> bool:
     return any(k in tl for k in _NUM_TYPES)
 
 
+def _is_temporal_type(t: str) -> bool:
+    tl = (t or "").lower()
+    return tl == "date" or tl.startswith("date") or "timestamp" in tl
+
+
 def _typed_lit(val: Any, col_type: str = "") -> str:
-    """B3: Emit a properly typed Trino/RisingWave SQL literal matching the target column's SQL type."""
+    """B3: Emit a properly typed Trino/RisingWave SQL literal matching the target column's SQL type,
+    preserving fractional seconds and timezone offsets on timestamps."""
     if val is None:
         return "NULL"
     tl = (col_type or "").lower()
@@ -854,7 +866,17 @@ def _typed_lit(val: Any, col_type: str = "") -> str:
         mt = _ISO_TS_RE.match(s)
         if mt:
             sec = mt.group(6) or "00"
-            return f"TIMESTAMP '{mt.group(1)}-{mt.group(2)}-{mt.group(3)} {mt.group(4)}:{mt.group(5)}:{sec}'"
+            frac = f".{mt.group(7)}" if mt.group(7) else ""
+            tz_raw = mt.group(8) or ""
+            tz = ""
+            if tz_raw:
+                if tz_raw.upper() == "Z":
+                    tz = "+00:00"
+                elif len(tz_raw) == 5 and ":" not in tz_raw:
+                    tz = f"{tz_raw[:3]}:{tz_raw[3:]}"
+                else:
+                    tz = tz_raw
+            return f"TIMESTAMP '{mt.group(1)}-{mt.group(2)}-{mt.group(3)} {mt.group(4)}:{mt.group(5)}:{sec}{frac}{tz}'"
         md = _ISO_DATE_ONLY.match(s)
         if md:
             return f"TIMESTAMP '{md.group(1)}-{md.group(2)}-{md.group(3)} 00:00:00'"
@@ -920,7 +942,9 @@ TIME_DRILL_CHAIN = ("P1Y", "P3M", "P1M", "P1D")
 
 
 def apply_drill(chart: dict, drill: list | None) -> tuple[dict, list[dict]]:
-    """H2: Safely apply viewer click-to-drill-down steps on the server (no write permission needed)."""
+    """H2 + B1: Safely apply viewer click-to-drill-down steps on the server.
+    NEVER trusts arbitrary column names from the request — derives the target column strictly
+    from the chart's own time axis or dim1->dim2 hierarchy."""
     if not drill or not isinstance(drill, list):
         return chart, []
     p = dict(chart.get("params") or {})
@@ -931,7 +955,6 @@ def apply_drill(chart: dict, drill: list | None) -> tuple[dict, list[dict]]:
     for step in drill[:4]:
         if not isinstance(step, dict):
             continue
-        col = str(step.get("col") or "").strip()
         val = step.get("val")
         cur_grain = str(p.get("time_grain_sqla") or "").strip()
         if cur_grain in TIME_DRILL_CHAIN and step.get("nextGrain") in TIME_DRILL_CHAIN:
@@ -939,11 +962,17 @@ def apply_drill(chart: dict, drill: list | None) -> tuple[dict, list[dict]]:
             expected_next = TIME_DRILL_CHAIN[min(idx + 1, len(TIME_DRILL_CHAIN) - 1)]
             if step.get("nextGrain") != expected_next:
                 continue
+            # B1: ALWAYS take the time column from the chart's own definition, ignoring step["col"]!
+            chart_time_col = p.get("x_axis") or p.get("granularity_sqla") or ((p.get("groupby") or [None])[0])
+            if isinstance(chart_time_col, dict):
+                chart_time_col = chart_time_col.get("column_name")
+            chart_time_col = str(chart_time_col or "").strip()
+            if not chart_time_col:
+                continue
             bounds = _period_bounds(str(val or ""), cur_grain)
             if not bounds:
                 continue
-            # Inclusive end date for DATE slicer consistency, or exact [start, end) via grain!
-            extra.append({"table": chart["table_ref"], "column": col, "op": "=", "value": str(val), "grain": cur_grain})
+            extra.append({"table": chart["table_ref"], "column": chart_time_col, "op": "=", "value": str(val), "grain": cur_grain})
             p["time_grain_sqla"] = expected_next
         else:
             # Category 2-level hierarchy: only allow drilling from chart's own dim1 -> dim2
@@ -954,7 +983,8 @@ def apply_drill(chart: dict, drill: list | None) -> tuple[dict, list[dict]]:
                 dim1 = dim1.get("column_name")
             if isinstance(dim2, dict):
                 dim2 = dim2.get("column_name")
-            if not dim1 or not dim2 or col != str(dim1):
+            req_col = str(step.get("col") or "").strip()
+            if not dim1 or not dim2 or (req_col and req_col != str(dim1)):
                 continue
             extra.append({"table": chart["table_ref"], "column": str(dim1), "op": "=", "value": val})
             if p.get("x_axis"):
@@ -1121,6 +1151,11 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
         val = ef.get("value")
         grain = str(ef.get("grain") or "").strip()
         ctype = col_types.get(col.lower(), "")
+        # Skip cross-table temporal filters when target table has same column name with a non-temporal type
+        if (grain in GRAIN_TO_UNIT or ef.get("value_type") == "date") and ctype and not _is_temporal_type(ctype):
+            if col not in skipped:
+                skipped.append(col)
+            continue
         col_sql = _q(col)
         if op in ("IN", "NOT IN"):
             vals = val if isinstance(val, list) else [val]
@@ -1593,8 +1628,9 @@ async def filter_values(user: User, pid: str, table_ref: str, column: str, limit
 
 
 async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
-                    extra_filters: list | None = None) -> tuple[str, bytes]:
-    """Export a native chart's data as CSV (M2 formula-safe + UTF-8 BOM via results.as_csv, M3 exact Decimals)."""
+                    extra_filters: list | None = None,
+                    drill: list | None = None) -> tuple[str, bytes]:
+    """Export a native chart's data as CSV (M2 formula-safe + UTF-8 BOM via results.as_csv, M3 exact Decimals, drilled)."""
     from . import dlp, reports as rpt, tenant
     from .services import Forbidden
     if not tenant.on("downloads"):
@@ -1602,7 +1638,7 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
     chart = get_chart(dash_id, chart_id)
     if chart is None:
         raise ApiError("That chart isn't on this report.")
-    res = await run_chart_query(user, pid, chart, extra_filters=extra_filters, keep_raw=True)
+    res = await run_chart_query(user, pid, chart, extra_filters=extra_filters, drill=drill, keep_raw=True)
     if res.get("error"):
         raise ApiError(res["error"])
     # DLP check for lakehouse tables (exact compiled SQL, per signed-in user)
@@ -1622,9 +1658,66 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
     return f"{safe_name}.csv", results.as_csv(headers, csv_rows)
 
 
+CONVERTIBLE_LAYOUT_TYPES = {"ROOT", "GRID", "ROW", "COLUMN", "HEADER", "CHART", "DIVIDER"}
+
+# H5: Explicit allowlist of Superset/Native chart param keys the native engine supports (or harmless display options).
+# Any other param key with a non-empty value (e.g. time_compare, rolling_type, contributionMode, percent_metrics,
+# resample_rule, timeseries_limit_metric) is refused explicitly so conversion NEVER silently alters numbers.
+CONVERTIBLE_PARAM_KEYS = {
+    # Query & data definition
+    "query_mode", "x_axis", "y_axis", "granularity_sqla", "time_grain_sqla",
+    "groupby", "groupbyRows", "groupbyColumns", "all_columns", "all_columns_x", "all_columns_y",
+    "metric", "metrics", "adhoc_filters", "row_limit", "series_limit",
+    "order_desc", "order_by_cols", "x_axis_sort", "x_axis_sort_asc",
+    "time_range", "aggregateFunction",
+    # Visual & formatting (supported by report-native.js)
+    "orientation", "stack", "stack_percent", "donut", "label_type", "other_bucket",
+    "logAxis", "log_axis", "truncateYAxis", "truncate_y_axis",
+    "y_axis_bounds", "y_min", "y_max", "y_axis_title", "x_axis_title",
+    "y_axis_2_title", "y_axis_2_format", "y2_min", "y2_max",
+    "y_axis_format", "number_format", "valueFormat", "currency_format",
+    "show_legend", "legendOrientation", "show_value", "show_values", "show_labels",
+    "show_cell_bars", "show_totals", "show_metric_name",
+    "subheader", "subtitle", "conditional_formatting", "column_config",
+    "series_config", "label_colors", "reference_lines",
+    "compare_lag", "compare_suffix", "invert_delta_color", "kpi_target", "kpi_target_label",
+    "ignore_cross_filters", "ignore_slicers", "drill_down", "pivot_heatmap",
+    "gauge_min", "gauge_max", "gauge_target",
+    "scatter_mode", "entity", "x_metric", "y_metric", "size_metric",
+    "markdown", "section_header",
+    # Harmless Superset display-only metadata (does not change data values)
+    "color_scheme", "linear_color_scheme", "rich_tooltip", "tooltip_time_format",
+    "x_axis_time_format", "x_axis_force_categorical", "markerEnabled", "markerSize",
+    "allow_render_html", "colOrder", "rowOrder", "sort_x_axis", "sort_y_axis",
+    "show_empty_columns", "table_timestamp_format", "header_font_size", "subheader_font_size",
+    "outerRadius", "innerRadius", "labels_outside", "show_labels_threshold",
+    "x_ticks_layout", "bottom_margin", "left_margin", "normalize_across", "xscale_interval", "yscale_interval",
+    "include_search", "page_length", "server_page_length", "order_bars", "show_controls", "only_total",
+    "zoomable", "minorTicks", "minorSplitLine", "y_axis_title_margin", "y_axis_title_position",
+    "x_axis_title_margin", "legendType", "legendMargin", "color_pn", "show_timestamp",
+}
+
+
+def _is_active_param(v: Any) -> bool:
+    if v is None or v is False or v == "" or v == [] or v == {}:
+        return False
+    return True
+
+
 def _validate_convertible(defn: dict) -> list[dict]:
-    """H5: Refuse unsupported Superset constructs explicitly instead of silently dropping them."""
+    """H5: Strict allowlist check — refuse unsupported layout nodes, chart types, time grains,
+    or analytical transforms explicitly instead of silently changing numbers or dropping content."""
     issues: list[str] = []
+
+    # 1. Check layout for unsupported content blocks (e.g. Superset MARKDOWN text blocks, TABS)
+    for k, node in (defn.get("layout") or {}).items():
+        if not isinstance(node, dict):
+            continue
+        ntype = str(node.get("type") or "").upper()
+        if ntype and ntype not in CONVERTIBLE_LAYOUT_TYPES:
+            issues.append(f'layout uses unsupported {ntype} block "{k}"')
+
+    # 2. Check each chart against supported viz types, grains, filters, and param allowlist
     for cname, spec in (defn.get("charts") or {}).items():
         viz = str(spec.get("type") or "")
         params = spec.get("params") or {}
@@ -1633,7 +1726,17 @@ def _validate_convertible(defn: dict) -> list[dict]:
             continue
         tr = str(params.get("time_range") or "").strip()
         if tr and tr.lower() != "no filter":
-            issues.append(f'chart "{cname}" uses Superset time range "{tr}" (set it to "No filter" or a WHERE filter first)')
+            issues.append(f'chart "{cname}" uses Superset time range "{tr}" (set to "No filter" or a WHERE filter first)')
+        grain = str(params.get("time_grain_sqla") or "").strip()
+        if grain and grain not in GRAIN_TO_UNIT:
+            issues.append(f'chart "{cname}" uses unsupported time grain "{grain}"')
+        agg_fn = str(params.get("aggregateFunction") or "").strip()
+        if agg_fn and agg_fn.lower() not in ("sum", ""):
+            issues.append(f'chart "{cname}" uses pivot aggregateFunction "{agg_fn}"')
+        # Strict allowlist check: refuse any non-empty param key not in CONVERTIBLE_PARAM_KEYS
+        unknown_keys = sorted(k for k, v in params.items() if k not in CONVERTIBLE_PARAM_KEYS and _is_active_param(v))
+        if unknown_keys:
+            issues.append(f'chart "{cname}" uses unsupported setting(s): {", ".join(unknown_keys)}')
         for f in (params.get("adhoc_filters") or []):
             if not isinstance(f, dict):
                 continue
@@ -1654,7 +1757,7 @@ def _validate_convertible(defn: dict) -> list[dict]:
         except ApiError as e:
             issues.append(f'chart "{cname}": {e}')
 
-    # Map Superset native_filter_configuration -> Native slicer shape (or refuse incompatible ones)
+    # 3. Map Superset native_filter_configuration -> Native slicer shape (or refuse incompatible ones)
     converted_filters: list[dict] = []
     for nf in ((defn.get("settings") or {}).get("filters") or []):
         if not isinstance(nf, dict):
@@ -1684,31 +1787,16 @@ def _validate_convertible(defn: dict) -> list[dict]:
     return converted_filters
 
 
-async def convert_from_superset(user: User, pid: str, dash_id: int, replace: bool = False) -> dict:
-    """Convert a legacy Superset report in this workspace to a Native Report atomically (H5 + M9).
-
-    - `replace=False` (default): creates a side-by-side "<Title> (Native)" copy so users can compare safely.
-    - `replace=True`: converts `dash_id` in-place inside one transaction (cannot be undone; preserves URL/shares/subs).
-    """
-    from . import reportdefs as rd, reports as rpt
-    row = next((r for r in rpt.linked(pid) if r["dashboard_id"] == int(dash_id)), None)
-    if row is None:
-        raise ApiError("This report isn't part of the workspace.")
-    if is_native(dash_id):
-        raise ApiError("This report is already a Native Report.")
-    got = await rpt._sync_answer({"report_export": [int(dash_id)]})
-    raw = ((got or {}).get("reports") or {}).get(str(dash_id))
-    if not raw:
-        raise ApiError("Could not read this report from Superset right now.")
-    defn = rd.text_of(raw)
+def convert_definition_atomic(pid: str, old_dash_id: int, base_title: str, created_by: str,
+                              created_at: float | None, defn: dict, replace: bool = False) -> dict:
+    """Shared atomic Superset-definition -> Native Report writer (used by web endpoint & CLI script)."""
+    from . import reports as rpt
     converted_filters = _validate_convertible(defn)
-
     _ensure_tables()
     now = db.now()
-    base_title = row["title"]
     existing_titles = {r["title"].lower() for r in rpt.linked(pid)}
     if replace:
-        new_id = int(dash_id)
+        new_id = int(old_dash_id)
         new_title = base_title
     else:
         cand = f"{base_title} (Native)"
@@ -1718,7 +1806,6 @@ async def convert_from_superset(user: User, pid: str, dash_id: int, replace: boo
             k += 1
         new_title = cand
 
-    # M9: Single atomic transaction so a failure halfway never leaves a partial report
     chart_ids_by_name: dict[str, int] = {}
     with db.conn() as c:
         if not replace:
@@ -1727,12 +1814,12 @@ async def convert_from_superset(user: User, pid: str, dash_id: int, replace: boo
             "insert or replace into native_reports "
             "(dashboard_id, project_id, title, settings_json, layout_json, css, created_by, created_at, updated_at) "
             "values (?,?,?,?,?,?,?,?,?)",
-            (new_id, pid, new_title, "{}", "{}", "", user.username, row.get("created_at") or now, now),
+            (new_id, pid, new_title, "{}", "{}", "", created_by or "migrator", created_at or now, now),
         )
         if not replace:
             c.execute(
                 "insert or ignore into reports (project_id, dashboard_id, title, created_by, created_at) values (?,?,?,?,?)",
-                (pid, new_id, new_title, user.username, now),
+                (pid, new_id, new_title, created_by or "migrator", now),
             )
         c.execute("delete from native_charts where dashboard_id=?", (new_id,))
         for cname, spec in (defn.get("charts") or {}).items():
@@ -1774,6 +1861,26 @@ async def convert_from_superset(user: User, pid: str, dash_id: int, replace: boo
         )
     place_charts(new_id)
     return {"dashboard_id": new_id, "title": new_title, "charts": len(chart_ids_by_name), "replaced": replace}
+
+
+async def convert_from_superset(user: User, pid: str, dash_id: int, replace: bool = False) -> dict:
+    """Convert a legacy Superset report in this workspace to a Native Report atomically (H5 + M9).
+
+    - `replace=False` (default): creates a side-by-side "<Title> (Native)" copy so users can compare safely.
+    - `replace=True`: converts `dash_id` in-place inside one transaction (cannot be undone; preserves URL/shares/subs).
+    """
+    from . import reportdefs as rd, reports as rpt
+    row = next((r for r in rpt.linked(pid) if r["dashboard_id"] == int(dash_id)), None)
+    if row is None:
+        raise ApiError("This report isn't part of the workspace.")
+    if is_native(dash_id):
+        raise ApiError("This report is already a Native Report.")
+    got = await rpt._sync_answer({"report_export": [int(dash_id)]})
+    raw = ((got or {}).get("reports") or {}).get(str(dash_id))
+    if not raw:
+        raise ApiError("Could not read this report from Superset right now.")
+    defn = rd.text_of(raw)
+    return convert_definition_atomic(pid, int(dash_id), row["title"], user.username, row.get("created_at"), defn, replace=replace)
 
 
 async def validate_chart_query(user: User, pid: str, table_ref: str, viz_type: str, params: dict) -> dict:

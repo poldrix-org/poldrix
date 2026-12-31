@@ -78,7 +78,7 @@
         <button type="submit" class="as-link">Convert to Native Report (side-by-side copy)</button>
       </form>
       <form method="post" action="/w/{{ ws['project-id'] }}/report/{{ dash_id }}/convert-native" style="margin:0"
-            data-confirm="Convert this report in place to a Native Report? Its URL, shares, folders, and subscriptions stay intact."
+            data-confirm="Convert this report in place to a Native Report? Its URL, shares, folders, and subscriptions stay intact. This can't be undone."
             data-confirm-yes="Convert in place" data-confirm-no="Cancel">
         <input type="hidden" name="mode" value="replace">
         <button type="submit" class="as-link">Convert to Native Report (in place)</button>

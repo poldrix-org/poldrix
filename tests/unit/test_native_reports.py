@@ -384,7 +384,7 @@ def test_peer_review_security_types_sqlglot_and_accuracy(fresh_db, monkeypatch):
         nr.compile_chart_sql("lh.dbo.t", "big_number_total", {
             "metric": {"expressionType": "SQL", "sqlExpression": "max(salary) FROM hr.pay.staff --", "label": "Leak"}
         })
-    with pytest.raises(ApiError, match="subquery|Invalid"):
+    with pytest.raises(ApiError, match="(?i)subquer|invalid"):
         nr.compile_chart_sql("lh.dbo.t", "big_number_total", {
             "metric": "count",
             "adhoc_filters": [{"expressionType": "SQL", "sqlExpression": "id IN (TABLE other_tbl)", "clause": "WHERE"}],
@@ -554,3 +554,124 @@ def test_compiled_sql_executes_accurately_on_real_sql_engine(fresh_db):
     assert len(raw3) == 3  # limit+1 detected truncation!
     kept3 = list(reversed(raw3[:c3["limit"]]))
     assert [(r[0].strftime("%Y-%m"), r[1]) for r in kept3] == [("2026-01", 350.0), ("2026-02", 400.0)]
+
+    # 4. Fix 4 (B3): Fractional seconds & timezone offsets preserved and match exact timestamp rows
+    con.execute("CREATE TABLE dbo.events (ts TIMESTAMP, label VARCHAR)")
+    con.execute("INSERT INTO dbo.events VALUES (TIMESTAMP '2026-01-01 10:00:00.123456', 'hit'), (TIMESTAMP '2026-01-01 10:00:00', 'miss')")
+    c4 = nr.compile_chart_sql(
+        "memory.dbo.events", "table",
+        {"query_mode": "raw", "all_columns": ["label"]},
+        extra_filters=[{"table": "memory.dbo.events", "column": "ts", "op": "=", "value": "2026-01-01T10:00:00.123456"}],
+        known_cols={"ts": "timestamp(6)", "label": "varchar"},
+    )
+    assert "TIMESTAMP '2026-01-01 10:00:00.123456'" in c4["sql"]
+    assert con.execute(c4["sql"]).fetchall() == [("hit",)]
+    assert nr._typed_lit("2026-01-01T10:00:00.500+02:00", "timestamp(3) with time zone") == "TIMESTAMP '2026-01-01 10:00:00.500+02:00'"
+    assert nr._typed_lit("2026-01-01T10:00:00.25Z", "timestamp with time zone") == "TIMESTAMP '2026-01-01 10:00:00.25+00:00'"
+
+
+def test_peer_review_round2_fixes(fresh_db, monkeypatch):
+    """Regression suite for all 4 required fixes + smaller items from reporting-peer-review2.md."""
+    import importlib.util
+    from pathlib import Path
+
+    # Fix 1 (B1): Temporal drill-down ignores arbitrary `col` from request and uses chart's own time axis
+    time_chart = {
+        "id": 7, "name": "Orders", "viz_type": "echarts_timeseries_line", "table_ref": "~eventhouse.public.t",
+        "params": {"x_axis": "order_date", "time_grain_sqla": "P1M", "drill_down": True, "metrics": ["count"]},
+    }
+    drilled, d_extra = nr.apply_drill(time_chart, [{"col": "birth_date", "val": "1980-05-01", "nextGrain": "P1D"}])
+    assert d_extra == [{"table": "~eventhouse.public.t", "column": "order_date", "op": "=", "value": "1980-05-01", "grain": "P1M"}]
+    compiled = nr.compile_chart_sql(
+        drilled["table_ref"], drilled["viz_type"], drilled["params"],
+        extra_filters=d_extra, known_cols={"order_date": "date", "birth_date": "date"},
+    )
+    assert "birth_date" not in compiled["sql"]
+    assert '"order_date" >= DATE \'1980-05-01\'' in compiled["sql"]
+
+    # Fix 2 (H8): OpenMetadata sync raises on Studio outage (never returns []) & uses https://<domain> (not studio.<domain>)
+    monkeypatch.setenv("POLDRIX_DOMAIN", "example.poldrix.org")
+    monkeypatch.setenv("OPENMETADATA_SYNC_SECRET", "sync-secret")
+    sync_path = Path(__file__).resolve().parents[2] / "images" / "metadata" / "sync.py"
+    spec = importlib.util.spec_from_file_location("poldrix_om_sync_test", sync_path)
+    om_sync = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(om_sync)
+
+    class _FailResp:
+        ok = False
+        status_code = 503
+        text = "starting up"
+    monkeypatch.setattr(om_sync.requests, "get", lambda *a, **k: _FailResp())
+    with pytest.raises(RuntimeError, match="503"):
+        om_sync._native_reports()
+
+    captured_puts = []
+    class _OkResp:
+        ok = True
+        status_code = 200
+    monkeypatch.setattr(om_sync.requests, "put", lambda url, **k: (captured_puts.append((url, k.get("json"))), _OkResp())[1])
+    om_sync.sync_native_reports("tok", [{"id": 100001, "project_id": "ws-1", "title": "Exec", "charts": [{"id": 5, "name": "KPI"}]}])
+    assert len(captured_puts) == 2
+    assert captured_puts[0][1]["sourceUrl"] == "https://example.poldrix.org/w/ws-1/report/100001"
+    assert captured_puts[1][1]["sourceUrl"] == "https://example.poldrix.org/w/ws-1/report/100001"
+
+    # Fix 3 (H5): Strict allowlist refuses unsupported transforms, unsupported grains, and MARKDOWN/TABS layout blocks
+    base_chart = {"type": "echarts_timeseries_line", "table": "lh.s.t", "params": {"x_axis": "d", "metrics": ["count"]}}
+    for bad_key, bad_val in (
+        ("time_compare", ["1 year ago"]),
+        ("rolling_type", "mean"),
+        ("contributionMode", "row"),
+        ("percent_metrics", ["count"]),
+        ("resample_rule", "1D"),
+        ("timeseries_limit_metric", "count"),
+        ("time_grain_sqla", "PT5M"),
+    ):
+        with pytest.raises(ApiError, match="unsupported"):
+            nr._validate_convertible({
+                "charts": {"C": {**base_chart, "params": {**base_chart["params"], bad_key: bad_val}}},
+                "layout": {}, "settings": {},
+            })
+    for bad_layout in ("MARKDOWN", "TABS"):
+        with pytest.raises(ApiError, match=bad_layout):
+            nr._validate_convertible({
+                "charts": {"C": base_chart},
+                "layout": {"NODE-1": {"type": bad_layout, "id": "NODE-1"}},
+                "settings": {},
+            })
+    # Clean chart with supported params passes!
+    assert nr._validate_convertible({
+        "charts": {"C": {**base_chart, "params": {**base_chart["params"], "time_grain_sqla": "P1M", "show_values": True}}},
+        "layout": {"ROOT_ID": {"type": "ROOT"}, "ROW-1": {"type": "ROW"}, "CHART-1": {"type": "CHART"}},
+        "settings": {},
+    }) == []
+
+    # Cross-table same column name with non-temporal type skips temporal filter cleanly instead of erroring
+    c_skip = nr.compile_chart_sql(
+        "lh.dbo.other", "big_number_total", {"metric": "count"},
+        extra_filters=[{"table": "lh.dbo.orders", "column": "period", "op": "=", "value": "2026-01-01T00:00:00", "grain": "P1M"}],
+        known_cols={"period": "varchar"},
+    )
+    assert "WHERE" not in c_skip["sql"]
+    assert c_skip["skipped_filters"] == ["period"]
+
+    # Drilled CSV exports drilled query
+    u = _user()
+    did = nr.create_report("ws-1", "DrillTest", u)
+    cid = nr.create_chart(did, "Rev", "echarts_timeseries_bar", "lh.dbo.deals", {
+        "x_axis": "region", "groupby": ["account"], "drill_down": True, "metrics": ["count"],
+    })
+    from app import dlp, services as svc, tenant
+    monkeypatch.setattr(tenant, "on", lambda k: True)
+    async def _no_dlp(*_a, **_kw): return None
+    monkeypatch.setattr(dlp, "check_download_now", _no_dlp)
+    seen_sql = []
+    async def _cap_sql(user, sql, catalog="", limit=1000):
+        seen_sql.append(sql)
+        return ["account", "count"], [["Acme", 3]]
+    monkeypatch.setattr(svc, "run_sql", _cap_sql)
+    async def _desc(user, *parts):
+        return [{"name": "region", "type": "varchar"}, {"name": "account", "type": "varchar"}]
+    monkeypatch.setattr(svc, "describe", _desc)
+    _, raw_csv = asyncio.run(nr.chart_csv(u, "ws-1", did, cid, drill=[{"col": "region", "val": "EMEA"}]))
+    assert '"region" = \'EMEA\'' in seen_sql[0]
+    assert "Acme,3" in raw_csv.decode("utf-8-sig")

@@ -722,26 +722,45 @@ async def native_chart_csv(request: Request, pid: str, dash_id: int, chart_id: i
     if chart is None:
         raise ApiError("That chart isn't on this report.")
     filters = None
+    drill = None
     if request.query_params.get("filters"):
         try:
             filters = json.loads(request.query_params["filters"])
         except ValueError:
             filters = None
+    if request.query_params.get("drill"):
+        try:
+            d = json.loads(request.query_params["drill"])
+            if isinstance(d, list):
+                drill = d
+        except ValueError:
+            drill = None
     filters = _restrict_shared_filters(dash_id, chart, filters, is_shared)
-    filename, data = await nr.chart_csv(user, data_pid, dash_id, chart_id, extra_filters=filters)
+    filename, data = await nr.chart_csv(user, data_pid, dash_id, chart_id, extra_filters=filters, drill=drill)
     return Response(content=data, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
 @router.put("/w/{pid}/report/{dash_id}/layout")
 async def native_save_layout(request: Request, pid: str, dash_id: int, user: User = Depends(current_user)):
-    """Save drag-and-drop / resize layout (`rows`) and/or dashboard `settings` (slicers, cross-filters, refresh)."""
+    """Save drag-and-drop / resize layout (`rows`) and/or dashboard `settings` (slicers, cross-filters, refresh).
+    Honors optional `expected_updated_at` for optimistic concurrency (M6)."""
     try:
         await _writer(user, pid)
         if not any(r["dashboard_id"] == dash_id for r in rpt.linked(pid)) or not nr.is_native(dash_id):
             raise ApiError("This report isn't part of the workspace.")
         body = await _asked(request)
         r = nr.get_report(dash_id)
+        exp_ts = body.get("expected_updated_at")
+        if exp_ts is not None and r.get("updated_at") is not None:
+            try:
+                if abs(float(exp_ts) - float(r["updated_at"])) > 1e-3:
+                    return JSONResponse(
+                        {"error": "Someone else updated this report — refresh to load their changes before saving."},
+                        status_code=409,
+                    )
+            except (ValueError, TypeError):
+                pass
         if isinstance(body.get("rows"), list):
             by_id = {c["id"]: c for c in r["charts"]}
             pos = {

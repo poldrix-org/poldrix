@@ -997,8 +997,12 @@
       if (canDownload && !isMd) {
         add("Export CSV", () => {
           const flt = activeFiltersFor(cid, chart);
-          const qs = flt.length ? `?filters=${encodeURIComponent(JSON.stringify(flt))}` : "";
-          window.location.href = `${baseUrl}/charts/${cid}/csv${qs}`;
+          const drl = drillState.get(cid) || [];
+          const qs = new URLSearchParams();
+          if (flt.length) qs.set("filters", JSON.stringify(flt));
+          if (drl.length) qs.set("drill", JSON.stringify(drl));
+          const q = qs.toString();
+          window.location.href = `${baseUrl}/charts/${cid}/csv${q ? "?" + q : ""}`;
         });
       }
       if (canWrite) {
@@ -1216,8 +1220,12 @@
   document.getElementById("nr-focus-csv")?.addEventListener("click", () => {
     if (!focusChart) return;
     const flt = activeFiltersFor(focusChart.id, focusChart);
-    const qs = flt.length ? `?filters=${encodeURIComponent(JSON.stringify(flt))}` : "";
-    window.location.href = `${baseUrl}/charts/${focusChart.id}/csv${qs}`;
+    const drl = drillState.get(String(focusChart.id)) || [];
+    const qs = new URLSearchParams();
+    if (flt.length) qs.set("filters", JSON.stringify(flt));
+    if (drl.length) qs.set("drill", JSON.stringify(drl));
+    const q = qs.toString();
+    window.location.href = `${baseUrl}/charts/${focusChart.id}/csv${q ? "?" + q : ""}`;
   });
 
   // ── Inline Card Title & Table Column Header Renaming ──────────────────────
@@ -2933,6 +2941,7 @@
 
   async function saveLayout(settingsPatch) {
     const payload = { rows: spec.rows };
+    if (spec.updated_at != null) payload.expected_updated_at = spec.updated_at;
     if (settingsPatch) payload.settings = settingsPatch;
     try {
       const r = await fetch(`${baseUrl}/layout`, {

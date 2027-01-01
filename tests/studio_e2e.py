@@ -6612,8 +6612,14 @@ def superset_csp(c: Ctx):
                                ("SQL Lab", f"{rep}/sqllab/", "text=Add a new tab"),
                                ("Studio's report page", f"{STUDIO}/w/{c.pid}/report/{c.dash_id}", "#nr-canvas[data-nr-ready=true]" if NATIVE else "iframe")):
             try:
-                pg.goto(url, wait_until="networkidle", timeout=90000)
-                (pg.locator(".ace_editor").or_(pg.locator(sel)) if name == "SQL Lab" else pg.locator(sel)).first.wait_for(timeout=60000)
+                for last in (False, True):                       # (twice: a container starting on this server cuts the browser's connections)
+                    try:
+                        pg.goto(url, wait_until="networkidle", timeout=90000)
+                        (pg.locator(".ace_editor").or_(pg.locator(sel)) if name == "SQL Lab" else pg.locator(sel)).first.wait_for(timeout=60000)
+                        break
+                    except Exception:                            # noqa: BLE001
+                        if last:
+                            raise
                 pg.wait_for_timeout(4000)
                 ok = True
             except Exception as e:                               # noqa: BLE001

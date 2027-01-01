@@ -15,5 +15,8 @@ Superset, Lakekeeper, OpenFGA, OpenMetadata) need no step: each runs its own at 
 
 ## The steps
 
-None yet: 2026.12.0 is the first release. A step a later release needs is added here, with what it does and how to
-check it went well.
+| Step | Since | Does | Check |
+|---|---|---|---|
+| `2027-01-compressed-swap.sh` | 2027.01.1 | adds compressed swap in memory (`scripts/install-zram.sh`) to a server set up before 2027.01.0. A server that can't have it (a container, a kernel without zram) is told so and the upgrade goes on; one where it was taken out with `--remove` stays without | `./poldrix check` says "compressed swap in memory" |
+
+A step a later release needs is added here, with what it does and how to check it went well.

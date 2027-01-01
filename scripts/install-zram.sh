@@ -11,10 +11,12 @@ case "${1:-}" in
     on_host 'sudo systemctl disable --now poldrix-zram.service 2>/dev/null || true
       sudo rm -f /etc/systemd/system/poldrix-zram.service /usr/local/sbin/poldrix-zram.sh
       sudo systemctl daemon-reload; echo removed'
+    mkdir -p .poldrix && touch .poldrix/no-zram      # (an upgrade doesn't put it back)
     exit ;;
   "") ;;
   *) sed -n '3,5p' "$0"; exit 2 ;;
 esac
+rm -f .poldrix/no-zram
 to_host deploy/host/poldrix-zram.sh deploy/host/poldrix-zram.service /tmp/
 on_host 'set -e
   if systemd-detect-virt --quiet --container; then echo "a container has no swap of its own: set it up on its host"; exit 1; fi

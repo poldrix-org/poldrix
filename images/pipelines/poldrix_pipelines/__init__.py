@@ -1811,6 +1811,12 @@ def _mysql_stop(conn, c, e) -> str | None:
     if not _seconds(conn) or not e.args or e.args[0] != 2013 or "timed out" not in str(e):
         return None
     said = f"it took longer than {_seconds(conn):,} seconds, the limit of this connection"
+    left = _mysql_kill(conn, c)
+    return f"{said}; it couldn't be stopped on the server and may still be running there ({left})" if left else said
+
+
+def _mysql_kill(conn, c) -> str:
+    """Ends a connection's statement on the server, from a second connection. Returns why it couldn't ("": done)."""
     try:
         k = _db_connect(conn)
         try:
@@ -1818,9 +1824,34 @@ def _mysql_stop(conn, c, e) -> str | None:
                 cur.execute(f"KILL {int(c.thread_id())}")
         finally:
             k.close()
-    except Exception as x:                                 # noqa: BLE001
-        return f"{said}; it couldn't be stopped on the server and may still be running there ({type(x).__name__})"
-    return said
+    except Exception as e:                                 # noqa: BLE001
+        return type(e).__name__
+    return ""
+
+
+@contextlib.contextmanager
+def _mysql_clock(conn, c, used: dict):
+    """Around each wait for rows of a copy: MySQL's own limit would go on counting while we write what was read, so we count the
+    waiting ourselves and end the query on the server once it's over the connection's seconds. used: {"seconds", "over"}."""
+    import threading
+
+    def end():
+        used["over"] = True
+        _mysql_kill(conn, c)
+    began = time.monotonic()
+    t = threading.Timer(max(0.01, _seconds(conn) - used["seconds"]), end)
+    t.daemon = True
+    t.start()
+    try:
+        yield
+    except Exception:
+        if not used["over"]:
+            raise
+    finally:
+        t.cancel()
+        used["seconds"] += time.monotonic() - began
+    if used["over"]:
+        raise Failure(f"reading took longer than {_seconds(conn):,} seconds, the limit of this connection: copy only what's new, or ask its workspace's admins")
 
 
 def _run_sql_on_db(context, token, step, label):
@@ -2428,15 +2459,19 @@ def _db_read(conn, sql, batch_rows=100_000, params=None, columns=False):
         import pymysql.cursors
         c = dbtls.mysql_connect(conn, host=conn["host"], port=conn["port"], database=conn["database"],
                                 user=conn["username"], password=conn["password"], connect_timeout=15,
-                                cursorclass=pymysql.cursors.SSCursor)
+                                cursorclass=pymysql.cursors.SSCursor, **({"read_timeout": _seconds(conn) + 30} if _seconds(conn) else {}))
         cur = c.cursor()
-        _mysql_limits(conn, cur)
+        cur.execute("SET SESSION net_write_timeout = 3600")     # (how long it waits for us while we write: 60 seconds otherwise)
     sql = _tagged(conn, sql)
+    used = {"seconds": 0.0, "over": False}
+    clock = (lambda: _mysql_clock(conn, c, used)) if conn["kind"] == "mysql" and _seconds(conn) else contextlib.nullcontext
     try:
-        cur.execute(sql, params) if params else cur.execute(sql)
+        with clock():
+            cur.execute(sql, params) if params else cur.execute(sql)
         cols = None
         while True:
-            rows = cur.fetchmany(batch_rows)
+            with clock():
+                rows = cur.fetchmany(batch_rows)
             if cols is None:
                 cols = [d[0] for d in cur.description]
                 if columns:

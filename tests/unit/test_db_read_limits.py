@@ -17,10 +17,11 @@ class Failure(Exception):
 
 
 def runner(*names, **around):
+    """These functions of the run's source (a decorator comes along)."""
     s = (DIR / "__init__.py").read_text()
     ns = {"contextlib": contextlib, "time": time, "Failure": Failure, **around}
     for n in ("_seconds", *names):
-        exec(re.search(rf"^def {n}\(.*?(?=^\S)", s, re.S | re.M).group(0), ns)         # noqa: S102
+        exec(re.search(rf"^(?:@\S+\n)?def {n}\(.*?(?=^\S)", s, re.S | re.M).group(0), ns)         # noqa: S102
     return ns
 
 
@@ -77,14 +78,14 @@ class Conn:
         self.closed = True
 
 
-def connected(monkeypatch, conns):
+def connected(monkeypatch, conns, *more):
     import sys
     asked = []
     tls = types.SimpleNamespace(mysql_connect=lambda conn, **kw: asked.append(kw) or conns.pop(0))
     monkeypatch.setitem(sys.modules, "poldrix_pipelines", types.SimpleNamespace(dbtls=tls))
     monkeypatch.setitem(sys.modules, "pymysql", types.ModuleType("pymysql"))
     monkeypatch.setitem(sys.modules, "pymysql.constants", types.SimpleNamespace(CLIENT=types.SimpleNamespace(MULTI_STATEMENTS=1)))
-    return runner("_db_connect", "_mysql_limits", "_mysql_stop"), asked
+    return runner("_db_connect", "_mysql_limits", "_mysql_stop", "_mysql_kill", *more), asked
 
 
 MY = {"kind": "mysql", "host": "h", "port": 3306, "database": "d", "username": "u", "password": "p"}
@@ -111,3 +112,56 @@ def test_a_mysql_statement_over_the_limit_is_ended_on_the_server(monkeypatch):
         dbscript.run("mysql", lambda: ns["_db_connect"](conn), ["UPDATE t SET a = 1"], stopped=lambda c, e: ns["_mysql_stop"](conn, c, e))
     assert second.sent[-1] == "KILL 42" and second.closed and first.closed
     assert ns["_mysql_stop"](conn, first, Exception(1064, "syntax")) is None
+
+
+def script():
+    spec = importlib.util.spec_from_file_location("dbscript_limits", DIR / "dbscript.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class NotSupportedError(Exception):
+    pass
+
+
+def test_an_error_in_a_batchs_later_statement_fails_the_step():
+    """The driver tells of it when the next result is asked for; it was taken for "no more results", and what came before it
+    was committed by a step that succeeded."""
+    did, ds = [], script()
+
+    class Batch(Conn):
+        commit = lambda self: did.append("commit")             # noqa: E731
+        rollback = lambda self: did.append("rollback")         # noqa: E731
+
+        def nextset(self):
+            if self.raises:
+                raise self.raises
+    c = Batch()
+    c.raises = Exception(1062, "Duplicate entry '2' for key 'PRIMARY'")
+    with pytest.raises(ds.ScriptError, match="Duplicate entry"):
+        ds.run("mysql", lambda: c, ["DELETE FROM t WHERE a = 1; INSERT INTO t VALUES (2)"])
+    assert did == ["rollback"]
+    did.clear()
+    c.raises = NotSupportedError("one result only")             # (a driver that can't: as before)
+    ds.run("mysql", lambda: c, ["DELETE FROM t"])
+    assert did == ["commit"]
+
+
+def test_a_mysql_copy_is_timed_by_its_reading(monkeypatch):
+    killed = Conn()
+    ns, _ = connected(monkeypatch, [killed], "_mysql_clock")
+    clock, conn, used = ns["_mysql_clock"], {**MY, "limits": {"seconds": 0.3}}, {"seconds": 0.0, "over": False}
+    for _ in range(3):
+        with clock(conn, Conn(), used):
+            pass
+        time.sleep(0.15)                                      # (written meanwhile: longer than the limit in all)
+    assert used["seconds"] < 0.1 and not used["over"] and killed.sent == []
+    with pytest.raises(ValueError, match="syntax"), clock(conn, Conn(), used):
+        raise ValueError("syntax")                            # (another error stays what it is)
+    with pytest.raises(Failure, match="reading took longer"), clock(conn, Conn(), used):
+        for _ in range(100):
+            time.sleep(0.05)
+            if killed.sent:
+                raise OSError("connection lost")
+    assert killed.sent[-1] == "KILL 42"

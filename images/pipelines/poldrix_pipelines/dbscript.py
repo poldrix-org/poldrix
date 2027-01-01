@@ -59,9 +59,11 @@ def _results(cur, cap: int):
         elif isinstance(cur.rowcount, int) and cur.rowcount > 0:
             changed += cur.rowcount
         try:
-            more = cur.nextset()
-        except Exception:                                  # noqa: BLE001 — (a driver without more results to give)
-            more = None
+            more = cur.nextset()                           # (a batch's later statements tell of their errors here)
+        except Exception as e:                             # noqa: BLE001
+            if not isinstance(e, (AttributeError, NotImplementedError)) and type(e).__name__ != "NotSupportedError":
+                raise
+            more = None                                    # (a driver without more results to give)
         if not more:
             return last, changed
 

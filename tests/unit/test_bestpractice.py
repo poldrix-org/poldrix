@@ -88,3 +88,15 @@ def test_the_score_counts_layout_and_names(monkeypatch):
     monkeypatch.setattr(productlife, "lines", lambda i: [{"state": "retired" if i == 2 else ""}])
     c = {x["check"]: x for x in run(bp.score("p-bp", items))["checks"]}
     assert (c["certified"]["passed"], c["certified"]["total"], c["certified"]["findings"]) == (0, 1, ["Orders isn't certified"])
+
+
+def test_what_counts_as_a_landing_pipeline():
+    step = lambda kind, **k: {"kind": kind, **k}                       # noqa: E731
+    lands = lambda name, *steps: bp._lands({"name": name, "steps": list(steps)})     # noqa: E731
+    assert lands("load", step("copy", target="bronze_erp.orders"))
+    assert lands("pl_bronze_web", step("notebook", notebook="land")) and lands("PL_Bronze_web", step("script", script="land.py"))
+    assert not lands("raw files", step("copy", target="Files/raw")) and not lands("pl_bronze_raw", step("copy", target="Files/raw"))
+    assert lands("pl_bronze_raw", step("copy", target="Files/raw"), step("notebook", notebook="land"))
+    assert not lands("pl_silver_orders", step("notebook", notebook="build"))
+    import json
+    assert lands("each", step("foreach", inner=json.dumps([step("copy", target="bronze_erp.x")])))

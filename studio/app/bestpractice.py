@@ -14,7 +14,6 @@ The score (score / domain_score) counts, per workspace:
   (reports, apps, data agents) named for people, in Title Case words ("Customer Book",
   not rpt_gold_customer_book).
 Each check is a share of what passes; the score is their mean (checks with nothing to count are left out)."""
-import json
 import re
 import time
 from urllib.parse import quote
@@ -182,6 +181,16 @@ def _ready_item(pid: str, x: dict) -> dict:
     return _table_item(pid, x["table"], "gov-about" if WHAT["description"] in x["missing"] else "gov-people", f"lacks {', '.join(x['missing'])}")
 
 
+def _lands(p: dict) -> bool:
+    """A pipeline that lands data in tables: it copies into a table, or (named pl_bronze_…) a notebook or script of it
+    does the landing. One that only copies files into the lakehouse's Files has no table to check yet."""
+    from . import pipelines as pl
+    steps = list(pl.all_steps(p["steps"]))
+    if any(s.get("kind") == "copy" and not (s.get("target") or "").startswith("Files/") for s in steps):
+        return True
+    return p["name"].lower().startswith("pl_bronze_") and any(s.get("kind") in ("notebook", "script") for s in steps)
+
+
 async def score(pid: str, items: list[dict] | None = None) -> dict:
     """{"score": 0-100 or None, "checks": [...]} of one workspace (items: items.workspace_items' list, else read)."""
     from . import (contracts, copyflags, datagov, forwarding, marks, pipelines as pl, products as pr, readiness, services as svc)
@@ -208,8 +217,8 @@ async def score(pid: str, items: list[dict] | None = None) -> dict:
     checks.append(_check("forwarding", f"Forwarding names retired within {FORWARDING_DAYS} days", len(fw) - len(old), len(fw),
                          [f"{n['old']} (forwarding to {n['moved_to']}): plan_retire_forwarding" for n in old],
                          [_item("table", n["old"], n["old"], f"/w/{pid}/lh/{n['old'].split('.', 1)[0]}", f"forwards to {n['moved_to']}", True) for n in old]))
-    landing = [p for p in pl.list_for(pid) if '"kind": "copy"' in json.dumps(p["steps"])]
-    noq = [p for p in landing if '"kind": "quality"' not in json.dumps(p["steps"])]
+    landing = [p for p in pl.list_for(pid) if _lands(p)]
+    noq = [p for p in landing if not any(s.get("kind") == "quality" for s in pl.all_steps(p["steps"]))]
     checks.append(_check("landing_quality", "Landing pipelines end with a quality step", len(landing) - len(noq), len(landing),
                          [f"{p['name']} has no quality step" for p in noq],
                          [_item("pipeline", p.get("id"), p["name"], f"/w/{pid}/pipelines/{p['id']}" if p.get("id") else None, members=True) for p in noq],

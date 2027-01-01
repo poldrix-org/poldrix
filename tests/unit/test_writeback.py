@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from app import apps, appactions, audit, db, groups, mailer, mcp_server as m, pipelines as pl, services as svc, udf, writeback as wb
+from app import approvals, apps, appactions, audit, db, groups, mailer, mcp_server as m, pipelines as pl, runs as rq, services as svc, udf, writeback as wb
 from app.auth import User
 from app.services import ApiError, Forbidden
 from support import repo_path
@@ -49,7 +49,7 @@ def who(name):
 @pytest.fixture
 def ws(monkeypatch):
     db.init()
-    for x in (audit, apps, pl, udf, groups):
+    for x in (audit, apps, pl, udf, groups, rq, approvals):
         x.init()
     for t in ("app_writebacks", "app_writeback_requests", "people_groups", "people_group_members"):
         db.x(f"delete from {t}")
@@ -75,7 +75,7 @@ def ws(monkeypatch):
 
     async def launch(p, user, values=None, trigger="", by="", **kw):
         ns.runs.append((p["name"], values, kw["tags"]))
-        return "run-1"
+        return a_run(f"run-{len(ns.runs)}")
 
     async def accounts(pid):
         return {f"{n}@example.com": (f"sub-{n}", r) for n, r in ROLE.items()}
@@ -89,6 +89,16 @@ def ws(monkeypatch):
     monkeypatch.setattr(mailer, "enabled", lambda: False)
     monkeypatch.setattr(apps, "_role", role)
     return ns
+
+
+def a_run(rid, status="STARTED"):
+    db.x("insert or replace into runs (id, pipeline_id, workspace_id, status, tags, created) values (?,1,?,?,'{}',?)", rid, PID, status, time.time())
+    return rid
+
+
+def ends(rid, status, error=""):
+    db.x("update runs set status=?, error=? where id=?", status, error or None, rid)
+    wb.run_ended(rid)
 
 
 def define(ws, name="approve", kind="function", target="erp.approve", by="alice", **k):
@@ -262,6 +272,43 @@ def test_a_pipeline_gets_the_rows_as_text_and_counts_as_started_by_who_asked(ws)
     name, values, tags = ws.runs[0]
     assert r["result"]["run_id"] == "run-1" and name == "post_journal"
     assert json.loads(values["rows"]) == ROWS and set(values) == {"rows", "idempotency_key"} and tags["poldrix/app-viewer"] == "bob"
+
+
+def test_a_pipelines_request_is_done_when_its_run_is(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    r = ask(ws, name="journal")
+    db.x("update app_writeback_requests set started_at=? where id=?", time.time() - 10 * wb.STALE, r["request_id"])
+    again = ask(ws, name="journal")                                          # (however long the run takes)
+    assert r["status"] == again["status"] == "running" and len(ws.runs) == 1
+    ends("run-1", "FAILURE", "ERP is down")
+    bad = wb.get(PID, r["request_id"])
+    assert bad["status"] == "failed" and "ERP is down" in bad["error"]
+    assert ask(ws, name="journal")["result"]["run_id"] == "run-2"             # (a failed one can be sent again with its key)
+    ends("run-1", "SUCCESS")                                                  # (the earlier run says nothing about it any more)
+    assert wb.get(PID, r["request_id"])["status"] == "running"
+    db.x("update runs set status='SUCCESS' where id='run-2'")                 # (Studio missed its end: whoever looks sees it)
+    assert ask(ws, name="journal")["status"] == "done" and len(ws.runs) == 2
+    said = [x["ok"] for x in db.q("select ok from audit where action='Wrote back from an app' and project_id=? order by id desc limit 2", PID)]
+    assert said == [1, 0]
+
+
+def test_a_run_that_pauses_or_is_rerun_takes_its_request_along(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    db.x("delete from approvals")
+    db.x("insert into approvals (run_id, project_id, pipeline_id, status, paused, paused_run) values ('run-1',?,1,'waiting',1,'run-1')", PID)
+    ends("run-1", "FAILURE", "paused")
+    assert wb.get(PID, rid)["status"] == "running"
+    db.x("update approvals set continued=?", a_run("run-b"))
+    assert wb.get(PID, rid)["run_id"] == "run-b"
+    ends("run-b", "FAILURE", "late")
+    assert wb.get(PID, rid)["status"] == "failed"
+    wb.goes_on("run-b", a_run("run-c"))                                       # (rerun from the failed step)
+    assert ask(ws, name="journal")["status"] == "running" and len(ws.runs) == 1
+    ends("run-c", "SUCCESS")
+    assert wb.get(PID, rid)["status"] == "done" and wb._answer(wb.get(PID, rid))["result"]["run_id"] == "run-c"
+    db.x("update app_writeback_requests set status='running', run_id='gone' where id=?", rid)
+    assert wb.get(PID, rid)["status"] == "unclear"
 
 
 def test_who_sees_a_request(ws):

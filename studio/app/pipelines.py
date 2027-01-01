@@ -2070,11 +2070,14 @@ async def continue_paused(pipeline: dict, run_id: str, user: User | None, tags: 
     steps, record = json.loads(old[0]["steps"]), json.loads(rec[0]["record"]) if rec else {}
     kept = kept_steps(steps, record)
     items = {n: r["items"] for n, r in failed_foreach(steps, record).items()}
-    return await launch(pipeline, user, None, trigger="approval", by=user.username if user else "the approval",
+    new = await launch(pipeline, user, None, trigger="approval", by=user.username if user else "the approval",
                         tags={"poldrix/continues": run_id, **(tags or {})},
                         resume={"run": run_id, "kept": {n: {"out": record[n].get("out") or {}, "vars": record[n].get("vars") or {}} for n in kept},
                                 **({"items": items} if items else {})},
                         frozen={"steps": steps, "params": json.loads(old[0]["params"] or "{}")})
+    from . import writeback
+    writeback.goes_on(run_id, new)
+    return new
 
 
 def run_people(run_id: str) -> tuple[str, str]:
@@ -2094,8 +2097,11 @@ async def rerun_failed(pipeline: dict, run_id: str, user: User) -> str:
         raise ApiError("Only a failed or canceled run can be continued.")
     r = resume_of(pipeline, run_id)
     declared = {x["name"] for x in pipeline["settings"]["parameters"]}
-    return await launch(pipeline, user, {k: v for k, v in r["params"].items() if k in declared}, extra=r["params"],
+    new = await launch(pipeline, user, {k: v for k, v in r["params"].items() if k in declared}, extra=r["params"],
                         tags={"poldrix/continues": run_id}, resume={"run": run_id, "kept": r["kept"], **({"items": r["items"]} if r.get("items") else {})})
+    from . import writeback
+    writeback.goes_on(run_id, new)                            # (what an app asked to write back with it)
+    return new
 
 
 def connection_key_ok(run_id: str, key: str) -> bool:

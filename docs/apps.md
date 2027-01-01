@@ -46,12 +46,14 @@ database itself: that stays in a function or pipeline of the team that owns the 
 - **Changed since**: when the function's file, the pipeline's steps or the write-back changed after somebody asked, it can only be rejected.
 - **AI assistants** can ask (`submit_app_writeback`), never approve. What they ask always waits for a person in Studio, also where the
   app's button works at once; then the person whose token it was may confirm it.
+- **Running**: a pipeline's write-back is `running` until its run ends (also while the run waits at an Approval step), then `done` or
+  `failed`. A function's answer comes at once.
 - **Unclear**: Studio stopped while it ran. Look at the source system, then run it again or close it.
 
 ```python
 if st.button("Approve selected"):
     r = poldrix_app.writeback("approve_invoices", rows, f"invoices-{batch_id}", note="Checked against the PO")
-    st.info({"waiting": "Sent for approval.", "done": "Written back."}.get(r["status"], r.get("error")))
+    st.info({"waiting": "Sent for approval.", "running": "The pipeline is writing it back.", "done": "Written back."}.get(r["status"], r.get("error")))
 ```
 
 ## Building an app

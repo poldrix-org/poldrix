@@ -393,6 +393,8 @@ async def delete_workspace(user: User, pid: str, ws_name: str):
     finder.forget_workspace(pid)
     retention.forget_workspace(pid)
     quality.forget_workspace(pid)
+    from . import tablebranch
+    tablebranch.forget_workspace(pid)
     scorecards.forget_workspace(pid)
     udf.forget_workspace(pid)
     from . import apps

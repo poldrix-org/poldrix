@@ -884,3 +884,47 @@ def test_raw_table_adhoc_sql_column():
     )
     assert '"customer_name", concat_ws(\', \', address_line_1, city) AS "delivery_address"' in compiled["sql"]
     assert compiled["dimensions"] == ["customer_name", "delivery_address"]
+
+
+def test_scatter_raw_high_density_and_publication_params():
+    """High-density raw scatter plots support up to MAX_SCATTER_ROWS (50k) without GROUP BY
+    and preserve publication craft params (canvas_theme, annotations, source_note, bounds)."""
+    params = {
+        "scatter_mode": "xy",
+        "scatter_raw": True,
+        "entity": "name",
+        "groupby": ["category"],
+        "x_metric": "event_year",
+        "y_metric": "mean_alt_km",
+        "row_limit": 50000,
+        "log_axis": True,
+        "x_min": 1956,
+        "x_max": 2028,
+        "y_min": 150,
+        "y_max": 50000,
+        "y_axis_suffix": " km",
+        "point_size": 2.8,
+        "point_opacity": 0.56,
+        "canvas_theme": "obsidian",
+        "source_note": "Source: GCAT",
+        "annotations": [{"x": 1958.21, "y": 2234.5, "label": "Vanguard I"}],
+    }
+    compiled = nr.compile_chart_sql("showcase.orbital.objects", "scatter", params)
+    assert "GROUP BY" not in compiled["sql"]
+    assert 'ORDER BY 3 ASC LIMIT 50001' in compiled["sql"]
+    assert compiled["limit"] == 50000
+    assert compiled["dimensions"] == ["name", "category"]
+    assert compiled["metrics"] == ["event_year", "mean_alt_km"]
+
+    # Non-scatter charts remain capped at MAX_ROWS (10,000)
+    bar = nr.compile_chart_sql("showcase.orbital.objects", "bar", {
+        "x_axis": "category", "metrics": ["count"], "row_limit": 50000,
+    })
+    assert bar["limit"] == nr.MAX_ROWS
+
+    # Converter allowlist preserves all publication scatter params
+    assert nr._validate_convertible({
+        "charts": {"S": {"type": "scatter", "table": "showcase.orbital.objects", "params": params}},
+        "layout": {},
+        "settings": {},
+    }) == []

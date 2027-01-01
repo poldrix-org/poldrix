@@ -972,8 +972,9 @@
     const p = chart.params || {};
     const isKpi = String(chart.viz_type || "").startsWith("big_number");
     const isSection = (chart.viz_type === "markdown" || chart.viz_type === "note") && !!p.section_header;
+    const isObsidian = p.canvas_theme === "obsidian";
     const card = document.createElement("section");
-    card.className = "nr-card" + (isDraft ? " is-editing is-draft" : "") + (isSection ? " is-section-header" : "");
+    card.className = "nr-card" + (isDraft ? " is-editing is-draft" : "") + (isSection ? " is-section-header" : "") + (isObsidian ? " nr-theme-obsidian" : "");
     card.dataset.chartId = String(cid);
     card.dataset.width = String(slot.width);
     card.dataset.height = String(slot.height);
@@ -1062,6 +1063,13 @@
     body.id = `nr-body-${cid}`;
     body.innerHTML = `<div class="nr-skel"></div>`;
     card.append(body);
+
+    if (p.source_note) {
+      const srcEl = document.createElement("div");
+      srcEl.className = "nr-card-source";
+      srcEl.textContent = String(p.source_note);
+      card.append(srcEl);
+    }
 
     if (canWrite) {
       if (!isDraft) wireCardDrag(card, head, cid);
@@ -1251,13 +1259,73 @@
 
   function exportChartPng(chart, inst) {
     if (!inst) return;
+    const p = chart.params || {};
+    const obsidian = p.canvas_theme === "obsidian";
     const card = document.querySelector(`.nr-card[data-chart-id="${chart.id}"]`) || shell;
-    const bg = getComputedStyle(card).backgroundColor || (isDark() ? "#1a2028" : "#ffffff");
-    const url = inst.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: bg });
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${String(chart.name || "chart").replace(/[^A-Za-z0-9._-]+/g, "_")}.png`;
-    a.click();
+    const bg = obsidian ? "#0B1020" : (getComputedStyle(card).backgroundColor || (isDark() ? "#1a2028" : "#ffffff"));
+    const darkBg = obsidian || isDark();
+    const titleCol = darkBg ? "#F8FAFC" : "#0F172A";
+    const subCol = darkBg ? "#CBD5E1" : "#475569";
+    const footCol = darkBg ? "#94A3B8" : "#64748B";
+    const title = String(chart.name || "").trim();
+    const subtitle = String(p.subtitle || p.subheader || "").trim();
+    const sourceNote = String(p.source_note || "").trim();
+
+    const chartUrl = inst.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: bg });
+    const filename = `${String(chart.name || "chart").replace(/[^A-Za-z0-9._-]+/g, "_")}.png`;
+    if (!title && !subtitle && !sourceNote) {
+      const a = document.createElement("a");
+      a.href = chartUrl;
+      a.download = filename;
+      a.click();
+      return;
+    }
+
+    // Publication-grade 2x PNG composite: title + subtitle + ECharts canvas + source footer
+    const img = new Image();
+    img.onload = () => {
+      const padX = 56, padTop = 48, padBot = sourceNote ? 46 : 28;
+      const titleH = title ? 44 : 0;
+      const subH = subtitle ? 34 : 0;
+      const headGap = (titleH || subH) ? 18 : 0;
+      const footH = sourceNote ? 30 : 0;
+      const W = img.width + padX * 2;
+      const H = padTop + titleH + subH + headGap + img.height + footH + padBot;
+      const cv = document.createElement("canvas");
+      cv.width = W;
+      cv.height = H;
+      const ctx = cv.getContext("2d");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+      let y = padTop;
+      if (title) {
+        ctx.fillStyle = titleCol;
+        ctx.font = '700 34px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.textBaseline = "top";
+        ctx.fillText(title, padX, y);
+        y += titleH;
+      }
+      if (subtitle) {
+        ctx.fillStyle = subCol;
+        ctx.font = '400 22px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.textBaseline = "top";
+        ctx.fillText(subtitle, padX, y);
+        y += subH;
+      }
+      y += headGap;
+      ctx.drawImage(img, padX, y);
+      if (sourceNote) {
+        ctx.fillStyle = footCol;
+        ctx.font = '400 18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.textBaseline = "bottom";
+        ctx.fillText(sourceNote, padX, H - 22);
+      }
+      const a = document.createElement("a");
+      a.href = cv.toDataURL("image/png");
+      a.download = filename;
+      a.click();
+    };
+    img.src = chartUrl;
   }
 
   // ── Focus Mode Modal ──────────────────────────────────────────────────────
@@ -1958,11 +2026,13 @@
         }
       } else if (rl.value !== "" && rl.value != null && !isNaN(Number(rl.value))) {
         const num = Number(rl.value);
+        const isX = rl.axis === "x" || (rl.axis !== "y" && isHoriz);
+        const txt = rl.label_only ? String(rl.label || "") : (rl.label ? `${rl.label} (${fmt(num)})` : fmt(num));
         data.push({
-          [isHoriz ? "xAxis" : "yAxis"]: num,
+          [isX ? "xAxis" : "yAxis"]: num,
           name: rl.label || "",
-          lineStyle: lstyle,
-          label: { ...baseLbl(col), formatter: rl.label ? `${rl.label} (${fmt(num)})` : fmt(num) },
+          lineStyle: { color: col, width: rl.width || 1.2, type: rl.style || "dashed", opacity: rl.opacity ?? 0.65 },
+          label: { ...baseLbl(col), position: rl.position || (isX ? "insideEndTop" : lblPos), formatter: txt },
         });
       }
     }
@@ -2206,8 +2276,13 @@
       };
     }
 
-    // 1e. True Numeric X-vs-Y & Bubble Scatter
+    // 1e. True Numeric X-vs-Y & Bubble Scatter (supports high-density large:true, log Y, ref bands & callouts)
     if ((viz === "scatter" || viz === "echarts_timeseries_scatter") && (p.scatter_mode === "xy" || (p.x_metric && p.y_metric))) {
+      const obsidian = p.canvas_theme === "obsidian";
+      const sDark = dark || obsidian;
+      const sText = obsidian ? "#E2E8F0" : textCol;
+      const sMuted = obsidian ? "#94A3B8" : mutedCol;
+      const sGrid = obsidian ? "rgba(148,163,184,0.13)" : gridLine;
       const dimCnt = dims.length;
       const xIdx = dimCnt;
       const yIdx = dimCnt + 1;
@@ -2216,14 +2291,19 @@
       const yName = p.y_axis_title || cols[yIdx] || "Y";
       const sName = sIdx >= 0 ? cols[sIdx] : "";
       const xFmt = makeFormatter(p.x_axis_format || (data.measure_formats && data.measure_formats[cols[xIdx]]) || "SMART_NUMBER");
-      const yFmt = fmt;
+      const ySuffix = p.y_axis_suffix ? String(p.y_axis_suffix) : "";
+      const yFmt = (v) => fmt(v) + ySuffix;
       const sFmt = sIdx >= 0 ? makeFormatter((data.measure_formats && data.measure_formats[cols[sIdx]]) || "SMART_NUMBER") : fmt;
+
+      const highDensity = rows.length > 500 || p.point_size != null;
+      const dotSize = Number(p.point_size || (rows.length > 5000 ? 2.6 : (rows.length > 500 ? 4.5 : 11)));
+      const dotOpacity = p.point_opacity != null ? Number(p.point_opacity) : (rows.length > 5000 ? 0.52 : (rows.length > 500 ? 0.72 : 0.82));
 
       const sVals = sIdx >= 0 ? rows.map((r) => Math.abs(Number(r[sIdx] || 0))) : [];
       const sMin = sVals.length ? Math.min(...sVals) : 0;
       const sMax = sVals.length ? Math.max(...sVals) : 1;
       const bubblePx = (v) => {
-        if (sIdx < 0) return 11;
+        if (sIdx < 0) return dotSize;
         if (sMax === sMin) return 18;
         const t = Math.sqrt(Math.max(0, (Math.abs(Number(v || 0)) - sMin) / (sMax - sMin)));
         return Math.round(10 + t * 30);
@@ -2235,35 +2315,142 @@
         const gKey = hasGroup ? String(r[1] == null ? "(blank)" : r[1]) : (yName || "Series");
         if (!groups.has(gKey)) groups.set(gKey, []);
         const entityVal = dimCnt >= 1 ? r[0] : "";
-        const pt = [Number(r[xIdx] || 0), Number(r[yIdx] || 0), sIdx >= 0 ? Number(r[sIdx] || 0) : 1];
-        groups.get(gKey).push({ value: pt, name: String(entityVal), _rawX: entityVal });
+        const xv = Number(r[xIdx] || 0), yv = Number(r[yIdx] || 0);
+        if ((p.logAxis || p.log_axis) && yv <= 0) return;
+        if (highDensity && sIdx < 0) {
+          groups.get(gKey).push([xv, yv, String(entityVal)]);
+        } else {
+          const pt = [xv, yv, sIdx >= 0 ? Number(r[sIdx] || 0) : 1];
+          groups.get(gKey).push({ value: pt, name: String(entityVal), _rawX: entityVal });
+        }
       });
+
+      const refMarkLine = buildMarkLine(p.reference_lines, false, yFmt, null, sDark);
+      const leaderLines = [];
+      const annData = [];
+      if (Array.isArray(p.annotations)) {
+        for (const a of p.annotations) {
+          if (!a || a.x == null || a.y == null) continue;
+          const col = a.color || (sDark ? "#F8FAFC" : "#0F172A");
+          const hasLeader = a.label_x != null && a.label_y != null;
+          const lblBox = {
+            show: true,
+            formatter: String(a.label || ""),
+            position: hasLeader ? (a.position || "top") : (a.position || "top"),
+            distance: hasLeader ? (a.distance ?? 4) : (a.distance ?? 10),
+            color: col,
+            backgroundColor: obsidian ? "rgba(11,16,32,0.92)" : (sDark ? "rgba(17,24,39,0.90)" : "rgba(255,255,255,0.94)"),
+            borderColor: a.color ? `${a.color}88` : sGrid,
+            borderWidth: 1,
+            borderRadius: 5,
+            padding: [5, 9],
+            fontSize: 11.5,
+            fontWeight: 600,
+            lineHeight: 16,
+          };
+          if (hasLeader) {
+            leaderLines.push([
+              { coord: [Number(a.x), Number(a.y)], symbol: "circle", symbolSize: 5.5, itemStyle: { color: col, borderColor: obsidian ? "#0B1020" : "#fff", borderWidth: 1.5 } },
+              { coord: [Number(a.label_x), Number(a.label_y)], symbol: "none", lineStyle: { color: col, width: 1.1, type: "solid", opacity: 0.78 } },
+            ]);
+            annData.push({
+              coord: [Number(a.label_x), Number(a.label_y)],
+              symbol: "circle",
+              symbolSize: 1,
+              itemStyle: { color: "transparent" },
+              label: lblBox,
+            });
+          } else {
+            annData.push({
+              coord: [Number(a.x), Number(a.y)],
+              symbol: "circle",
+              symbolSize: 6.5,
+              itemStyle: { color: col, borderColor: obsidian ? "#0B1020" : "#ffffff", borderWidth: 1.5 },
+              label: lblBox,
+            });
+          }
+        }
+      }
 
       const sList = [];
       let gi = 0;
       for (const [gName, pts] of applySeriesOrder([...groups.entries()], p.series_order, ([k]) => k)) {
         const col = seriesColorFor(gName, gi++, p);
-        sList.push({
+        const sCfg = (p.series_config && p.series_config[gName]) || {};
+        const op = sCfg.opacity != null ? Number(sCfg.opacity) : dotOpacity;
+        const sz = sCfg.size != null ? Number(sCfg.size) : dotSize;
+        // Use crisp anti-aliased circles up to 60k points (large:true switches ECharts to blocky rectangles)
+        const isLarge = highDensity && sIdx < 0 && pts.length > 60000;
+        const sObj = {
           name: gName,
           type: "scatter",
-          symbolSize: (val) => bubblePx(val[2]),
-          itemStyle: { color: col, opacity: 0.82, borderColor: dark ? "#111827" : "#ffffff", borderWidth: 1.5 },
-          emphasis: { scale: 1.18 },
-          label: (p.show_values || p.show_value) ? { show: true, position: "top", formatter: (d) => d.name, color: mutedCol, fontSize: 10.5 } : undefined,
-          labelLayout: { hideOverlap: true },
+          symbol: "circle",
+          large: isLarge,
+          progressive: 12000,
+          progressiveThreshold: 15000,
+          hoverLayerThreshold: 60000,
+          symbolSize: (sIdx >= 0) ? ((val) => bubblePx(val[2])) : sz,
+          itemStyle: {
+            color: col,
+            opacity: op,
+            borderColor: highDensity ? "transparent" : (sDark ? "#111827" : "#ffffff"),
+            borderWidth: highDensity ? 0 : 1.5,
+          },
+          emphasis: highDensity ? { disabled: true } : { scale: 1.18 },
+          label: (!highDensity && (p.show_values || p.show_value)) ? { show: true, position: "top", formatter: (d) => d.name, color: sMuted, fontSize: 10.5 } : undefined,
+          labelLayout: highDensity ? undefined : { hideOverlap: true },
           data: pts,
-        });
+        };
+        sList.push(sObj);
       }
-      const leg = buildLegendOption(p, sList.length, mutedCol);
+      // Dedicated silent overlay series for reference lines, leader connectors & callouts (always rendered crisp above all dots!)
+      if (refMarkLine || leaderLines.length || annData.length) {
+        const combinedLines = [];
+        if (refMarkLine && Array.isArray(refMarkLine.data)) combinedLines.push(...refMarkLine.data);
+        if (leaderLines.length) combinedLines.push(...leaderLines);
+        const overlay = {
+          name: "",
+          type: "scatter",
+          silent: true,
+          legendHoverLink: false,
+          tooltip: { show: false },
+          z: 10,
+          data: [],
+        };
+        if (combinedLines.length) {
+          overlay.markLine = { symbol: ["none", "none"], silent: true, animation: false, data: combinedLines };
+        }
+        if (annData.length) {
+          overlay.markPoint = { silent: true, animation: false, z: 12, data: annData };
+        }
+        sList.push(overlay);
+      }
+      const leg = buildLegendOption(p, sList.filter((s) => s.name).length, sText);
+      if (leg.show) {
+        leg.itemStyle = { opacity: 1 };
+      }
+      if (obsidian && leg.show) {
+        leg.textStyle = { color: "#E2E8F0", fontSize: 12.5, fontWeight: 500 };
+        leg.itemWidth = 10;
+        leg.itemHeight = 10;
+        leg.itemGap = 20;
+        leg.icon = "circle";
+      }
+      const isLogY = !!(p.logAxis || p.log_axis);
       return {
-        animationDuration: 320,
+        backgroundColor: obsidian ? "#0B1020" : undefined,
+        animationDuration: highDensity ? 0 : 320,
         color: colors,
         tooltip: {
           ...baseTooltip,
+          backgroundColor: obsidian ? "rgba(15,23,42,0.94)" : baseTooltip.backgroundColor,
+          borderColor: obsidian ? "#334155" : baseTooltip.borderColor,
+          textStyle: { color: obsidian ? "#F1F5F9" : baseTooltip.textStyle.color, fontSize: 12 },
           trigger: "item",
           formatter: (d) => {
             const v = d.value || [];
-            const lines = [`<b>${esc(d.name || d.seriesName)}</b>`];
+            const title = (highDensity && sIdx < 0 && v[2]) ? v[2] : (d.name || d.seriesName);
+            const lines = [`<b>${esc(title)}</b>`];
             if (hasGroup) lines.push(`${esc(humanize(dims[1]))}: <b>${esc(d.seriesName)}</b>`);
             lines.push(`${esc(xName)}: <b>${esc(xFmt(v[0]))}</b>`);
             lines.push(`${esc(yName)}: <b>${esc(yFmt(v[1]))}</b>`);
@@ -2272,18 +2459,32 @@
           },
         },
         legend: leg,
-        grid: { left: 24, right: leg._pos === "right" ? 112 : 18, top: leg._pos === "top" ? 32 : 16, bottom: (leg._pos === "bottom" ? 36 : 16) + 18, containLabel: true },
+        grid: { left: 34, right: leg._pos === "right" ? 130 : 28, top: leg._pos === "top" ? 44 : 20, bottom: (leg._pos === "bottom" ? 44 : 20) + 24, containLabel: true },
         xAxis: {
-          type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26,
-          nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
-          splitLine: { lineStyle: { color: gridLine } },
-          axisLabel: { color: mutedCol, fontSize: 11, formatter: (v) => xFmt(v) },
+          type: "value", scale: true,
+          min: p.x_min != null ? Number(p.x_min) : undefined,
+          max: p.x_max != null ? Number(p.x_max) : undefined,
+          name: xName, nameLocation: "middle", nameGap: 30,
+          nameTextStyle: { color: sMuted, fontSize: 12, fontWeight: 500 },
+          axisLine: { lineStyle: { color: sGrid } },
+          splitLine: { lineStyle: { color: sGrid } },
+          axisLabel: {
+            color: sMuted, fontSize: 11.5,
+            showMinLabel: p.x_min == null ? undefined : false,
+            showMaxLabel: p.x_max == null ? undefined : false,
+            formatter: (v) => xFmt(v),
+          },
         },
         yAxis: {
-          type: (p.logAxis || p.log_axis) ? "log" : "value", scale: true, name: yName, nameLocation: "middle", nameGap: 46,
-          nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
-          splitLine: { lineStyle: { color: gridLine } },
-          axisLabel: { color: mutedCol, fontSize: 11, formatter: (v) => yFmt(v) },
+          type: isLogY ? "log" : "value", scale: true,
+          min: p.y_min != null ? Number(p.y_min) : undefined,
+          max: p.y_max != null ? Number(p.y_max) : undefined,
+          name: yName, nameLocation: "middle", nameGap: 74,
+          nameTextStyle: { color: sMuted, fontSize: 12, fontWeight: 500 },
+          axisLine: { lineStyle: { color: sGrid } },
+          splitLine: { lineStyle: { color: sGrid } },
+          minorSplitLine: isLogY ? { show: true, lineStyle: { color: obsidian ? "rgba(148,163,184,0.055)" : "rgba(148,163,184,0.08)" } } : undefined,
+          axisLabel: { color: sMuted, fontSize: 11.5, formatter: (v) => yFmt(v) },
         },
         series: sList,
       };

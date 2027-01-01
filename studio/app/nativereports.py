@@ -28,6 +28,7 @@ from .services import ApiError
 
 NATIVE_ID_START = 100001
 MAX_ROWS = 10000
+MAX_SCATTER_ROWS = 50000
 MAX_CHARTS = 100
 
 GRAIN_TO_UNIT = {
@@ -1250,7 +1251,8 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
             parsed_lim = int(raw_lim)
         except (ValueError, TypeError):
             raise ApiError("row_limit must be a whole number.")
-    limit = max(1, min(parsed_lim, MAX_ROWS))
+    max_lim = MAX_SCATTER_ROWS if viz_type in ("scatter", "echarts_timeseries_scatter") else MAX_ROWS
+    limit = max(1, min(parsed_lim, max_lim))
     fetch_limit = limit + 1  # H9: request +1 row to detect truncation honestly
 
     # 1. Raw Table mode
@@ -1405,6 +1407,18 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
             dims.append(_compile_dim(g))
         xm = params.get("x_metric") or (params.get("metrics") or [None])[0] or "count"
         ym = params.get("y_metric") or (params.get("metrics")[1] if len(params.get("metrics") or []) > 1 else xm)
+        if params.get("scatter_raw"):
+            # Row-level high-density scatter: select raw numeric columns without GROUP BY
+            raw_cols = [xm, ym]
+            if params.get("size_metric"):
+                raw_cols.append(params["size_metric"])
+            compiled_raw = [_compile_dim(c) for c in raw_cols]
+            sel_parts = [f"{e} AS {_q(lbl)}" for e, lbl in dims] + [f"{e} AS {_q(lbl)}" for e, lbl in compiled_raw]
+            order_idx = len(dims) + 1  # order by X ASC for deterministic chronological plots
+            sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql} ORDER BY {order_idx} ASC LIMIT {fetch_limit}"
+            return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
+                    "dimensions": [lbl for _, lbl in dims], "metrics": [lbl for _, lbl in compiled_raw],
+                    "measure_formats": {}, "skipped_filters": skipped_filters}
         raw_ms = [xm, ym]
         if params.get("size_metric"):
             raw_ms.append(params["size_metric"])
@@ -1693,17 +1707,17 @@ CONVERTIBLE_PARAM_KEYS = {
     # Visual & formatting (supported by report-native.js)
     "orientation", "stack", "stack_percent", "donut", "label_type", "other_bucket",
     "logAxis", "log_axis", "truncateYAxis", "truncate_y_axis",
-    "y_axis_bounds", "y_min", "y_max", "y_axis_title", "x_axis_title", "x_axis_format",
+    "y_axis_bounds", "y_min", "y_max", "x_min", "x_max", "y_axis_title", "x_axis_title", "x_axis_format", "y_axis_suffix",
     "y_axis_2_title", "y_axis_2_format", "y2_min", "y2_max",
     "y_axis_format", "number_format", "valueFormat", "currency_format",
     "show_legend", "legendOrientation", "show_value", "show_values", "show_labels",
     "show_cell_bars", "show_totals", "show_metric_name",
-    "subheader", "subtitle", "conditional_formatting", "column_config",
-    "series_config", "series_order", "label_colors", "reference_lines",
+    "subheader", "subtitle", "source_note", "canvas_theme", "conditional_formatting", "column_config",
+    "series_config", "series_order", "label_colors", "reference_lines", "annotations",
     "compare_lag", "compare_suffix", "invert_delta_color", "kpi_target", "kpi_target_label",
     "ignore_cross_filters", "ignore_slicers", "drill_down", "pivot_heatmap",
     "gauge_min", "gauge_max", "gauge_target",
-    "scatter_mode", "entity", "x_metric", "y_metric", "size_metric",
+    "scatter_mode", "scatter_raw", "point_size", "point_opacity", "entity", "x_metric", "y_metric", "size_metric",
     "markdown", "section_header",
     # Harmless Superset display-only metadata (does not change data values)
     "color_scheme", "linear_color_scheme", "rich_tooltip", "tooltip_time_format",

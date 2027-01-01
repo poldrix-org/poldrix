@@ -200,6 +200,21 @@ def test_both_sides_see_it_coming_and_the_product_hint(lk):
     assert nobody == {"shares": [], "products": []}
 
 
+def test_a_workspace_made_a_moment_ago_is_in_the_to_do(lk, monkeypatch):
+    """The names are kept for a minute: one that isn't in them is asked for, instead of its shares being left out."""
+    lk["domain"]("A", "sales")
+    run(sharing.share(U, "A", "lha", "dbo", "t", "B", reason="reports", until=(TODAY + dt.timedelta(days=10)).isoformat()))
+
+    async def roles_of(pid):
+        return {"u": "admin"} if pid == "A" else {}
+
+    async def names(pid=None):
+        return WS
+    monkeypatch.setattr(datagov, "_roles", roles_of)
+    monkeypatch.setattr(datagov, "workspace_names", names)
+    assert [s["workspace"] for s in run(sharing.todo(U, {}))["shares"]] == [WS["A"]]
+
+
 def test_three_readers_make_a_product_hint(lk):
     for p in "BCD":
         run(sharing.share(U, "A", "lha", "dbo", "t", p))                              # (no domains: within, but three readers)

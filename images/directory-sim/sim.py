@@ -493,7 +493,7 @@ def change(fn, *args) -> dict:   # (blocking: the handlers run it in a worker th
     """A change, then its push at once."""
     with _lock:
         with conn() as c:
-            c.execute("begin")
+            c.execute("begin immediate")      # (waits its turn: a sign-in writes outside this lock)
             try:
                 out = fn(c, *args)
                 c.execute("commit")

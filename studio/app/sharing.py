@@ -465,9 +465,10 @@ async def todo(user, names: dict[str, str], roles_of=None, today: dt.date | None
     {"shares": shares ending soon or ended lately, each with its side ("owner": may renew, or "reader"),
      "products": tables of theirs to make a data product of (flags())}. roles_of: async pid -> {sub: role} (datagov._roles)."""
     import sqlite3
+    names_for = None
     if roles_of is None:
         from . import datagov
-        roles_of = datagov._roles
+        roles_of, names_for = datagov._roles, datagov.workspace_names
     try:
         rows, hints = attention(today), product_hints()
     except sqlite3.OperationalError:                      # (not set up: nothing shared)
@@ -475,7 +476,10 @@ async def todo(user, names: dict[str, str], roles_of=None, today: dt.date | None
     admin: dict[str, bool] = {}
 
     async def is_admin(pid):
+        nonlocal names
         if pid not in admin:
+            if pid not in names and names_for:                # (made a moment ago: the names are kept for a minute)
+                names = {**names, **await names_for(pid)}
             admin[pid] = pid in names and (await roles_of(pid)).get(user.sub) == "admin"
         return admin[pid]
     shares = []

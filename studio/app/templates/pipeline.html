@@ -110,7 +110,7 @@
 <div class="table-scroll"><table class="items panel" id="pipeline-runs">
   <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th>{% if stops %}<th>Stopped at</th>{% endif %}{% set any_moved = can_write and runs | selectattr('moved') | list %}{% if any_moved %}<th>Brought in</th>{% endif %}<th>Started by</th></tr></thead>
   <tbody>{% for r in runs %}
-    <tr{{ ' hidden' if loop.index > 5 }} data-live="run-{{ r.id }}"><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
+    <tr{{ ' hidden' if loop.index > 5 }} data-live="run-{{ r.id }}" data-test="run" data-status="{{ r.status | lower }}" data-trigger="{{ r.trigger or '' }}"><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
         <td><span class="status {{ r.status | lower }}{{ ' is-live' if r.status in ('STARTED', 'STARTING') }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
         <td><small>{{ r.start | ts if r.start else '' }}</small></td>
         <td><small>{% if r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.start and r.status in ('STARTED', 'STARTING') %}{{ elapsed(r.start) }} so far{% endif %}</small></td>

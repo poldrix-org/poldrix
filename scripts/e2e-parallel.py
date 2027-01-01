@@ -23,7 +23,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALONE = {"run_limits", "schedule", "long_run", "schedules_fire", "table_maintenance", "query_limits", "history_admin",
-         "cdc", "streaming_alerts", "tenant_settings", "downloads_everywhere"}  # (cdc: drops every replication slot of the test sources; streaming_alerts restarts Studio; tenant_settings and downloads_everywhere switch features off for everyone)
+         "cdc", "streaming_alerts", "tenant_settings", "downloads_everywhere", "pages"}  # (pages: it times them; cdc: drops every replication slot of the test sources; streaming_alerts restarts Studio; tenant_settings and downloads_everywhere switch features off for everyone)
 
 
 LEFT_OUT = {"long_run"}                     # --all without these (100 minutes)

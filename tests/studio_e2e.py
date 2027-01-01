@@ -96,6 +96,16 @@ def platform_admin(uid, gid, h, on):
     return requests.put(url, headers=h) if on else requests.delete(url, headers=h)
 
 
+def run_status(page):
+    """A run's status as its page says it (data-test="run-status"), or the first status on another page."""
+    return (re.search(r'data-test="run-status" data-status="([a-z_]+)"', page) or re.search(r'class="status ([a-z_]+)[^"]*"', page)).group(1)
+
+
+def run_rows(page):
+    """A pipeline page's runs, newest first: [(status, trigger)]"""
+    return re.findall(r'data-test="run" data-status="([a-z_]+)" data-trigger="([^"]*)"', page)
+
+
 # What a page looks like once it's open: wider than the window, an error shown where its title should be.
 PAGE_STATE = """() => ({over: document.documentElement.scrollWidth - innerWidth,
   links: [...document.querySelectorAll('main a[href], .nav a[href]')].map(a => a.getAttribute('href')).filter(h => h && h.startsWith('/')),
@@ -242,12 +252,13 @@ def pages(c):
             b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
             crawl(b, "workspace admin", c.s, home + mine, 5)
             crawl(b, "viewer", s2, home + mine, 4)
-            platform_admin(uid, gid, kh, True)
+            platform_admin(uid, gid, kc_admin(), True)               # (a new sign-in: the crawls take minutes)
             c.login(a, f"{STUDIO}/login", c.user)
+            check("(a platform admin)", a.get(f"{STUDIO}/admin/status").status_code == 200)
             crawl(b, "platform admin", a, admin + home + mine, 6)
             b.close()
     finally:
-        platform_admin(uid, gid, kh, False)
+        platform_admin(uid, gid, kc_admin(), False)
 
 
 def report_charts(c, dash, sess=None, pid=None):
@@ -780,7 +791,7 @@ def pipeline_parallel(c: Ctx):
         for _ in range(limit):
             t = c.s.get(r.url).text
             seen = max(seen, len(re.findall(r'class="pl-node running"', t)))
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -841,7 +852,7 @@ def pipeline_parallel(c: Ctx):
         r = c.s.post(url + "/resume", headers=O)
         for _ in range(40):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure"):
                 break
             time.sleep(3)
@@ -1105,7 +1116,7 @@ def incremental(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O, data={"p.batch": str(batch)})
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -1182,7 +1193,7 @@ def stream_triggers(c: Ctx):
         check("it started by itself", len(ids()) == 1, str(ids()))
         for _ in range(40):
             t = c.s.get(f"{W}/pipelines/{i}/runs/{ids()[0]}").text
-            if re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1) in ("success", "failure"):
+            if run_status(t) in ("success", "failure"):
                 break
             time.sleep(3)
         lg = html.unescape(re.sub(r"<[^>]+>", " ", t))
@@ -1311,7 +1322,7 @@ def ai_functions(c: Ctx):
     r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
     for _ in range(100):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+        st = run_status(t)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -1540,7 +1551,7 @@ def source_limits(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -2034,7 +2045,7 @@ def exit():
     r = c.s.post(f"{pl_url}/run", headers=O)
     for _ in range(80):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+        st = run_status(t)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -2141,7 +2152,7 @@ def copy_new(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -2258,7 +2269,7 @@ def steps_more(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
@@ -2465,7 +2476,7 @@ def quality(c: Ctx):
     r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
     for _ in range(60):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+        st = run_status(t)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -2536,7 +2547,7 @@ def chart_alert(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i[1]}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 return st, html.unescape(re.sub(r"<[^>]+>", " ", t))
             time.sleep(3)
@@ -2659,7 +2670,7 @@ CREATE TABLE dbo.[Order lines] (Id int, Qty int); INSERT INTO dbo.[Order lines] 
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -2729,7 +2740,7 @@ EXEC sys.sp_cdc_enable_db;""")
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -2847,7 +2858,7 @@ def streaming_alerts(c: Ctx):
         check("the pipeline ran", until(lambda: len(runs()) == 1, 60) is not None, fired(made["hot"])[:300])
         for _ in range(40):
             t = c.s.get(f"{W}/pipelines/{pid_}/runs/{runs()[0]}").text
-            if re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1) in ("success", "failure"):
+            if run_status(t) in ("success", "failure"):
                 break
             time.sleep(3)
         check("with the event's values", "d at 88" in html.unescape(re.sub(r"<[^>]+>", " ", t)), "")
@@ -3009,7 +3020,7 @@ def cdc(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -3367,7 +3378,7 @@ with mlflow.start_run():
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(100):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
@@ -4278,7 +4289,7 @@ def long_run(c: Ctx):
         time.sleep(60)
         try:
             t = c.s.get(run.url, timeout=30).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t.split('id="run"', 1)[-1]).group(1)
+            st = run_status(t)
         except Exception as e:
             print("  (poll failed:", type(e).__name__, ")", flush=True)
             continue
@@ -4346,7 +4357,7 @@ def procs_approvals(c: Ctx):
         st = ""
         for _ in range(60):
             t = c.s.get(run.url.split('#')[0]).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t.split('id="run"', 1)[-1]).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
@@ -4362,7 +4373,7 @@ def procs_approvals(c: Ctx):
         run = s2.post(f"{W}/approvals/{m[1]}", headers=O, data={"answer": "reject", "comment": "not today"})
         for _ in range(60):
             t = c.s.get(run.url.split('#')[0]).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t.split('id="run"', 1)[-1]).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
@@ -5296,7 +5307,7 @@ def app_subs(c: Ctx):
         st, t = "", ""
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -5409,7 +5420,7 @@ def open_mirror(c: Ctx):
         st, t = "", ""
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -5852,14 +5863,14 @@ def run_limits(c: Ctx):
         seen = []
         for _ in range(30):
             part = c.s.get(f"{W}/pipelines/{made}").text.split("<h2>Runs</h2>")[-1]
-            seen = sorted(set(re.findall(r'class="status ([a-z_]+)[^"]*"', part)) & {"queued", "started", "success"})
+            seen = sorted({st for st, _ in run_rows(part)})
             if seen == ["queued", "started"]:
                 break
             time.sleep(2)
         check(f"one runs, the other waits: {seen}", seen == ["queued", "started"], seen)
         for _ in range(60):
             part = c.s.get(f"{W}/pipelines/{made}").text.split("<h2>Runs</h2>")[-1]
-            seen = re.findall(r'class="status ([a-z_]+)[^"]*"', part)[:2]
+            seen = [st for st, _ in run_rows(part)][:2]
             if seen == ["started", "success"] or seen == ["success", "success"]:
                 break
             time.sleep(3)
@@ -6183,7 +6194,7 @@ with mlflow.start_run():
     st = ""
     for _ in range(100):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+        st = run_status(t)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -7486,7 +7497,7 @@ def report_subs(c: Ctx):
         check("run started", "/runs/" in r.url, text(r)[:300])
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7582,7 +7593,7 @@ def viewer_subs(c: Ctx):
         st = ""
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7613,7 +7624,7 @@ def table_maintenance(c: Ctx):
         j = re.search(r'id="job-(\d+)"', r.text).group(1)
         for _ in range(90):
             t = c.s.get(f"{STUDIO}/jobs/{j}", headers=O).text
-            if 'hx-get="/jobs/' not in t:
+            if re.search(r'data-test="job" data-status="(?!running)', t):
                 return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t)))
             time.sleep(3)
         return "timeout"
@@ -7656,7 +7667,7 @@ def alert_events(c: Ctx):
     def wait_run(url, limit=90):
         for _ in range(limit):
             t = c.s.get(url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7767,7 +7778,7 @@ def pipeline_triggers(c: Ctx):
     def wait_run(url, limit=90):
         for _ in range(limit):
             t = c.s.get(url).text
-            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
+            st = run_status(t)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7874,7 +7885,7 @@ def pipeline_extras(c: Ctx):
         txt, status = "", ""
         for _ in range(limit):
             txt = c.s.get(r.url).text
-            status = re.search(r'class="status ([a-z_]+)[^"]*"', txt).group(1)
+            status = run_status(txt)
             if status in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -8074,7 +8085,7 @@ def pipelines(c: Ctx):
         status, txt = "", ""
         for _ in range(120):
             txt = c.s.get(r.url).text
-            status = re.search(r'class="status ([a-z_]+)[^"]*"', txt).group(1)
+            status = run_status(txt)
             if status in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -8258,10 +8269,8 @@ def schedule(c: Ctx):
         status = None
         for _ in range(60):
             page = c.s.get(f"{STUDIO}/w/{c.pid}/pipelines/{pl_id}").text
-            m = next((w for row in re.findall(r'<tr[^>]*data-live="run-.*?</tr>', page, re.S) if "<small>schedule</small>" in row
-                      for w in [re.search(r'class="status ([a-z_]+)', row)] if w and w.group(1) in ("success", "failure")), None)
-            if m and m.group(1) in ("success", "failure"):
-                status = m.group(1)
+            status = next((st for st, by in run_rows(page) if by == "schedule" and st in ("success", "failure")), None)
+            if status:
                 break
             time.sleep(5)
         check(f"scheduled run happened on its own: {status}", status == "success")

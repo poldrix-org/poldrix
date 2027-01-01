@@ -1,6 +1,6 @@
 {% from "_canvas.html" import canvas %}{% from "_macros.html" import elapsed %}
 <div id="run" {% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %}hx-get="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ run_id }}" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
-  <div class="page-head"><div><h1>Run <code>{{ run_id[:8] }}</code> <span class="status {{ (status or 'unknown') | lower }}{{ ' is-live' if status in ('STARTED', 'STARTING') }}" role="status">{{ status | run_word }}{% if status == 'SUCCESS' and handled %} · {{ handled }} step{{ 's' if handled != 1 }} failed (handled){% endif %}</span></h1>
+  <div class="page-head"><div><h1>Run <code>{{ run_id[:8] }}</code> <span data-test="run-status" data-status="{{ (status or 'unknown') | lower }}" class="status {{ (status or 'unknown') | lower }}{{ ' is-live' if status in ('STARTED', 'STARTING') }}" role="status">{{ status | run_word }}{% if status == 'SUCCESS' and handled %} · {{ handled }} step{{ 's' if handled != 1 }} failed (handled){% endif %}</span></h1>
     <div class="sub"><a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}">{{ p.name }}</a>
       {% if info.start %} · started {{ info.start | ts }}{% if info.by and info.by != 'schedule' %} by {{ info.by }}{% endif %}{% if info.trigger %} ({{ info.trigger }}){% endif %}{% endif %}
       {% if info.start and info.end %} · took {{ (info.end - info.start) | dur }}{% endif %}

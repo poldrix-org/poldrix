@@ -1795,8 +1795,31 @@ def _db_connect(conn, multi=False):
     if conn["kind"] == "mssql":
         return _mssql(conn)
     from pymysql.constants import CLIENT
-    return dbtls.mysql_connect(conn, host=conn["host"], port=conn["port"], database=conn["database"], user=conn["username"],
-                               password=conn["password"], connect_timeout=15, client_flag=CLIENT.MULTI_STATEMENTS if multi else 0)
+    # (MySQL's own limit is for SELECT only: for the rest we stop waiting a little later, and _mysql_stop ends it there)
+    c = dbtls.mysql_connect(conn, host=conn["host"], port=conn["port"], database=conn["database"], user=conn["username"],
+                            password=conn["password"], connect_timeout=15, client_flag=CLIENT.MULTI_STATEMENTS if multi else 0,
+                            **({"read_timeout": _seconds(conn) + 5} if _seconds(conn) else {}))
+    with c.cursor() as cur:
+        _mysql_limits(conn, cur)
+    return c
+
+
+def _mysql_stop(conn, c, e) -> str | None:
+    """A statement we stopped waiting for still runs on the server: it's ended there, from a second connection. What to say
+    instead of the driver's "Lost connection"; None: another error."""
+    if not _seconds(conn) or not e.args or e.args[0] != 2013 or "timed out" not in str(e):
+        return None
+    said = f"it took longer than {_seconds(conn):,} seconds, the limit of this connection"
+    try:
+        k = _db_connect(conn)
+        try:
+            with k.cursor() as cur:
+                cur.execute(f"KILL {int(c.thread_id())}")
+        finally:
+            k.close()
+    except Exception as x:                                 # noqa: BLE001
+        return f"{said}; it couldn't be stopped on the server and may still be running there ({type(x).__name__})"
+    return said
 
 
 def _run_sql_on_db(context, token, step, label):
@@ -1813,7 +1836,8 @@ def _run_sql_on_db(context, token, step, label):
         with _turn(conn):
             out = dbscript.run(conn["kind"], lambda: _db_connect(conn, multi=step.mode == "batch"), statements,
                            step.target, params, tag=lambda q: _tagged(conn, q), log=lambda m: context.log.info(f"{label}: on {step.connection}: {_redact(m)}"),
-                           error_text=_mssql_error if conn["kind"] == "mssql" else (lambda e: str(e).strip()[:1000] or type(e).__name__), passthrough=(StepTimeout,))
+                           error_text=_mssql_error if conn["kind"] == "mssql" else (lambda e: str(e).strip()[:1000] or type(e).__name__), passthrough=(StepTimeout,),
+                           stopped=(lambda c, e: _mysql_stop(conn, c, e)) if conn["kind"] == "mysql" else None)
     except dbscript.ScriptError as e:
         raise Failure(f"{label}: {_redact(str(e))[:1000]} (nothing of this step was committed)") from None
     context.log.info(f"{label}: committed: {out['count']} row(s) returned" + (" (only the first 1,000 kept)" if out.pop("more") else "")
@@ -2358,15 +2382,21 @@ def _db_columns(conn, sql) -> list[str]:
 
 def _db_batches(conn, sql, batch_rows=100_000, params=None, columns=False):
     """_db_read within the connection's limits: when it's its turn, and no more rows or seconds than allowed (then it fails:
-    a copy is never cut short without saying so)."""
-    limits, n, began = conn.get("limits") or {}, 0, time.monotonic()
-    with _turn(conn):
-        for t in _db_read(conn, sql, batch_rows, params, columns):
+    a copy is never cut short without saying so). The seconds are the ones spent reading: not waiting for its turn, nor writing
+    what was read."""
+    limits, n, spent = conn.get("limits") or {}, 0, 0.0
+    with _turn(conn), contextlib.closing(_db_read(conn, sql, batch_rows, params, columns)) as batches:
+        while True:
+            began = time.monotonic()
+            t = next(batches, None)
+            spent += time.monotonic() - began
+            if t is None:
+                return
             if not columns:
                 n += t.num_rows
                 if limits.get("rows") and n > limits["rows"]:
                     raise Failure(f"the query reads more than {limits['rows']:,} rows, the limit of this connection: copy only what's new, or ask its workspace's admins")
-                if _seconds(conn) and time.monotonic() - began > _seconds(conn):
+                if _seconds(conn) and spent > _seconds(conn):
                     raise Failure(f"reading took longer than {_seconds(conn):,} seconds, the limit of this connection: copy only what's new, or ask its workspace's admins")
             yield t
 

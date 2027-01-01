@@ -52,6 +52,9 @@ STATUSES = ("waiting", "running", "done", "failed", "rejected", "unclear")
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
+        if c.execute("select 1 from sqlite_master where name='apps'").fetchone():
+            for t in ("app_writebacks", "app_writeback_requests"):       # (up to 2027.01.0, deleting a workspace for good left these)
+                c.execute(f"delete from {t} where app_id not in (select id from apps)")
 
 
 # ── the actions an app has ────────────────────────────────────────────────────────────────────────────────────────────
@@ -190,6 +193,12 @@ def _close(writeback_id: int, why: str):
 def forget_app(app_id: int):
     db.x("delete from app_writebacks where app_id=?", app_id)
     db.x("delete from app_writeback_requests where app_id=?", app_id)
+
+
+def forget_workspace(pid: str):
+    """Deleted for good: the requests hold rows people sent, and who sent them."""
+    db.x("delete from app_writebacks where project_id=?", pid)
+    db.x("delete from app_writeback_requests where project_id=?", pid)
 
 
 def forget_target(kind: str, target_id: int):

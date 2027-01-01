@@ -844,4 +844,6 @@ async def forget_workspace(pid: str):
     db.x("delete from app_chat where project_id=?", pid)
     db.x("delete from apps where project_id=?", pid)
     db.x("delete from app_actions where project_id=?", pid)
+    from . import writeback
+    writeback.forget_workspace(pid)
     forget_usage(pid)

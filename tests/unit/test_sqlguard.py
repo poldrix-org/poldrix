@@ -21,7 +21,7 @@ def test_nested_sql_is_refused_in_time(opens, closes):
     t = time.perf_counter()
     with pytest.raises(sqlglot.errors.ParseError) as e:
         sqlglot.parse_one(sql, read="trino")
-    assert isinstance(e.value, ApiError) and "nested too deeply" in str(e.value)
+    assert isinstance(e.value, ApiError) and "too deeply" in str(e.value)
     audit.tables_in(sql[:299])
     with pytest.raises(ApiError):
         sqltools.format_sql(sql)
@@ -65,6 +65,36 @@ def test_many_pieces_share_one_longest_output(monkeypatch):
     sqlglot.parse_one("select " + one, read="trino").sql(dialect="trino")                 # (alone it fits)
     with pytest.raises(ApiError):
         sqlglot.parse_one("select " + ", ".join([one] * 30), read="trino").sql(dialect="trino")
+
+
+def test_the_statements_of_one_request_share_one_longest_output(monkeypatch):
+    monkeypatch.setattr(sqlguard, "MAX_CPU", 2)
+    monkeypatch.setattr(sqlguard, "MAX_OUT", 2_000_000)
+    one = "select " + "xor(" * 10 + "a" * 300 + ",1)" * 10
+
+    async def request(n):
+        return sqltools.format_sql(";".join([one] * n))
+    assert asyncio.run(request(1))
+    with pytest.raises(ApiError):
+        asyncio.run(request(30))
+
+
+def test_sql_too_long_to_read_is_refused_before_any_work_and_not_let_through(monkeypatch):
+    from app import contracts
+    sql = "select " + "1," * 4_000_000 + "1"
+    t = time.perf_counter()
+    with pytest.raises(ApiError, match="too long"):
+        sqlglot.parse_one(sql, read="trino")
+    contracts.check_sql(sql, "lh", "gold")                                                   # (a long query: Trino says)
+    with pytest.raises(ApiError, match="contracts"):
+        contracts.check_sql("drop table lh.gold.orders -- " + "x" * 600_000, "lh", "gold")
+    assert time.perf_counter() - t < 2
+
+    async def request():
+        for _ in range(100):
+            sqlglot.parse_one("select 1 -- " + "x" * 60_000, read="trino")
+    with pytest.raises(ApiError):
+        asyncio.run(request())
 
 
 def test_after_many_refusals_the_rest_is_refused_at_once(monkeypatch):

@@ -17,6 +17,7 @@ import time
 
 from . import db
 from .services import ApiError
+from .sqlguard import TooComplex
 
 log = logging.getLogger("studio.contracts")
 SCHEMA = """
@@ -182,6 +183,11 @@ def check_sql(sql: str, catalog: str | None, schema: str | None) -> None:
     from sqlglot import exp
     try:
         trees = sqlglot.parse(sql, read="trino")
+    except TooComplex:                                     # (not let through unread: it may drop a promised column)
+        if re.search(r"(?i)\b(?:alter|drop|create(?:\s+or\s+replace)?)\s+table\b", sql):
+            raise ApiError(f"This SQL is too long or complex to check against the tables' contracts. Shorten it, or add the line {CONFIRM} "
+                           "if it may break one.") from None
+        return
     except Exception:                                      # noqa: BLE001 — not ours to judge; Trino will say
         return
     for t in trees:

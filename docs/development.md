@@ -111,11 +111,13 @@ slower, something that works again, or a run that didn't finish. The last report
 `~/.local/state/poldrix-e2e/`. The suite restarts Studio and switches features off and on: an empty file
 `~/.no-nightly-e2e` skips it while somebody needs the server.
 
-Before a release tag, deploy that very commit to the test site, run `scripts/nightly-e2e.py` there, and:
+Before a release tag, deploy that very commit to the test site and run the gate there (about an hour):
 
 ```bash
-scripts/release-check.py latest.json --accept admin_signin,coedit     # the run's file; --accept: what was looked at and may stay untested
+scripts/pre-release-e2e.sh --accept admin_signin,coedit     # --accept: what can't be tested there, looked at and accepted
 ```
+
+It ends with `scripts/release-check.py`, which also reads the results of a night's run: `latest.json` in the folder above.
 
 And try a new installation of that commit on an empty rented server (about 30 minutes; throw the server away afterwards):
 

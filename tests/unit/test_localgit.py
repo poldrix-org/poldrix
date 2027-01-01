@@ -551,6 +551,16 @@ def test_cloning(w, monkeypatch, tmp_path):
             r = git("-c", f"protocol.version={proto}", "clone", "-q", "URL", str(tmp_path / f"c{proto}"))
             assert r.returncode == 0, r.stderr
             assert (tmp_path / f"c{proto}" / "files" / "secret.py").read_text() == "zebra99\n"
+        from app import dataroles
+        role = ["reader"]
+
+        async def role_of(user, p):
+            return role[0]
+        monkeypatch.setattr(dataroles, "role_of", role_of)
+        r = git("ls-remote", "URL")                                          # (it holds reports, which readers don't open)
+        assert r.returncode != 0 and "403" in r.stderr
+        role[0] = "viewer"
+        assert git("ls-remote", "URL").returncode == 0
         for bad in ({"pw": "poldrix_pat_bad"}, {"pw": ""}, {"p": "00000000-0000-7000-8000-00000000000d"}, {"p": "ext%2Fx"}, {"p": "..%2F..%2Fetc"}):
             assert git("ls-remote", "URL", **bad).returncode != 0, bad
         c = str(tmp_path / "c0")

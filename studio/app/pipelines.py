@@ -2071,13 +2071,18 @@ async def continue_paused(pipeline: dict, run_id: str, user: User | None, tags: 
     kept = kept_steps(steps, record)
     items = {n: r["items"] for n, r in failed_foreach(steps, record).items()}
     new = await launch(pipeline, user, None, trigger="approval", by=user.username if user else "the approval",
-                        tags={"poldrix/continues": run_id, **(tags or {})},
+                        tags={"poldrix/continues": run_id, **_app_tags(run_id), **(tags or {})},
                         resume={"run": run_id, "kept": {n: {"out": record[n].get("out") or {}, "vars": record[n].get("vars") or {}} for n in kept},
                                 **({"items": items} if items else {})},
                         frozen={"steps": steps, "params": json.loads(old[0]["params"] or "{}")})
-    from . import writeback
-    writeback.goes_on(run_id, new)
-    return new
+    return new                                                # (an app's write-back follows by itself: writeback._follow)
+
+
+def _app_tags(run_id: str) -> dict:
+    """What a run that goes on as a new one keeps of an app's: the write-back it's for, and who asked (they don't approve it)."""
+    from . import runs as rq
+    t = (rq.get(run_id) or {}).get("tags") or {}
+    return {k: t[k] for k in ("poldrix/writeback", "poldrix/app-viewer") if t.get(k)}
 
 
 def run_people(run_id: str) -> tuple[str, str]:
@@ -2097,10 +2102,18 @@ async def rerun_failed(pipeline: dict, run_id: str, user: User) -> str:
         raise ApiError("Only a failed or canceled run can be continued.")
     r = resume_of(pipeline, run_id)
     declared = {x["name"] for x in pipeline["settings"]["parameters"]}
-    new = await launch(pipeline, user, {k: v for k, v in r["params"].items() if k in declared}, extra=r["params"],
-                        tags={"poldrix/continues": run_id}, resume={"run": run_id, "kept": r["kept"], **({"items": r["items"]} if r.get("items") else {})})
     from . import writeback
-    writeback.goes_on(run_id, new)                            # (what an app asked to write back with it)
+    asked = writeback.take_up(run_id)                         # (what an app asked to write back with it)
+    try:
+        new = await launch(pipeline, user, {k: v for k, v in r["params"].items() if k in declared}, extra=r["params"],
+                           tags={"poldrix/continues": run_id, **_app_tags(run_id)},
+                           resume={"run": run_id, "kept": r["kept"], **({"items": r["items"]} if r.get("items") else {})})
+    except BaseException as e:
+        if asked:
+            writeback.put_back(asked, run_id, f"Running it again didn't start: {e}")
+        raise
+    if asked:
+        writeback.goes_on(asked, new)
     return new
 
 
@@ -2186,8 +2199,11 @@ async def launch(pipeline: dict, user: User | None, values: dict | None = None, 
                          "its settings, \"When a run is still going\")")
     spec = launch_spec(pipeline, trigger, who, values, **kw)
     run_id = rq.enqueue(pipeline["id"], pipeline["project_id"], spec["tags"], spec["nonce"])
-    observatory.run_started(pipeline["project_id"], pipeline, run_id, trigger, who, person=user is not None,
-                            sub=getattr(user, "sub", "") if user else "")
+    try:
+        observatory.run_started(pipeline["project_id"], pipeline, run_id, trigger, who, person=user is not None,
+                                sub=getattr(user, "sub", "") if user else "")
+    except Exception as e:                                    # noqa: BLE001 — (it's queued: an error here would have it started again)
+        print(f"studio: run {run_id}: not told to the Observatory: {e!r}", flush=True)
     return run_id
 
 

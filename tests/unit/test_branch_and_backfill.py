@@ -339,6 +339,10 @@ def test_what_the_table_has_counts_not_the_note_of_a_branch(tb_env, monkeypatch)
     refs["y"] = 8
     with pytest.raises(ApiError, match="already exists"):                     # (made outside Studio: not moved)
         run(tb.create_branch(U, "lh", "gold", "orders", "y"))
+    run(tb.drop_branch(U, "lh", "gold", "orders", "y"))                        # (but it can be removed)
+    assert tb_env["dropped"] == [("lh", "gold", "orders", "y")]
+    with pytest.raises(ApiError, match="not found"):
+        run(tb.drop_branch(U, "lh", "gold", "orders", "z"))
 
 
 def test_what_is_deleted_for_good_leaves_no_branches_or_backfills(tb_env):

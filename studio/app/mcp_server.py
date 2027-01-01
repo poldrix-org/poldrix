@@ -5219,6 +5219,8 @@ async def history_commit(workspace: str, commit: str, path: str = "") -> dict:
     w = await _ws(workspace)
     if not path:
         return {"changed": await localgit.changed(w["project-id"], commit)}
+    if path.startswith("reports/"):
+        await _no_reader(w["project-id"])
     hide = not (await nbstore.access(me(), w["project-id"]))[1]          # (viewers and readers: no step headers or webhooks)
     d = await localgit.read(w["project-id"], commit, path, hide=hide)
     return {"path": path, "diff": "\n".join(f"{k}{t}" for k, t in await localgit.diff(w["project-id"], commit, path, hide=hide)),
@@ -5644,7 +5646,7 @@ async def submit_app_writeback(workspace: str, app: str, name: str, rows: list[d
 @tool("reads")
 async def list_app_writeback_requests(workspace: str, app: str = "", status: str = "") -> dict:
     """Write-backs asked for in a workspace, newest first: your own, those you may answer (in Studio), all for an admin.
-    status: waiting, running (a pipeline: until its run ends), done, failed, rejected or unclear (Studio stopped halfway: look at the source system)."""
+    status: waiting, running (a pipeline: until its run ends), done, failed, rejected or unclear (Studio stopped halfway, or the pipeline went on after a failed step: look at the source system)."""
     from . import apps, writeback
     w = await _ws(workspace)
     pid = w["project-id"]

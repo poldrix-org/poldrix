@@ -12,7 +12,7 @@ host=${1:?the empty server: root@address}; sections=${2:-pages,notebooks,tokens,
 ssh=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=20)
 "${ssh[@]}" "$host" '[ "$(id -u)" = 0 ] || { echo "sign in as root"; exit 1; }; ! command -v docker >/dev/null && [ ! -e /root/poldrix ]' ||
   { echo "$host isn't an empty server: nothing done" >&2; exit 2; }
-git bundle create -q /dev/stdout HEAD | "${ssh[@]}" "$host" 'cat > /root/poldrix.bundle'
+git bundle create -q - HEAD | "${ssh[@]}" "$host" 'cat > /root/poldrix.bundle'
 "${ssh[@]}" "$host" 'cat > /root/fresh-check.sh' <<'REMOTE'
 set -euo pipefail
 export HOME=/root DEBIAN_FRONTEND=noninteractive DOCKER_BUILDKIT=1 T=fresh-check STUDIO_TAG=fresh-check

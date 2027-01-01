@@ -406,6 +406,36 @@ class Lakehouse:
         return [".".join(t) for ns in self.catalog.list_namespaces()
                 for t in self.catalog.list_tables(ns)]
 
+    def write_table(self, name: str, data, mode: str = "overwrite") -> int:
+        """Write data to a table without Spark, making the schema and the table when they aren't there; gives the rows
+        written.
+
+            lh.write_table("bronze_web.visits", df)                                # all rows replaced (createOrReplace)
+            lh.write_table("bronze_web.visits", df, mode="append")                 # rows added
+            lh.write_table("silver_web.daily", duckdb.sql("SELECT ..."))           # read in batches, larger than memory
+
+        data: a pandas or polars DataFrame, a pyarrow table or reader, a DuckDB query, or a list of dicts. Column names
+        become lowercase letters, digits and _. One commit: readers see all of it or none. Overwriting keeps the table
+        (its rules, description and history) and adds columns it doesn't have yet; one the data lacks stays, empty."""
+        import poldrix_tables as pt
+        from pyiceberg.exceptions import NoSuchNamespaceError, NoSuchTableError
+        if mode not in ("overwrite", "append"):
+            raise ValueError(f"mode {mode!r}: overwrite (all rows replaced) or append (rows added)")
+        schema, table = _ident(self, name).split(".")
+        batches, again = pt.batches_of(data)
+        where = f"{self.name}.{schema}.{table}"
+
+        def write():
+            known = None
+            if mode == "append":
+                try:
+                    known = {f.name for f in self.catalog.load_table((schema, table)).schema().fields}
+                except (NoSuchTableError, NoSuchNamespaceError):
+                    pass
+            return pt.write_batches(self, schema, table, pt.checked(batches(), known, where), overwrite=mode == "overwrite",
+                                    add_columns=mode == "overwrite")
+        return _committed(write, 4 if again else 1)
+
     # ── batches over several tables, read whole (Iceberg commits are per table) ──
     def batch(self, name: str, tables: list[str], column: str = "batch_id", log: str = "dbo.batch_log") -> "Batch":
         """A job's batch that writes several tables, for readers that must see all of it or none (Batch):

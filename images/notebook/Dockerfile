@@ -68,7 +68,7 @@ USER root
 RUN chown -R root:root /opt/conda && chmod -R go-w /opt/conda
 USER ${NB_UID}
 
-COPY --chown=${NB_UID}:${NB_GID} poldrix.py poldrix_contents.py poldrix_session.py poldrix_progress.py poldrix_sparkwatch.py poldrix_wrangler.py poldrix_display.py poldrix_ai.py poldrix_envs.py poldrix_runrecord.py poldrix_sparkjob.py poldrix_advisor.py poldrix_sync.py poldrix_shared_spark.py poldrix_viewsec.py /opt/poldrix/
+COPY --chown=${NB_UID}:${NB_GID} poldrix.py poldrix_contents.py poldrix_session.py poldrix_progress.py poldrix_sparkwatch.py poldrix_wrangler.py poldrix_display.py poldrix_ai.py poldrix_envs.py poldrix_runrecord.py poldrix_sparkjob.py poldrix_advisor.py poldrix_sync.py poldrix_tables.py poldrix_shared_spark.py poldrix_viewsec.py /opt/poldrix/
 COPY --chown=${NB_UID}:${NB_GID} synapse /opt/poldrix/synapse
 # Fabric's notebookutils / mssparkutils (fs, notebook.run/exit, credentials, lakehouse, runtime)
 COPY --chown=${NB_UID}:${NB_GID} notebookutils /opt/poldrix/notebookutils

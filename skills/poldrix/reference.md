@@ -33,6 +33,8 @@ spark = poldrix.spark(shared=True)           # the same, on the notebook's defau
 poldrix.shared_spark_status()                # {"running", "lakehouse", "heap", "rss", "kernels", ...}; poldrix.stop_shared_spark() stops it
 lh.sql("SELECT ...")                         # Trino (the SQL endpoint) -> pandas DataFrame
 lh.table("dbo.orders")                       # PyIceberg table (scan, append, overwrite from pyarrow)
+lh.write_table("bronze_web.visits", df)      # no Spark: makes the schema and table, replaces all rows; mode="append" adds rows
+                                             # (pandas, polars, pyarrow, a DuckDB query read in batches, a list of dicts) -> rows written
 lh.tables()                                  # ["dbo.orders", ...]
 with lh.batch("orders", ["bronze_erp.orders", "bronze_erp.order_lines"]) as b:   # rows of several tables read whole or not at all:
     b.tag(df).writeTo("lh.bronze_erp.orders").append()   # b.id in batch_id (Spark, pandas, polars, pyarrow); logged in
@@ -83,7 +85,7 @@ Headless runs (pipelines, `run_notebook`) execute with papermill as the workspac
 Interactive notebook servers are the person's own (JupyterLab in Studio, VS Code in the browser); MCP runs notebooks
 headless only. Interactive servers have 2 GB, pipeline runs 3.5 GB unless the pipeline asks for more (`settings.memory_gb`,
 up to the platform's limit). The Spark driver counts in that memory: for a result that fits in pandas, write it with PyIceberg
-(`lh.table("schema.t").overwrite(arrow_table)`) instead of starting Spark, and work through big tables in slices. A run that
+(`lh.write_table("schema.t", data)`) instead of starting Spark, and work through big tables in slices. A run that
 runs out says so: "out of memory in code cell N (limit, peak)". The run page and get_run show the run's (its container's)
 memory peak and the cell that reached it; a cell is noted when the peak so far grew by 64 MB or more in it.
 

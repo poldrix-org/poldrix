@@ -199,7 +199,7 @@ data functions**: [functions.md](functions.md). **Semantic models**: [semantic-m
 ## Notebooks (JupyterHub)
 
 - **In a notebook:** `import poldrix; lh = poldrix.lakehouse("sales")`, then `lh.sql(...)` (Trino),
-  `lh.table("bronze.orders")` (PyIceberg) or `lh.spark()` (a SparkSession). All of these run as you, with your token.
+  `lh.table("bronze.orders")` (PyIceberg), `lh.write_table("bronze.orders", df)` (a table from pandas, Arrow or DuckDB, no Spark) or `lh.spark()` (a SparkSession). All of these run as you, with your token.
 - **Tokens:** the hub keeps your offline refresh token and renews the access token when it has under an hour left;
   notebook code only ever gets the access token (`poldrix.token()`, from the hub's `/hub/api/poldrix/token`). A Spark
   session keeps the token it started with; `lh.spark(new=True)` starts one with a fresh token for longer work.

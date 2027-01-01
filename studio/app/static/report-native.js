@@ -1960,7 +1960,7 @@
         if (canChartDrill(baseChart, curStack)) {
           drillIntoChart(baseChart, dimCol, val);
         } else {
-          toggleCrossFilter(baseChart.id, dimCol, val, baseChart.table_ref, p.time_grain_sqla || "");
+          toggleCrossFilter(baseChart.id, dimCol, val, baseChart.table_ref, chart.viz_type === "heatmap_v2" && !(data.grained || []).includes(dimCol) ? "" : p.time_grain_sqla || "");
         }
       }
     });
@@ -2316,7 +2316,8 @@
         const gKey = hasGroup ? String(r[1] == null ? "(blank)" : r[1]) : (yName || "Series");
         if (!groups.has(gKey)) groups.set(gKey, []);
         const entityVal = dimCnt >= 1 ? r[0] : "";
-        const xv = Number(r[xIdx] || 0), yv = Number(r[yIdx] || 0);
+        const xv = NRFormat.numOrNull(r[xIdx]), yv = NRFormat.numOrNull(r[yIdx]);
+        if (xv === null || yv === null) return;                              // (no value: no point, not one at 0)
         if ((p.logAxis || p.log_axis) && yv <= 0) return;
         if (highDensity && sIdx < 0) {
           groups.get(gKey).push([xv, yv, String(entityVal)]);
@@ -2555,13 +2556,16 @@
       const own = p.label_colors || {};
       const c1 = own[lbls[0]] || own[cols[m1Idx]] || "#94A3B8";
       const c2 = own[lbls[1]] || own[cols[m2Idx]] || (dark ? "#22D3EE" : "#0891B2");
-      const axis = NRFormat.rangeAxis(rows.flatMap((r) => [Number(r[m1Idx] || 0), Number(r[m2Idx] || 0)]), ySuffix);
+      const axis = NRFormat.rangeAxis(rows.flatMap((r) => [NRFormat.numOrNull(r[m1Idx]), NRFormat.numOrNull(r[m2Idx])]), ySuffix);
       const negCol = "#F43F5E";
 
-      const segData = ordRows.map((r, i) => [i, Number(r[m1Idx] || 0), Number(r[m2Idx] || 0)]);
-      const s1Data = ordRows.map((r, i) => ({ value: [Number(r[m1Idx] || 0), i], name: cats[i] }));
+      const end = (r, at) => NRFormat.numOrNull(r[at]);                      // (null: that end has no value, so it isn't drawn)
+      const at = (v) => (v === null ? "-" : v);
+      const segData = ordRows.map((r, i) => [i, at(end(r, m1Idx)), at(end(r, m2Idx))]);
+      const s1Data = ordRows.map((r, i) => ({ value: [at(end(r, m1Idx)), i], name: cats[i] }));
       const s2Data = ordRows.map((r, i) => {
-        const v1 = Number(r[m1Idx] || 0), v2 = Number(r[m2Idx] || 0);
+        const v1 = end(r, m1Idx), v2 = end(r, m2Idx);
+        if (v1 === null || v2 === null) return { value: [at(v2), i], name: cats[i], itemStyle: { color: c2 }, label: { show: false } };
         const diff = v2 - v1;
         const isNeg = diff < 0;
         const dTxt = NRFormat.changeText(diff, ySuffix, fmt);
@@ -2593,8 +2597,9 @@
             const idx = items[0].dataIndex;
             const r = ordRows[idx];
             if (!r) return "";
-            const v1 = Number(r[m1Idx] || 0), v2 = Number(r[m2Idx] || 0), d = v2 - v1;
-            return `<b>${esc(cats[idx])}</b><br>${esc(lbls[0])}: <b>${esc(vFmt(v1))}</b><br>${esc(lbls[1])}: <b>${esc(vFmt(v2))}</b><br>Change: <b>${esc(NRFormat.changeText(d, ySuffix, fmt))}</b>`;
+            const v1 = end(r, m1Idx), v2 = end(r, m2Idx), say = (v) => esc(v === null ? "no value" : vFmt(v));
+            return `<b>${esc(cats[idx])}</b><br>${esc(lbls[0])}: <b>${say(v1)}</b><br>${esc(lbls[1])}: <b>${say(v2)}</b>` +
+              (v1 === null || v2 === null ? "" : `<br>Change: <b>${esc(NRFormat.changeText(v2 - v1, ySuffix, fmt))}</b>`);
           },
         },
         legend: {
@@ -2629,6 +2634,7 @@
             z: 2,
             renderItem: (_params, api) => {
               const yIdx = api.value(0), v1 = api.value(1), v2 = api.value(2);
+              if (!Number.isFinite(v1) || !Number.isFinite(v2)) return null;
               const p1 = api.coord([v1, yIdx]);
               const p2 = api.coord([v2, yIdx]);
               const strokeCol = v2 < v1 ? negCol : c2;
@@ -3097,7 +3103,7 @@
       body.querySelectorAll("tbody tr[data-pri]").forEach((tr) => {
         tr.onclick = () => {
           const rk = rowKeys[Number(tr.dataset.pri)];
-          if (rk != null) toggleCrossFilter(chart.id, rowCols[0], rowRawFirst.get(rk), chart.table_ref, "");
+          if (rk != null) toggleCrossFilter(chart.id, rowCols[0], rowRawFirst.get(rk), chart.table_ref, (data.grained || []).includes(rowCols[0]) ? (chart.params || {}).time_grain_sqla || "" : "");
         };
       });
     }
@@ -5008,7 +5014,7 @@
       params.groupbyRows = dim ? [dim] : (baseParams.groupbyRows || []);
       params.groupbyColumns = (dim2 && dim2 !== dim) ? [dim2] : [];
       params.metrics = compiledMetrics;
-      params.row_limit = Math.max(1, Math.min(10000, Number(document.getElementById("nr-f-limit").value || 200)));
+      NRFormat.setLimit(params, document.getElementById("nr-f-limit").value, 10000);
       params.show_totals = document.getElementById("nr-f-totals").checked;
       if (document.getElementById("nr-f-pivot-heat")?.checked) params.pivot_heatmap = true;
       else delete params.pivot_heatmap;
@@ -5021,8 +5027,8 @@
     }
 
     const tmode = document.getElementById("nr-f-tmode").value;
-    const limit = Math.max(1, Math.min(rowCap(), Number(document.getElementById("nr-f-limit").value || 15)));
     const params = { ...baseParams };
+    const setLimit = () => NRFormat.setLimit(params, document.getElementById("nr-f-limit").value, rowCap());
     delete params.markdown;
     if (adhoc.length) params.adhoc_filters = adhoc; else delete params.adhoc_filters;
 
@@ -5065,7 +5071,7 @@
       const rawAsc = document.getElementById("nr-f-raw-dir").value === "asc";
       params.query_mode = "raw";
       params.all_columns = rawCols;
-      params.row_limit = limit;
+      setLimit();
       params.show_cell_bars = document.getElementById("nr-f-cellbars").checked;
       delete params.groupby; delete params.metrics; delete params.metric; delete params.x_axis; delete params.time_grain_sqla;
       if (rawSort) params.order_by_cols = [JSON.stringify([rawSort, rawAsc])];
@@ -5083,7 +5089,7 @@
     const grain = grainVisible ? document.getElementById("nr-f-grain").value : "";
     const sortChoice = document.getElementById("nr-f-sort").value;
 
-    params.row_limit = limit;
+    setLimit();
 
     // Drill-down flag
     if (document.getElementById("nr-f-drill")?.checked && !document.getElementById("nr-wrap-drill")?.hidden) {
@@ -5198,7 +5204,7 @@
 
       if (grain && (short === "line" || short === "area" || short === "bar" || short === "combo")) {
         params.time_grain_sqla = grain;
-        if (limit < 10000) params.row_limit = 10000;
+        if (params.row_limit < 10000) params.row_limit = 10000;
       } else {
         delete params.time_grain_sqla;
       }
@@ -5314,10 +5320,19 @@
 
   const scatterNumber = (v) => (String(v).trim() !== "" && !isNaN(Number(v)) ? Number(v) : v);
 
+  function dimFields() {
+    const at = (id) => document.getElementById(id).value;
+    return { short: at("nr-f-viz"), dim: at("nr-f-dim"), dim2: at("nr-f-dim2") };
+  }
+
   function buildDraftChart() {
     const d = buildDraftBase();
     if (!d.params || d.viz_type === "markdown") return d;
-    const p = d.params, f = formatFlags();
+    const p = d.params, f = formatFlags(), kind = document.getElementById("nr-f-viz").value;
+    if (editState && editState.originalChart) NRFormat.keepDims(p, editState.originalChart.params || {}, editState.dimsAtOpen, dimFields());
+    const more = NRFormat.moreDims(p, kind), moreEl = document.getElementById("nr-dim-more");
+    moreEl.hidden = !more.length || f.range;
+    moreEl.textContent = more.length ? `Also grouped by ${more.join(", ")}. That stays, as long as you don't change these fields.` : "";
     NRFormat.store(p, f);
     if (f.range) {
       p.dumbbell_mode = true;
@@ -5694,7 +5709,7 @@
         } catch (_e) {}
       }
       document.getElementById("nr-f-raw-dir").value = rawDir;
-      document.getElementById("nr-f-limit").value = String(p.row_limit || 15);
+      document.getElementById("nr-f-limit").value = p.row_limit ? String(p.row_limit) : "";
       document.getElementById("nr-f-grain").value = p.time_grain_sqla || "";
       document.getElementById("nr-f-other").checked = !!p.other_bucket;
 
@@ -5772,6 +5787,7 @@
         });
       }
       updateAccordionBadges();
+      editState.dimsAtOpen = dimFields();
       editState.lastQuerySig = querySignature(buildDraftChart());
     } else {
       const defSize = defaultSizeForViz("bar");

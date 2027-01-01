@@ -477,26 +477,27 @@ def place_charts(dash_id: int) -> dict:
         return {}
     charts = {c["id"]: c["name"] for c in r["charts"]}
     kpis = {c["id"] for c in r["charts"] if rpt.is_kpi(c["viz_type"])}
+    before = {(n.get("meta") or {}).get("chartId") for n in (r["layout"] or {}).values() if isinstance(n, dict) and n.get("type") == "CHART"}
     pos = rpt.layout_with(r["layout"], charts, r["title"], kpis)
     if pos is not None:
-        # Keep non-KPI charts out of top KPI-only rows so KPI tiles stay sleek and compact
+        # A chart placed just now stays out of a row of KPI tiles, so they stay compact; rows laid out by hand stay as they are
         grid = (pos.get("GRID_ID") or {}).get("children") or []
-        for idx, rk in enumerate(list(grid)):
+        for rk in list(grid):
             row = pos.get(rk)
             if not isinstance(row, dict) or row.get("type") != "ROW":
                 continue
             kids = row.get("children") or []
             kpi_kids = [c for c in kids if (pos.get(c, {}).get("meta") or {}).get("chartId") in kpis]
-            other_kids = [c for c in kids if c not in kpi_kids]
+            other_kids = [c for c in kids if c not in kpi_kids and (pos.get(c, {}).get("meta") or {}).get("chartId") not in before]
             if kpi_kids and other_kids:
-                row["children"] = kpi_kids
+                row["children"] = [c for c in kids if c not in other_kids]
                 rid = "ROW-" + rpt.secrets_token()
                 parents = row.get("parents") or ["ROOT_ID", "GRID_ID"]
                 pos[rid] = {"type": "ROW", "id": rid, "children": other_kids, "parents": parents,
                             "meta": {"background": "BACKGROUND_TRANSPARENT"}}
                 for c in other_kids:
                     pos[c]["parents"] = parents + [rid]
-                grid.insert(idx + 1, rid)
+                grid.insert(grid.index(rk) + 1, rid)
         set_layout(dash_id, pos)
         return pos
     return r["layout"]
@@ -703,7 +704,7 @@ def export_definition(dash_id: int) -> dict:
 
 def apply_definition(user: User, pid: str, title: str, d: dict) -> int:
     """Create or update-in-place a native report from a reportdefs definition (preserving dashboard_id & chart IDs by name)."""
-    from . import reports as rpt
+    from . import reportdefs, reports as rpt
     have = [r for r in rpt.linked(pid) if r["title"] == title]
     if len(have) > 1:
         raise ApiError("there are two of that name here: rename one first")
@@ -711,7 +712,7 @@ def apply_definition(user: User, pid: str, title: str, d: dict) -> int:
         dash_id = have[0]["dashboard_id"]
         if not is_native(dash_id):
             raise ApiError("cannot apply native report over a legacy Superset report directly")
-        existing = {c["name"]: c["id"] for c in list_charts(dash_id)}
+        existing = {n: cid for cid, n in reportdefs.names(list_charts(dash_id)).items()}        # (two of a name: "Sales" and "Sales (2)", as in the text)
     else:
         dash_id = create_report(pid, title, user)
         existing = {}
@@ -1088,6 +1089,17 @@ def _compile_dim(col: Any, grain: str | None = None) -> tuple[str, str]:
     return _q(name), name
 
 
+def _grain_of(col: Any, params: dict, known_cols: Any, main: bool = False) -> str | None:
+    """The chart's time grain if `col`, a heatmap's or pivot table's dimension, is a date or time; None for other columns.
+    `main`: the time axis, when the column types aren't known."""
+    grain = params.get("time_grain_sqla") or None
+    if not grain or isinstance(col, dict):                                  # (a dict: its own timeGrain, or an expression)
+        return None
+    if isinstance(known_cols, dict):
+        return grain if _is_temporal_type(str({k.lower(): v for k, v in known_cols.items()}.get(str(col).lower()) or "").lower()) else None
+    return grain if main or col in (params.get("x_axis"), params.get("granularity_sqla")) else None
+
+
 def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table_ref: str,
                    known_cols: set[str] | dict[str, str] | None = None) -> tuple[str, list[str]]:
     """Compile WHERE clauses with column-type awareness (B3) and track skipped extra filters (M5)."""
@@ -1106,7 +1118,7 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
         if not isinstance(f, dict):
             continue
         if (f.get("clause") or "WHERE").upper() != "WHERE":
-            continue
+            raise ApiError(f"a {str(f['clause']).upper()} filter isn't supported in a native chart: filter on a column, or chart a view that has the filter in it.")
         etype = (f.get("expressionType") or "").upper()
         if etype == "SQL" or (f.get("sqlExpression") and etype != "SIMPLE"):
             expr = str(f.get("sqlExpression") or "").strip()
@@ -1118,6 +1130,9 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             subj = str(f.get("subject") or "").strip()
             op = str(f.get("operator") or "==").upper()
             comp = f.get("comparator")
+            if op == "TEMPORAL_RANGE" and str(comp or "").strip().lower() not in ("", "no filter"):
+                raise ApiError(f"the time range {comp!r} on {subj or 'a column'} isn't supported in a native chart: use a WHERE filter, such as "
+                               "order_date >= current_date - interval '30' day.")
             if not subj or op == "TEMPORAL_RANGE":
                 continue
             if op not in SIMPLE_OPS:
@@ -1320,13 +1335,14 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         if not x_col or not y_col:
             raise ApiError("Heatmap needs both an X column and a Y column.")
         raw_m = params.get("metric") or (params.get("metrics") or [None])[0] or "count"
-        x_expr, x_lbl = _compile_dim(x_col)
-        y_expr, y_lbl = _compile_dim(y_col)
+        x_expr, x_lbl = _compile_dim(x_col, _grain_of(x_col, params, known_cols, main=True))
+        y_expr, y_lbl = _compile_dim(y_col, _grain_of(y_col, params, known_cols))
         m_expr, m_lbl, m_fmt = _compile_metric(raw_m, measures)
         sql = (f"SELECT {x_expr} AS {_q(x_lbl)}, {y_expr} AS {_q(y_lbl)}, {m_expr} AS {_q(m_lbl)} "
                f"FROM {from_sql}{where_sql} GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC LIMIT {fetch_limit}")
         return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
                 "dimensions": [x_lbl, y_lbl], "metrics": [m_lbl], "measure_formats": {m_lbl: m_fmt} if m_fmt else {},
+                "grained": [lbl for lbl, expr in ((x_lbl, x_expr), (y_lbl, y_expr)) if expr.startswith("date_trunc(")],
                 "skipped_filters": skipped_filters}
 
     # 3b. Pivot Table (groupbyRows x groupbyColumns + metrics)
@@ -1337,8 +1353,8 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         raw_cols = list(params.get("groupbyColumns") or [])
         if not raw_cols and params.get("groupby"):
             raw_cols = [g for g in params["groupby"] if g not in raw_rows]
-        row_dims = [_compile_dim(c) for c in raw_rows]
-        col_dims = [_compile_dim(c) for c in raw_cols]
+        row_dims = [_compile_dim(c, _grain_of(c, params, known_cols)) for c in raw_rows]
+        col_dims = [_compile_dim(c, _grain_of(c, params, known_cols)) for c in raw_cols]
         dims = row_dims + [d for d in col_dims if all(d[1] != r[1] for r in row_dims)]
         raw_metrics = list(params.get("metrics") or []) or ([params["metric"]] if params.get("metric") else ["count"])
         compiled_metrics = [_compile_metric(m, measures) for m in raw_metrics]
@@ -1349,7 +1365,8 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
         sql = f"SELECT {', '.join(sel_parts)} FROM {from_sql}{where_sql}{group_sql}{order_sql} LIMIT {fetch_limit}"
         return {"sql": sql, "catalog": catalog, "live": is_live, "limit": limit, "reverse_rows": False,
                 "dimensions": [lbl for _, lbl in dims], "metrics": [lbl for _, lbl, _ in compiled_metrics],
-                "measure_formats": measure_formats, "skipped_filters": skipped_filters}
+                "measure_formats": measure_formats, "skipped_filters": skipped_filters,
+                "grained": [lbl for e, lbl in dims if e.startswith("date_trunc(")]}
 
     # 3c. Gauge / Target Meter (single scalar metric)
     if viz_type == "gauge":
@@ -1598,7 +1615,8 @@ async def run_chart_query(user: User, pid: str, chart: dict,
             "dimensions": [], "metrics": [], "measure_formats": {}, "skipped_filters": [],
             "elapsed_ms": 0, "error": None,
         }
-    needs_types = bool(all_extra or (params or {}).get("adhoc_filters"))
+    needs_types = bool(all_extra or (params or {}).get("adhoc_filters")
+                       or (viz in ("heatmap_v2", "pivot_table_v2") and (params or {}).get("time_grain_sqla")))
     known_cols = await _table_columns(user, pid, table_ref) if needs_types else None
     compiled = compile_chart_sql(table_ref, viz, params, extra_filters=all_extra, known_cols=known_cols)
     sql = compiled["sql"]
@@ -1636,6 +1654,7 @@ async def run_chart_query(user: User, pid: str, chart: dict,
         "metrics": compiled["metrics"],
         "measure_formats": compiled["measure_formats"],
         "skipped_filters": compiled.get("skipped_filters") or [],
+        "grained": compiled.get("grained") or [],
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
         "error": None,
     }
@@ -1760,6 +1779,10 @@ def _is_active_param(k: str, v: Any, params: dict | None = None) -> bool:
     return True
 
 
+class NotConvertible(ApiError):
+    """A Superset report that would lose something, or show other numbers, as a native one."""
+
+
 def _validate_convertible(defn: dict) -> list[dict]:
     """H5: Strict allowlist check — refuse unsupported layout nodes, chart types, time grains,
     or analytical transforms explicitly instead of silently changing numbers or dropping content."""
@@ -1779,6 +1802,7 @@ def _validate_convertible(defn: dict) -> list[dict]:
     for cname, spec in (defn.get("charts") or {}).items():
         viz = str(spec.get("type") or "")
         params = spec.get("params") or {}
+        had = len(issues)
         if viz not in SUPPORTED_VIZ_TYPES:
             issues.append(f'chart "{cname}" uses unsupported visual type "{viz}"')
             continue
@@ -1816,7 +1840,8 @@ def _validate_convertible(defn: dict) -> list[dict]:
         try:
             compile_chart_sql(spec.get("table") or "", viz, params)
         except ApiError as e:
-            issues.append(f'chart "{cname}": {e}')
+            if len(issues) == had:                                          # (else it's said already)
+                issues.append(f'chart "{cname}": {e}')
 
     # 3. Map Superset native_filter_configuration -> Native slicer shape (or refuse incompatible ones)
     converted_filters: list[dict] = []
@@ -1844,7 +1869,7 @@ def _validate_convertible(defn: dict) -> list[dict]:
             issues.append(f'dashboard filter "{nf.get("name") or ftype or "unknown"}" cannot be converted automatically')
 
     if issues:
-        raise ApiError("Cannot convert cleanly without losing fidelity: " + "; ".join(issues[:5]) + (" …" if len(issues) > 5 else ""))
+        raise NotConvertible("Cannot convert cleanly without losing fidelity: " + "; ".join(issues[:5]) + (" …" if len(issues) > 5 else ""))
     return converted_filters
 
 

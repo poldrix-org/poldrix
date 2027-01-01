@@ -31,7 +31,8 @@ async def _query(user, pid: str, dash_id: int, chart_id: int) -> dict:
             raise ApiError("That chart isn't on this report.")
         if chart["viz_type"] in ("markdown", "note") or not chart["table_ref"]:
             raise ApiError("This chart has no query an alert could run.")
-        compiled = nr.compile_chart_sql(chart["table_ref"], chart["viz_type"], chart["params"])
+        known = await nr._table_columns(user, pid, chart["table_ref"])          # (a date filter is compared as a date, as on the report)
+        compiled = nr.compile_chart_sql(chart["table_ref"], chart["viz_type"], chart["params"], known_cols=known)
         if compiled["live"]:
             raise ApiError("This chart is live (the eventhouse): make an alert on its stream instead.")
         sql = str(compiled["sql"] or "").strip().rstrip(";").strip()

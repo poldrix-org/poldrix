@@ -317,3 +317,32 @@ def test_unused_images_are_the_platforms_own(client, monkeypatch):
     st._cache.clear()
     page = c.get("/admin/status/storage").text
     assert "3.0 GB unused" in page and "5.0 GB" not in page
+
+
+def test_a_pipeline_that_waits_after_an_earlier_failure(monkeypatch):
+    """Failed at 8, succeeded at 9, waits for an approval since 10: nothing to report, and the page opens"""
+    from app import approvals, db, needs, pipelines, runs as rq
+    db.init()
+    rq.init()
+    pipelines.init()
+    db.x("delete from runs")
+    cols = {c["name"] for c in db.q("select name from pragma_table_info('pipelines')")}
+    need = {"id": 4242, "name": "Nightly", "project_id": "w-a"}
+    for c in db.q("select name, \"notnull\" nn, dflt_value d from pragma_table_info('pipelines')"):
+        if c["nn"] and c["d"] is None and c["name"] not in need:
+            need[c["name"]] = "x"
+    need = {k: v for k, v in need.items() if k in cols}
+    db.x("delete from pipelines where id=4242")
+    db.x(f"insert into pipelines ({','.join(need)}) values ({','.join('?' * len(need))})", *need.values())
+    now = time.time()
+    for rid, st_, ago in (("f8", "FAILURE", 7200), ("s9", "SUCCESS", 3600), ("w10", "FAILURE", 60)):
+        db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, ended) values (?,?,?,?,?,?,?)", rid, 4242, "w-a", st_, "{}", now - ago - 5, now - ago)
+    monkeypatch.setattr(approvals, "paused_runs", lambda ids: {i: "WAITING" for i in ids if i == "w10"})
+    try:
+        assert needs.failed_runs(now, {"w-a": "A"}, {"w-a"}) == []
+        db.x("insert into runs (id, pipeline_id, workspace_id, status, tags, created, ended) values (?,?,?,?,?,?,?)", "f11", 4242, "w-a", "FAILURE", "{}", now - 35, now - 30)
+        got = needs.failed_runs(now, {"w-a": "A"}, {"w-a"})
+        assert len(got) == 1 and got[0]["n"] == 1 and got[0]["link"].endswith("/runs/f11") and abs(got[0]["since"] - (now - 30)) < 1
+    finally:
+        db.x("delete from runs")
+        db.x("delete from pipelines where id=4242")

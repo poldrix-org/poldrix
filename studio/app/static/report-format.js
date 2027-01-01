@@ -139,9 +139,42 @@
     return `${sign}${fmt(a)}${suffix || ""}`;
   }
   function rangeAxis(values, suffix) {
-    const nums = values.filter((v) => Number.isFinite(v));
+    const nums = values.filter((v) => Number.isFinite(v));                  // (without the missing ends)
     const percent = suffix === "%" && nums.every((v) => v >= 0 && v <= 100);
     return { min: nums.every((v) => v >= 0) ? 0 : undefined, max: percent ? 105 : undefined, percent };
+  }
+
+  // One end of a range or a point: a number, or null when there's none (a missing value isn't 0)
+  function numOrNull(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // ── What the editor's fields can't show stays as it was ──
+  const DIM_KEYS = ["groupby", "groupbyRows", "groupbyColumns"];
+  function dimFamily(short) { return ["bar", "line", "area", "scatter"].includes(short) ? "series" : short; }
+  // The form has one field per place, a chart can have more columns there (an agent's, or one from Superset). As long as
+  // nobody changes those fields (or the kind of chart), `params` keeps the columns it had; `was`, `now`: {short, dim, dim2}.
+  function keepDims(params, original, was, now) {
+    if (!was || dimFamily(was.short) !== dimFamily(now.short) || was.dim !== now.dim || was.dim2 !== now.dim2 || params.query_mode === "raw") return params;
+    for (const k of DIM_KEYS) if (Array.isArray(original[k]) && original[k].length > (params[k] || []).length) params[k] = JSON.parse(JSON.stringify(original[k]));
+    if (now.short === "heatmap_v2" && original.time_grain_sqla) params.time_grain_sqla = original.time_grain_sqla;
+    return params;
+  }
+  // The columns a chart is grouped by that the form has no field for
+  function moreDims(p, short) {
+    const say = (c) => (c && typeof c === "object" ? c.label || c.column_name || c.sqlExpression || "" : String(c));
+    if (short === "pivot_table_v2") return [...(p.groupbyRows || []).slice(1), ...(p.groupbyColumns || []).slice(1)].map(say);
+    if (short === "table" || short === "treemap") return (p.groupby || []).slice(2).map(say);
+    return dimFamily(short) === "series" && p.x_axis ? (p.groupby || []).slice(1).map(say) : [];
+  }
+  // "Top rows": empty = no limit of its own
+  function setLimit(params, text, most) {
+    const t = String(text == null ? "" : text).trim();
+    if (t === "") delete params.row_limit;
+    else params.row_limit = Math.max(1, Math.min(most, Math.round(Number(t)) || 1));
+    return params;
   }
 
   // A column's heading: the one it was given; " " means none (the name itself is only used when nothing was given)
@@ -224,5 +257,5 @@
       const e = el(b.dataset.nrAuto); e.value = e.defaultValue; delete e.dataset.set; say(e); changed(b.dataset.nrAuto); }));
   }
 
-  return { looksLikeYears, textWidth, ramps, rampAt, luminance, contrast, inkOn, wrap, ordered, dateMs, xPlace, notes, changeText, rangeAxis, heading, FIELDS, load, store, show, wire };
+  return { looksLikeYears, textWidth, ramps, rampAt, luminance, contrast, inkOn, wrap, ordered, dateMs, xPlace, notes, changeText, rangeAxis, numOrNull, keepDims, moreDims, setLimit, heading, FIELDS, load, store, show, wire };
 });

@@ -928,3 +928,105 @@ def test_scatter_raw_high_density_and_publication_params():
         "layout": {},
         "settings": {},
     }) == []
+
+
+def _superset_def(params, **chart):
+    return {"charts": {"Orders": {"type": "table", "table": "lh.dbo.orders", "params": {"groupby": ["region"], "metrics": ["count"], **params}, "query": [{}], **chart}},
+            "layout": {}, "settings": {}, "columns": {"lh.dbo.orders": {"region": "varchar"}}}
+
+
+def test_a_superset_report_never_loses_a_filter_on_its_way_in(fresh_db, monkeypatch):
+    """Deployed, restored or copied to where it isn't yet: native when that shows the same, else a Superset report as before"""
+    u, went = _user(), []
+
+    class S:
+        def __init__(self, user):
+            went.append("superset")
+            raise ApiError("stop here")
+    monkeypatch.setattr(rpt, "Superset", S)
+    monkeypatch.setattr(reportdefs.lakefiles, "project_of", lambda c: "ws-1")
+    last30 = {"adhoc_filters": [{"expressionType": "SIMPLE", "subject": "day", "operator": "TEMPORAL_RANGE", "comparator": "Last 30 days", "clause": "WHERE"}]}
+    having = {"adhoc_filters": [{"expressionType": "SQL", "sqlExpression": "sum(x) > 100", "clause": "HAVING"}]}
+    for p in (last30, having, {"time_range": "Last week"}):
+        with pytest.raises(ApiError, match="stop here"):
+            asyncio.run(reportdefs.apply(u, "ws-1", "Orders", _superset_def(p)))
+        assert went.pop() == "superset" and not rpt.linked("ws-1")
+    plain = _superset_def({"adhoc_filters": [{**last30["adhoc_filters"][0], "comparator": "No filter"}]})
+    plain["settings"] = {"filters": [{"filterType": "filter_select", "name": "Region", "targets": [{"table": "lh.dbo.orders", "column": {"name": "region"}}]}]}
+    assert asyncio.run(reportdefs.apply(u, "ws-1", "Orders", plain)) == "added" and not went
+    did = rpt.linked("ws-1")[0]["dashboard_id"]
+    assert nr.is_native(did) and nr.get_report(did)["settings"]["filters"][0]["column"] == "region"          # (and its dashboard filter works)
+    with pytest.raises(ApiError, match="Cannot convert"):                                                     # (over a native one: refused, not half of it)
+        asyncio.run(reportdefs.apply(u, "ws-1", "Orders", _superset_def(having)))
+    back = nr.export_definition(did)
+    assert not reportdefs.from_superset(back) and asyncio.run(reportdefs.apply(u, "ws-1", "Orders", back)) == "updated"
+
+
+def test_a_filter_the_engine_cant_apply_is_an_error():
+    for f, msg in (({"clause": "HAVING", "expressionType": "SQL", "sqlExpression": "sum(x) > 1"}, "HAVING"),
+                   ({"expressionType": "SIMPLE", "subject": "d", "operator": "TEMPORAL_RANGE", "comparator": "Last week"}, "time range")):
+        with pytest.raises(ApiError, match=msg):
+            nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [f]})
+    assert "WHERE" not in nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [
+        {"expressionType": "SIMPLE", "subject": "d", "operator": "TEMPORAL_RANGE", "comparator": "No filter"}]})["sql"]
+
+
+def test_heatmaps_and_pivots_by_month():
+    types = {"order_date": "date", "region": "varchar"}
+    heat = {"x_axis": "order_date", "groupby": ["region"], "metric": "count", "time_grain_sqla": "P1M"}
+    for known in (types, None):
+        got = nr.compile_chart_sql("lh.dbo.t", "heatmap_v2", heat, known_cols=known)
+        assert "date_trunc('month', \"order_date\")" in got["sql"] and "date_trunc('month', \"region\")" not in got["sql"] and got["grained"] == ["order_date"]
+    assert "date_trunc" not in nr.compile_chart_sql("lh.dbo.t", "heatmap_v2", {**heat, "x_axis": "region", "groupby": ["kind"]}, known_cols=types)["sql"]
+    got = nr.compile_chart_sql("lh.dbo.t", "pivot_table_v2", {"groupbyRows": ["region"], "groupbyColumns": ["order_date"], "metrics": ["count"], "time_grain_sqla": "P1Y"}, known_cols=types)
+    assert "date_trunc('year', \"order_date\")" in got["sql"] and got["grained"] == ["order_date"]
+
+
+def test_rows_laid_out_by_hand_stay(fresh_db):
+    u = _user()
+    did = nr.create_report("ws-1", "Mixed", u)
+    m = {"metric": "count"}
+    ids = {n: nr.create_chart(did, n, "big_number_total" if n.startswith("KPI") else "table", "lh.dbo.t", m) for n in ("KPI A", "bar A", "KPI B", "bar B", "other")}
+    pos = nr.get_report(did)["layout"]
+    key = {(n.get("meta") or {}).get("chartId"): k for k, n in pos.items() if isinstance(n, dict) and n.get("type") == "CHART"}
+    for k in [k for k in pos["GRID_ID"]["children"]]:
+        del pos[k]
+    pos["GRID_ID"]["children"] = []
+    for i, names in enumerate((("KPI A", "bar A"), ("KPI B", "bar B"), ("other",))):
+        pos[f"ROW-{i}"] = {"type": "ROW", "id": f"ROW-{i}", "children": [key[ids[n]] for n in names], "parents": ["ROOT_ID", "GRID_ID"], "meta": {}}
+        pos["GRID_ID"]["children"].append(f"ROW-{i}")
+    nr.set_layout(did, pos)
+    rows = lambda: [[c["chart_id"] for c in r] for r in nr.layout_rows(did)]      # noqa: E731
+    by_hand = [[ids["KPI A"], ids["bar A"]], [ids["KPI B"], ids["bar B"]]]
+    assert rows() == [*by_hand, [ids["other"]]]
+    nr.delete_chart(did, ids["other"])
+    assert rows() == by_hand
+    new = nr.create_chart(did, "new", "table", "lh.dbo.t", m)
+    assert rows()[:2] == by_hand and [new] in rows()                                # (the new one beside no tiles)
+
+
+def test_two_charts_of_one_name_restored_in_place(fresh_db):
+    u = _user()
+    did = nr.create_report("ws-1", "Twice", u)
+    a = nr.create_chart(did, "Sales", "table", "lh.dbo.t", {"groupby": ["a"]})
+    b = nr.create_chart(did, "Sales", "table", "lh.dbo.t", {"groupby": ["b"]})
+    d = nr.export_definition(did)
+    for _ in range(2):
+        nr.apply_definition(u, "ws-1", "Twice", d)
+        assert {c["id"]: c["params"]["groupby"] for c in nr.list_charts(did)} == {a: ["a"], b: ["b"]}
+    del d["charts"]["Sales (2)"]
+    nr.apply_definition(u, "ws-1", "Twice", d)
+    assert [c["id"] for c in nr.list_charts(did)] == [a]
+
+
+def test_an_alert_on_a_chart_with_a_date_filter(fresh_db, monkeypatch):
+    did = nr.create_report("ws-1", "Dated", _user())
+    cid = nr.create_chart(did, "Orders", "table", "lh.dbo.t", {"groupby": ["region"], "metrics": ["count"], "adhoc_filters": [
+        {"expressionType": "SIMPLE", "subject": "order_date", "operator": ">=", "comparator": "2026-01-01", "clause": "WHERE"}]})
+
+    async def cols(user, pid, ref):
+        return {"order_date": "date", "region": "varchar"}
+    monkeypatch.setattr(nr, "_table_columns", cols)
+    monkeypatch.setattr(chartalerts.lakefiles, "project_of", lambda c: "ws-1")
+    sql = asyncio.run(chartalerts._query(_user(), "ws-1", did, cid))["sql"]
+    assert "DATE '2026-01-01'" in sql

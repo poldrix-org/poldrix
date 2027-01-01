@@ -25,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get("E2E_STATE") or Path.home() / ".local/state/poldrix-e2e")
+LOCAL_CA = ROOT / ".poldrix-local-ca/local-ca.crt"
 SLOWER, SLOWER_MS = 1.5, 150            # a page is slower when it takes half as long again, and 150 ms more
 
 
@@ -65,7 +66,8 @@ def browser() -> str:
     if p.returncode:
         raise SystemExit("no headless browser in the pipelines image: " + p.stderr.decode()[-300:])
     subprocess.run(["tar", "xf", "-", "-C", str(d)], input=p.stdout, check=True)
-    run.write_text(f'#!/bin/sh\nexport LD_LIBRARY_PATH="{d}/lib"\nexec "{d}/{(d / "name").read_text().strip()}" "$@"\n')
+    trust = "--ignore-certificate-errors " if LOCAL_CA.exists() else ""      # (an evaluation's own certificate)
+    run.write_text(f'#!/bin/sh\nexport LD_LIBRARY_PATH="{d}/lib"\nexec "{d}/{(d / "name").read_text().strip()}" {trust}"$@"\n')
     run.chmod(0o755)
     (d / "image").write_text(image)
     return str(run)
@@ -157,6 +159,10 @@ def main() -> int:
     ip = sh("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", "poldrix-keycloak-1").stdout.split()
     run_env = {**os.environ, "POLDRIX_SITE": "", "E2E_GO_ON": "1", "E2E_KC_ADMIN_URL": f"http://{ip[0]}:8080" if ip else "",
                "PATH": f"{Path.home()}/.local/bin:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+    if LOCAL_CA.exists():
+        both = STATE / "ca.pem"
+        both.write_text(Path("/etc/ssl/certs/ca-certificates.crt").read_text() + LOCAL_CA.read_text())
+        run_env |= {"REQUESTS_CA_BUNDLE": str(both), "SSL_CERT_FILE": str(both)}
     last = STATE / "latest.json"
     before = json.loads(last.read_text()) if last.exists() else None
     cdc = False

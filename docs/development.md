@@ -81,11 +81,55 @@ uv run tests/studio_e2e.py         # two temporary users through the real Keyclo
 scripts/e2e-parallel.py <section>  # sections side by side (at most 4, each with its own pair of test users);
                                    # sections that change the platform for everyone run alone afterwards;
                                    # a time limit per section (--timeout, default 25 min)
+                                   # --all --retry --json <file>: every section, what failed once more, the results in a file
 uv run tests/schedule_check.py     # a "* * * * *" pipeline runs on its own as the workspace identity
 uv run tests/governance_check.py   # a sync round, then tables, reports, topics and pipelines in OpenMetadata
 uv run tests/ui_screens.py <outdir> [path ...]   # Studio pages in headless Chromium (Playwright) as poldrix-dev
 uv run tests/mcp_client.py tools|catalog|call <tool> '<json>'   # a small MCP client (a token for the dev user)
 ```
+
+A section ends as **passed**, **failed**, **untested** (this server lacks what it needs, such as a sample database: exit
+77, with the reason after `∅`) or, with `--retry`, **flaky** (it passed the second time). A section never returns quietly when
+something is missing: it raises `CantTest("what's missing")`. The sample databases are `scripts/test-fixtures.sh` and
+`scripts/test-cdc.sh start`; SQL Server (`scripts/test-mssql.sh start`) asks you to accept Microsoft's licence.
+
+The section **`pages`** opens every kind of page a platform admin, a workspace admin and a viewer reach by its links, presses
+the buttons that only a page's script answers, and times the main pages. It fails on a server or script error, a broken
+link, a page wider than its window, a button that does nothing, and a page that takes longer than `E2E_SLOW_MS` (2500).
+
+### Every night, and before a release
+
+On a test site (`./poldrix setup --test-site`), on the server itself:
+
+```bash
+scripts/install-nightly-e2e.sh "03:00:00 Europe/Amsterdam"   # every section, every night; --remove takes it away
+scripts/nightly-e2e.py                                       # the same now; --only pages,excel_odata for a few
+```
+
+It mails a report to `BACKUP_ALERT_EMAIL` when something changed since the last run: a new failure, a page that got much
+slower, something that works again, or a run that didn't finish. The last report and the logs of two weeks are in
+`~/.local/state/poldrix-e2e/`. The suite restarts Studio and switches features off and on: an empty file
+`~/.no-nightly-e2e` skips it while somebody needs the server.
+
+Before a release tag, deploy that very commit to the test site, run `scripts/nightly-e2e.py` there, and:
+
+```bash
+scripts/release-check.py latest.json --accept admin_signin,coedit     # the run's file; --accept: what was looked at and may stay untested
+```
+
+And try a new installation of that commit on an empty rented server (about 30 minutes; throw the server away afterwards):
+
+```bash
+scripts/fresh-install-check.sh root@203.0.113.7
+```
+
+`release-check.py` refuses a run of another commit, of another Studio than the commit's, with sections left out, or with a failure.
+
+### Checks that survive a redesign
+
+The suite reads pages as people see them, so a redesign breaks checks that look for its markup. Give what a check reads a
+`data-test="<what it is>"` attribute and look for that; keep the attribute when the page changes. Change a page and its checks
+in the same commit: run its section before you commit (`grep -n "<words on the page>" tests/studio_e2e.py` finds it).
 
 ## Tutorial replays
 

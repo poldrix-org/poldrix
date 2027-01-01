@@ -1405,7 +1405,7 @@ div.prod-review form.inline { display: flex; gap: 8px; flex-wrap: wrap; } div.pr
 .cb-move { display: inline-flex; gap: 2px; } .cb-parts select { width: auto; max-width: 200px; min-height: 28px; padding: 3px 8px; font-size: 12.5px; }
 .cb-row { display: flex; gap: 8px; align-items: center; } .cb-row input { flex: 1 1 200px; min-width: 0; } .cb-row select { flex: 0 0 auto; width: auto; max-width: 45%; } .cb-row > *, .cb-parts > *, .cb-move > * { margin: 0; }
 .cb-preview { overflow-x: auto; } .cb-preview table { width: 100%; } .cb-preview .same { color: var(--ok); font-weight: 600; } .cb-preview .differs { color: var(--warn); font-weight: 600; }
-@media (max-width: 600px) { .cb { padding: 10px; } .cb-row { flex-wrap: wrap; } .cb-preview :is(td, th) { padding: 6px 4px; font-size: 12.5px; overflow-wrap: anywhere; } .cb-preview td:last-child { overflow-wrap: normal; } }
+@media (max-width: 600px) { .cb { padding: 10px; } .cb-row { flex-wrap: wrap; } .cb-preview :is(td, th) { padding: 6px 4px; font-size: 12.5px; overflow-wrap: anywhere; } .cb-preview td:is(:first-child, :last-child) { overflow-wrap: normal; } }
 .cb details > input { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 8px; }
 .prod-choice { display: inline-flex; gap: 6px; align-items: center; flex: 1 1 260px; min-width: 0; }
 .prod-choice input:not([type=radio]) { flex: 1 1 140px; min-width: 0; } .prod-choice label.check { white-space: nowrap; }

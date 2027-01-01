@@ -14,7 +14,11 @@ CREATE TABLE orbital_catalog.bronze_gcat.satcat (
    launch_frac double,
    status_frac double,
    perigee_km double,
-   apogee_km double
+   apogee_km double,
+   mass_kg double,
+   dry_mass_kg double,
+   total_mass_kg double,
+   mass_flag varchar
 )
 WITH (
    format = 'PARQUET'

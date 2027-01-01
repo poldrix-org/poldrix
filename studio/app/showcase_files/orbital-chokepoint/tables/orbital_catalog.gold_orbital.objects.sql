@@ -45,7 +45,12 @@ SELECT
     THEN ROUND(((CASE WHEN c.jcat IS NOT NULL THEN c.perigee_km ELSE s.perigee_km END)
               + (CASE WHEN c.jcat IS NOT NULL THEN c.apogee_km ELSE s.apogee_km END)) / 2.0, 1)
     ELSE NULL
-  END AS mean_alt_km
+  END AS mean_alt_km,
+  s.mass_kg,
+  s.dry_mass_kg,
+  s.total_mass_kg,
+  (s.mass_kg IS NOT NULL AND s.mass_flag = '?') AS mass_estimated,
+  (UPPER(COALESCE(s.object_type, '')) LIKE 'PH%') AS crewed
 FROM orbital_catalog.bronze_gcat.satcat s
 LEFT JOIN cur c ON s.jcat = c.jcat
 WHERE s.launch_year IS NOT NULL

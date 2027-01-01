@@ -79,3 +79,7 @@ def test_what_an_agent_hears():
 def test_a_copy_steps_options_as_an_object():
     s = mcp_server._steps([{"kind": "copy", "source_url": "https://x.org/a.csv", "target": "b.a", "file_options": {"comment": "#"}, "headers": {"A": "b"}}])[0]
     assert json.loads(s["file_options"]) == {"comment": "#"} and json.loads(s["headers"]) == {"A": "b"}
+
+
+def test_years_are_known_by_their_values():
+    assert js("[[1996, 2018, 2000], [1996, 1996], [1900.5, 2000], [10, 2000], [null, '2001', 2002], []].map(f.looksLikeYears)") == [True, False, False, False, True, False]

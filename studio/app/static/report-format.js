@@ -68,6 +68,12 @@
   }
 
   const YEAR = /^\d{4}$/;
+  // whole numbers that are all from 1800 to 2100, several of them: years, whatever the column is called
+  function looksLikeYears(vals) {
+    const v = vals.filter((x) => x != null && x !== "").map(Number);
+    return v.length > 1 && v.every((n) => Number.isInteger(n) && n >= 1800 && n <= 2100) && Math.min(...v) < Math.max(...v);
+  }
+  const textWidth = (s, size) => String(s).length * size * 0.6;      // (bold digits, a little on the wide side)
   function dateMs(v) {
     const s = String(v == null ? "" : v).trim();
     if (YEAR.test(s)) return Date.UTC(Number(s), 0, 1);
@@ -218,5 +224,5 @@
       const e = el(b.dataset.nrAuto); e.value = e.defaultValue; delete e.dataset.set; say(e); changed(b.dataset.nrAuto); }));
   }
 
-  return { ramps, rampAt, luminance, contrast, inkOn, wrap, ordered, dateMs, xPlace, notes, changeText, rangeAxis, heading, FIELDS, load, store, show, wire };
+  return { looksLikeYears, textWidth, ramps, rampAt, luminance, contrast, inkOn, wrap, ordered, dateMs, xPlace, notes, changeText, rangeAxis, heading, FIELDS, load, store, show, wire };
 });

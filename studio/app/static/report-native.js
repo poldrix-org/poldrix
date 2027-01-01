@@ -1993,7 +1993,7 @@
     });
     for (const rl of refLines) {
       if (!rl) continue;
-      const col = rl.color || "#dc2626";
+      const col = dark && (!rl.color || rl.color === "#dc2626") ? "#f87171" : rl.color || "#dc2626";      // (the default red, readable on dark)
       const lstyle = { color: col, width: 1.6, type: rl.style || "dashed" };
       if (rl.value === "avg" || rl.value === "median") {
         const tag = rl.label || (rl.value === "avg" ? "Avg" : "Median");
@@ -2286,7 +2286,7 @@
       const xName = p.x_axis_title || cols[xIdx] || "X";
       const yName = p.y_axis_title || cols[yIdx] || "Y";
       const sName = sIdx >= 0 ? cols[sIdx] : "";
-      const years = !p.x_axis_format && /(^|_)(year|yr|jaar)$/i.test(cols[xIdx] || "");        // (2020, not 2.02k)
+      const years = !p.x_axis_format && (/(^|_)(year|yr|jaar)$/i.test(cols[xIdx] || "") || NRFormat.looksLikeYears(rows.map((r) => r[xIdx])));        // (2020, not 2.02k)
       const xFmt = years ? (v) => String(Math.round(Number(v) * 10) / 10)
         : makeFormatter(p.x_axis_format || (data.measure_formats && data.measure_formats[cols[xIdx]]) || "SMART_NUMBER");
       const ySuffix = p.y_axis_suffix ? String(p.y_axis_suffix) : "";
@@ -2478,6 +2478,7 @@
       const showLbls = p.show_values === true || p.show_value === true || (p.show_values !== false && p.show_value !== false && validRows.length <= 260);
       const lblSize = xs.length >= 24 ? 8.5 : (xs.length > 16 ? 9.5 : 10.5);
       const cellBorder = obsidian ? "#0B1020" : (dark ? "#111827" : "#ffffff");
+      const widest = vals.map(hmFmt).reduce((a, b) => (b.length > a.length ? b : a), "");
       const points = validRows.map((r) => {
         const v = Number(r[2]);
         const norm = (v - vmin) / span;
@@ -2508,7 +2509,7 @@
           nameTextStyle: { color: mutedCol, fontSize: 12, fontWeight: 500 },
           axisLine: { lineStyle: { color: gridLine } },
           axisTick: { show: false },
-          axisLabel: { color: mutedCol, fontSize: xs.length > 20 ? 10 : 11, interval: xs.length > 32 ? "auto" : 0, rotate: xs.length > 26 ? 35 : 0 },
+          axisLabel: { color: mutedCol, fontSize: xs.length > 20 ? 10 : 11, interval: xs.length > 12 ? "auto" : 0, rotate: xs.length > 26 ? 35 : 0 },
           splitArea: { show: false },
         },
         yAxis: {
@@ -2531,6 +2532,8 @@
           type: "heatmap", data: points,
           itemStyle: { borderColor: cellBorder, borderWidth: xs.length >= 24 ? 0.8 : 1.5, borderRadius: xs.length >= 24 ? 1 : 3 },
           label: { show: showLbls, fontSize: lblSize, formatter: (d) => hmFmt(d.value[2]) },
+          // the numbers when they all fit their cells, else none (the tooltip has them), at every size the card gets
+          labelLayout: (d) => (d.rect && NRFormat.textWidth(widest, lblSize) + 3 > d.rect.width ? { x: -9999, y: -9999 } : {}),
         }],
       };
     }
@@ -2568,7 +2571,7 @@
             position: isNeg ? "left" : "right",
             distance: 9,
             formatter: dTxt,
-            color: isNeg ? "#FB7185" : (obsidian ? "#67E8F9" : "#0F766E"),
+            color: isNeg ? "#FB7185" : (obsidian ? "#67E8F9" : dark ? "#5EEAD4" : "#0F766E"),
             fontSize: 11,
             fontWeight: 700,
           },

@@ -1714,6 +1714,8 @@ CONVERTIBLE_PARAM_KEYS = {
     "show_cell_bars", "show_totals", "show_metric_name",
     "subheader", "subtitle", "source_note", "canvas_theme", "conditional_formatting", "column_config",
     "series_config", "series_order", "label_colors", "reference_lines", "annotations",
+    "heatmap_ramp", "heatmap_center", "heatmap_min", "heatmap_max", "heatmap_suffix", "heatmap_decimals",
+    "x_order", "y_order", "dumbbell_mode", "dumbbell_labels", "end_labels",
     "compare_lag", "compare_suffix", "invert_delta_color", "kpi_target", "kpi_target_label",
     "ignore_cross_filters", "ignore_slicers", "drill_down", "pivot_heatmap",
     "gauge_min", "gauge_max", "gauge_target",

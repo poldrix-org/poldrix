@@ -1990,7 +1990,7 @@
     return { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 }, _pos: "bottom" };
   }
 
-  function buildMarkLine(refLines, isHoriz, fmt, stackTotals = null, dark = false) {
+  function buildMarkLine(refLines, isHoriz, fmt, stackTotals = null, dark = false, isCatX = false) {
     if (!Array.isArray(refLines) || !refLines.length) return undefined;
     const data = [];
     const lblPos = isHoriz ? "insideStartTop" : "insideEndTop";
@@ -2024,12 +2024,13 @@
             label: { ...baseLbl(col), formatter: (d) => `${tag}: ${fmt(d.value)}` },
           });
         }
-      } else if (rl.value !== "" && rl.value != null && !isNaN(Number(rl.value))) {
-        const num = Number(rl.value);
+      } else if (rl.value !== "" && rl.value != null) {
         const isX = rl.axis === "x" || (rl.axis !== "y" && isHoriz);
-        const txt = rl.label_only ? String(rl.label || "") : (rl.label ? `${rl.label} (${fmt(num)})` : fmt(num));
+        const isNum = !isNaN(Number(rl.value)) && !(isX && isCatX);
+        const val = isNum ? Number(rl.value) : String(rl.value);
+        const txt = rl.label_only ? String(rl.label || "") : (rl.label ? (isNum ? `${rl.label} (${fmt(val)})` : `${rl.label}`) : (isNum ? fmt(val) : String(val)));
         data.push({
-          [isX ? "xAxis" : "yAxis"]: num,
+          [isX ? "xAxis" : "yAxis"]: val,
           name: rl.label || "",
           lineStyle: { color: col, width: rl.width || 1.2, type: rl.style || "dashed", opacity: rl.opacity ?? 0.65 },
           label: { ...baseLbl(col), position: rl.position || (isX ? "insideEndTop" : lblPos), formatter: txt },
@@ -2491,47 +2492,244 @@
       };
     }
 
-    // 2. Heatmap (M7: skip null cells instead of rendering 0)
+    // 2. Heatmap (M7: skip null cells; supports perceptual/diverging ramps, obsidian canvas & luminance-contrast labels)
     if (viz === "heatmap_v2") {
       const validRows = rows.filter((r) => r[2] != null && !isNaN(Number(r[2])));
-      const xs = [...new Set(rows.map((r) => String(r[0] == null ? "" : r[0])))];
-      const ys = [...new Set(rows.map((r) => String(r[1] == null ? "" : r[1])))];
+      const rawXs = [...new Set(rows.map((r) => String(r[0] == null ? "" : r[0])))];
+      const rawYs = [...new Set(rows.map((r) => String(r[1] == null ? "" : r[1])))];
+      const xs = Array.isArray(p.x_order) && p.x_order.length
+        ? [...p.x_order.map(String).filter((k) => rawXs.includes(k)), ...rawXs.filter((k) => !p.x_order.map(String).includes(k))]
+        : rawXs;
+      const ys = Array.isArray(p.y_order) && p.y_order.length
+        ? [...p.y_order.map(String).filter((k) => rawYs.includes(k)), ...rawYs.filter((k) => !p.y_order.map(String).includes(k))]
+        : rawYs;
       const vals = validRows.map((r) => Number(r[2]));
-      const vmin = vals.length ? Math.min(...vals) : 0, vmax = vals.length ? Math.max(...vals) : 1;
+      let vmin = p.heatmap_min != null ? Number(p.heatmap_min) : (vals.length ? Math.min(...vals) : 0);
+      let vmax = p.heatmap_max != null ? Number(p.heatmap_max) : (vals.length ? Math.max(...vals) : 1);
+      if (p.heatmap_center != null) {
+        const ctr = Number(p.heatmap_center);
+        const half = Math.max(Math.abs(vmax - ctr), Math.abs(ctr - vmin), 0.1);
+        vmin = ctr - half;
+        vmax = ctr + half;
+      }
       const span = vmax === vmin ? 1 : (vmax - vmin);
-      const showLbls = p.show_values === true || p.show_value === true || (p.show_values !== false && p.show_value !== false && validRows.length <= 80);
-      const lblSize = xs.length >= 20 ? 8.5 : (xs.length > 14 ? 9.5 : 10.5);
-      const cellBorder = dark ? "#111827" : "#ffffff";
+      const RAMPS = {
+        teal: dark ? ["#1e293b", "#0f7b6c", "#34d399"] : ["#ecfdf5", "#34d399", "#0f7b6c"],
+        magma: ["#140E36", "#51127C", "#B73779", "#FB8861", "#FCFDBF"],
+        amber_crimson: ["#0F2E3D", "#1E5F74", "#EAB308", "#F97316", "#EF4444"],
+        diverging: obsidian
+          ? ["#1D4ED8", "#3B82F6", "#1E293B", "#F97316", "#EF4444"]
+          : ["#1D4ED8", "#93C5FD", "#F8FAFC", "#FDBA74", "#DC2626"],
+        viridis: ["#440154", "#3B528B", "#21918C", "#5EC962", "#FDE725"],
+      };
+      const rampKey = String(p.heatmap_ramp || "teal");
+      const rampColors = RAMPS[rampKey] || RAMPS.teal;
+
+      const parseHex = (h) => {
+        const m = String(h).replace("#", "");
+        return [parseInt(m.slice(0, 2), 16), parseInt(m.slice(2, 4), 16), parseInt(m.slice(4, 6), 16)];
+      };
+      const interpColorLum = (t) => {
+        const cl = Math.max(0, Math.min(1, t));
+        const pos = cl * (rampColors.length - 1);
+        const idx = Math.min(rampColors.length - 2, Math.floor(pos));
+        const f = pos - idx;
+        const c1 = parseHex(rampColors[idx]), c2 = parseHex(rampColors[idx + 1]);
+        const r = c1[0] + (c2[0] - c1[0]) * f;
+        const g = c1[1] + (c2[1] - c1[1]) * f;
+        const b = c1[2] + (c2[2] - c1[2]) * f;
+        return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      };
+
+      const hmSuffix = p.heatmap_suffix ? String(p.heatmap_suffix) : "";
+      const hmDec = p.heatmap_decimals != null ? Number(p.heatmap_decimals) : null;
+      const hmFmt = (v) => {
+        if (v == null || isNaN(Number(v))) return "";
+        const n = Number(v);
+        if (hmDec != null) return n.toFixed(hmDec) + hmSuffix;
+        return fmt(n) + hmSuffix;
+      };
+
+      const showLbls = p.show_values === true || p.show_value === true || (p.show_values !== false && p.show_value !== false && validRows.length <= 260);
+      const lblSize = xs.length >= 24 ? 8.5 : (xs.length > 16 ? 9.5 : 10.5);
+      const cellBorder = obsidian ? "#0B1020" : (dark ? "#111827" : "#ffffff");
       const points = validRows.map((r) => {
         const v = Number(r[2]);
         const norm = (v - vmin) / span;
-        const txtCol = dark ? (norm > 0.65 ? "#0f172a" : "#f3f4f6") : (norm > 0.58 ? "#ffffff" : "#111827");
+        const lum = interpColorLum(norm);
+        const txtCol = lum > 0.56 ? "#0B1020" : "#F8FAFC";
         return {
           value: [xs.indexOf(String(r[0] == null ? "" : r[0])), ys.indexOf(String(r[1] == null ? "" : r[1])), v],
-          label: showLbls ? { color: txtCol } : undefined,
+          label: showLbls ? { color: txtCol, fontWeight: 600 } : undefined,
         };
       });
       return {
-        animationDuration: 320,
+        backgroundColor: obsidian ? "#0B1020" : undefined,
+        animationDuration: 280,
         tooltip: {
           ...baseTooltip,
           position: "top",
-          formatter: (d) => `${esc(xs[d.value[0]])} × ${esc(ys[d.value[1]])}<br><b>${esc(fmt(d.value[2]))}</b>`,
+          formatter: (d) => `${esc(xs[d.value[0]])} × ${esc(ys[d.value[1]])}<br><b>${esc(hmFmt(d.value[2]))}</b>`,
         },
-        grid: { left: 22, right: 8, top: 10, bottom: 48, containLabel: true },
-        xAxis: { type: "category", data: xs, axisLabel: { color: mutedCol, fontSize: 11 }, splitArea: { show: true } },
-        yAxis: { type: "category", data: ys, axisLabel: { color: mutedCol, fontSize: 11 }, splitArea: { show: true } },
+        grid: {
+          left: p.y_axis_title ? 48 : 18,
+          right: 22,
+          top: 16,
+          bottom: p.x_axis_title ? 74 : 52,
+          containLabel: true,
+        },
+        xAxis: {
+          type: "category", data: xs,
+          name: p.x_axis_title || "", nameLocation: "middle", nameGap: 28,
+          nameTextStyle: { color: mutedCol, fontSize: 12, fontWeight: 500 },
+          axisLine: { lineStyle: { color: gridLine } },
+          axisTick: { show: false },
+          axisLabel: { color: mutedCol, fontSize: xs.length > 20 ? 10 : 11, interval: xs.length > 32 ? "auto" : 0, rotate: xs.length > 26 ? 35 : 0 },
+          splitArea: { show: false },
+        },
+        yAxis: {
+          type: "category", data: ys,
+          name: p.y_axis_title || "", nameLocation: "middle", nameGap: 44,
+          nameTextStyle: { color: mutedCol, fontSize: 12, fontWeight: 500 },
+          axisLine: { lineStyle: { color: gridLine } },
+          axisTick: { show: false },
+          axisLabel: { color: obsidian ? "#E2E8F0" : mutedCol, fontSize: ys.length > 24 ? 10 : 11.5 },
+          splitArea: { show: false },
+        },
         visualMap: {
-          min: vmin, max: vmax === vmin ? vmin + 1 : vmax, calculable: false, orient: "horizontal", left: "center", bottom: 0,
-          text: [fmt(vmax), fmt(vmin)],
-          textStyle: { color: mutedCol, fontSize: 11 },
-          inRange: { color: dark ? ["#1e293b", "#0f7b6c", "#34d399"] : ["#ecfdf5", "#34d399", "#0f7b6c"] },
+          min: vmin, max: vmax === vmin ? vmin + 1 : vmax, calculable: false, orient: "horizontal", left: "center", bottom: 2,
+          itemWidth: 14, itemHeight: 220,
+          text: [hmFmt(vmax), hmFmt(vmin)],
+          textStyle: { color: mutedCol, fontSize: 11.5 },
+          inRange: { color: rampColors },
         },
         series: [{
           type: "heatmap", data: points,
-          itemStyle: { borderColor: cellBorder, borderWidth: xs.length >= 20 ? 1 : 1.5, borderRadius: 2 },
-          label: { show: showLbls, fontSize: lblSize, formatter: (d) => fmt(d.value[2]) },
+          itemStyle: { borderColor: cellBorder, borderWidth: xs.length >= 24 ? 0.8 : 1.5, borderRadius: xs.length >= 24 ? 1 : 3 },
+          label: { show: showLbls, fontSize: lblSize, formatter: (d) => hmFmt(d.value[2]) },
         }],
+      };
+    }
+
+    // 2b. Horizontal Dumbbell / Range Chart (e.g. 2015 vs 2025 clean electricity share + delta)
+    if ((viz === "echarts_timeseries_bar" || viz === "bar") && p.dumbbell_mode && dims.length >= 1 && metrics.length >= 2) {
+      const m1Idx = dims.length;
+      const m2Idx = dims.length + 1;
+      const lbls = Array.isArray(p.dumbbell_labels) && p.dumbbell_labels.length >= 2
+        ? p.dumbbell_labels
+        : [cols[m1Idx] || "Start", cols[m2Idx] || "End"];
+      const ySuffix = p.y_axis_suffix ? String(p.y_axis_suffix) : "";
+      const vFmt = (v) => fmt(v) + ySuffix;
+      const ordRows = rows.slice().reverse();
+      const cats = ordRows.map((r) => String(r[0] == null ? "" : r[0]));
+      const c1 = (p.label_colors && p.label_colors[lbls[0]]) || "#94A3B8";
+      const c2 = (p.label_colors && p.label_colors[lbls[1]]) || "#22D3EE";
+      const negCol = "#F43F5E";
+
+      const segData = ordRows.map((r, i) => [i, Number(r[m1Idx] || 0), Number(r[m2Idx] || 0)]);
+      const s1Data = ordRows.map((r, i) => ({ value: [Number(r[m1Idx] || 0), i], name: cats[i] }));
+      const s2Data = ordRows.map((r, i) => {
+        const v1 = Number(r[m1Idx] || 0), v2 = Number(r[m2Idx] || 0);
+        const diff = v2 - v1;
+        const rd = Math.round(diff);
+        const isNeg = rd < 0;
+        const sign = rd > 0 ? "+" : "";
+        const dTxt = `${sign}${rd}${ySuffix === "%" ? " pp" : ySuffix}`;
+        return {
+          value: [v2, i],
+          name: cats[i],
+          itemStyle: { color: isNeg ? negCol : c2 },
+          label: {
+            show: true,
+            position: isNeg ? "left" : "right",
+            distance: 9,
+            formatter: dTxt,
+            color: isNeg ? "#FB7185" : (obsidian ? "#67E8F9" : "#0F766E"),
+            fontSize: 11,
+            fontWeight: 700,
+          },
+        };
+      });
+
+      return {
+        backgroundColor: obsidian ? "#0B1020" : undefined,
+        animationDuration: 300,
+        tooltip: {
+          ...baseTooltip,
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+          formatter: (items) => {
+            if (!items || !items.length) return "";
+            const idx = items[0].dataIndex;
+            const r = ordRows[idx];
+            if (!r) return "";
+            const v1 = Number(r[m1Idx] || 0), v2 = Number(r[m2Idx] || 0), d = v2 - v1;
+            const sign = d >= 0 ? "+" : "";
+            return `<b>${esc(cats[idx])}</b><br>${esc(lbls[0])}: <b>${esc(vFmt(v1))}</b><br>${esc(lbls[1])}: <b>${esc(vFmt(v2))}</b><br>Change: <b>${sign}${d.toFixed(1)}${ySuffix === "%" ? " pp" : ySuffix}</b>`;
+          },
+        },
+        legend: {
+          show: true, top: 2, itemGap: 24,
+          data: [
+            { name: lbls[0], icon: "circle", itemStyle: { color: obsidian ? "#0B1020" : "#fff", borderColor: c1, borderWidth: 2 } },
+            { name: lbls[1], icon: "circle", itemStyle: { color: c2 } },
+          ],
+          textStyle: { color: obsidian ? "#E2E8F0" : textCol, fontSize: 12.5, fontWeight: 500 },
+        },
+        grid: { left: 24, right: 64, top: 38, bottom: p.x_axis_title ? 46 : 26, containLabel: true },
+        xAxis: {
+          type: "value",
+          min: p.x_min != null ? Number(p.x_min) : 0,
+          max: p.x_max != null ? Number(p.x_max) : 105,
+          name: p.x_axis_title || "", nameLocation: "middle", nameGap: 28,
+          nameTextStyle: { color: mutedCol, fontSize: 12, fontWeight: 500 },
+          axisLine: { lineStyle: { color: gridLine } },
+          splitLine: { lineStyle: { color: gridLine } },
+          axisLabel: { color: mutedCol, fontSize: 11.5, formatter: (v) => v <= 100 ? vFmt(v) : "" },
+        },
+        yAxis: {
+          type: "category", data: cats,
+          axisLine: { show: false }, axisTick: { show: false },
+          splitLine: { show: true, lineStyle: { color: obsidian ? "rgba(148,163,184,0.06)" : "rgba(0,0,0,0.04)" } },
+          axisLabel: { color: obsidian ? "#E2E8F0" : textCol, fontSize: 11.5, fontWeight: 500 },
+        },
+        series: [
+          {
+            type: "custom",
+            silent: true,
+            z: 2,
+            renderItem: (_params, api) => {
+              const yIdx = api.value(0), v1 = api.value(1), v2 = api.value(2);
+              const p1 = api.coord([v1, yIdx]);
+              const p2 = api.coord([v2, yIdx]);
+              const strokeCol = (v2 - v1) < -0.5 ? negCol : c2;
+              return {
+                type: "line",
+                shape: { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1] },
+                style: { stroke: strokeCol, lineWidth: 2.6, opacity: 0.72 },
+              };
+            },
+            data: segData,
+          },
+          {
+            name: lbls[0],
+            type: "scatter",
+            symbol: "circle",
+            symbolSize: 9,
+            z: 4,
+            itemStyle: { color: obsidian ? "#0B1020" : "#ffffff", borderColor: c1, borderWidth: 2.2 },
+            data: s1Data,
+          },
+          {
+            name: lbls[1],
+            type: "scatter",
+            symbol: "circle",
+            symbolSize: 10.5,
+            z: 5,
+            itemStyle: { color: c2, borderColor: obsidian ? "#0B1020" : "#ffffff", borderWidth: 1.4 },
+            data: s2Data,
+          },
+        ],
       };
     }
 
@@ -2592,7 +2790,7 @@
         keptSeries = seriesNames.slice().sort((a, b) => (totalsBySeries.get(b) || 0) - (totalsBySeries.get(a) || 0)).slice(0, sLim);
       }
       keptSeries = applySeriesOrder(keptSeries, p.series_order);
-      const entries = [...catMap.values()];
+      const entries = applySeriesOrder([...catMap.values()], p.x_order, (x) => String(x.rawX == null ? "(blank)" : x.rawX));
       rawCats = entries.map((x) => x.rawX);
       categories = rawCats.map((v) => fmtDateLabel(v, grain));
       const dense = rawCats.length > 40;
@@ -2705,7 +2903,7 @@
           if (any) stackTotals.push(sum);
         }
       }
-      const ml = buildMarkLine(p.reference_lines, isHoriz, fmt, stackTotals, dark);
+      const ml = buildMarkLine(p.reference_lines, isHoriz, fmt, stackTotals, dark, !useTimeAxis);
       if (ml) seriesList[0].markLine = ml;
     }
 
@@ -2742,17 +2940,18 @@
     } else {
       const denseMultiYearBar = allTemporal && !isHoriz && spanDays > 540 && categories.length > 24;
       const denseNumericYears = !allTemporal && !isHoriz && categories.length > 15 && categories.every((c) => /^\d{4}$/.test(String(c).trim()));
+      const rotDeg = (!isHoriz && !denseMultiYearBar && !denseNumericYears && categories.length > 8) ? 30 : 0;
       catAxis = {
         type: "category",
         data: categories,
         name: isHoriz ? (p.y_axis_title || "") : (p.x_axis_title || ""),
         nameLocation: "middle",
-        nameGap: isHoriz ? 54 : 28,
+        nameGap: isHoriz ? 54 : (rotDeg > 0 ? 44 : 28),
         nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
         axisLine: { lineStyle: { color: gridLine } },
         axisLabel: {
           color: mutedCol, fontSize: 11.5, hideOverlap: true,
-          rotate: (!isHoriz && !denseMultiYearBar && !denseNumericYears && categories.length > 8) ? 30 : 0,
+          rotate: rotDeg,
           interval: denseNumericYears ? ((_i, v) => Number(v) % 10 === 0 || Number(v) === Number(categories[categories.length - 1])) : "auto",
           formatter: denseMultiYearBar
             ? (_v, idx) => { const raw = rawCats[idx]; const m = raw && String(raw).match(/^(\d{4})/); return m ? m[1] : String(_v); }
@@ -2770,7 +2969,7 @@
       logBase: isLog ? 10 : undefined,
       name: isHoriz ? (p.x_axis_title || "") : (p.y_axis_title || ""),
       nameLocation: "middle",
-      nameGap: isHoriz ? 26 : 52,
+      nameGap: isHoriz ? 26 : 48,
       nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
       scale: isLog ? true : (truncY && yMinRaw == null && !isPercent),
       min: yMinRaw != null && yMinRaw !== "" && (!isLog || Number(yMinRaw) > 0) ? Number(yMinRaw) : (isPercent ? 0 : undefined),
@@ -2834,10 +3033,10 @@
       },
       legend: leg,
       grid: {
-        left: p.y_axis_title ? 34 : 12,
+        left: p.y_axis_title ? 46 : 12,
         right: leg._pos === "right" ? 112 : (hasY2 ? (p.y_axis_2_title ? 24 : 16) : 16),
         top: leg._pos === "top" ? 36 : 14,
-        bottom: (leg._pos === "bottom" ? 34 : 12) + (hasXTitle ? 18 : 0),
+        bottom: (leg._pos === "bottom" ? 34 : 12) + (hasXTitle ? (catAxis.axisLabel && catAxis.axisLabel.rotate ? 34 : 18) : 0),
         containLabel: true,
       },
       xAxis: isHoriz ? valAxis : catAxis,

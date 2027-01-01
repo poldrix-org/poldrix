@@ -2552,10 +2552,16 @@ def chart_alert(c: Ctx):
                 return st, html.unescape(re.sub(r"<[^>]+>", " ", t))
             time.sleep(3)
     st, lg = run()
-    msgs = [json.loads(x) for x in requests.get(f"https://ntfy.sh/{topic}/json?poll=1", timeout=20).text.splitlines() if x]
+    msgs = []
+    for _ in range(10):                                          # (ntfy.sh shows a message a few seconds after taking it)
+        msgs = [json.loads(x) for x in requests.get(f"https://ntfy.sh/{topic}/json?poll=1", timeout=20).text.splitlines() if x]
+        if msgs:
+            break
+        time.sleep(3)
     check(f"it runs as the workspace identity and fires: {st}", st == "success" and any("condition met" in str(x.get("message", "")) + str(x.get("title", "")) for x in msgs), lg[-800:] + str(msgs)[:300])
     c.sql("DELETE FROM bronze.ca WHERE region = 'south'")
     st, lg = run()
+    time.sleep(8)
     check("not any more", st == "success" and len([json.loads(x) for x in requests.get(f"https://ntfy.sh/{topic}/json?poll=1", timeout=20).text.splitlines() if x]) == len(msgs), lg[-500:])
     out = c.s.post(f"{W}/report/{dash}/alert", headers=O, data={"chart": m[1], "column": metric, "op": ">", "value": "1 or 1=1"}).text
     check("only numbers are compared with", "Compare with a number" in html.unescape(out), out[-300:])

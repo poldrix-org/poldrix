@@ -54,20 +54,23 @@ def browser() -> str:
         image = sh("sh", "-c", "docker images --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep '/poldrix-pipelines:' | head -1 | cut -d' ' -f2").stdout.strip()
     d = STATE / "browser"
     run = d / "chromium"
-    if run.exists() and (d / "image").exists() and (d / "image").read_text() == image:
+    if (d / "fonts.conf").exists() and (d / "image").exists() and (d / "image").read_text() == image:
         return str(run)
     subprocess.run(["rm", "-rf", str(d)], check=True)
     (d / "lib").mkdir(parents=True)
     take = ("b=$(find / -type f \\( -name chrome-headless-shell -o -name headless_shell \\) 2>/dev/null | head -1); [ -n \"$b\" ] || exit 3; cp -r \"$(dirname \"$b\")\" /tmp/b; "
             "mkdir -p /tmp/b/lib; ldd \"$b\" | sed -n 's/.*=> \\(\\/[^ ]*\\).*/\\1/p' | grep -v -E '/(libc|libm|libdl|libpthread|librt|ld-linux[^/]*)\\.so' | xargs -I{} cp -L {} /tmp/b/lib/; "
             "for l in libsoftokn3 libfreebl3 libfreeblpriv3 libnssckbi libnssutil3; do f=$(find /usr/lib -name $l.so | head -1); [ -n \"$f\" ] && cp -L \"$f\" /tmp/b/lib/; done; "
+            "mkdir -p /tmp/b/fonts; find /usr/share/fonts -name '*.ttf' -size -3000k | head -60 | xargs -I{} cp {} /tmp/b/fonts/; "
             "basename \"$b\" > /tmp/b/name; tar cf - -C /tmp/b .")
     p = subprocess.run(["docker", "run", "--rm", "--user", "0", "--network", "none", "--entrypoint", "sh", image, "-c", take], capture_output=True, timeout=300)
     if p.returncode:
         raise SystemExit("no headless browser in the pipelines image: " + p.stderr.decode()[-300:])
     subprocess.run(["tar", "xf", "-", "-C", str(d)], input=p.stdout, check=True)
+    (d / "fonts.conf").write_text('<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">'          # (a bare server has none: it crashes)
+                                  f"<fontconfig><dir>{d}/fonts</dir><dir>/usr/share/fonts</dir><cachedir>{d}/fc</cachedir></fontconfig>")
     trust = "--ignore-certificate-errors " if LOCAL_CA.exists() else ""      # (an evaluation's own certificate)
-    run.write_text(f'#!/bin/sh\nexport LD_LIBRARY_PATH="{d}/lib"\nexec "{d}/{(d / "name").read_text().strip()}" {trust}"$@"\n')
+    run.write_text(f'#!/bin/sh\nexport LD_LIBRARY_PATH="{d}/lib" FONTCONFIG_FILE="{d}/fonts.conf"\nexec "{d}/{(d / "name").read_text().strip()}" {trust}"$@"\n')
     run.chmod(0o755)
     (d / "image").write_text(image)
     return str(run)

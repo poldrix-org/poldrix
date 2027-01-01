@@ -1,0 +1,22 @@
+body:
+  - type: dropdown
+    id: far
+    attributes:
+      label: How far did you get?
+      options:
+        - I read about it
+        - I tried to install it
+        - It runs
+        - We use it for real work
+    validations:
+      required: true
+  - type: textarea
+    id: good
+    attributes:
+      label: What did you like?
+  - type: textarea
+    id: bad
+    attributes:
+      label: What was confusing, slow or missing?
+    validations:
+      required: true

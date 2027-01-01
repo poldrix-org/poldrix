@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/poldrix-org/poldrix/discussions/new?category=q-a
+    about: How do I, why does it, can it? Ask in Discussions.
+  - name: Report a security problem
+    url: https://github.com/poldrix-org/poldrix/security/policy
+    about: Privately, please. Never in a public issue.

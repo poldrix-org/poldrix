@@ -1,0 +1,19 @@
+name: Request a feature
+description: Something Poldrix should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: The work itself, more than the button you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would make it easy?

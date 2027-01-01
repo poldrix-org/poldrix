@@ -12,10 +12,12 @@ formats (Apache Iceberg, Parquet) that any other tool can read.
 - **Governance**: descriptions, glossary, certification, domains, lineage, data products, audit.
 - **Apps and agents**: Streamlit data apps, data agents, an MCP server for AI assistants, a REST API and command line.
 
-It runs as one Docker Compose stack in about 10 GB of memory, signs people in through its own Keycloak (two-factor,
+It runs as one Docker Compose stack that takes about 5.6 GB of memory when idle, signs people in through its own Keycloak (two-factor,
 passkeys, your company's identity provider), and backs itself up, encrypted, to a folder, S3, SFTP or a restic server.
 
 ## Install
+
+[Ask a question](https://github.com/poldrix-org/poldrix/discussions/new?category=q-a) · [Request a feature](https://github.com/poldrix-org/poldrix/issues/new?template=feature_request.yml) · [Report a bug](https://github.com/poldrix-org/poldrix/issues/new?template=bug_report.yml)
 
 You need a Linux server with 4 CPU cores and 16 GB of memory or more (32 GB for real use by a team) and 60 GB of free disk (100 GB recommended). On Ubuntu, `scripts/setup-host.sh` installs Docker (`--auto-updates` also sets up nightly security updates); elsewhere, install Docker Engine with Compose 2.23.1 or newer yourself.
 

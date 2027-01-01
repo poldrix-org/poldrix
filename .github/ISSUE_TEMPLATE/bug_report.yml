@@ -1,0 +1,46 @@
+name: Report a bug
+description: Something in Poldrix doesn't do what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead? An error's exact words help most.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen too?
+      placeholder: |
+        1. Open ...
+        2. Click ...
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options:
+        - Installing or upgrading
+        - Studio (the web pages)
+        - Notebooks
+        - Pipelines
+        - Reports
+        - SQL or the lakehouse
+        - Real-time
+        - MCP, API or command line
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Your installation
+      description: |
+        On the server, in the `poldrix` folder, run `./poldrix doctor` and paste what it prints. It holds only numbers, versions and
+        words from a fixed list: no names, addresses, settings or log lines. No access to the server? Then the version (in Studio's menu) is enough.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Anything else?
+      description: A screenshot, or log lines. Please read them first and take out names, addresses and passwords, because this page is public.

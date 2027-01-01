@@ -50,7 +50,9 @@ every file of Poldrix's own either way.
 ## Questions and contact
 
 Everything goes through GitHub: [Discussions](https://github.com/poldrix-org/poldrix/discussions) for questions and
-ideas, an issue for a bug (what you did, what happened, what you expected, `./poldrix check`'s output). Security
+ideas, an issue for a bug (what you did, what happened, what you expected, and what `./poldrix doctor` prints: it holds no
+names, addresses, settings or log lines). Looking for something to start with? Issues labelled
+[good first issue](https://github.com/poldrix-org/poldrix/labels/good%20first%20issue) are small and say where to look. Security
 problems: privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
 
 ## For maintainers: the CLA check

@@ -6,6 +6,8 @@
 #                       host and DNS; put the user-code firewall in place (as ./poldrix harden); start the stack and wait
 #                       until it's ready. Rerun it to change mail or certificates: secrets and earlier answers are kept.
 #   ./poldrix check     only the checks (host, DNS, settings), changes nothing
+#   ./poldrix doctor    what a bug report needs to know about this installation, as text that's safe to post in public: only
+#                       numbers, versions and words from a fixed list, never names, addresses or log lines; sends nothing
 #   ./poldrix size      the memory and CPU settings that fit this server, next to yours in .env; --apply: yours that differ
 #                       are emptied in .env, so they follow the server from the next deploy on
 #   ./poldrix backups   setup (where to, how often; then the first backup) | now | list | fetch [<snapshot>] <dir>
@@ -81,7 +83,13 @@ say()  { printf '%s── %s%s\n' "$B" "$*" "$N"; }
 good() { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
 warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; WARNINGS=$((WARNINGS + 1)); }
 bad()  { printf '  %s✗%s %s\n' "$R" "$N" "$*"; PROBLEMS=$((PROBLEMS + 1)); }
-die()  { printf '%s✗ %s%s\n' "$R" "$*" "$N" >&2; exit 1; }
+die()  { printf '%s✗ %s%s\n' "$R" "$*" "$N" >&2; [ -z "${HELP_HINT:-}" ] || help_line >&2; exit 1; }
+# where to ask: the project's GitHub, your own address (POLDRIX_SUPPORT_URL), or nowhere outside (POLDRIX_EXTERNAL_LINKS=off)
+help_line() {
+  local url; url=$(env_get POLDRIX_SUPPORT_URL)
+  [ -n "$url" ] || [ "$(env_get POLDRIX_EXTERNAL_LINKS)" = off ] || url=https://github.com/poldrix-org/poldrix/discussions
+  echo "  Stuck? ./poldrix doctor sums up this installation without private details${url:+; ask at $url}"
+}
 WARNINGS=0 PROBLEMS=0
 
 # ── .env ──
@@ -588,6 +596,7 @@ ${G}${B}Poldrix is running at https://$d${N}
   Certificates:  $(env_get TLS_MODE)
   Still to do:   $(echo "$t." | fold -s -w 100 | sed '2,$s/^/                 /')
   Later:         ./poldrix setup again changes mail or certificates; ./poldrix check looks at the host and DNS.
+$(help_line)
 EOF
   if [ "$(env_get TLS_MODE)" = local ]; then
     local ca_dir; ca_dir=$(env_get TLS_CERT_DIR); ca_dir=${ca_dir:-$PWD/.poldrix-local-ca}
@@ -1000,13 +1009,15 @@ size() {
 
 case "${1:-help}" in
   size) shift; size "$@" ;;
-  setup) shift; setup "$@" ;;
+  doctor) python3 scripts/doctor.py ;;
+  setup) shift; HELP_HINT=1; setup "$@" ;;
   link-directory) shift; link_directory "$@" ;;
   backups) shift; backups "$@" ;;
   harden) harden ;;
   reset-2fa) shift; reset_2fa "$@" ;;
-  upgrade) shift; upgrade "$@" ;;
+  upgrade) shift; HELP_HINT=1; upgrade "$@" ;;
   check)
+    HELP_HINT=1
     [ -f .env ] || die "no .env yet: ./poldrix setup"
     checks
     if deploy/host/poldrix-zram.sh status 2>/dev/null; then good "compressed swap in memory"

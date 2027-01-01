@@ -495,6 +495,11 @@ async def _after_end(run_id: str):
     except Exception as e:                                           # noqa: BLE001
         log.warning("what run %s copied: %r", run_id, e)
     try:
+        from . import writeback
+        writeback.run_ended(run_id)                # (an app's write-back it was for: done or failed)
+    except Exception as e:                                           # noqa: BLE001
+        log.warning("the write-back of run %s: %r", run_id, e)
+    try:
         await notify.run_finished(run_id)
     except Exception as e:                                           # noqa: BLE001
         log.warning("after run %s: %r", run_id, e)

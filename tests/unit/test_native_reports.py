@@ -925,3 +925,50 @@ def test_a_filter_the_engine_cant_apply_is_an_error():
             nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [f]})
     assert "WHERE" not in nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [
         {"expressionType": "SIMPLE", "subject": "d", "operator": "TEMPORAL_RANGE", "comparator": "No filter"}]})["sql"]
+
+
+def test_a_native_definition_never_goes_through_superset(fresh_db, monkeypatch):
+    from app import recycle
+    recycle.init()
+    u, went = _user(), []
+
+    class S:
+        def __init__(self, user):
+            went.append("superset")
+            raise ApiError("stop here")
+    monkeypatch.setattr(rpt, "Superset", S)
+    did = nr.create_report("ws-a", "Orders", u)
+    db.x("insert into native_charts (dashboard_id, name, viz_type, table_ref, params_json, created_at, updated_at) values (?,?,?,?,?,1,1)",
+         did, "Rows", "table", "lh.dbo.orders", '{"groupby": ["region"]}')
+    d = nr.export_definition(did)
+    monkeypatch.setattr(config, "REPORTS_ENGINE", "superset")
+    assert asyncio.run(reportdefs.apply(u, "ws-b", "Orders", d)) == "added" and not went          # (native there too)
+    assert nr.is_native(rpt.linked("ws-b")[0]["dashboard_id"])
+    rpt.link("ws-c", 7, "Orders", u)                                                                # (a Superset report)
+    with pytest.raises(ApiError, match="Convert the one here first"):
+        asyncio.run(reportdefs.apply(u, "ws-c", "Orders", d))
+    assert not went
+    by_hand = {"charts": {"Rows": {"type": "table", "table": "lh.dbo.orders", "params": {"groupby": ["region"]}}}}
+    assert not reportdefs.from_native(by_hand)
+
+
+def test_readers_get_no_report_definitions_from_the_tools(fresh_db, monkeypatch):
+    from app import appguides, dataroles, mcp_server as m
+    appguides.init()
+    u = _user()
+    did = nr.create_report("ws-r", "Orders", u)
+    role = ["reader"]
+
+    async def ws(ref):
+        return {"project-id": "ws-r"}
+
+    async def role_of(user, pid):
+        return role[0]
+    monkeypatch.setattr(m, "_ws", ws)
+    monkeypatch.setattr(m, "me", lambda: u)
+    monkeypatch.setattr(dataroles, "role_of", role_of)
+    for call in (lambda: m.list_reports("w"), lambda: m.get_report("w", did), lambda: m.report_embed_code("w", did)):
+        with pytest.raises(m.ToolError, match="viewer role"):
+            asyncio.run(call())
+    role[0] = "viewer"
+    assert asyncio.run(m.list_reports("w"))["reports"] and asyncio.run(m.get_report("w", did))

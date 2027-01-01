@@ -2569,10 +2569,13 @@ async def run_table_backfill(lakehouse: str, schema: str, table: str, sql_templa
 
 @tool("reads")
 async def list_backfill_runs(workspace: str, limit: int = 20) -> dict:
-    """List recent partition-aware table backfill runs for a workspace."""
+    """List recent partition-aware table backfill runs for a workspace (detail, the SQL and errors per window: contributors)."""
     from . import tablebranch
     w = await _ws(workspace)
-    return {"runs": tablebranch.list_backfills(w["project-id"], limit)}
+    runs_ = tablebranch.list_backfills(w["project-id"], limit)
+    if not (await nbstore.access(me(), w["project-id"]))[1]:
+        runs_ = [{k: v for k, v in r.items() if k != "detail"} for r in runs_]
+    return {"runs": runs_}
 
 
 @tool("reads")
@@ -5635,7 +5638,7 @@ async def submit_app_writeback(workspace: str, app: str, name: str, rows: list[d
 @tool("reads")
 async def list_app_writeback_requests(workspace: str, app: str = "", status: str = "") -> dict:
     """Write-backs asked for in a workspace, newest first: your own, those you may answer (in Studio), all for an admin.
-    status: waiting, running, done, failed, rejected or unclear (Studio stopped halfway: look at the source system)."""
+    status: waiting, running (a pipeline: until its run ends), done, failed, rejected or unclear (Studio stopped halfway: look at the source system)."""
     from . import apps, writeback
     w = await _ws(workspace)
     pid = w["project-id"]
@@ -5966,7 +5969,15 @@ Filters: "adhoc_filters": [{"expressionType": "SIMPLE", "subject": "<col>", "ope
 Cross-filter opt-out: "ignore_cross_filters": true, "ignore_slicers": true. No subqueries in filters or metrics."""
 
 
+async def _no_reader(pid: str):
+    """Readers don't open the workspace's reports, here as in Studio (web/report_page.py)."""
+    from . import dataroles
+    if await dataroles.role_of(me(), pid) == "reader":
+        raise ToolError("readers don't open the workspace's reports: ask an admin for the viewer role")
+
+
 async def _report(pid: str, report: str | int) -> dict:
+    await _no_reader(pid)
     linked = rpt.linked(pid)
     for r in linked:
         if str(r["dashboard_id"]) == str(report) or r["title"].lower() == str(report).strip().lower():
@@ -5979,6 +5990,7 @@ async def list_reports(workspace: str) -> dict:
     """Reports of a workspace, with their charts."""
     from . import nativereports as nr
     w = await _ws(workspace)
+    await _no_reader(w["project-id"])
     linked = rpt.linked(w["project-id"])
     has_superset = any(not nr.is_native(r["dashboard_id"]) for r in linked)
     out = []

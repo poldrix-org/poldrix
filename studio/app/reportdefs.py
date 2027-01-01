@@ -178,6 +178,12 @@ def from_superset(d: dict) -> bool:
     return bool(d.get("columns")) or any("query" in c for c in d["charts"].values()) or any(isinstance(f, dict) and ("targets" in f or "filterType" in f) for f in filters)
 
 
+def from_native(d: dict) -> bool:
+    """Whether a definition was read from a native report (nativereports.export_definition): it always has "columns", empty."""
+    return not from_superset(d) and bool(d["charts"]) and (
+        "columns" in d or bool((d.get("settings") or {}).get("pages")) or any(c["type"] in ("combo", "note") for c in d["charts"].values()))
+
+
 async def apply(user, pid: str, title: str, d: dict) -> str:
     from . import nativereports as nr
     check(d)
@@ -185,7 +191,10 @@ async def apply(user, pid: str, title: str, d: dict) -> str:
     if len(have) > 1:
         raise ApiError("there are two of that name here: rename one first")
     native = bool(have) and nr.is_native(have[0]["dashboard_id"])
-    if native or (not have and nr.use_native()):
+    if have and not native and from_native(d):      # (Superset would take it without its slicers and pages, and draw other charts)
+        raise ApiError(f"{title} is a Superset report here, and what's sent is a native report. Convert the one here first "
+                       "(its ⋯ menu, Convert to Native Report (in place)), then try again")
+    if native or (not have and (nr.use_native() or from_native(d))):
         try:
             if from_superset(d):                    # (native charts can't do everything Superset's can: never other numbers without a word)
                 d = {**d, "settings": {**(d.get("settings") or {}), "filters": nr._validate_convertible(d)}}

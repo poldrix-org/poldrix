@@ -1711,7 +1711,7 @@ CONVERTIBLE_PARAM_KEYS = {
     "y_axis_2_title", "y_axis_2_format", "y2_min", "y2_max",
     "y_axis_format", "number_format", "valueFormat", "currency_format",
     "show_legend", "legendOrientation", "show_value", "show_values", "show_labels",
-    "show_cell_bars", "show_totals", "show_metric_name",
+    "show_cell_bars", "show_totals", "show_header", "show_metric_name",
     "subheader", "subtitle", "source_note", "canvas_theme", "conditional_formatting", "column_config",
     "series_config", "series_order", "label_colors", "reference_lines", "annotations",
     "heatmap_ramp", "heatmap_center", "heatmap_min", "heatmap_max", "heatmap_suffix", "heatmap_decimals",
@@ -1939,6 +1939,50 @@ async def convert_from_superset(user: User, pid: str, dash_id: int, replace: boo
         raise ApiError("Could not read this report from Superset right now.")
     defn = rd.text_of(raw)
     return convert_definition_atomic(pid, int(dash_id), row["title"], user.username, row.get("created_at"), defn, replace=replace)
+
+
+HEAT_RAMPS = ("teal", "magma", "amber_crimson", "diverging", "viridis")
+_NUMBERS = {"heatmap_min": None, "heatmap_max": None, "heatmap_center": None, "heatmap_decimals": (0, 6), "point_size": (0.5, 60),
+            "point_opacity": (0.01, 1), "x_min": None, "x_max": None}
+
+
+def look_problem(params: dict) -> str:
+    """What's wrong with how a chart is to look, in words ("" = nothing): the page leaves out what it doesn't understand
+    without a word, so whoever sends it (an agent, mostly) hears it here."""
+    def number(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    p = {k: v for k, v in params.items() if v is not None}
+    for k, span in _NUMBERS.items():
+        if k in p and not (number(p[k]) and (span is None or span[0] <= p[k] <= span[1])):
+            return f"{k} is a number" + (f" from {span[0]} to {span[1]}" if span else "") + f", not {p[k]!r}"
+    if p.get("heatmap_ramp", "teal") not in HEAT_RAMPS:
+        return f"heatmap_ramp is one of {', '.join(HEAT_RAMPS)}, not {p['heatmap_ramp']!r}"
+    if p.get("canvas_theme", "") not in ("", "auto", "obsidian"):
+        return f"canvas_theme is obsidian, or left out, not {p['canvas_theme']!r}"
+    for k in ("show_header", "scatter_raw", "dumbbell_mode"):
+        if k in p and not isinstance(p[k], bool):
+            return f"{k} is true or false, not {p[k]!r}"
+    for k in ("x_order", "y_order", "dumbbell_labels"):
+        if k in p and not (isinstance(p[k], list) and all(isinstance(x, (str, int, float)) for x in p[k])):
+            return f"{k} is a list of values"
+    if "dumbbell_labels" in p and len(p["dumbbell_labels"]) != 2:
+        return "dumbbell_labels are two: of the first and the second metric"
+    if p.get("dumbbell_mode") and "metrics" in p and len(p["metrics"] or []) < 2:
+        return "dumbbell_mode needs two metrics: where a line starts and where it ends"
+    if p.get("scatter_raw") and any(isinstance(p.get(k), dict) and p[k].get("aggregate") for k in ("x_metric", "y_metric", "size_metric")):
+        return "with scatter_raw every row is a point: x_metric, y_metric and size_metric are column names, not aggregates"
+    for k in ("reference_lines", "annotations"):
+        if k in p and not (isinstance(p[k], list) and all(isinstance(x, dict) for x in p[k])):
+            return f"{k} is a list of objects"
+    for rl in p.get("reference_lines", []):
+        if rl.get("value") in (None, "") or rl.get("axis", "y") not in ("x", "y") or rl.get("style", "dashed") not in ("dashed", "solid", "dotted"):
+            return f"a reference line has a value (a number, avg, median, or with axis x a date or category), axis x or y, and style dashed, solid or dotted: {rl!r}"
+    for a in p.get("annotations", []):
+        if a.get("x") in (None, "") or not number(a.get("y")):
+            return f"an annotation has x (a date, category or number) and y (a number): {a!r}"
+        if ("label_x" in a) != ("label_y" in a) or ("label_y" in a and not number(a["label_y"])):
+            return f"an annotation's label_x and label_y go together (label_y a number): {a!r}"
+    return ""
 
 
 async def validate_chart_query(user: User, pid: str, table_ref: str, viz_type: str, params: dict) -> dict:

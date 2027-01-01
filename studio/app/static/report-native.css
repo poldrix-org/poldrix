@@ -767,7 +767,17 @@
 
 /* Segmented controls & format pills */
 .nr-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 7px; background: var(--bg); border: 1px solid var(--border); }
-.nr-seg-3 { grid-template-columns: repeat(3, 1fr); }
+.nr-seg-3 { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.nr-drawer .nr-acc { margin: 0; }
+.nr-row-2.is-one { grid-template-columns: 1fr; }
+.nr-ramps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+.nr-ramp { padding: 3px; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer; }
+.nr-ramp i { display: block; width: 100%; min-width: 24px; height: 16px; border-radius: 3px; }
+.nr-ramp.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.nr-drawer [data-nr-on][hidden] { display: none; }
+/* A table of one value without headings: a sentence or a figure, not a grid */
+.nr-callout { margin: auto 0; padding: 6px 18px 14px; font-size: 15px; line-height: 1.5; color: inherit; white-space: pre-line; overflow-wrap: anywhere; }
+.nr-callout.is-num { font-size: 30px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .nr-seg-5 { grid-template-columns: repeat(5, 1fr); }
 .nr-seg-btn {
   padding: 5px 4px; font-size: 11.5px; font-weight: 500; border: 0;

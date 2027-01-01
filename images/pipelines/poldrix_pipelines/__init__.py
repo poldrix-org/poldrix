@@ -343,7 +343,7 @@ class _Run:
             self.context.log.info(f"{label}: output not logged or kept for a rerun (a secret went along: a rerun "
                                   f"sends the request again)")
         elif out:
-            shown = {k: v for k, v in out.items() if k not in ("rows", "body", "row", "results")}
+            shown = {k: v for k, v in out.items() if k not in ("rows", "body", "row", "results") or isinstance(v, int)}
             self.context.log.info(f"{label}: output {_redact(json.dumps(shown, default=str))[:400]}")
         self.context.log.info(f"{label}: state success")
 

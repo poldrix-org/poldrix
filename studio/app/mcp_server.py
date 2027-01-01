@@ -4309,7 +4309,7 @@ def _steps(steps: list[dict]) -> list[dict]:
             s["tables"] = ",".join(map(str, s["tables"]))
         if isinstance(s.get("items"), (list, dict)):
             s["items"] = json.dumps(s["items"])
-        s = {k: (pl.parameters_json(v) if k == "parameters" else json.dumps(v) if k in ("headers", "after") and isinstance(v, (dict, list))
+        s = {k: (pl.parameters_json(v) if k == "parameters" else json.dumps(v) if k in ("headers", "file_options", "after") and isinstance(v, (dict, list))
                  else str(v).strip() if v is not None else "")
              for k, v in s.items() if k in _STEP_KEYS}
         if s.get("kind") == "copy":
@@ -5954,19 +5954,22 @@ VIZ_HELP = """Common viz_type + params (metric = {"expressionType": "SIMPLE", "c
 - "echarts_timeseries_line" / "echarts_timeseries_bar" / "echarts_area" / "combo" (Bar + Line dual-axis):
    {"x_axis": "<col>", "metrics": [M, ...], "time_grain_sqla": "P1D"|"P1W"|"P1M"|"P3M"|"P1Y",
     "groupby": ["<series col>"], "series_limit": 10, "orientation": "horizontal", "stack": "Stack"|"percent", "logAxis": true, "drill_down": true,
-    "dumbbell_mode": true, "dumbbell_labels": ["2015", "2025"], "x_order": [...], "canvas_theme": "obsidian", "source_note": "...",
-    "subtitle": "...", "x_axis_title": "...", "y_axis_title": "...", "y_axis_2_title": "...", "y_axis_2_format": ".1%",
+    "x_order": [...], "x_axis_title": "...", "y_axis_title": "...", "y_axis_2_title": "...", "y_axis_2_format": ".1%",
     "legendOrientation": "bottom"|"top"|"right", "show_legend": true,
     "series_config": {"<series>": {"type": "bar"|"line", "yAxisIndex": 0|1, "color": "#2563eb", "d3NumberFormat": ".1%"}},
-    "reference_lines": [{"axis": "y"|"x", "value": 500000|"2020"|"avg"|"median", "label": "Target", "color": "#dc2626", "style": "dashed"}]}
+    "reference_lines": [{"value": 500000|"avg"|"median", "label": "Target", "color": "#dc2626", "style": "dashed"|"solid"|"dotted"},
+      {"axis": "x", "value": "2020-03-15"|"<category>", "label": "Lockdown"}],   (an event on the X axis; horizontal bars: "axis": "y")
+    "annotations": [{"x": "2021-06-01"|"<category>", "y": 60, "label": "Peak", "label_x": "2022-01-01", "label_y": 80}]}   (label_x/label_y: the label away from its point)
+  Range (from the first metric to the second per x, with the change): a bar with "dumbbell_mode": true, "dumbbell_labels": ["2015", "2025"], "y_axis_suffix": "%", "x_min", "x_max"
+  Every drawn chart: "source_note": "Source: ...", "canvas_theme": "obsidian" (dark), "subtitle"
 - "scatter" / "echarts_timeseries_scatter": {"x_axis": "<col>", "metrics": [M], "groupby": ["<col>"]}
-  or numeric X-vs-Y / Bubble / High-Density (up to 50k rows): {"scatter_mode": "xy", "scatter_raw": true, "entity": "<point_col>", "groupby": ["<color_col>"], "x_metric": M1, "y_metric": M2, "size_metric": M3, "point_size": 2.8, "point_opacity": 0.55, "annotations": [{"x": 2007, "y": 985, "label": "..."}]}
-- "table": {"query_mode": "aggregate", "groupby": [...], "metrics": [M], "order_desc": true, "row_limit": 20, "show_totals": true,
+  or numeric X-vs-Y / Bubble / High-Density (up to 50k rows): {"scatter_mode": "xy", "scatter_raw": true, "entity": "<point_col>", "groupby": ["<color_col>"], "x_metric": M1|"<col>" (scatter_raw: column names, one point per row), "y_metric": M2|"<col>", "size_metric": M3, "point_size": 2.8, "point_opacity": 0.55, "annotations": [{"x": 2007, "y": 985, "label": "..."}]}
+- "table": {"query_mode": "aggregate", "groupby": [...], "metrics": [M], "order_desc": true, "row_limit": 20, "show_totals": true, "show_header": true (false: no column headings; one value alone becomes a plain text),
    "show_cell_bars": false, "column_config": {"<col>": {"label": "Display Name", "d3NumberFormat": "$,.0f", "horizontalAlign": "right", "visible": true, "totalAgg": "sum"|"avg"|"min"|"max"|"none"}},
    "conditional_formatting": [{"column": "<col>", "operator": "<", "targetValue": 0.15, "colorScheme": "#dc2626", "target": "bg"|"text"}]}
   or {"query_mode": "raw", "all_columns": [...], "order_by_cols": ["[\\"<col>\\", false]"], "row_limit": 100}
 - "pivot_table_v2": {"groupbyRows": ["<row_col>"], "groupbyColumns": ["<col_col>"], "metrics": [M], "show_totals": true, "pivot_heatmap": true}
-- "heatmap_v2": {"all_columns_x": "<x>", "all_columns_y": "<y>", "metric": M, "show_values": true, "heatmap_ramp": "teal"|"magma"|"amber_crimson"|"diverging"|"viridis", "heatmap_center": 0, "x_order": [...], "y_order": [...], "y_axis_format": ".1%"}
+- "heatmap_v2": {"all_columns_x": "<x>", "all_columns_y": "<y>", "metric": M, "show_values": true, "heatmap_ramp": "teal"|"magma"|"amber_crimson"|"diverging"|"viridis", "heatmap_min": 0, "heatmap_max": 100, "heatmap_center": 0, "heatmap_suffix": "%", "heatmap_decimals": 1, "x_order": [...], "y_order": [...], "y_axis_format": ".1%"}
 - "markdown": {"markdown": "## Heading\\n- Bullet", "section_header": false}
 Metrics can be SQL: {"expressionType": "SQL", "sqlExpression": "SUM(profit)/NULLIF(SUM(revenue), 0)", "label": "Margin"}.
 Filters: "adhoc_filters": [{"expressionType": "SIMPLE", "subject": "<col>", "operator": "=="|"IN"|">", "comparator": ..., "clause": "WHERE"}] or SQL WHERE.
@@ -6093,6 +6096,8 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
             raise ToolError(f"no {schema}.{table} in this workspace's eventhouse")
     if nr.is_native(r["dashboard_id"]):
         table_ref = "" if is_md else (f"{rpt.LIVE}.public.{table}" if live else f"{lakehouse}.{schema}.{table}")
+        if wrong := nr.look_problem(params):
+            raise ToolError(f"not added: {wrong}")
         params, note = _whole_time_axis(viz_type, params)
         if not is_md:
             check = await nr.validate_chart_query(me(), w["project-id"], table_ref, viz_type, params)
@@ -6143,6 +6148,8 @@ async def update_chart(workspace: str, report: str | int, chart_id: int, name: s
     cur = nr.get_chart(r["dashboard_id"], chart_id)
     if cur is None:
         raise ToolError("that chart isn't on this report")
+    if wrong := nr.look_problem(params or {}):
+        raise ToolError(f"not updated: {wrong}")
     new_viz = viz_type.strip() or cur["viz_type"]
     new_params = {**cur["params"], **params} if isinstance(params, dict) else cur["params"]
     if (sub := rpt.subquery_in(new_params)) is not None:

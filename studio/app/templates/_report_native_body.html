@@ -163,6 +163,7 @@
             </div>
 
             <div id="nr-wrap-scatter-xy" class="nr-stack nr-inline-box" hidden>
+              <label class="nr-check"><input type="checkbox" id="nr-x-raw"> Raw points <small class="muted">(every row a point, nothing added up; up to 50,000)</small></label>
               <div class="nr-row-2">
                 <label class="nr-field"><span>X-axis agg</span><select id="nr-f-sx-agg"><option value="SUM">Sum</option><option value="AVG">Avg</option><option value="COUNT">Count</option><option value="MAX">Max</option><option value="MIN">Min</option></select></label>
                 <label class="nr-field"><span>X-axis metric</span><select id="nr-f-sx-col"></select></label>
@@ -296,6 +297,11 @@
               <input type="text" id="nr-f-subtitle" placeholder="Last 30 days · excludes refunds" maxlength="160">
             </label>
 
+            <label class="nr-field" data-nr-on="chart">
+              <span>Source / footnote <small class="muted">(optional)</small></span>
+              <input type="text" id="nr-x-source" placeholder="Source: ERP, loaded daily at 06:00" maxlength="300">
+            </label>
+
             <div id="nr-wrap-bar-style" class="nr-stack" hidden>
               <div class="nr-field" id="nr-wrap-orient">
                 <span>Orientation</span>
@@ -311,9 +317,63 @@
                   <button type="button" class="nr-seg-btn active" data-stack="">Grouped</button>
                   <button type="button" class="nr-seg-btn" data-stack="Stack">Stacked</button>
                   <button type="button" class="nr-seg-btn" data-stack="percent">100%</button>
+                  <button type="button" class="nr-seg-btn" data-stack="range" data-nr-on="canRange" title="From the first value to the second, as two dots and the change" hidden>Range</button>
                 </div>
                 <input type="hidden" id="nr-f-stack" value="">
               </div>
+            </div>
+
+            <div class="nr-row-2" data-nr-on="range" hidden>
+              <label class="nr-field"><span>Start label</span><input type="text" id="nr-f-range-a" placeholder="2015" maxlength="40"></label>
+              <label class="nr-field"><span>End label</span><input type="text" id="nr-f-range-b" placeholder="2025" maxlength="40"></label>
+            </div>
+
+            <div class="nr-row-3" data-nr-on="span" hidden>
+              <label class="nr-field"><span>X min</span><input type="number" step="any" id="nr-x-xmin" placeholder="auto"></label>
+              <label class="nr-field"><span>X max</span><input type="number" step="any" id="nr-x-xmax" placeholder="auto"></label>
+              <label class="nr-field"><span>Unit after values</span><input type="text" id="nr-x-suffix" placeholder="% or km" maxlength="12"></label>
+            </div>
+
+            <div class="nr-stack" data-nr-on="xy" hidden>
+              {% for id, name, lo, hi, step, at in [("size", "Point size", 1, 24, 0.5, 11), ("opacity", "Point opacity", 0.05, 1, 0.05, 0.8)] %}
+              <div class="nr-field">
+                <div class="nr-field-head"><span>{{ name }}: <b id="nr-x-{{ id }}-val">Auto</b></span><button type="button" class="nr-link-btn" data-nr-auto="{{ id }}">Auto</button></div>
+                <input type="range" id="nr-x-{{ id }}" min="{{ lo }}" max="{{ hi }}" step="{{ step }}" value="{{ at }}" aria-label="{{ name }}">
+              </div>
+              {% endfor %}
+            </div>
+
+            <div class="nr-stack nr-inline-box" data-nr-on="heat" hidden>
+              <span class="nr-subhead">Heatmap scale</span>
+              <div class="nr-ramps" role="group" aria-label="Colors">
+                {% for id, name, colors in [("", "Teal", "#ecfdf5,#34d399,#0f7b6c"), ("magma", "Magma", "#140E36,#51127C,#B73779,#FB8861,#FCFDBF"),
+                                            ("amber_crimson", "Amber to crimson", "#0F2E3D,#1E5F74,#EAB308,#F97316,#EF4444"),
+                                            ("diverging", "Two-sided (blue, red)", "#1D4ED8,#93C5FD,#F8FAFC,#FDBA74,#DC2626"), ("viridis", "Viridis", "#440154,#3B528B,#21918C,#5EC962,#FDE725")] %}
+                <button type="button" class="nr-ramp" data-nr-pick="ramp" data-v="{{ id }}" title="{{ name }}" aria-label="{{ name }}"><i style="background:linear-gradient(90deg,{{ colors }})"></i></button>
+                {% endfor %}
+              </div>
+              <input type="hidden" id="nr-x-ramp" value="">
+              <div class="nr-row-3">
+                <label class="nr-field"><span>Lowest</span><input type="number" step="any" id="nr-x-hmin" placeholder="auto"></label>
+                <label class="nr-field"><span>Center</span><input type="number" step="any" id="nr-x-hcenter" placeholder="none"></label>
+                <label class="nr-field"><span>Highest</span><input type="number" step="any" id="nr-x-hmax" placeholder="auto"></label>
+              </div>
+              <div class="nr-row-2">
+                <label class="nr-field"><span>Unit after values</span><input type="text" id="nr-x-hsuffix" placeholder="% or min" maxlength="12"></label>
+                <label class="nr-field"><span>Decimals</span><input type="number" step="1" min="0" max="6" id="nr-x-hdec" placeholder="auto"></label>
+              </div>
+              <details class="nr-adv-fold">
+                <summary>Order of rows and columns</summary>
+                <div class="nr-row-2">
+                  {% for id, name in [("x", "X axis, left to right"), ("y", "Y axis, bottom to top")] %}
+                  <div class="nr-field">
+                    <div class="nr-field-head"><label for="nr-x-{{ id }}order">{{ name }}</label></div>
+                    <textarea id="nr-x-{{ id }}order" rows="6" placeholder="one per line" spellcheck="false"></textarea>
+                    <button type="button" class="nr-link-btn" id="nr-x-{{ id }}fill">Fill with what's there</button>
+                  </div>
+                  {% endfor %}
+                </div>
+              </details>
             </div>
 
             <div id="nr-wrap-pie-style" class="nr-row-2" hidden>
@@ -379,6 +439,7 @@
 
             <div class="nr-checks" id="nr-wrap-toggles">
               <label class="nr-check" id="nr-wrap-values" hidden><input type="checkbox" id="nr-f-values"> Show value labels</label>
+              <label class="nr-check" data-nr-on="table" hidden><input type="checkbox" id="nr-x-header" checked> Show column headers</label>
               <label class="nr-check" id="nr-wrap-bars" hidden><input type="checkbox" id="nr-f-cellbars"> Show inline cell bars</label>
               <label class="nr-check" id="nr-wrap-totals" hidden><input type="checkbox" id="nr-f-totals"> Show summary totals row</label>
               <label class="nr-check" id="nr-wrap-pivot-heat" hidden><input type="checkbox" id="nr-f-pivot-heat"> Heatmap cell shading</label>
@@ -450,6 +511,14 @@
             <details class="nr-fold nr-acc" id="nr-acc-colors" hidden>
               <summary><span>Colors &amp; legend</span><span class="nr-acc-badge" id="nr-badge-colors"></span></summary>
               <div class="nr-fold-body">
+                <div class="nr-field">
+                  <span>Canvas</span>
+                  <div class="nr-seg">
+                    <button type="button" class="nr-seg-btn active" data-nr-pick="canvas" data-v="">Auto</button>
+                    <button type="button" class="nr-seg-btn" data-nr-pick="canvas" data-v="obsidian">Obsidian (dark)</button>
+                  </div>
+                  <input type="hidden" id="nr-x-canvas" value="">
+                </div>
                 <div class="nr-field" id="nr-wrap-legend">
                   <span>Legend</span>
                   <div class="nr-seg nr-seg-5" id="nr-seg-legend">
@@ -476,6 +545,15 @@
                 <button type="button" class="nr-link-btn" id="nr-add-refline">+ Add reference line</button>
               </div>
             </details>
+
+            <details class="nr-fold nr-acc" id="nr-acc-notes" data-nr-on="noted" hidden>
+              <summary><span>Notes on the chart</span><span class="nr-acc-badge" id="nr-badge-notes"></span></summary>
+              <div class="nr-fold-body">
+                <div class="nr-reflines-list" id="nr-notes-list"></div>
+                <button type="button" class="nr-link-btn" id="nr-add-note">+ Add a note at a point</button>
+              </div>
+            </details>
+            <datalist id="nr-x-values"></datalist>
 
             <!-- Accordion 5: Conditional Formatting (KPI & Table) -->
             <details class="nr-fold nr-acc" id="nr-acc-condfmt" hidden>
@@ -603,4 +681,5 @@
 <script type="application/json" id="nr-spec">{{ spec | tojson }}</script>
 <script src="/static/vendor/d3-format/d3-format.min.js?v={{ static_v }}" integrity="sha384-p/FCFGkjE9nXZlfZuZGVvw4WBJQrbiCEYfCH7gcqJd/e6Lo5FVgv4FXayGJuVu9o"></script>
 <script src="/static/vendor/echarts/echarts.min.js?v={{ static_v }}" integrity="sha384-pPi0zxBAoDu6+JXW/C68UZLvBUUtU+7zonhif43rqj7pxsGyqyqzcian2Rj37Rss"></script>
+<script src="/static/report-format.js?v={{ static_v }}"></script>
 <script src="/static/report-native.js?v={{ static_v }}"></script>

@@ -1068,6 +1068,7 @@
       const srcEl = document.createElement("div");
       srcEl.className = "nr-card-source";
       srcEl.textContent = String(p.source_note);
+      srcEl.title = srcEl.textContent;
       card.append(srcEl);
     }
 
@@ -1156,7 +1157,7 @@
     if (!data || !Array.isArray(data.columns)) return;
     const colCfg = (chart.params && chart.params.column_config) || {};
     const keep = data.columns.map((c, i) => ((colCfg[c] && colCfg[c].visible === false) ? -1 : i)).filter((i) => i >= 0);
-    const header = keep.map((i) => String((colCfg[data.columns[i]] && colCfg[data.columns[i]].label) || data.columns[i]).replace(/[\t\r\n]+/g, " ")).join("\t");
+    const header = keep.map((i) => String(NRFormat.heading(colCfg[data.columns[i]], data.columns[i]) || data.columns[i]).replace(/[\t\r\n]+/g, " ")).join("\t");
     const lines = (data.rows || []).map((r) => keep.map((i) => (r[i] == null ? "" : String(r[i]).replace(/[\t\r\n]+/g, " "))).join("\t"));
     const tsv = [header, ...lines].join("\n");
     const done = () => toast(`Copied ${lines.length.toLocaleString()} rows (TSV) — ready to paste into Excel or Sheets`);
@@ -1285,11 +1286,16 @@
     const img = new Image();
     img.onload = () => {
       const padX = 56, padTop = 48, padBot = sourceNote ? 46 : 28;
-      const titleH = title ? 44 : 0;
-      const subH = subtitle ? 34 : 0;
-      const headGap = (titleH || subH) ? 18 : 0;
-      const footH = sourceNote ? 30 : 0;
       const W = img.width + padX * 2;
+      const face = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      const pen = document.createElement("canvas").getContext("2d");
+      const fit = (text, font, max) => { pen.font = font; return NRFormat.wrap((t) => pen.measureText(t).width, text, img.width, max); };
+      const titleFont = `700 34px ${face}`, subFont = `400 22px ${face}`, footFont = `400 18px ${face}`;
+      const titleLines = fit(title, titleFont, 3), subLines = fit(subtitle, subFont, 3), footLines = fit(sourceNote, footFont, 3);
+      const titleH = titleLines.length * 44;
+      const subH = subLines.length ? subLines.length * 30 + 4 : 0;
+      const headGap = (titleH || subH) ? 18 : 0;
+      const footH = footLines.length ? footLines.length * 25 + 5 : 0;
       const H = padTop + titleH + subH + headGap + img.height + footH + padBot;
       const cv = document.createElement("canvas");
       cv.width = W;
@@ -1298,28 +1304,14 @@
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
       let y = padTop;
-      if (title) {
-        ctx.fillStyle = titleCol;
-        ctx.font = '700 34px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-        ctx.textBaseline = "top";
-        ctx.fillText(title, padX, y);
-        y += titleH;
-      }
-      if (subtitle) {
-        ctx.fillStyle = subCol;
-        ctx.font = '400 22px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-        ctx.textBaseline = "top";
-        ctx.fillText(subtitle, padX, y);
-        y += subH;
-      }
-      y += headGap;
+      ctx.textBaseline = "top";
+      const put = (lines, font, color, step) => { ctx.font = font; ctx.fillStyle = color; for (const l of lines) { ctx.fillText(l, padX, y); y += step; } };
+      put(titleLines, titleFont, titleCol, 44);
+      put(subLines, subFont, subCol, 30);
+      y = padTop + titleH + subH + headGap;
       ctx.drawImage(img, padX, y);
-      if (sourceNote) {
-        ctx.fillStyle = footCol;
-        ctx.font = '400 18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-        ctx.textBaseline = "bottom";
-        ctx.fillText(sourceNote, padX, H - 22);
-      }
+      y += img.height + 14;
+      put(footLines, footFont, footCol, 25);
       const a = document.createElement("a");
       a.href = cv.toDataURL("image/png");
       a.download = filename;
@@ -1534,7 +1526,7 @@
       const val = inp.value.trim();
       inp.remove();
       if (!commit) { th.textContent = prevText; return; }
-      const nextLabel = (val && val !== origCol) ? val : "";
+      const nextLabel = (val && val !== origCol) ? val : (!val && inp.value ? " " : "");      // (only spaces: no heading)
       if (isDrawerForThis) {
         editState.colConfigs[origCol] = { ...(editState.colConfigs[origCol] || {}), label: nextLabel || undefined };
         if (!nextLabel) delete editState.colConfigs[origCol].label;
@@ -1990,7 +1982,7 @@
     return { type: "scroll", bottom: 0, textStyle: { color: mutedCol, fontSize: 11.5 }, _pos: "bottom" };
   }
 
-  function buildMarkLine(refLines, isHoriz, fmt, stackTotals = null, dark = false, isCatX = false) {
+  function buildMarkLine(refLines, isHoriz, fmt, stackTotals = null, dark = false, at = null) {
     if (!Array.isArray(refLines) || !refLines.length) return undefined;
     const data = [];
     const lblPos = isHoriz ? "insideStartTop" : "insideEndTop";
@@ -2026,9 +2018,11 @@
         }
       } else if (rl.value !== "" && rl.value != null) {
         const isX = rl.axis === "x" || (rl.axis !== "y" && isHoriz);
-        const isNum = !isNaN(Number(rl.value)) && !(isX && isCatX);
-        const val = isNum ? Number(rl.value) : String(rl.value);
-        const txt = rl.label_only ? String(rl.label || "") : (rl.label ? (isNum ? `${rl.label} (${fmt(val)})` : `${rl.label}`) : (isNum ? fmt(val) : String(val)));
+        const event = rl.axis ? isX !== isHoriz : false;        // (a line at a place on the X axis, not at a value)
+        const val = event && at ? at.place(rl.value) : Number(rl.value);
+        if (val === null || isNaN(val)) continue;               // (that day or category isn't on the chart)
+        const said = event ? (at && at.say ? at.say(rl.value) : String(rl.value)) : fmt(val);
+        const txt = rl.label_only ? String(rl.label || "") : (rl.label ? (event ? `${rl.label}` : `${rl.label} (${said})`) : said);
         data.push({
           [isX ? "xAxis" : "yAxis"]: val,
           name: rl.label || "",
@@ -2292,12 +2286,14 @@
       const xName = p.x_axis_title || cols[xIdx] || "X";
       const yName = p.y_axis_title || cols[yIdx] || "Y";
       const sName = sIdx >= 0 ? cols[sIdx] : "";
-      const xFmt = makeFormatter(p.x_axis_format || (data.measure_formats && data.measure_formats[cols[xIdx]]) || "SMART_NUMBER");
+      const years = !p.x_axis_format && /(^|_)(year|yr|jaar)$/i.test(cols[xIdx] || "");        // (2020, not 2.02k)
+      const xFmt = years ? (v) => String(Math.round(Number(v) * 10) / 10)
+        : makeFormatter(p.x_axis_format || (data.measure_formats && data.measure_formats[cols[xIdx]]) || "SMART_NUMBER");
       const ySuffix = p.y_axis_suffix ? String(p.y_axis_suffix) : "";
       const yFmt = (v) => fmt(v) + ySuffix;
       const sFmt = sIdx >= 0 ? makeFormatter((data.measure_formats && data.measure_formats[cols[sIdx]]) || "SMART_NUMBER") : fmt;
 
-      const highDensity = rows.length > 500 || p.point_size != null;
+      const highDensity = rows.length > 500 || (p.point_size != null && Number(p.point_size) < 6);
       const dotSize = Number(p.point_size || (rows.length > 5000 ? 2.6 : (rows.length > 500 ? 4.5 : 11)));
       const dotOpacity = p.point_opacity != null ? Number(p.point_opacity) : (rows.length > 5000 ? 0.52 : (rows.length > 500 ? 0.72 : 0.82));
 
@@ -2327,52 +2323,10 @@
         }
       });
 
-      const refMarkLine = buildMarkLine(p.reference_lines, false, yFmt, null, sDark);
-      const leaderLines = [];
-      const annData = [];
-      if (Array.isArray(p.annotations)) {
-        for (const a of p.annotations) {
-          if (!a || a.x == null || a.y == null) continue;
-          const col = a.color || (sDark ? "#F8FAFC" : "#0F172A");
-          const hasLeader = a.label_x != null && a.label_y != null;
-          const lblBox = {
-            show: true,
-            formatter: String(a.label || ""),
-            position: hasLeader ? (a.position || "top") : (a.position || "top"),
-            distance: hasLeader ? (a.distance ?? 4) : (a.distance ?? 10),
-            color: col,
-            backgroundColor: obsidian ? "rgba(11,16,32,0.92)" : (sDark ? "rgba(17,24,39,0.90)" : "rgba(255,255,255,0.94)"),
-            borderColor: a.color ? `${a.color}88` : sGrid,
-            borderWidth: 1,
-            borderRadius: 5,
-            padding: [5, 9],
-            fontSize: 11.5,
-            fontWeight: 600,
-            lineHeight: 16,
-          };
-          if (hasLeader) {
-            leaderLines.push([
-              { coord: [Number(a.x), Number(a.y)], symbol: "circle", symbolSize: 5.5, itemStyle: { color: col, borderColor: obsidian ? "#0B1020" : "#fff", borderWidth: 1.5 } },
-              { coord: [Number(a.label_x), Number(a.label_y)], symbol: "none", lineStyle: { color: col, width: 1.1, type: "solid", opacity: 0.78 } },
-            ]);
-            annData.push({
-              coord: [Number(a.label_x), Number(a.label_y)],
-              symbol: "circle",
-              symbolSize: 1,
-              itemStyle: { color: "transparent" },
-              label: lblBox,
-            });
-          } else {
-            annData.push({
-              coord: [Number(a.x), Number(a.y)],
-              symbol: "circle",
-              symbolSize: 6.5,
-              itemStyle: { color: col, borderColor: obsidian ? "#0B1020" : "#ffffff", borderWidth: 1.5 },
-              label: lblBox,
-            });
-          }
-        }
-      }
+      const refMarkLine = buildMarkLine(p.reference_lines, false, yFmt, rows.filter((r) => r[yIdx] != null).map((r) => Number(r[yIdx])), sDark,
+        { place: (v) => Number(v), say: (v) => (p.x_axis_format ? xFmt(Number(v)) : String(v)) });
+      const { points: annData, leaders: leaderLines } = NRFormat.notes(p.annotations,
+        (x, y) => (isNaN(Number(x)) || isNaN(Number(y)) ? null : [Number(x), Number(y)]), { dark: sDark, obsidian, grid: sGrid });
 
       const sList = [];
       let gi = 0;
@@ -2497,12 +2451,8 @@
       const validRows = rows.filter((r) => r[2] != null && !isNaN(Number(r[2])));
       const rawXs = [...new Set(rows.map((r) => String(r[0] == null ? "" : r[0])))];
       const rawYs = [...new Set(rows.map((r) => String(r[1] == null ? "" : r[1])))];
-      const xs = Array.isArray(p.x_order) && p.x_order.length
-        ? [...p.x_order.map(String).filter((k) => rawXs.includes(k)), ...rawXs.filter((k) => !p.x_order.map(String).includes(k))]
-        : rawXs;
-      const ys = Array.isArray(p.y_order) && p.y_order.length
-        ? [...p.y_order.map(String).filter((k) => rawYs.includes(k)), ...rawYs.filter((k) => !p.y_order.map(String).includes(k))]
-        : rawYs;
+      const xs = NRFormat.ordered(rawXs, p.x_order);
+      const ys = NRFormat.ordered(rawYs, p.y_order);
       const vals = validRows.map((r) => Number(r[2]));
       let vmin = p.heatmap_min != null ? Number(p.heatmap_min) : (vals.length ? Math.min(...vals) : 0);
       let vmax = p.heatmap_max != null ? Number(p.heatmap_max) : (vals.length ? Math.max(...vals) : 1);
@@ -2513,33 +2463,8 @@
         vmax = ctr + half;
       }
       const span = vmax === vmin ? 1 : (vmax - vmin);
-      const RAMPS = {
-        teal: dark ? ["#1e293b", "#0f7b6c", "#34d399"] : ["#ecfdf5", "#34d399", "#0f7b6c"],
-        magma: ["#140E36", "#51127C", "#B73779", "#FB8861", "#FCFDBF"],
-        amber_crimson: ["#0F2E3D", "#1E5F74", "#EAB308", "#F97316", "#EF4444"],
-        diverging: obsidian
-          ? ["#1D4ED8", "#3B82F6", "#1E293B", "#F97316", "#EF4444"]
-          : ["#1D4ED8", "#93C5FD", "#F8FAFC", "#FDBA74", "#DC2626"],
-        viridis: ["#440154", "#3B528B", "#21918C", "#5EC962", "#FDE725"],
-      };
-      const rampKey = String(p.heatmap_ramp || "teal");
-      const rampColors = RAMPS[rampKey] || RAMPS.teal;
-
-      const parseHex = (h) => {
-        const m = String(h).replace("#", "");
-        return [parseInt(m.slice(0, 2), 16), parseInt(m.slice(2, 4), 16), parseInt(m.slice(4, 6), 16)];
-      };
-      const interpColorLum = (t) => {
-        const cl = Math.max(0, Math.min(1, t));
-        const pos = cl * (rampColors.length - 1);
-        const idx = Math.min(rampColors.length - 2, Math.floor(pos));
-        const f = pos - idx;
-        const c1 = parseHex(rampColors[idx]), c2 = parseHex(rampColors[idx + 1]);
-        const r = c1[0] + (c2[0] - c1[0]) * f;
-        const g = c1[1] + (c2[1] - c1[1]) * f;
-        const b = c1[2] + (c2[2] - c1[2]) * f;
-        return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      };
+      const RAMPS = NRFormat.ramps(dark, obsidian);
+      const rampColors = RAMPS[String(p.heatmap_ramp || "teal")] || RAMPS.teal;
 
       const hmSuffix = p.heatmap_suffix ? String(p.heatmap_suffix) : "";
       const hmDec = p.heatmap_decimals != null ? Number(p.heatmap_decimals) : null;
@@ -2556,8 +2481,7 @@
       const points = validRows.map((r) => {
         const v = Number(r[2]);
         const norm = (v - vmin) / span;
-        const lum = interpColorLum(norm);
-        const txtCol = lum > 0.56 ? "#0B1020" : "#F8FAFC";
+        const txtCol = NRFormat.inkOn(NRFormat.rampAt(rampColors, norm));
         return {
           value: [xs.indexOf(String(r[0] == null ? "" : r[0])), ys.indexOf(String(r[1] == null ? "" : r[1])), v],
           label: showLbls ? { color: txtCol, fontWeight: 600 } : undefined,
@@ -2593,7 +2517,7 @@
           nameTextStyle: { color: mutedCol, fontSize: 12, fontWeight: 500 },
           axisLine: { lineStyle: { color: gridLine } },
           axisTick: { show: false },
-          axisLabel: { color: obsidian ? "#E2E8F0" : mutedCol, fontSize: ys.length > 24 ? 10 : 11.5 },
+          axisLabel: { color: obsidian ? "#E2E8F0" : mutedCol, fontSize: ys.length > 24 ? 10 : 11.5, interval: ys.length > 16 ? "auto" : 0 },
           splitArea: { show: false },
         },
         visualMap: {
@@ -2622,8 +2546,10 @@
       const vFmt = (v) => fmt(v) + ySuffix;
       const ordRows = rows.slice().reverse();
       const cats = ordRows.map((r) => String(r[0] == null ? "" : r[0]));
-      const c1 = (p.label_colors && p.label_colors[lbls[0]]) || "#94A3B8";
-      const c2 = (p.label_colors && p.label_colors[lbls[1]]) || "#22D3EE";
+      const own = p.label_colors || {};
+      const c1 = own[lbls[0]] || own[cols[m1Idx]] || "#94A3B8";
+      const c2 = own[lbls[1]] || own[cols[m2Idx]] || (dark ? "#22D3EE" : "#0891B2");
+      const axis = NRFormat.rangeAxis(rows.flatMap((r) => [Number(r[m1Idx] || 0), Number(r[m2Idx] || 0)]), ySuffix);
       const negCol = "#F43F5E";
 
       const segData = ordRows.map((r, i) => [i, Number(r[m1Idx] || 0), Number(r[m2Idx] || 0)]);
@@ -2631,10 +2557,8 @@
       const s2Data = ordRows.map((r, i) => {
         const v1 = Number(r[m1Idx] || 0), v2 = Number(r[m2Idx] || 0);
         const diff = v2 - v1;
-        const rd = Math.round(diff);
-        const isNeg = rd < 0;
-        const sign = rd > 0 ? "+" : "";
-        const dTxt = `${sign}${rd}${ySuffix === "%" ? " pp" : ySuffix}`;
+        const isNeg = diff < 0;
+        const dTxt = NRFormat.changeText(diff, ySuffix, fmt);
         return {
           value: [v2, i],
           name: cats[i],
@@ -2664,8 +2588,7 @@
             const r = ordRows[idx];
             if (!r) return "";
             const v1 = Number(r[m1Idx] || 0), v2 = Number(r[m2Idx] || 0), d = v2 - v1;
-            const sign = d >= 0 ? "+" : "";
-            return `<b>${esc(cats[idx])}</b><br>${esc(lbls[0])}: <b>${esc(vFmt(v1))}</b><br>${esc(lbls[1])}: <b>${esc(vFmt(v2))}</b><br>Change: <b>${sign}${d.toFixed(1)}${ySuffix === "%" ? " pp" : ySuffix}</b>`;
+            return `<b>${esc(cats[idx])}</b><br>${esc(lbls[0])}: <b>${esc(vFmt(v1))}</b><br>${esc(lbls[1])}: <b>${esc(vFmt(v2))}</b><br>Change: <b>${esc(NRFormat.changeText(d, ySuffix, fmt))}</b>`;
           },
         },
         legend: {
@@ -2679,13 +2602,13 @@
         grid: { left: 24, right: 64, top: 38, bottom: p.x_axis_title ? 46 : 26, containLabel: true },
         xAxis: {
           type: "value",
-          min: p.x_min != null ? Number(p.x_min) : 0,
-          max: p.x_max != null ? Number(p.x_max) : 105,
+          min: p.x_min != null ? Number(p.x_min) : axis.min,
+          max: p.x_max != null ? Number(p.x_max) : axis.max,
           name: p.x_axis_title || "", nameLocation: "middle", nameGap: 28,
           nameTextStyle: { color: mutedCol, fontSize: 12, fontWeight: 500 },
           axisLine: { lineStyle: { color: gridLine } },
           splitLine: { lineStyle: { color: gridLine } },
-          axisLabel: { color: mutedCol, fontSize: 11.5, formatter: (v) => v <= 100 ? vFmt(v) : "" },
+          axisLabel: { color: mutedCol, fontSize: 11.5, formatter: (v) => (axis.percent && v > 100 ? "" : vFmt(v)) },
         },
         yAxis: {
           type: "category", data: cats,
@@ -2702,7 +2625,7 @@
               const yIdx = api.value(0), v1 = api.value(1), v2 = api.value(2);
               const p1 = api.coord([v1, yIdx]);
               const p2 = api.coord([v2, yIdx]);
-              const strokeCol = (v2 - v1) < -0.5 ? negCol : c2;
+              const strokeCol = v2 < v1 ? negCol : c2;
               return {
                 type: "line",
                 shape: { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1] },
@@ -2887,6 +2810,10 @@
       seriesList = seriesList.map((s) => ({ ...s, data: s.data.slice().reverse() }));
     }
 
+    const at = {
+      place: (v) => NRFormat.xPlace(v, { time: useTimeAxis, raw: rawCats, labels: rawCats.map((c) => fmtDateLabel(c, grain)), reversed: isHoriz }),
+      say: (v) => (allTemporal ? fmtDateLabel(v, grain) : String(v)),
+    };
     // Attach Reference / Target Lines onto series 0 (using stacked bar totals when stacked!)
     if (seriesList.length && Array.isArray(p.reference_lines) && p.reference_lines.length) {
       let stackTotals = null;
@@ -2903,7 +2830,7 @@
           if (any) stackTotals.push(sum);
         }
       }
-      const ml = buildMarkLine(p.reference_lines, isHoriz, fmt, stackTotals, dark, !useTimeAxis);
+      const ml = buildMarkLine(p.reference_lines, isHoriz, fmt, stackTotals, dark, at);
       if (ml) seriesList[0].markLine = ml;
     }
 
@@ -2999,7 +2926,18 @@
       leg.textStyle = { color: "#E2E8F0", fontSize: 12.5, fontWeight: 500 };
       leg.itemGap = 20;
     }
-    const hasXTitle = !!(isHoriz ? p.x_axis_title : p.x_axis_title);
+    const noted = NRFormat.notes(p.annotations, (x, y) => {
+      const k = at.place(x), v = Number(y);
+      return k === null || isNaN(v) ? null : (isHoriz ? [v, k] : [k, v]);
+    }, { dark, obsidian, grid: gridLine });
+    if (noted.points.length) {
+      seriesList = [...seriesList, {
+        name: "", type: "scatter", silent: true, tooltip: { show: false }, z: 10, data: [],
+        markPoint: { silent: true, animation: false, z: 12, data: noted.points },
+        ...(noted.leaders.length ? { markLine: { symbol: ["none", "none"], silent: true, animation: false, data: noted.leaders } } : {}),
+      }];
+    }
+    const hasXTitle = !!p.x_axis_title;
     return {
       backgroundColor: obsidian ? "#0B1020" : undefined,
       animationDuration: 320,
@@ -3172,7 +3110,7 @@
     // Filter out hidden columns (column_config[c].visible === false)
     const visIdxs = allCols.map((c, i) => ((colCfg[c] && colCfg[c].visible === false) ? -1 : i)).filter((i) => i >= 0);
     const cols = visIdxs.map((i) => allCols[i]);
-    const displayLabels = cols.map((c) => (colCfg[c] && colCfg[c].label) || c);
+    const displayLabels = cols.map((c) => NRFormat.heading(colCfg[c], c));
 
     const isNum = visIdxs.map((origI) => allRows.some((r) => typeof r[origI] === "number"));
     const maxNum = visIdxs.map((origI, vi) => isNum[vi] ? Math.max(...allRows.map((r) => Math.abs(Number(r[origI] || 0))), 1) : 1);
@@ -3205,10 +3143,19 @@
       return isNum[vi] ? "num" : "";
     });
 
+    if (p.show_header === false && allRows.length === 1 && cols.length === 1) {
+      const v = allRows[0][visIdxs[0]];
+      const rule = isNum[0] ? evalCondRules(condRules, v, cols[0]) : null;
+      body.innerHTML = `<div class="nr-callout${isNum[0] ? " is-num" : ""}"></div>`;
+      body.firstChild.textContent = fmts[0](v);
+      if (rule) body.firstChild.style.color = rule.colorScheme;
+      return;
+    }
+
     let sortCol = -1, sortAsc = true, query = "", pageIdx = 0, pageSize = 100;
     body.innerHTML = `<div class="nr-tbl-wrap">
       ${allRows.length > 12 ? `<div class="nr-tbl-tools"><input type="search" class="nr-tbl-search" placeholder="Filter rows…"><small class="muted">${allRows.length.toLocaleString()} rows</small></div>` : ""}
-      <table class="nr-tbl"><thead><tr></tr></thead><tbody></tbody>${showTotals ? "<tfoot></tfoot>" : ""}</table>
+      <table class="nr-tbl"><thead${p.show_header === false ? " hidden" : ""}><tr></tr></thead><tbody></tbody>${showTotals ? "<tfoot></tfoot>" : ""}</table>
       <div class="nr-tbl-pager" hidden></div>
     </div>`;
 
@@ -4128,7 +4075,7 @@
       nameInp.value = cfg.label || "";
       nameInp.oninput = () => {
         editState.colConfigs[col] = { ...(editState.colConfigs[col] || {}) };
-        if (nameInp.value.trim()) editState.colConfigs[col].label = nameInp.value.trim();
+        if (nameInp.value) editState.colConfigs[col].label = nameInp.value.trim() || " ";
         else delete editState.colConfigs[col].label;
         updateAccordionBadges();
         triggerLivePreview();
@@ -4372,15 +4319,21 @@
       const modeSel = document.createElement("select");
       modeSel.style.width = "96px";
       modeSel.style.flex = "0 0 96px";
-      modeSel.innerHTML = `<option value="const">Constant</option><option value="avg">Average</option><option value="median">Median</option>`;
-      modeSel.value = (rl.value === "avg" || rl.value === "median") ? rl.value : "const";
+      modeSel.innerHTML = `<option value="const">Value</option><option value="avg">Average</option><option value="median">Median</option><option value="event">On X axis</option>`;
+      const along = document.getElementById("nr-f-viz").value === "bar" && document.getElementById("nr-f-orient").value === "horizontal" ? "y" : "x";
+      const isEvent = () => rl.axis === along;
+      modeSel.setAttribute("aria-label", "What the line marks");
+      modeSel.value = (rl.value === "avg" || rl.value === "median") ? rl.value : (isEvent() ? "event" : "const");
 
       const valInp = document.createElement("input");
-      valInp.type = "number";
-      valInp.step = "any";
-      valInp.placeholder = "Target value";
+      const asEvent = () => {
+        valInp.type = isEvent() ? "text" : "number";
+        valInp.placeholder = isEvent() ? "2020-03-15 or a category" : "Target value";
+        if (isEvent()) valInp.setAttribute("list", "nr-x-values"); else { valInp.removeAttribute("list"); valInp.step = "any"; }
+      };
+      asEvent();
       valInp.value = (rl.value === "avg" || rl.value === "median") ? "" : (rl.value ?? "");
-      valInp.hidden = modeSel.value !== "const";
+      valInp.hidden = rl.value === "avg" || rl.value === "median";
 
       const sw = document.createElement("button");
       sw.type = "button";
@@ -4404,11 +4357,17 @@
       };
 
       modeSel.onchange = () => {
-        if (modeSel.value === "const") { rl.value = valInp.value !== "" ? Number(valInp.value) : 0; valInp.hidden = false; }
-        else { rl.value = modeSel.value; valInp.hidden = true; }
+        const m = modeSel.value, was = isEvent();
+        if (m === "event") rl.axis = along; else delete rl.axis;
+        if (was !== isEvent()) valInp.value = "";
+        asEvent();
+        valInp.hidden = m === "avg" || m === "median";
+        rl.value = valInp.hidden ? m : (m === "event" ? valInp.value : (valInp.value !== "" ? Number(valInp.value) : 0));
+        if (["Average", "Median"].includes(rl.label) && m !== "avg" && m !== "median") { rl.label = ""; lblInp.value = ""; }
+        if (!valInp.hidden) valInp.focus();
         triggerLivePreview();
       };
-      valInp.oninput = () => { rl.value = valInp.value !== "" ? Number(valInp.value) : ""; triggerLivePreview(); };
+      valInp.oninput = () => { rl.value = isEvent() ? valInp.value.trim() : (valInp.value !== "" ? Number(valInp.value) : ""); triggerLivePreview(); };
 
       r1.append(modeSel, valInp, sw, rm);
 
@@ -4425,10 +4384,70 @@
       stSel.value = rl.style || "dashed";
       stSel.onchange = () => { rl.style = stSel.value; triggerLivePreview(); };
 
+      const posSel = document.createElement("select");
+      posSel.setAttribute("aria-label", "Where the label is");
+      posSel.innerHTML = `<option value="">Label: auto</option><option value="insideStartTop">Label at the start</option><option value="insideEndTop">Label at the end</option>`;
+      if (rl.position && ![...posSel.options].some((o) => o.value === rl.position)) posSel.add(new Option(`Label: ${rl.position}`, rl.position));
+      posSel.value = rl.position || "";
+      posSel.onchange = () => { if (posSel.value) rl.position = posSel.value; else delete rl.position; triggerLivePreview(); };
+
       r2.append(lblInp, stSel);
-      card.append(r1, r2);
+      card.append(r1, r2, posSel);
       list.append(card);
     });
+    renderNotesUI();
+  }
+
+  // The places there are on the X axis, offered while typing one
+  function fillXValues() {
+    const dl = document.getElementById("nr-x-values"), d = editState && editState.latestPreviewData;
+    if (!dl || !d || !Array.isArray(d.rows)) return;
+    const seen = [...new Set(d.rows.map((r) => String(r[0] == null ? "" : r[0]).replace(/[T ]00:00:00.*$/, "")))].filter(Boolean);
+    dl.replaceChildren(...seen.slice(0, 400).map((v) => new Option(v, v)));
+  }
+
+  function renderNotesUI() {
+    const list = document.getElementById("nr-notes-list");
+    if (!list || !editState) return;
+    fillXValues();
+    list.replaceChildren(...editState.annotations.map((a, idx) => {
+      const card = document.createElement("div");
+      card.className = "nr-rule-card";
+      const field = (key, ph, kind) => {
+        const e = document.createElement("input");
+        e.type = kind; e.placeholder = ph; e.setAttribute("aria-label", ph);
+        if (kind === "number") e.step = "any";
+        if (key === "x" || key === "label_x") e.setAttribute("list", "nr-x-values");
+        e.value = a[key] != null ? String(a[key]) : "";
+        e.oninput = () => {
+          const v = e.value.trim();
+          if (v === "") delete a[key]; else a[key] = kind === "number" ? Number(v) : e.value;
+          updateAccordionBadges(); triggerLivePreview();
+        };
+        return e;
+      };
+      const row = (...els) => { const d = document.createElement("div"); d.className = "nr-row-2"; d.append(...els); return d; };
+      const top = document.createElement("div");
+      top.className = "nr-rule-row";
+      const sw = document.createElement("button");
+      sw.type = "button"; sw.className = "nr-swatch-btn"; sw.title = "Color";
+      sw.style.background = a.color || "var(--text)";
+      sw.onclick = () => openColorPicker(sw, a.color || "#0f172a", (c) => { if (c) a.color = c; else delete a.color; sw.style.background = a.color || "var(--text)"; triggerLivePreview(); });
+      const rm = document.createElement("button");
+      rm.type = "button"; rm.className = "nr-row-rm"; rm.textContent = "×"; rm.setAttribute("aria-label", "Remove note");
+      rm.onclick = () => { editState.annotations.splice(idx, 1); renderNotesUI(); triggerLivePreview(); };
+      const label = field("label", "Note", "text");
+      label.style.flex = "1 1 auto";
+      top.append(label, sw, rm);
+      const away = document.createElement("details");
+      away.className = "nr-adv-fold";
+      away.open = a.label_x != null || a.label_y != null;
+      const sum = document.createElement("summary");
+      sum.textContent = "Move the label away (with a line to it)";
+      away.append(sum, row(field("label_x", "Label at X", "text"), field("label_y", "Label at Y", "number")));
+      card.append(top, row(field("x", "X (date or category)", "text"), field("y", "Y value", "number")), away);
+      return card;
+    }));
     updateAccordionBadges();
   }
 
@@ -4538,6 +4557,8 @@
     }
     const bRef = document.getElementById("nr-badge-reflines");
     if (bRef) bRef.textContent = editState.refLines.length ? String(editState.refLines.length) : "";
+    const bNotes = document.getElementById("nr-badge-notes");
+    if (bNotes) bNotes.textContent = editState.annotations.length ? String(editState.annotations.length) : "";
     const bCond = document.getElementById("nr-badge-condfmt");
     if (bCond) bCond.textContent = editState.condRules.length ? String(editState.condRules.length) : "";
   }
@@ -4853,8 +4874,9 @@
     // Context-aware Format accordions
     document.getElementById("nr-acc-columns").hidden = !isTable;
     document.getElementById("nr-acc-axes").hidden = !isXY;
-    document.getElementById("nr-acc-colors").hidden = !(isXY || v === "pie" || v === "funnel" || v === "treemap");
-    document.getElementById("nr-acc-reflines").hidden = !isXY || isScatterXY;
+    document.getElementById("nr-acc-colors").hidden = !(isXY || v === "pie" || v === "funnel" || v === "treemap" || v === "gauge" || v === "heatmap_v2");
+    document.getElementById("nr-wrap-legend").hidden = document.getElementById("nr-wrap-series-colors").hidden = v === "gauge" || v === "heatmap_v2";
+    document.getElementById("nr-acc-reflines").hidden = !isXY;
     document.getElementById("nr-acc-condfmt").hidden = !(isKpi || isTable);
 
     const dLbl = document.getElementById("nr-dim-label");
@@ -4881,6 +4903,7 @@
     renderMetricRows();
     syncAxesAccordionUI();
     syncTemporalGrain(false);
+    syncFormatExtras();
     if (!nameTouched) suggestTitle();
   }
 
@@ -4917,7 +4940,7 @@
 
   // ── Lossless Payload Builder ──────────────────────────────────────────────
 
-  function buildDraftChart() {
+  function buildDraftBase() {
     const short = document.getElementById("nr-f-viz").value;
     const isMd = short === "markdown";
     const name = ((isMd ? document.getElementById("nr-f-md-title").value : document.getElementById("nr-f-name").value) || "").trim() || (isMd ? "Note" : "Chart");
@@ -4989,7 +5012,7 @@
     }
 
     const tmode = document.getElementById("nr-f-tmode").value;
-    const limit = Math.max(1, Math.min(10000, Number(document.getElementById("nr-f-limit").value || 15)));
+    const limit = Math.max(1, Math.min(rowCap(), Number(document.getElementById("nr-f-limit").value || 15)));
     const params = { ...baseParams };
     delete params.markdown;
     if (adhoc.length) params.adhoc_filters = adhoc; else delete params.adhoc_filters;
@@ -5265,6 +5288,76 @@
     return { id: editState ? editState.chartId : "__draft__", name, viz_type: vizType, table_ref: tableRef, params };
   }
 
+  // Which of report-format.js' fields a chart has
+  function formatFlags() {
+    const val = (id) => (document.getElementById(id) || {}).value;
+    const v = val("nr-f-viz"), rows = (editState && editState.metricRows) || [];
+    const canRange = v === "bar" && rows.length >= 2;
+    const range = canRange && val("nr-f-stack") === "range";
+    const xy = v === "scatter" && val("nr-f-smode") === "xy";
+    const axes = ["bar", "line", "area", "combo", "scatter"].includes(v);
+    return {
+      chart: v !== "markdown", table: v === "table", heat: v === "heatmap_v2", xy, canRange, range, span: xy || range,
+      drawn: axes || ["pie", "funnel", "treemap", "gauge", "heatmap_v2"].includes(v), noted: axes && !range, lined: axes && !range,
+      raw: xy && !!(document.getElementById("nr-x-raw") || {}).checked,
+    };
+  }
+
+  const scatterNumber = (v) => (String(v).trim() !== "" && !isNaN(Number(v)) ? Number(v) : v);
+
+  function buildDraftChart() {
+    const d = buildDraftBase();
+    if (!d.params || d.viz_type === "markdown") return d;
+    const p = d.params, f = formatFlags();
+    NRFormat.store(p, f);
+    if (f.range) {
+      p.dumbbell_mode = true;
+      const two = ["nr-f-range-a", "nr-f-range-b"].map((id) => document.getElementById(id).value.trim());
+      if (two[0] && two[1]) p.dumbbell_labels = two; else delete p.dumbbell_labels;
+      delete p.stack; delete p.stack_percent; delete p.groupby; delete p.drill_down;
+    } else { delete p.dumbbell_mode; delete p.dumbbell_labels; }
+    if (f.raw) {
+      const col = (id) => document.getElementById(id).value;
+      p.x_metric = col("nr-f-sx-col"); p.y_metric = col("nr-f-sy-col");
+      if (col("nr-f-ss-col")) p.size_metric = col("nr-f-ss-col");
+    }
+    if (f.xy) {
+      for (const [id, key] of [["nr-f-ymin", "y_min"], ["nr-f-ymax", "y_max"]]) {
+        const v = document.getElementById(id).value.trim();
+        if (v !== "") p[key] = Number(v); else delete p[key];
+      }
+      delete p.y_axis_bounds;
+    }
+    if (f.lined && editState) {
+      const lines = editState.refLines.filter((rl) => rl && rl.value !== "" && rl.value != null)
+        .map((rl) => (f.xy && rl.axis === "x" ? { ...deepClone(rl), value: scatterNumber(rl.value) } : deepClone(rl)));
+      if (lines.length) p.reference_lines = lines; else delete p.reference_lines;
+    }
+    if (f.noted && editState) {
+      const told = editState.annotations.filter((a) => a && a.x !== "" && a.x != null && a.y !== "" && a.y != null)
+        .map((a) => { const c = deepClone(a); for (const k of ["x", "label_x"]) if (f.xy && c[k] != null) c[k] = scatterNumber(c[k]); return c; });
+      if (told.length) p.annotations = told; else delete p.annotations;
+    }
+    return d;
+  }
+
+  function syncFormatExtras() {
+    const f = formatFlags();
+    NRFormat.show(f);
+    for (const id of ["nr-f-sx-agg", "nr-f-sy-agg", "nr-f-ss-agg"]) document.getElementById(id).closest("label").hidden = f.raw;
+    for (const id of ["nr-f-sx-agg", "nr-f-sy-agg", "nr-f-ss-agg"]) document.getElementById(id).closest(".nr-row-2").classList.toggle("is-one", f.raw);
+    document.getElementById("nr-f-limit").max = String(rowCap());
+    if (f.range) {
+      document.getElementById("nr-wrap-orient").hidden = true;
+      document.getElementById("nr-wrap-dim2").hidden = true;
+      document.getElementById("nr-wrap-values").hidden = true;
+      document.getElementById("nr-wrap-drill").hidden = true;
+      document.getElementById("nr-acc-reflines").hidden = true;
+    }
+  }
+
+  const rowCap = () => (document.getElementById("nr-f-viz").value === "scatter" ? 50000 : 10000);
+
   function querySignature(chart) {
     if (!chart || chart.viz_type === "markdown" || chart.viz_type === "note") return "markdown";
     const p = chart.params || {};
@@ -5275,7 +5368,7 @@
     }
     return JSON.stringify({
       table: chart.table_ref, shape,
-      qm: p.query_mode || "", sm: p.scatter_mode || "", ent: p.entity || "",
+      raw: !!p.scatter_raw, qm: p.query_mode || "", sm: p.scatter_mode || "", ent: p.entity || "",
       xm: p.x_metric || null, ym: p.y_metric || null, sizeM: p.size_metric || null,
       x: p.x_axis || p.granularity_sqla || p.all_columns_x || "",
       y: p.all_columns_y || "",
@@ -5343,6 +5436,11 @@
     }
     const isSection = (draft.viz_type === "markdown" || draft.viz_type === "note") && !!(draft.params && draft.params.section_header);
     card.classList.toggle("is-section-header", isSection);
+    card.classList.toggle("nr-theme-obsidian", !!draft.params && draft.params.canvas_theme === "obsidian");
+    const note = (draft.params && draft.params.source_note) || "";
+    let noteEl = card.querySelector(".nr-card-source");
+    if (note && !noteEl) { noteEl = document.createElement("div"); noteEl.className = "nr-card-source"; card.querySelector(".nr-card-body").after(noteEl); }
+    if (noteEl) { if (note) { noteEl.textContent = note; noteEl.title = note; } else noteEl.remove(); }
     const hUnits = editState.isNew
       ? (editState.draftHeight || defaultSizeForViz(vizShort(draft.viz_type)).height)
       : Number(card.dataset.height || 50);
@@ -5354,6 +5452,7 @@
     const errBox = document.getElementById("nr-form-error");
     errBox.hidden = true;
 
+    syncFormatExtras();
     const draft = buildDraftChart();
     const cid = String(editState.chartId);
     const card = editState.isNew ? ensureDraftCard(draft) : document.querySelector(`.nr-card[data-chart-id="${cid}"]`);
@@ -5508,6 +5607,7 @@
         seriesOrder: Array.isArray(p.series_order) ? p.series_order.slice() : [],
         labelColors: deepClone(p.label_colors || {}),
         refLines: deepClone(p.reference_lines || []),
+        annotations: deepClone(p.annotations || []),
         condRules: deepClone(p.conditional_formatting || []),
         colInfo: { columns: [], measures: [] },
         previewTimer: null,
@@ -5550,7 +5650,7 @@
         document.querySelectorAll("[data-smode]").forEach((b) => b.classList.toggle("active", b.dataset.smode === smode));
       }
       const xm = p.x_metric || {}, ym = p.y_metric || {}, sm = p.size_metric || {};
-      const colOf = (m) => (m && m.column && m.column.column_name) || (typeof m.column === "string" ? m.column : "");
+      const colOf = (m) => (typeof m === "string") ? m : (m && m.column && m.column.column_name) || (typeof m.column === "string" ? m.column : "");
       if (document.getElementById("nr-f-sx-agg")) document.getElementById("nr-f-sx-agg").value = (xm.aggregate || "SUM").toUpperCase();
       if (document.getElementById("nr-f-sy-agg")) document.getElementById("nr-f-sy-agg").value = (ym.aggregate || "SUM").toUpperCase();
       if (document.getElementById("nr-f-ss-agg")) document.getElementById("nr-f-ss-agg").value = (sm.aggregate || "SUM").toUpperCase();
@@ -5598,7 +5698,7 @@
       const orient = p.orientation || "vertical";
       document.getElementById("nr-f-orient").value = orient;
       document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.orient === orient));
-      const stack = p.stack_percent ? "percent" : (p.stack === "Stack" || p.stack === true ? "Stack" : "");
+      const stack = p.dumbbell_mode ? "range" : p.stack_percent ? "percent" : (p.stack === "Stack" || p.stack === true ? "Stack" : "");
       document.getElementById("nr-f-stack").value = stack;
       document.querySelectorAll("#nr-seg-stack .nr-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.stack === stack));
       const donutVal = p.donut === false ? "0" : "1";
@@ -5648,6 +5748,10 @@
       document.getElementById("nr-f-where").value = parsedFilters.firstSql;
       document.getElementById("nr-where-fold").open = !!parsedFilters.firstSql;
 
+      NRFormat.load(p);
+      const ends = Array.isArray(p.dumbbell_labels) ? p.dumbbell_labels : [];
+      document.getElementById("nr-f-range-a").value = ends[0] != null ? String(ends[0]) : "";
+      document.getElementById("nr-f-range-b").value = ends[1] != null ? String(ends[1]) : "";
       loadFormatUI(p.number_format || p.y_axis_format || p.valueFormat || "", p.currency_format);
       renderRefLinesUI();
       renderCondFmtUI();
@@ -5668,7 +5772,7 @@
         draftWidth: defSize.width, draftHeight: defSize.height,
         metricRows: [{ kind: "simple", agg: "SUM", col: "", origLabel: "" }],
         filterRows: [], extraAdhocFilters: [],
-        colConfigs: {}, seriesConfig: {}, seriesOrder: [], labelColors: {}, refLines: [], condRules: [],
+        colConfigs: {}, seriesConfig: {}, seriesOrder: [], labelColors: {}, refLines: [], annotations: [], condRules: [],
         colInfo: { columns: [], measures: [] },
         previewTimer: null, previewAbort: null,
       };
@@ -5729,6 +5833,8 @@
       document.getElementById("nr-f-ignore-slicers").checked = false;
       document.getElementById("nr-f-where").value = "";
       document.getElementById("nr-where-fold").open = false;
+      NRFormat.load({});
+      document.getElementById("nr-f-range-a").value = document.getElementById("nr-f-range-b").value = "";
       loadFormatUI("SMART_NUMBER", null);
       renderRefLinesUI();
       renderCondFmtUI();
@@ -5883,6 +5989,27 @@
       triggerLivePreview();
     });
 
+    document.getElementById("nr-add-note")?.addEventListener("click", () => {
+      if (!editState) return;
+      editState.annotations.push({ label: "" });
+      renderNotesUI();
+      document.querySelector("#nr-notes-list .nr-rule-card:last-child input")?.focus();
+    });
+    NRFormat.wire((id) => {
+      if (id === "raw" && document.getElementById("nr-x-raw").checked && Number(document.getElementById("nr-f-limit").value) < 1000) document.getElementById("nr-f-limit").value = "10000";
+      triggerLivePreview();
+    });
+    ["nr-f-range-a", "nr-f-range-b"].forEach((id) => document.getElementById(id).addEventListener("input", triggerLivePreview));
+    for (const [btn, box, col] of [["nr-x-xfill", "nr-x-xorder", 0], ["nr-x-yfill", "nr-x-yorder", 1]]) {
+      document.getElementById(btn).addEventListener("click", () => {
+        const d = editState && editState.latestPreviewData;
+        if (!d) return;
+        const e = document.getElementById(box), now = [...new Set(d.rows.map((r) => String(r[col] == null ? "" : r[col])))];
+        e.value = NRFormat.ordered(now, e.value.split("\n").map((x) => x.trim()).filter(Boolean)).join("\n");
+        triggerLivePreview();
+      });
+    }
+
     document.getElementById("nr-add-condfmt")?.addEventListener("click", () => {
       if (!editState) return;
       const v = document.getElementById("nr-f-viz").value;
@@ -5957,6 +6084,9 @@
 
     document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((b) => {
       b.addEventListener("click", () => {
+        if (editState && document.getElementById("nr-f-orient").value !== b.dataset.orient) {     // (the same lines, turned with the bars)
+          editState.refLines.forEach((rl) => { if (rl.axis) rl.axis = rl.axis === "x" ? "y" : "x"; });
+        }
         document.getElementById("nr-f-orient").value = b.dataset.orient;
         document.querySelectorAll("#nr-seg-orient .nr-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
         triggerLivePreview();
@@ -5966,6 +6096,7 @@
       b.addEventListener("click", () => {
         document.getElementById("nr-f-stack").value = b.dataset.stack;
         document.querySelectorAll("#nr-seg-stack .nr-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        syncDrawerFields();
         triggerLivePreview();
       });
     });

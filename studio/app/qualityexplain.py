@@ -15,15 +15,23 @@ from .services import ApiError
 
 CANDIDATES = 12            # columns looked at
 MAX_DISTINCT = 40          # values a column may have to count as a segment
-_cache: dict[int, tuple[int, dict]] = {}
+KEPT = 500                 # explanations kept
+# (check, who asked) -> (the result it explains, the access rules it was read under, the explanation): it names values of the
+# table, so it's only ever shown again to who asked, and not once the rules changed
+_cache: dict[tuple[int, str], tuple[int, str, dict]] = {}
 SEGMENT_TYPES = re.compile(r"^(varchar|char|boolean|tinyint|smallint|integer|date)\b", re.I)
 
 
-def cached(cid: int) -> dict | None:
-    hit = _cache.get(cid)
+def _rules() -> str:
+    """The row and column rules and who they're for, as last given to OPA."""
+    return svc.OPA_PUBLISHED["sha"]
+
+
+def cached(user, cid: int) -> dict | None:
+    hit = _cache.get((cid, user.sub))
     last = db.q("select id from quality_results where check_id=? order by id desc limit 1", cid)
-    if hit and last and hit[0] == last[0]["id"]:
-        return hit[1]
+    if hit and last and hit[:2] == (last[0]["id"], _rules()):
+        return hit[2]
     return None
 
 
@@ -31,7 +39,7 @@ async def explain(user, pid: str, cid: int) -> dict:
     c = quality.check(cid)
     if not c or c["project_id"] != pid:
         raise ApiError("That check isn't there any more.")
-    names = (c["catalog"], c["schema_name"], c["table_name"])
+    names, rules = (c["catalog"], c["schema_name"], c["table_name"]), _rules()       # (before reading: a change meanwhile counts)
     types = {x["name"]: x["type"] for x in await svc.describe(user, *names)}
     out = {"lines": [], "segments": [], "upstream": [], "downstream": []}
     out["lines"] += _when(cid)
@@ -50,7 +58,9 @@ async def explain(user, pid: str, cid: int) -> dict:
     out["downstream"] = _downstream(names)
     last = db.q("select id from quality_results where check_id=? order by id desc limit 1", cid)
     if last:
-        _cache[cid] = (last[0]["id"], out)
+        if len(_cache) >= KEPT:
+            _cache.clear()
+        _cache[(cid, user.sub)] = (last[0]["id"], rules, out)
     return out
 
 

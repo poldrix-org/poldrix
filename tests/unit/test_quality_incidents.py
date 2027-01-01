@@ -1,6 +1,7 @@
 """Data quality incidents that can't pile up: one per table, failing checks join it, it closes itself after two passing
 runs, can be accepted until a date (and comes back when worse), joins an upstream table's incident, reopens within a week;
 and "why it fails": where failures concentrate, since when."""
+import asyncio
 import datetime as dt
 import json
 import time
@@ -128,7 +129,7 @@ def test_where_the_failures_are(inc, monkeypatch):
     assert (s["column"], s["value"], round(s["share_bad"]), round(s["share_all"])) == ("region", "south", 80, 20)
     assert any("80% of the failures are where region = south" in x for x in got["lines"])
     assert any("fails since the run of" in x and "1 run in a row" in x for x in got["lines"])
-    assert qe.cached(cid) == got
+    assert qe.cached(U, cid) == got
 
 
 def test_quarantine_moves_the_failing_rows_of_row_checks_aside(inc):
@@ -143,3 +144,29 @@ def test_quarantine_moves_the_failing_rows_of_row_checks_aside(inc):
     assert any('CREATE TABLE IF NOT EXISTS "lh"."s"."orders_quarantine"' in s and "WITH NO DATA" in s for s in sql)
     assert any(s.startswith('DELETE FROM "lh"."s"."orders" WHERE (TRUE) AND NOT coalesce(("customer_id" IS NOT NULL)') for s in sql)
 
+
+
+def test_an_explanation_is_shown_again_only_to_who_asked_under_the_same_rules(monkeypatch):
+    from types import SimpleNamespace
+    from app import quality, services as svc
+    db.init()
+    quality.init()
+    ann, bob = SimpleNamespace(sub="ann"), SimpleNamespace(sub="bob")
+    cid = 987654
+    db.x("delete from quality_results where check_id=?", cid)
+    first = db.x("insert into quality_results (check_id, at, ok) values (?,1,1)", cid)
+    monkeypatch.setattr(quality, "check", lambda c: {"project_id": "w", "catalog": "lh", "schema_name": "s", "table_name": "t", "kind": "sql", "columns": []})
+    monkeypatch.setattr(qe, "_upstream", lambda n: [])
+    monkeypatch.setattr(qe, "_downstream", lambda n: [])
+    monkeypatch.setitem(svc.OPA_PUBLISHED, "sha", "rules-1")
+
+    async def describe(*a):
+        return []
+    monkeypatch.setattr(svc, "describe", describe)
+    got = asyncio.run(qe.explain(ann, "w", cid))
+    assert qe.cached(ann, cid) is got and qe.cached(bob, cid) is None
+    svc.OPA_PUBLISHED["sha"] = "rules-2"                                       # (a column taken away from somebody)
+    assert qe.cached(ann, cid) is None
+    asyncio.run(qe.explain(ann, "w", cid))
+    assert qe.cached(ann, cid)
+    assert db.x("insert into quality_results (check_id, at, ok) values (?,2,1)", cid) != first and qe.cached(ann, cid) is None

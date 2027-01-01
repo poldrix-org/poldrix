@@ -2058,19 +2058,20 @@
     const rows = data.rows || [];
     const dims = data.dimensions || [];
     const metrics = data.metrics || [];
-    const dark = isDark();
-    const textCol = dark ? "#d1d5db" : "#374151";
-    const mutedCol = dark ? "#9ca3af" : "#6b7280";
-    const gridLine = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.07)";
+    const obsidian = p.canvas_theme === "obsidian";
+    const dark = isDark() || obsidian;
+    const textCol = obsidian ? "#E2E8F0" : (dark ? "#d1d5db" : "#374151");
+    const mutedCol = obsidian ? "#94A3B8" : (dark ? "#9ca3af" : "#6b7280");
+    const gridLine = obsidian ? "rgba(148,163,184,0.13)" : (dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.07)");
     const colors = palette();
     const firstMetric = metrics[0] || cols[cols.length - 1];
     const fmtSpec = p.number_format || p.y_axis_format || (data.measure_formats && data.measure_formats[firstMetric]);
     const fmt = makeFormatter(fmtSpec, p.currency_format);
 
     const baseTooltip = {
-      backgroundColor: dark ? "#1f2937" : "#ffffff",
-      borderColor: dark ? "#374151" : "#e5e7eb",
-      textStyle: { color: dark ? "#f3f4f6" : "#111827", fontSize: 12 },
+      backgroundColor: obsidian ? "rgba(15,23,42,0.95)" : (dark ? "#1f2937" : "#ffffff"),
+      borderColor: obsidian ? "#334155" : (dark ? "#374151" : "#e5e7eb"),
+      textStyle: { color: obsidian ? "#F1F5F9" : (dark ? "#f3f4f6" : "#111827"), fontSize: 12 },
     };
 
     // 1. Pie / Donut (M7: drop null values instead of plotting 0; B5: only fold "Other" when additive)
@@ -2537,14 +2538,15 @@
     // 3. Bar, Line, Area, Combo (Bar + Line), Scatter
     const grain = p.time_grain_sqla || "";
     const isCombo = viz === "combo";
-    const isHoriz = viz === "echarts_timeseries_bar" && p.orientation === "horizontal";
+    const isBarViz = viz === "echarts_timeseries_bar" || viz === "bar";
+    const isHoriz = isBarViz && p.orientation === "horizontal";
     const isStacked = !isCombo && (p.stack === "Stack" || p.stack === true || p.stack === "percent" || p.stack_percent);
     const isPercent = !isCombo && (p.stack === "percent" || !!p.stack_percent);
     const isLog = !!(p.logAxis || p.log_axis) && !isPercent;
-    const baseEType = viz === "echarts_timeseries_bar" ? "bar"
+    const baseEType = isBarViz ? "bar"
       : (viz === "echarts_timeseries_scatter" || viz === "scatter") ? "scatter"
       : isCombo ? "bar" : "line";
-    const isArea = viz === "echarts_area";
+    const isArea = viz === "echarts_area" || viz === "area";
     const showVal = !!(p.show_values || p.show_value);
 
     const sampleXs = rows.slice(0, 20).map((r) => dims.length ? r[0] : null).filter((x) => x != null);
@@ -2739,6 +2741,7 @@
       };
     } else {
       const denseMultiYearBar = allTemporal && !isHoriz && spanDays > 540 && categories.length > 24;
+      const denseNumericYears = !allTemporal && !isHoriz && categories.length > 15 && categories.every((c) => /^\d{4}$/.test(String(c).trim()));
       catAxis = {
         type: "category",
         data: categories,
@@ -2749,10 +2752,11 @@
         axisLine: { lineStyle: { color: gridLine } },
         axisLabel: {
           color: mutedCol, fontSize: 11.5, hideOverlap: true,
-          rotate: (!isHoriz && !denseMultiYearBar && categories.length > 8) ? 30 : 0,
+          rotate: (!isHoriz && !denseMultiYearBar && !denseNumericYears && categories.length > 8) ? 30 : 0,
+          interval: denseNumericYears ? ((_i, v) => Number(v) % 10 === 0 || Number(v) === Number(categories[categories.length - 1])) : "auto",
           formatter: denseMultiYearBar
             ? (_v, idx) => { const raw = rawCats[idx]; const m = raw && String(raw).match(/^(\d{4})/); return m ? m[1] : String(_v); }
-            : fmtCatTick,
+            : (denseNumericYears ? (v) => String(v) : fmtCatTick),
         },
       };
     }
@@ -2766,7 +2770,7 @@
       logBase: isLog ? 10 : undefined,
       name: isHoriz ? (p.x_axis_title || "") : (p.y_axis_title || ""),
       nameLocation: "middle",
-      nameGap: isHoriz ? 26 : 46,
+      nameGap: isHoriz ? 26 : 52,
       nameTextStyle: { color: mutedCol, fontSize: 11.5, fontWeight: 500 },
       scale: isLog ? true : (truncY && yMinRaw == null && !isPercent),
       min: yMinRaw != null && yMinRaw !== "" && (!isLog || Number(yMinRaw) > 0) ? Number(yMinRaw) : (isPercent ? 0 : undefined),
@@ -2791,9 +2795,14 @@
       },
     ] : (isHoriz ? catAxis : valAxis);
 
-    const leg = buildLegendOption(p, seriesList.length, mutedCol);
+    const leg = buildLegendOption(p, seriesList.length, obsidian ? "#E2E8F0" : mutedCol);
+    if (obsidian && leg.show) {
+      leg.textStyle = { color: "#E2E8F0", fontSize: 12.5, fontWeight: 500 };
+      leg.itemGap = 20;
+    }
     const hasXTitle = !!(isHoriz ? p.x_axis_title : p.x_axis_title);
     return {
+      backgroundColor: obsidian ? "#0B1020" : undefined,
       animationDuration: 320,
       useUTC: true,
       color: colors,
@@ -2825,9 +2834,9 @@
       },
       legend: leg,
       grid: {
-        left: p.y_axis_title ? 24 : 12,
+        left: p.y_axis_title ? 34 : 12,
         right: leg._pos === "right" ? 112 : (hasY2 ? (p.y_axis_2_title ? 24 : 16) : 16),
-        top: leg._pos === "top" ? 32 : 14,
+        top: leg._pos === "top" ? 36 : 14,
         bottom: (leg._pos === "bottom" ? 34 : 12) + (hasXTitle ? 18 : 0),
         containLabel: true,
       },

@@ -34,6 +34,16 @@ def test_each_is_complete_and_names_nobody(slug):
 
 
 @pytest.mark.parametrize("slug", showcases.ORDER)
+def test_notebooks_try_a_dropped_download_again(slug):
+    for path, data in showcases.files(slug).items():
+        if path.startswith("notebooks/"):
+            code = ["".join(c["source"]) for c in json.loads(data)["cells"] if c["cell_type"] == "code"]
+            for c in code:
+                compile(c, path, "exec")
+            assert sum(c.count("urlopen(") for c in code) == 1 and "trying again" in code[0], path
+
+
+@pytest.mark.parametrize("slug", showcases.ORDER)
 def test_the_lakehouse_gets_a_name_of_its_own_everywhere(slug):
     s = showcases.one(slug)
     mine = df.renamed(showcases.files(slug), {s["lakehouse"]: s["lakehouse"] + "_abc123"})

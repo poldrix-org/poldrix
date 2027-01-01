@@ -970,3 +970,17 @@ def test_a_refusal_keeps_its_whole_reason(web):
     assert d["error"] == why and len(d["note"]) == 200
     html = web.get("/admin/audit").text
     assert re.search(r'<details class="audit-why"><summary title="[^"]*">' + re.escape(why) + "</summary>", html)
+
+
+def test_help_links_are_set_on_the_tenant_page(web):
+    from app import helplinks
+    helplinks.init()
+    html = web.get("/admin/tenant").text
+    assert 'action="/admin/tenant/help"' in html and '<option value="admins" selected>' in html
+    assert "Ask a question" in html                                          # (the menu: an admin sees the links)
+    web.post("/admin/tenant/help", data={"who": "everyone", "support_url": "https://help.example.com"}, follow_redirects=False)
+    assert helplinks.settings()["who"] == "everyone"
+    html = web.get("/admin/tenant").text
+    assert 'value="https://help.example.com"' in html and "Get help" in html and "Ask a question" not in html
+    web.post("/admin/tenant/help", data={"who": "everyone", "support_url": "javascript:alert(1)"}, follow_redirects=False)
+    assert helplinks.settings()["support_url"] == "https://help.example.com"

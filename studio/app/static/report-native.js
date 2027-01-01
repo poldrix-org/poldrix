@@ -124,9 +124,9 @@
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
 
-  function palette() {
+  function palette(dark = isDark()) {
     return (spec.brand && Array.isArray(spec.brand.palette) && spec.brand.palette.length)
-      ? spec.brand.palette : isDark() ? DEFAULT_PALETTE_DARK : DEFAULT_PALETTE;
+      ? spec.brand.palette : dark ? DEFAULT_PALETTE_DARK : DEFAULT_PALETTE;
   }
 
   function applyBrand() {
@@ -1771,7 +1771,7 @@
       const inst = echarts.init(sparkEl, null, { renderer: "canvas" });
       if (registerInst) registerInst(inst);
       const grain = p.time_grain_sqla || "";
-      const color = valColor || palette()[0];
+      const color = valColor || palette(isDark() || p.canvas_theme === "obsidian")[0];
       inst.setOption({
         tooltip: {
           trigger: "axis",
@@ -2061,7 +2061,7 @@
     const textCol = obsidian ? "#E2E8F0" : (dark ? "#d1d5db" : "#374151");
     const mutedCol = obsidian ? "#94A3B8" : (dark ? "#9ca3af" : "#6b7280");
     const gridLine = obsidian ? "rgba(148,163,184,0.13)" : (dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.07)");
-    const colors = palette();
+    const colors = palette(dark);          // (a dark canvas on a light page too)
     const firstMetric = metrics[0] || cols[cols.length - 1];
     const fmtSpec = p.number_format || p.y_axis_format || (data.measure_formats && data.measure_formats[firstMetric]);
     const fmt = makeFormatter(fmtSpec, p.currency_format);

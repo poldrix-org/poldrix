@@ -1059,6 +1059,8 @@ def test_a_native_definition_never_goes_through_superset(fresh_db, monkeypatch):
         {"id": 3, "name": "lh.dbo.orders", "sql": 'SELECT * FROM "lh"."dbo"."orders"', "database": "Lakehouses", "columns": {"region": "varchar"}}],
         "charts": [{"id": 1, "name": "All", "type": "big_number_total", "dataset": 3, "params": '{"metric": "count"}', "query_context": None}]})
     assert plain["columns"] == {} and reportdefs.from_superset(plain) and not reportdefs.from_native(plain)
+    old = {"charts": {}, "layout": {"M": {"type": "MARKDOWN"}}, "settings": {}, "columns": {}}        # (a text from before this was said)
+    assert not reportdefs.from_native(old)
     by_hand = {"charts": {"Rows": {"type": "table", "table": "lh.dbo.orders", "params": {"groupby": ["region"]}}}}
     assert not reportdefs.from_native(by_hand)
 
@@ -1097,3 +1099,19 @@ def test_readers_get_no_report_definitions_from_the_tools(fresh_db, monkeypatch)
     assert asyncio.run(m.history_commit("w", "abc", "queries/q.sql"))["text"] == "{}"
     role[0] = "viewer"
     assert asyncio.run(m.list_reports("w"))["reports"] and asyncio.run(m.get_report("w", did))
+
+
+def test_an_expression_the_eventhouse_reads_otherwise_is_refused():
+    from app import nativereports as nr
+    for bad in ("/* /* */ 1 -- */ (SELECT max(x) FROM t)\n + 0", r"E'a\'' || (SELECT 1) || '", "$$ ' $$ || (SELECT 1) || $$ ' $$", "1 -- \r + (SELECT 1)"):
+        with pytest.raises(nr.ApiError):
+            nr._assert_safe_expr(bad, "metric")
+    for good in ("sum(x) /* net */", "sum(case when a = '/* /* $$ -- ' then 1 end)", 'max("E")', "count(*) -- rows\n + 0"):
+        nr._assert_safe_expr(good, "metric")
+
+
+def test_a_rules_color_is_a_color():
+    from app import nativereports as nr
+    look = lambda c: nr.look_problem({"conditional_formatting": [{"column": "a", "colorScheme": c}]})                # noqa: E731
+    assert not any(look(c) for c in ("#dc2626", "red", "rgb(1, 2, 3)", "hsl(10deg 50% 50% / 0.5)", "var(--danger)"))
+    assert "is a color" in look("red;position:fixed;background:url(https://x/)") and "is a color" in look("url(https://x/)")

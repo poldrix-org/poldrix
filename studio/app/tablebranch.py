@@ -136,8 +136,10 @@ def get_branch(catalog: str, schema: str, table: str, branch: str) -> dict | Non
 
 async def _refs(user, catalog: str, schema: str, table: str, branch: str) -> dict[str, int]:
     """{name: snapshot} of main and the branch, as the table has them now."""
-    _, refs = await svc.run_sql(user, f"SELECT name, snapshot_id FROM {_q(catalog, schema, f'{table}$refs')} WHERE name IN ('main', '{branch.replace(chr(39), chr(39) * 2)}')",
+    _, refs = await svc.run_sql(user, f"SELECT name, snapshot_id, type FROM {_q(catalog, schema, f'{table}$refs')} WHERE name IN ('main', '{branch.replace(chr(39), chr(39) * 2)}')",
                                 catalog=catalog, limit=10)
+    if any(str(r[0]) == branch and str(r[2]).upper() != "BRANCH" for r in refs):       # (a month lock is a tag: unlock_period takes it off, with a reason)
+        raise ApiError(f"{branch!r} is a tag of {catalog}.{schema}.{table} (such as a period lock), not a branch.")
     return {str(r[0]): int(r[1]) for r in refs if r[1] is not None}
 
 

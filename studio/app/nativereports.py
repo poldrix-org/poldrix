@@ -699,7 +699,8 @@ def export_definition(dash_id: int) -> dict:
             settings["pages"] = pages_out
     if r["css"].strip():
         settings["css"] = r["css"].strip()
-    return {"charts": charts_out, "layout": layout, "settings": settings, "columns": {}}
+    # (without charts nothing in it tells that it's a native one: said)
+    return {"charts": charts_out, "layout": layout, "settings": settings, "columns": {}, **({} if charts_out else {"engine": "native"})}
 
 
 def apply_definition(user: User, pid: str, title: str, d: dict) -> int:
@@ -794,6 +795,16 @@ def _q(ident: str) -> str:
 _EXPR_HINT = "Subqueries and references to other tables aren't allowed in chart expressions; use a view or table instead."
 
 
+# what a text is made of up to the next string, name in quotes or comment, as Trino reads it
+_QUOTED = re.compile(r"""(?P<e>(?<!\w)[eE]')|'(?:[^']|'')*'|"(?:[^"]|"")*"|(?P<block>/\*.*?\*/)|(?P<line>--[^\n]*)|(?P<dollar>\$\w*\$)""", re.S)
+
+
+def _reads_two_ways(s: str) -> bool:
+    """Whether the eventhouse could read it as something else than Trino (and the check below) does: comments within
+    comments, E'…' and $$…$$ strings, a line that ends with a bare carriage return."""
+    return any(m["e"] or m["dollar"] or (m["block"] and "/*" in m["block"][2:]) or (m["line"] and "\r" in m["line"].rstrip("\r")) for m in _QUOTED.finditer(s))
+
+
 def _assert_safe_expr(expr: str, kind: str = "expression"):
     """M1: Validate SQL metric/dim/WHERE expressions via sqlglot AST so subqueries, (TABLE x),
     comment-injected FROM clauses, and multi-statements cannot bypass lineage/table scope."""
@@ -803,6 +814,8 @@ def _assert_safe_expr(expr: str, kind: str = "expression"):
         raise ApiError(f"Empty SQL {kind}.")
     if rpt.subquery_in({"sqlExpression": s}):
         raise ApiError(_EXPR_HINT)
+    if _reads_two_ways(s):
+        raise ApiError(f"This SQL {kind} has a comment within a comment, an E'…' or a $$…$$ string: write it without.")
     wrapper = f"SELECT 1 FROM __poldrix_t WHERE ({s})" if kind == "filter" else f"SELECT ({s}) FROM __poldrix_t"
     try:
         parsed = sqlglot.parse(wrapper, read="trino")
@@ -1974,6 +1987,9 @@ _NUMBERS = {"heatmap_min": None, "heatmap_max": None, "heatmap_center": None, "h
             "point_opacity": (0.01, 1), "x_min": None, "x_max": None}
 
 
+_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,30}|(?:rgb|hsl)a?\([\d\s.,%/deg]{3,60}\)|var\(--[\w-]{1,40}\)")
+
+
 def look_problem(params: dict) -> str:
     """What's wrong with how a chart is to look, in words ("" = nothing): the page leaves out what it doesn't understand
     without a word, so whoever sends it (an agent, mostly) hears it here."""
@@ -1999,6 +2015,10 @@ def look_problem(params: dict) -> str:
         return "dumbbell_mode needs two metrics: where a line starts and where it ends"
     if p.get("scatter_raw") and any(isinstance(p.get(k), dict) and p[k].get("aggregate") for k in ("x_metric", "y_metric", "size_metric")):
         return "with scatter_raw every row is a point: x_metric, y_metric and size_metric are column names, not aggregates"
+    for rule in p.get("conditional_formatting") or []:
+        color = rule.get("colorScheme") if isinstance(rule, dict) else None
+        if color and not _COLOR.fullmatch(str(color)):
+            return f"colorScheme is a color (#dc2626, rgb(…), hsl(…) or a name), not {color!r}"
     for k in ("reference_lines", "annotations"):
         if k in p and not (isinstance(p[k], list) and all(isinstance(x, dict) for x in p[k])):
             return f"{k} is a list of objects"

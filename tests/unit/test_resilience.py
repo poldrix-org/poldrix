@@ -265,7 +265,7 @@ def test_rerun_of_a_failed_for_each_does_only_its_failed_items(each, monkeypatch
     import asyncio
     assert asyncio.run(pl.rerun_failed(each, "eachrun1", U)) == "eachrun2"
     assert launched["resume"] == {"run": "eachrun1", "kept": {}, "items": {"score_each": items}}
-    assert launched["extra"]["trigger_events"] == [{"height": 1}, {"height": 2}] and launched["tags"] == {"poldrix/continues": "eachrun1"}
+    assert launched["extra"]["trigger_events"] == [{"height": 1}, {"height": 2}] and launched["tags"]["poldrix/continues"] == "eachrun1"
     # the inner steps may have been fixed since: still only the failed items
     pl.update("w", each["id"], "Score each block", [{**each["steps"][0], "inner": INNER.replace("SELECT 1", "SELECT 2")},
                                                   each["steps"][1]], "")

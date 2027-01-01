@@ -9,7 +9,9 @@ import sys
 work = os.environ["POLDRIX_SANDBOX_DIR"]
 conn = sys.argv[1]
 dst = os.path.join(work, "kernel-" + os.path.basename(conn))
-shutil.copyfile(conn, dst)
-os.chmod(dst, 0o640)
+# (user code of this step writes in the folder too: a new file, never through a link planted there)
+with open(conn, "rb") as src, os.fdopen(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640), "wb") as out:
+    os.fchmod(out.fileno(), 0o640)
+    shutil.copyfileobj(src, out)
 os.execvp("sudo", ["sudo", "-n", "-u", "runner", "/opt/poldrix/sandbox-run",
                    os.path.join(work, "sandbox-env.json"), sys.executable, "-m", "ipykernel_launcher", "-f", dst])

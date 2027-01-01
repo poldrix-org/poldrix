@@ -75,6 +75,15 @@ def _target(w: dict) -> tuple[dict, str, str]:
     return p, p["name"], json.dumps([p["steps"], p.get("settings") or {}], sort_keys=True, default=str)
 
 
+async def not_directly(user, pid: str, item: dict, function: str):
+    """A function that an app's write-back calls: whoever can't change the workspace asks through the app, where their role,
+    the number of rows and the approval are checked. (Contributors can change the function itself: for them it stays callable.)"""
+    from . import nbstore
+    if db.q("select 1 from app_writebacks where project_id=? and kind='function' and target_id=? and function=?", pid, item["id"], function) \
+            and not (await nbstore.access(user, pid))[1]:
+        raise ApiError(f"{item['name']}.{function} writes back for an app: ask for it in the app, not by calling it.")
+
+
 def _takes(kind: str, target: dict, function: str) -> set[str]:
     """The parameters the target has; refused when it can't take rows, or wants something nobody will give it."""
     given = {"rows", "idempotency_key", "requested_by", "approved_by"}
@@ -221,6 +230,8 @@ def _rows(rows, w: dict) -> str:
     for i, r in enumerate(rows, 1):
         if not isinstance(r, dict):
             raise ApiError(f"Row {i} isn't an object of field names and values.")
+        if len({str(k).strip().casefold() for k in r}) != len(r):
+            raise ApiError(f"Row {i} has two fields whose names differ only in capitals or spaces: whoever approves it couldn't tell them apart.")
         for f in json.loads(w["fields"]):
             if r.get(f) is None or (isinstance(r[f], str) and not r[f].strip()):
                 raise ApiError(f"Row {i} has no {f}.")
@@ -297,6 +308,20 @@ def _follow(r: dict) -> dict:
     return db.q("select * from app_writeback_requests where id=?", rid)[0]
 
 
+def _did_nothing_since(last: str, run_id: str) -> bool:
+    """Whether the request's last run is a rerun of this one that ended before it finished or failed a step (canceled in the
+    queue, its container gone): it can't be rerun itself, so this one may be once more."""
+    from . import runs
+    for _ in range(50):
+        if last == run_id:
+            return True
+        run = runs.get(last)
+        if not run or run["status"] not in runs.ENDED or db.q("select 1 from run_records where run_id=?", last):
+            return False
+        last = run["tags"].get("poldrix/continues") or ""
+    return False
+
+
 def take_up(run_id: str) -> int:
     """Before a failed run is run again from where it broke: its request (0: it has none) goes along, and can't be sent
     again meanwhile. Refused when the request went on without this run: the rows would be written twice."""
@@ -309,6 +334,13 @@ def take_up(run_id: str) -> int:
     r = _fresh(got[0])
     if r["status"] == "done" and not r["run_id"]:              # (asked up to 2027.01.0: done meant started)
         return 0
+    if r["decided_at"]:                                       # (somebody said yes to what it did then)
+        w = db.q("select * from app_writebacks where id=?", r["writeback_id"])
+        if not w or _fingerprint(w[0], _target(w[0])[2]) != r["fingerprint"]:
+            raise ApiError("What this write-back does was changed after it was approved: ask for it again in the app, so that somebody looks at it again.")
+    if r["status"] == "failed" and r["run_id"] and _did_nothing_since(r["run_id"], run_id):
+        db.claim("update app_writeback_requests set run_id=? where id=? and status='failed' and run_id=?", run_id, r["id"], r["run_id"])
+        r = get(r["project_id"], r["id"])
     if r["run_id"] == run_id and db.claim("update app_writeback_requests set status='running', run_id=null, started_at=?, error=null, done_at=null "
                                           "where id=? and status='failed' and run_id=?", time.time(), r["id"], run_id):
         return r["id"]

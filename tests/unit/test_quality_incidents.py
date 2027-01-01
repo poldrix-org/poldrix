@@ -121,6 +121,10 @@ def test_where_the_failures_are(inc, monkeypatch):
     async def describe(user, *a):
         return [{"name": "amount", "type": "decimal(10,2)"}, {"name": "status", "type": "varchar"}, {"name": "region", "type": "varchar"}]
     monkeypatch.setattr(svc, "describe", describe)
+
+    async def no_workspaces(user):
+        return []
+    monkeypatch.setattr(svc, "my_workspaces", no_workspaces)
     inc["answers"]["approx_distinct"] = [[3, 3]]
     db.x("insert into quality_results (table_id, check_id, run, at, ok, value, text, pct) values (?,?,?,?,?,?,?,?)", t["id"], cid, "r", time.time() - 7200, 1, 0, "", 100)
     db.x("insert into quality_results (table_id, check_id, run, at, ok, value, text, pct) values (?,?,?,?,?,?,?,?)", t["id"], cid, "r", time.time(), 0, 10, "", 90)
@@ -156,8 +160,11 @@ def test_an_explanation_is_shown_again_only_to_who_asked_under_the_same_rules(mo
     db.x("delete from quality_results where check_id=?", cid)
     first = db.x("insert into quality_results (check_id, at, ok) values (?,1,1)", cid)
     monkeypatch.setattr(quality, "check", lambda c: {"project_id": "w", "catalog": "lh", "schema_name": "s", "table_name": "t", "kind": "sql", "columns": []})
-    monkeypatch.setattr(qe, "_upstream", lambda n: [])
-    monkeypatch.setattr(qe, "_downstream", lambda n: [])
+    async def nothing(*a):
+        return []
+    monkeypatch.setattr(qe.svc, "my_workspaces", nothing)
+    monkeypatch.setattr(qe, "_upstream", lambda n, mine: [])
+    monkeypatch.setattr(qe, "_downstream", nothing)
     monkeypatch.setitem(svc.OPA_PUBLISHED, "sha", "rules-1")
 
     async def describe(*a):
@@ -170,3 +177,21 @@ def test_an_explanation_is_shown_again_only_to_who_asked_under_the_same_rules(mo
     asyncio.run(qe.explain(ann, "w", cid))
     assert qe.cached(ann, cid)
     assert db.x("insert into quality_results (check_id, at, ok) values (?,2,1)", cid) != first and qe.cached(ann, cid) is None
+
+
+def test_an_explanation_names_nothing_of_workspaces_the_person_isnt_in(monkeypatch):
+    import asyncio
+    from app import products
+    monkeypatch.setattr(qe.lakefiles, "project_of", lambda c: {"sales": "w1"}.get(c, "w2"))
+    row = {"src_kind": "table", "via_kind": "notebook", "via": "nb", "last_seen": time.time(), "out_schema": "gold", "out_table": "t"}
+    monkeypatch.setattr(openlineage, "into", lambda *n: [{**row, "src": "sales.silver.a"}, {**row, "src": "secret.silver.b", "via": "nb_secret"}])
+    monkeypatch.setattr(openlineage, "out_of", lambda *n: [{**row, "out_catalog": "sales"}, {**row, "out_catalog": "secret"}])
+    monkeypatch.setattr(products, "all_products", lambda: [{"name": n, "catalog": "sales", "tables": [{"schema": "gold", "table": "x"}]} for n in ("Seen", "Draft")])
+
+    async def powers(user, p):
+        return {"see": p["name"] == "Seen"}
+    monkeypatch.setattr(products, "powers", powers)
+    up = qe._upstream(("sales", "gold", "x"), {"w1"})
+    down = asyncio.run(qe._downstream(None, ("sales", "gold", "x"), {"w1"}))
+    assert "sales.silver.a" in up[0] and "secret" not in " ".join(up) and len(up) == 2
+    assert down == ["table sales.gold.t", "1 table in workspaces you're not in", "data product Seen"]

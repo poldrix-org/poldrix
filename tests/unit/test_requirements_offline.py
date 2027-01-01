@@ -71,3 +71,12 @@ def test_without_the_index_or_a_copy_the_error_says_so(run):
 def test_a_wrong_requirement_still_fails(run):
     with pytest.raises(cp.Failure, match="requirements.txt failed to install"):
         run("ERROR: No matching distribution found for x>=99", kept=True)
+
+
+def test_a_file_is_never_written_through_a_link(tmp_path):
+    mine = tmp_path / "worker.py"
+    mine.write_text("mine")
+    (tmp_path / "copy.tar.gz").symlink_to(mine)
+    with cp._place(str(tmp_path / "copy.tar.gz")) as f:
+        f.write(b"planted")
+    assert mine.read_text() == "mine" and (tmp_path / "copy.tar.gz").read_bytes() == b"planted" and not (tmp_path / "copy.tar.gz").is_symlink()

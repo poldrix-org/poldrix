@@ -516,7 +516,7 @@ def test_cloning(w, monkeypatch, tmp_path):
     w["files"]["files/secret.py"] = b"zebra99\n"
     lg.touched(pid, "ann", "sub-1")
     run(lg.settle(pid))
-    reads = {"ok": True}
+    reads = {"ok": True, "write": True}
 
     async def user_for(t):
         if t != "poldrix_pat_good":
@@ -524,7 +524,7 @@ def test_cloning(w, monkeypatch, tmp_path):
         return U
 
     async def access(user, p):
-        return reads["ok"] and p == pid, False
+        return reads["ok"] and p == pid, reads["write"]
     monkeypatch.setattr(tokens, "user_for", user_for)
     monkeypatch.setattr(nbstore, "access", access)
     app = FastAPI()
@@ -551,16 +551,10 @@ def test_cloning(w, monkeypatch, tmp_path):
             r = git("-c", f"protocol.version={proto}", "clone", "-q", "URL", str(tmp_path / f"c{proto}"))
             assert r.returncode == 0, r.stderr
             assert (tmp_path / f"c{proto}" / "files" / "secret.py").read_text() == "zebra99\n"
-        from app import dataroles
-        role = ["reader"]
-
-        async def role_of(user, p):
-            return role[0]
-        monkeypatch.setattr(dataroles, "role_of", role_of)
-        r = git("ls-remote", "URL")                                          # (it holds reports, which readers don't open)
+        reads["write"] = False                                               # (it holds webhooks and reports as they are)
+        r = git("ls-remote", "URL")
         assert r.returncode != 0 and "403" in r.stderr
-        role[0] = "viewer"
-        assert git("ls-remote", "URL").returncode == 0
+        reads["write"] = True
         for bad in ({"pw": "poldrix_pat_bad"}, {"pw": ""}, {"p": "00000000-0000-7000-8000-00000000000d"}, {"p": "ext%2Fx"}, {"p": "..%2F..%2Fetc"}):
             assert git("ls-remote", "URL", **bad).returncode != 0, bad
         c = str(tmp_path / "c0")

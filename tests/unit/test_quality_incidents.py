@@ -163,7 +163,7 @@ def test_an_explanation_is_shown_again_only_to_who_asked_under_the_same_rules(mo
     async def nothing(*a):
         return []
     monkeypatch.setattr(qe.svc, "my_workspaces", nothing)
-    monkeypatch.setattr(qe, "_upstream", lambda n, mine: [])
+    monkeypatch.setattr(qe, "_upstream", lambda *a: [])
     monkeypatch.setattr(qe, "_downstream", nothing)
     monkeypatch.setitem(svc.OPA_PUBLISHED, "sha", "rules-1")
 
@@ -182,16 +182,17 @@ def test_an_explanation_is_shown_again_only_to_who_asked_under_the_same_rules(mo
 def test_an_explanation_names_nothing_of_workspaces_the_person_isnt_in(monkeypatch):
     import asyncio
     from app import products
-    monkeypatch.setattr(qe.lakefiles, "project_of", lambda c: {"sales": "w1"}.get(c, "w2"))
-    row = {"src_kind": "table", "via_kind": "notebook", "via": "nb", "last_seen": time.time(), "out_schema": "gold", "out_table": "t"}
-    monkeypatch.setattr(openlineage, "into", lambda *n: [{**row, "src": "sales.silver.a"}, {**row, "src": "secret.silver.b", "via": "nb_secret"}])
+    monkeypatch.setattr(qe.lakefiles, "project_of", lambda c: {"sales": "w1", "gone": None}.get(c, "w2"))
+    row = {"src_kind": "table", "via_kind": "notebook", "via": "shared/Sales/nb.ipynb", "last_seen": time.time(), "out_schema": "gold", "out_table": "t"}
+    monkeypatch.setattr(openlineage, "into", lambda *n: [{**row, "src": "sales.silver.a"}, {**row, "src": "secret.silver.b", "via": "shared/HR secret/nb.ipynb"},
+                                                   {**row, "src_kind": "files", "src": "secret/Files/layoffs.csv"}, {**row, "src": "gone.a.b"}])
     monkeypatch.setattr(openlineage, "out_of", lambda *n: [{**row, "out_catalog": "sales"}, {**row, "out_catalog": "secret"}])
     monkeypatch.setattr(products, "all_products", lambda: [{"name": n, "catalog": "sales", "tables": [{"schema": "gold", "table": "x"}]} for n in ("Seen", "Draft")])
 
     async def powers(user, p):
         return {"see": p["name"] == "Seen"}
     monkeypatch.setattr(products, "powers", powers)
-    up = qe._upstream(("sales", "gold", "x"), {"w1"})
+    up = qe._upstream(("sales", "gold", "x"), {"w1"}, {"Sales"})
     down = asyncio.run(qe._downstream(None, ("sales", "gold", "x"), {"w1"}))
-    assert "sales.silver.a" in up[0] and "secret" not in " ".join(up) and len(up) == 2
+    assert "sales.silver.a" in up[0] and "nb.ipynb" in up[0] and "secret" not in " ".join(up) and "layoffs" not in " ".join(up) and "that's gone" in up[3]
     assert down == ["table sales.gold.t", "1 table in workspaces you're not in", "data product Seen"]

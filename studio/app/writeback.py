@@ -309,14 +309,14 @@ def _follow(r: dict) -> dict:
 
 
 def _did_nothing_since(last: str, run_id: str) -> bool:
-    """Whether the request's last run is a rerun of this one that ended before it finished or failed a step (canceled in the
-    queue, its container gone): it can't be rerun itself, so this one may be once more."""
+    """Whether the request's last run is a rerun of this one that never started (canceled in the queue): it can't be rerun
+    itself, so this one may be once more. One that started may have written, also when it says nothing of it."""
     from . import runs
     for _ in range(50):
         if last == run_id:
             return True
         run = runs.get(last)
-        if not run or run["status"] not in runs.ENDED or db.q("select 1 from run_records where run_id=?", last):
+        if not run or run["status"] not in runs.ENDED or run["started"] or db.q("select 1 from run_records where run_id=?", last):
             return False
         last = run["tags"].get("poldrix/continues") or ""
     return False

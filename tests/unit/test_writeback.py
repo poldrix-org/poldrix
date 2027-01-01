@@ -342,6 +342,10 @@ def test_a_rerun_that_did_nothing_leaves_the_run_before_it_to_rerun(ws):
     assert wb.take_up("run-1") == rid
     wb.goes_on(rid, a_run("run-b", tags={"poldrix/writeback": str(rid), "poldrix/continues": "run-1"}))
     ends("run-b", "CANCELED")
+    db.x("update runs set started=5 where id='run-b'")                          # (it ran a while: it may have written)
+    with pytest.raises(ApiError, match="write the same rows twice"):
+        wb.take_up("run-1")
+    db.x("update runs set started=null where id='run-b'")
     assert wb.get(PID, rid)["status"] == "failed" and wb.take_up("run-1") == rid
     wb.goes_on(rid, a_run("run-c", tags={"poldrix/writeback": str(rid), "poldrix/continues": "run-1"}))
     pl.save_record("run-c", {"write": {"state": "failed"}})

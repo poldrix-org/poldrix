@@ -217,3 +217,27 @@ def test_a_reader_of_a_stage_doesnt_compare_its_reports(two, monkeypatch):
         run(dp.diff(U, 1, 0, "reports/Orders.json"))
     role[0] = "viewer"
     assert run(dp.diff(U, 1, 0, "reports/Orders.json"))
+
+
+def test_deploying_copies_nothing_the_source_hides(monkeypatch):
+    from app import dataroles
+    may, role = [False], ["reader"]
+
+    async def access(user, pid):
+        return True, may[0]
+
+    async def role_of(user, pid):
+        return role[0]
+    monkeypatch.setattr(dp.nbstore, "access", access)
+    monkeypatch.setattr(dataroles, "role_of", role_of)
+    plain = json.dumps({"steps": [{"kind": "sql", "sql": "select 1"}]}).encode()
+    secret = json.dumps({"steps": [{"kind": "web", "url": "https://x", "headers": "Authorization: abc"}]}).encode()
+    take = lambda f: run(dp._may_take(U, {"pid": "dev", "name": "Dev"}, f))                                # noqa: E731
+    take({"pipelines/a.json": plain, "queries/q.sql": b"select 1"})
+    for f in ({"pipelines/b.json": secret}, {"reports/r.json": b"{}"}):
+        with pytest.raises(dp.Forbidden, match="more than you may read"):
+            take(f)
+    role[0] = "viewer"
+    take({"reports/r.json": b"{}"})
+    may[0] = True
+    take({"pipelines/b.json": secret})

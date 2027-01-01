@@ -64,16 +64,17 @@ def dump(x) -> bytes:
     return (json.dumps(x, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
 
 
-def for_viewer(path: str, data: bytes | None) -> bytes | None:
+def for_viewer(path: str, data: bytes | None, hide: bool = True) -> bytes | None:
     """An item's file as a viewer or reader may read it (its history, a comparison): a pipeline's Web step header values,
-    alert webhooks and e-mail addresses left out (pipelines.hide_secrets), as everywhere else they read pipelines."""
+    alert webhooks and e-mail addresses left out (pipelines.hide_secrets), as everywhere else they read pipelines.
+    hide=False: laid out the same with nothing left out, to tell whether anything would be."""
     if data is None or not path.startswith("pipelines/"):
         return data
     try:
         d = json.loads(data)
     except ValueError:
-        return pl.HIDDEN.encode()
-    if isinstance(d, dict) and "steps" in d:
+        return pl.HIDDEN.encode() if hide else data
+    if hide and isinstance(d, dict) and "steps" in d:
         d["steps"] = pl.hide_secrets(d["steps"])
     return dump(d)
 

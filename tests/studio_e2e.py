@@ -53,6 +53,7 @@ ON_HOST = host_argv()
 SECTIONS = ["notebooks", "tokens", "isolation", "reports", "pipelines", "realtime", "sharing"]
 EXTRA = ["schedule",            # slow (waits for a cron tick): only when named in --only
          "long_run",            # slow (about 105 minutes): a run outlives its first sign-in
+         "pages",               # every page as a platform admin, a workspace admin and a viewer: errors, dead buttons, speed
          "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1", "workspace_requests", "governed_writeback", "source_limits", "ml_record"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
 
 
@@ -95,6 +96,137 @@ def platform_admin(uid, gid, h, on):
     return requests.put(url, headers=h) if on else requests.delete(url, headers=h)
 
 
+# What a page looks like once it's open: wider than the window, an error shown where its title should be.
+PAGE_STATE = """() => ({over: document.documentElement.scrollWidth - innerWidth,
+  links: [...document.querySelectorAll('main a[href], .nav a[href]')].map(a => a.getAttribute('href')).filter(h => h && h.startsWith('/')),
+  ms: Math.round((performance.getEntriesByType('navigation')[0] || {}).responseStart - (performance.getEntriesByType('navigation')[0] || {}).requestStart) || 0})"""
+# Press each button that only its page's script answers (no form, no htmx): one that changes nothing, asks for nothing and
+# copies nothing has lost its script.
+PRESS_BUTTONS = """async () => {
+  const dead = [], tick = (ms) => new Promise(r => setTimeout(r, ms));
+  let copied = 0, asked = 0; const f = window.fetch; window.fetch = (...a) => { asked++; return f(...a); };
+  const X = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function (...a) { asked++; return X.apply(this, a); };
+  try { navigator.clipboard.writeText = async () => { copied++; }; } catch (e) {}
+  window.confirm = () => { asked++; return false; }; window.alert = () => { asked++; }; window.prompt = () => { asked++; return null; }; window.print = () => { asked++; };
+  window.open = () => { asked++; return null; }; HTMLInputElement.prototype.showPicker = function () { asked++; }; HTMLInputElement.prototype.click = function () { asked++; };
+  document.querySelectorAll('main details').forEach(d => { d.open = true; }); await tick(600);
+  const hx = (e) => [...e.attributes].some(a => a.name.startsWith('hx-') && a.name !== 'hx-disable');
+  const all = [...document.querySelectorAll('main button')].filter(b => (b.type === 'button' || !b.form) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+    && !hx(b) && !b.hasAttribute('popovertarget') && !b.hasAttribute('commandfor') && b.getAttribute('aria-pressed') !== 'true' && b.getAttribute('aria-selected') !== 'true' && b.getAttribute('aria-checked') !== 'true' && b.offsetParent);
+  const seen = new Set();
+  for (const b of all.slice(0, 60)) {
+    const name = (b.textContent.trim() || b.getAttribute('aria-label') || b.title || b.className).replace(/\\s+/g, ' ').slice(0, 50), key = name + '|' + b.className;
+    if (seen.has(key) || !b.isConnected || !b.offsetParent) continue; seen.add(key);
+    let moved = 0; const was = [asked, copied, location.href, document.activeElement, scrollY, [...document.querySelectorAll('input,textarea,select')].map(i => i.value + i.checked).join()];
+    const o = new MutationObserver(() => { moved++; }); o.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+    b.click(); await tick(120); if (!moved) await tick(400); o.disconnect();
+    const now = [asked, copied, location.href, document.activeElement, scrollY, [...document.querySelectorAll('input,textarea,select')].map(i => i.value + i.checked).join()];
+    if (!moved && now.every((v, i) => v === was[i])) dead.push(name);
+  }
+  return dead;
+}"""
+PAGE_SKIP = re.compile(r"/(logout|login|download|export|open|embed|static|jobs|callback|ossie|odata[a-z-]*)(/|$|\?)|\.(csv|xlsx|ipynb|json|zip|yaml)$|^/(superset|mlflow)")
+SLOW_MS = int(os.environ.get("E2E_SLOW_MS") or 2500)            # a page's answer, the best of three: a limit for any server
+
+
+def page_shape(u):
+    """Pages of one kind: their ids and values left out."""
+    return re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d+", "#", re.sub(r"=[^&]*", "=", u.split("#")[0]))
+
+
+def pages(c):
+    """Every kind of page a platform admin, a workspace admin and a viewer can reach by its links: no server or script error,
+    no broken link, nothing wider than the window; on the workspace's own pages every scripted button does something; and the
+    pages people open most answer in time (a line "⏱ page ms" each: scripts/nightly-e2e.py compares them with the last run).
+    Nothing but reading is let through once signed in."""
+    from playwright.sync_api import sync_playwright
+    O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
+    c.sql("CREATE SCHEMA IF NOT EXISTS bronze")
+    c.sql("CREATE OR REPLACE TABLE bronze.pages AS SELECT * FROM (VALUES (1, 'north', 10.5, DATE '2026-12-01'), (2, 'south', 7.25, DATE '2026-12-02')) AS t(id, region, amount, day)")
+    c.s.post(f"{W}/pipelines/save", headers=O, json={"name": f"pages {c.run}", "schedule": "", "settings": {}, "steps": [{"kind": "sql", "name": "one", "lakehouse": c.lh, "sql": "SELECT 1"}]})
+    pl = re.search(r"/pipelines/(\d+)", c.s.get(W).text)
+    if pl:
+        c.s.post(f"{W}/pipelines/{pl[1]}/run", headers=O)
+    h = c.studio_token(c.user)
+
+    def tool(name, **a):
+        r = requests.post(f"{STUDIO}/api/rest/{name}", headers=h, json={"workspace": c.pid, **a}, timeout=180)
+        check(f"(made: {name})", r.ok, r.text[:300])
+        return r
+    tool("save_semantic_model", name=f"pages_{c.run}", definition={"tables": [{"name": "sales", "table": f"{c.lh}.bronze.pages"}], "measures": [{"name": "total", "table": "sales", "expression": "sum(amount)"}]})
+    tool("create_report", title=f"Pages {c.run}")
+    tool("add_chart", report=f"Pages {c.run}", lakehouse=c.lh, schema="bronze", table="pages", name="By region", viz_type="echarts_timeseries_bar",
+         params={"x_axis": "region", "metrics": [{"expressionType": "SQL", "sqlExpression": "SUM(amount)", "label": "Amount"}], "groupby": []})
+    uid2 = c.ensure_user(c.user2, False)
+    c.s.post(f"{W}/members", data={"email": f"{c.user2}@example.invalid", "role": "viewer"}, headers=O)
+    s2, a, kh = requests.Session(), requests.Session(), kc_admin()
+    c.login(s2, f"{STUDIO}/login", c.user2)
+    check("(a viewer)", bool(uid2) and s2.get(W).status_code == 200)
+    uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=kh).json()[0]["id"]
+    gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=kh).json()[0]["id"]
+    home = ["/", "/workspaces", "/catalog", "/apps", "/governance", "/products", "/monitor", "/alerts", "/deployments", "/tours", "/tools", "/account", "/best-practices", "/tokens"]
+    mine = [f"/w/{c.pid}", f"/w/{c.pid}/lh/{c.lh}", f"/w/{c.pid}/lh/{c.lh}?schema=bronze&table=pages", f"/w/{c.pid}/settings"]
+    admin = ["/admin/status", "/admin/runs", "/admin/capacity", "/admin/queries", "/admin/audit", "/admin/workspaces"]
+    timed = {"/": "home", "/workspaces": "workspaces", "/catalog": "catalog", "/monitor": "monitor", "/governance": "governance", "/products": "products",
+             mine[0]: "workspace", mine[1]: "lakehouse", mine[2]: "table", "/admin/runs": "admin runs", "/admin/workspaces": "admin workspaces", "/admin/status": "admin status"}
+
+    def crawl(b, who, sess, seeds, minutes):
+        ctx = b.new_context(viewport={"width": 1366, "height": 900})
+        ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in sess.cookies if D in k.domain])
+        ctx.route("**/*", lambda route: route.continue_() if route.request.method in ("GET", "HEAD") else route.abort())
+        pg, seen, queue, wrong, n, end = ctx.new_page(), {page_shape(x) for x in seeds}, list(seeds), [], 0, time.time() + minutes * 60
+        pg.set_default_timeout(20000)
+        ev = []
+        pg.on("pageerror", lambda e: ev.append("script error: " + str(e)[:160]))
+        pg.on("response", lambda r: ev.append(f"{r.status} from {r.url.replace(STUDIO, '')[:110]}") if r.status >= 500 or (r.status == 404 and r.url.startswith(STUDIO)) else None)
+        while queue and time.time() < end:
+            u, n = queue.pop(0), n + 1
+            ev.clear()
+            try:
+                r = pg.goto(STUDIO + u, wait_until="load")
+                pg.wait_for_timeout(300)
+                x = pg.evaluate(PAGE_STATE)
+                for hr in x["links"]:
+                    if not PAGE_SKIP.search(hr) and page_shape(hr) not in seen:
+                        seen.add(page_shape(hr))
+                        queue.append(hr)
+                if r and r.status >= 400 and not (r.status == 403 and who != "platform admin"):
+                    wrong.append(f"{u}: {r.status}")
+                if x["over"] > 1:
+                    wrong.append(f"{u}: {x['over']}px wider than the window")
+                if f"/w/{c.pid}" in u and "html" in (r.headers.get("content-type") or ""):
+                    wrong += [f"{u}: the button “{d}” does nothing" for d in pg.evaluate(PRESS_BUTTONS)]
+            except Exception as e:                                # noqa: BLE001
+                wrong.append(f"{u}: {str(e).splitlines()[0][:160]}")
+            wrong += [f"{u}: {m}" for m in dict.fromkeys(ev)]
+        slow = []
+        for u in [x for x in seeds if x in timed]:
+            best = None
+            for _ in range(3):
+                pg.goto(STUDIO + u, wait_until="load")
+                ms = pg.evaluate(PAGE_STATE)["ms"]
+                best = ms if best is None else min(best, ms)
+            print(f"⏱ {who}: {timed[u]} {best}", flush=True)
+            if best > SLOW_MS:
+                slow.append(f"{timed[u]} {best} ms")
+        ctx.close()
+        for w in wrong:
+            print("  · " + w, flush=True)
+        check(f"{who}: {n} kinds of pages open without an error, a broken link or a dead button" + (f" ({len(queue)} not reached in time)" if queue else ""), not wrong, "; ".join(wrong)[:600])
+        check(f"{who}: the main pages answer within {SLOW_MS} ms", not slow, ", ".join(slow))
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
+            crawl(b, "workspace admin", c.s, home + mine, 5)
+            crawl(b, "viewer", s2, home + mine, 4)
+            platform_admin(uid, gid, kh, True)
+            c.login(a, f"{STUDIO}/login", c.user)
+            crawl(b, "platform admin", a, admin + home + mine, 6)
+            b.close()
+    finally:
+        platform_admin(uid, gid, kh, False)
+
+
 def report_charts(c, dash, sess=None, pid=None):
     """A native report's charts, in the order they were added."""
     have = (sess or c.s).get(f"{STUDIO}/w/{pid or c.pid}/report/{dash}/spec").json()["charts"]
@@ -110,6 +242,20 @@ def chart_rows(c, dash, which=-1, sess=None, pid=None):
 
 
 WRONG = []                                  # what failed so far (E2E_GO_ON=1: a run shows everything that fails, not the first only)
+UNTESTED = []                               # sections this server can't run, and why
+
+
+class CantTest(Exception):
+    """This server lacks what a section needs (a sample database, a setting): not tested, which isn't a pass or a failure."""
+
+
+def source_password():
+    """The sample sources' password (scripts/test-fixtures.sh), or CantTest where there are none."""
+    pw = env.get("POLDRIX_TEST_PG_PASSWORD", "").strip()
+    if not pw or remote("docker inspect -f '{{.State.Running}}' poldrix-test-pg 2>/dev/null").stdout.strip() != "true":
+        raise CantTest("the sample sources aren't running (scripts/test-fixtures.sh)")
+    return pw
+
 
 
 def check(label, ok, detail=""):
@@ -910,7 +1056,7 @@ def query_insights(c: Ctx):
 def incremental(c: Ctx):
     """Copy only what's new from a database (the test Postgres): first everything, then only newer rows."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
-    pw = next(ln.split("=", 1)[1].strip() for ln in open(os.path.join(os.path.dirname(__file__), "..", ".env")) if ln.startswith("POLDRIX_TEST_PG_PASSWORD="))
+    pw = source_password()
     r = c.s.post(f"{W}/connections", headers=O, data={"tls_unverified": "1", "name": "crm", "kind": "postgres", "host": "poldrix-test-pg", "port": "5432", "database": "crm",
                                                       "username": "crm_reader", "password": pw})
     check("connection saved", r.status_code == 200 and "crm" in r.text, text(r)[-400:])
@@ -1376,6 +1522,8 @@ def source_limits(c: Ctx):
                 break
             time.sleep(3)
         return st, html.unescape(re.sub(r"<[^>]+>", " ", (re.findall(r'<pre class="runlog">(.*?)</pre>', t, re.S) or [""])[-1]))
+    if not set(sources) & set(running):
+        raise CantTest("none of its sample databases is running (scripts/test-cdc.sh start, scripts/test-mssql.sh start)")
     for host, (kind, port, sh, prep, slow, seen, tab) in sources.items():
         if host not in running:
             print(f"  ({host} isn't running: scripts/test-cdc.sh start, scripts/test-mssql.sh start)")
@@ -2457,8 +2605,7 @@ def sql_server(c: Ctx):
     """SQL Server (scratch helper poldrix-test-mssql, started by hand: scripts/test-mssql.sh): connection, copy, incremental per time type, deleted rows, mirror."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     if "true" not in remote("docker inspect -f '{{.State.Running}}' poldrix-test-mssql 2>/dev/null").stdout:
-        print("  (poldrix-test-mssql isn't running: scripts/test-mssql.sh start)")
-        return
+        raise CantTest("no sample SQL Server (scripts/test-mssql.sh start)")
     pw, rpw = remote("cat ~/.poldrix-test-mssql.pw").stdout.strip(), "Rd1-" + secrets.token_hex(10)
 
     def ms(sql, db="crm"):
@@ -2537,8 +2684,7 @@ def mssql_cdc(c: Ctx):
     tables name (new, changed, deleted); a table without capture or a key is copied whole. Needs scripts/test-mssql.sh start."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     if "true" not in remote("docker inspect -f '{{.State.Running}}' poldrix-test-mssql 2>/dev/null").stdout:
-        print("  (poldrix-test-mssql isn't running: scripts/test-mssql.sh start)")
-        return
+        raise CantTest("no sample SQL Server (scripts/test-mssql.sh start)")
     rpw = "Rd1-" + secrets.token_hex(10)
 
     def ms(sql, db="crmcdc"):
@@ -2824,8 +2970,7 @@ def cdc(c: Ctx):
     """Mirrored databases with change data capture, Postgres and MySQL (scripts/test-cdc.sh start): only what changed, deletions and all."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     if remote("docker ps -q --filter name=poldrix-test-cdc-pg --filter name=poldrix-test-mysql").stdout.count("\n") < 2:
-        print("  (the sources aren't running: scripts/test-cdc.sh start)")
-        return
+        raise CantTest("no sample Postgres and MySQL for change data capture (scripts/test-cdc.sh start)")
     rpw = secrets.token_hex(10)
 
     def source(kind, sql, ok=True):
@@ -4356,7 +4501,7 @@ def copy_job(c: Ctx):
     side by side; a second run copies nothing new; each table's result on the page."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     strip = lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())       # noqa: E731
-    pw = next(ln.split("=", 1)[1].strip() for ln in open(os.path.join(os.path.dirname(__file__), "..", ".env")) if ln.startswith("POLDRIX_TEST_PG_PASSWORD="))
+    pw = source_password()
     r = c.s.post(f"{W}/connections", headers=O, data={"tls_unverified": "1", "name": "cjpg", "kind": "postgres", "host": "poldrix-test-pg", "port": "5432", "database": "crm",
                                                       "username": "crm_reader", "password": pw})
     check("connection saved", r.status_code == 200, text(r))
@@ -4647,7 +4792,7 @@ def stream_sources(c: Ctx):
     minute; what arrives between runs comes in the next run; a wrong MQTT filter is refused."""
     O, W, h = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}", c.studio_token(c.user)
     rest = lambda tool, **a: requests.post(f"{STUDIO}/api/rest/{tool}", headers=h, json=a, timeout=180)       # noqa: E731
-    pw = next(ln.split("=", 1)[1].strip() for ln in open(os.path.join(os.path.dirname(__file__), "..", ".env")) if ln.startswith("POLDRIX_TEST_PG_PASSWORD="))
+    pw = source_password()
     c.s.post(f"{W}/realtime/enable", headers=O)
     es = f"src{c.run}"
     rest("create_eventstream", workspace=c.pid, name=es)
@@ -4721,7 +4866,7 @@ def rest_sftp(c: Ctx):
     pinned host key is refused."""
     O, W, h = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}", c.studio_token(c.user)
     rest = lambda tool, **a: requests.post(f"{STUDIO}/api/rest/{tool}", headers=h, json=a, timeout=180)       # noqa: E731
-    pw = next(ln.split("=", 1)[1].strip() for ln in open(os.path.join(os.path.dirname(__file__), "..", ".env")) if ln.startswith("POLDRIX_TEST_PG_PASSWORD="))
+    pw = source_password()
     for form in ({"name": f"api{c.run}", "kind": "rest", "host": "poldrix-test-api", "port": "8080", "http": "1", "database": "/v1", "auth": "bearer", "password": pw},
                  {"name": f"apikey{c.run}", "kind": "rest", "host": "poldrix-test-api", "port": "8080", "http": "1", "database": "/v1", "auth": "query",
                   "auth_name": "api_key", "password": pw},
@@ -6291,6 +6436,8 @@ def admin_signin(c: Ctx):
     console (levels of authentication, flow browser-admin) ask for password + 2FA once, then not again in that browser; another
     browser is asked again."""
     from playwright.sync_api import sync_playwright
+    if env.get("DIRECTORY_SOURCE", "").strip():
+        raise CantTest("people sign in through a directory here, and this needs a local account")
     h = kc_admin()
     name = f"e2e-adm-{c.run}".lower()
     for u in requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": name, "exact": "true"}, headers=h).json():
@@ -6445,6 +6592,8 @@ def superset_csp(c: Ctx):
 def coedit(c: Ctx):
     """Notebook co-editing: the workspace's shared server; a contributor's typing reaches a viewer live; the
     viewer's own typing reaches nobody and isn't saved; viewers can't run code; readers don't get in."""
+    if env.get("NOTEBOOKS_USER_SUBDOMAINS", "").strip().lower() != "true":
+        raise CantTest("co-editing needs NOTEBOOKS_USER_SUBDOMAINS=true")
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
     h = c.studio_token(c.user)
     requests.post(f"{STUDIO}/api/rest/enable_workspace_identity", headers=h, json={"workspace": c.pid}, timeout=120)
@@ -6728,7 +6877,7 @@ def dataflows(c: Ctx):
     st = run_and_wait(f"{W}/dataflows/{r.json()['id']}/run")
     out = strip(c.sql("SELECT '~' || array_join(array_agg(item || '=' || CAST(qty AS varchar) ORDER BY item), ',') || '~' FROM silver.df_file"))
     check(f"...staged, run and right: {st}", st == "success" and "~apple=7,pear=5~" in out, out[-200:])
-    pw = next(ln.split("=", 1)[1].strip() for ln in open(os.path.join(os.path.dirname(__file__), "..", ".env")) if ln.startswith("POLDRIX_TEST_PG_PASSWORD="))
+    pw = source_password()
     c.s.post(f"{W}/connections", headers=O, data={"tls_unverified": "1", "name": "dfpg", "kind": "postgres", "host": "poldrix-test-pg", "port": "5432", "database": "crm", "username": "crm_reader", "password": pw})
     cspec = {"source": {"kind": "connection", "connection": "dfpg", "sql": "SELECT * FROM (VALUES (1, 'a', 5), (2, 'b', 7), (3, 'a', 1)) AS t(id, k, v)"},
              "steps": [{"op": "filter", "conditions": [{"column": "v", "compare": ">", "value": "2"}]}, {"op": "add", "name": "v2", "expression": "v * 2"}],
@@ -6793,7 +6942,7 @@ def conn_from_code(c: Ctx):
     """A connection used from code: Studio runs the query with the stored login (REST, MCP, a notebook's poldrix.connection);
     viewers don't; the password never reaches the notebook."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
-    pw = next(ln.split("=", 1)[1].strip() for ln in open(os.path.join(os.path.dirname(__file__), "..", ".env")) if ln.startswith("POLDRIX_TEST_PG_PASSWORD="))
+    pw = source_password()
     r = c.s.post(f"{W}/connections", headers=O, data={"tls_unverified": "1", "name": "crm", "kind": "postgres", "host": "poldrix-test-pg", "port": "5432", "database": "crm",
                                                       "username": "crm_reader", "password": pw})
     check("a connection", r.status_code == 200 and "crm" in r.text, text(r)[-200:])
@@ -7061,7 +7210,7 @@ def shared_connection(c: Ctx):
     """Shared connections: one connection (the test Postgres) made usable by another workspace, which mirrors only its
     slice (a table list) without ever seeing the secret; not in its SQL steps; the owner sees who uses it and stops it."""
     O, W, strip = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}", lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())
-    pw = next(ln.split("=", 1)[1].strip() for ln in open(os.path.join(os.path.dirname(__file__), "..", ".env")) if ln.startswith("POLDRIX_TEST_PG_PASSWORD="))
+    pw = source_password()
     conn = f"scpg{c.run}".lower()[:40]
     r = c.s.post(f"{W}/connections", headers=O, data={"tls_unverified": "1", "name": conn, "kind": "postgres", "host": "poldrix-test-pg", "port": "5432", "database": "crm",
                                                       "username": "crm_reader", "password": pw})
@@ -8709,6 +8858,9 @@ def main():
                 print(f"── {name}", flush=True)
                 try:
                     globals()[name](c)
+                except CantTest as e:
+                    UNTESTED.append(name)
+                    print(f"∅ {name}: {e}", flush=True)
                 except Exception as e:                       # noqa: BLE001
                     if not os.environ.get("E2E_GO_ON"):
                         raise
@@ -8729,6 +8881,9 @@ def main():
             print(f"(E2E_KEEP: leaving {c.user}, the workspace and the server in place)")
     if WRONG:
         raise SystemExit(f"{len(WRONG)} failed:\n  " + "\n  ".join(WRONG))
+    if UNTESTED and set(UNTESTED) >= set(only):
+        print("not tested here")
+        raise SystemExit(77)                                    # (as automake's "skipped": scripts/e2e-parallel.py counts it apart)
     print(f"OK ({time.time() - t0:.0f}s)")
 
 

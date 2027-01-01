@@ -860,7 +860,7 @@ admin_sources() {   # admin_sources <first install: 1 or empty> [the --admin-sou
 
 # The tests' own secrets (tests/smoke.py, scripts/test-fixtures.sh, the end-to-end tests): made on a test site, and taken
 # out of .env anywhere else, so nothing is made for them there (deploy/init.sh, compose.yaml). Staged: env_commit writes.
-TEST_SECRETS=(SMOKE_CLIENT_SECRET E2E_DEV_PASSWORD POLDRIX_TEST_PG_ADMIN_PASSWORD POLDRIX_TEST_HUB_TOKEN)
+TEST_SECRETS=(SMOKE_CLIENT_SECRET E2E_DEV_PASSWORD POLDRIX_TEST_PG_PASSWORD POLDRIX_TEST_PG_ADMIN_PASSWORD POLDRIX_TEST_HUB_TOKEN)
 test_secrets() {   # test_secrets <1 on a test site, else empty>
   local k
   for k in "${TEST_SECRETS[@]}"; do

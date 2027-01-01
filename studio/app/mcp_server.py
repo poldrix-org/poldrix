@@ -47,11 +47,17 @@ whose token you use, with their workspace roles. Start with list_workspaces / ge
 How we build here (best_practices() has the full guide, per component). When a request goes against one of these, say
 which and why and offer the better way; if the person still wants theirs and the platform allows it, do it and record
 the reason where there's a field for one (a share's reason, a copy flag's dismissal).
-- The team that creates data owns it. One workspace per team per stage ("Sales [dev]", "Sales [test]", "Sales"), each
-  with one lakehouse named after the team (sales_dev, sales_test, sales; names are permanent). Layers are schemas:
-  bronze_<source> (bronze_erp), silver_<entity area>, gold_<subject> (gold_core); product_<slug> = subscribed products.
-- Land through the platform team's shared connections (list_connections), never a password in code; a landing pipeline
-  ends with a quality step (warn). Build silver and gold with lake views first; notebooks for what SQL can't do.
+- The team that creates data owns it. Shared/production domains use three stages ("Sales [dev]", "Sales [test]",
+  "Sales"), each with one lakehouse named after the team (sales_dev, sales_test, sales; names are permanent); solo,
+  exploratory, and showcase workspaces can run single-stage (1 workspace + 1 lakehouse) while keeping the same naming
+  and layer discipline. Layers are schemas: bronze_<source> (bronze_erp), silver_<entity area>, gold_<subject>
+  (gold_core); product_<slug> = subscribed products.
+- Compute ladder: land with Copy data / Mirror through shared connections (list_connections), never a password in code;
+  a landing pipeline ends with a quality step (warn). Use a lightweight Python + DuckDB/PyIceberg notebook inside
+  pl_bronze_* only when a source needs decompression (.zip/.gz), non-standard CSV dialects, or custom HTTP headers —
+  avoid booting Spark's 1.5 GB JVM unless single-node memory actually requires it. Build silver and gold with
+  materialized lake views (SQL) first; notebooks only for what SQL can't do. Keep raw files in Files/raw/<source>/ for
+  mutable/messy sources (< ~1 GB); skip Files/raw/ for clean, immutable multi-GB Parquet and land straight to bronze_*.
 - Another team's data: search_products first, subscribe, read the views get_product names. In one domain a share plus
   create_shortcut is fine; across domains share_table needs reason and until. Reference, don't copy: no CREATE TABLE AS
   or copy step from another team's data without the person's reason (an aggregate above the rules' grain, a snapshot, a
@@ -5948,18 +5954,19 @@ VIZ_HELP = """Common viz_type + params (metric = {"expressionType": "SIMPLE", "c
 - "echarts_timeseries_line" / "echarts_timeseries_bar" / "echarts_area" / "combo" (Bar + Line dual-axis):
    {"x_axis": "<col>", "metrics": [M, ...], "time_grain_sqla": "P1D"|"P1W"|"P1M"|"P3M"|"P1Y",
     "groupby": ["<series col>"], "series_limit": 10, "orientation": "horizontal", "stack": "Stack"|"percent", "logAxis": true, "drill_down": true,
+    "dumbbell_mode": true, "dumbbell_labels": ["2015", "2025"], "x_order": [...], "canvas_theme": "obsidian", "source_note": "...",
     "subtitle": "...", "x_axis_title": "...", "y_axis_title": "...", "y_axis_2_title": "...", "y_axis_2_format": ".1%",
     "legendOrientation": "bottom"|"top"|"right", "show_legend": true,
     "series_config": {"<series>": {"type": "bar"|"line", "yAxisIndex": 0|1, "color": "#2563eb", "d3NumberFormat": ".1%"}},
-    "reference_lines": [{"value": 500000|"avg"|"median", "label": "Target", "color": "#dc2626", "style": "dashed"}]}
-- "echarts_timeseries_scatter": {"x_axis": "<col>", "metrics": [M], "groupby": ["<col>"]}
-  or numeric X-vs-Y / Bubble: {"scatter_mode": "xy", "entity": "<point_col>", "groupby": ["<color_col>"], "x_metric": M1, "y_metric": M2, "size_metric": M3}
+    "reference_lines": [{"axis": "y"|"x", "value": 500000|"2020"|"avg"|"median", "label": "Target", "color": "#dc2626", "style": "dashed"}]}
+- "scatter" / "echarts_timeseries_scatter": {"x_axis": "<col>", "metrics": [M], "groupby": ["<col>"]}
+  or numeric X-vs-Y / Bubble / High-Density (up to 50k rows): {"scatter_mode": "xy", "scatter_raw": true, "entity": "<point_col>", "groupby": ["<color_col>"], "x_metric": M1, "y_metric": M2, "size_metric": M3, "point_size": 2.8, "point_opacity": 0.55, "annotations": [{"x": 2007, "y": 985, "label": "..."}]}
 - "table": {"query_mode": "aggregate", "groupby": [...], "metrics": [M], "order_desc": true, "row_limit": 20, "show_totals": true,
-   "show_cell_bars": true, "column_config": {"<col>": {"label": "Display Name", "d3NumberFormat": "$,.0f", "horizontalAlign": "right", "visible": true, "totalAgg": "sum"|"avg"|"min"|"max"|"none"}},
+   "show_cell_bars": false, "column_config": {"<col>": {"label": "Display Name", "d3NumberFormat": "$,.0f", "horizontalAlign": "right", "visible": true, "totalAgg": "sum"|"avg"|"min"|"max"|"none"}},
    "conditional_formatting": [{"column": "<col>", "operator": "<", "targetValue": 0.15, "colorScheme": "#dc2626", "target": "bg"|"text"}]}
   or {"query_mode": "raw", "all_columns": [...], "order_by_cols": ["[\\"<col>\\", false]"], "row_limit": 100}
 - "pivot_table_v2": {"groupbyRows": ["<row_col>"], "groupbyColumns": ["<col_col>"], "metrics": [M], "show_totals": true, "pivot_heatmap": true}
-- "heatmap_v2": {"all_columns_x": "<x>", "all_columns_y": "<y>", "metric": M, "show_values": true, "y_axis_format": ".1%"}
+- "heatmap_v2": {"all_columns_x": "<x>", "all_columns_y": "<y>", "metric": M, "show_values": true, "heatmap_ramp": "teal"|"magma"|"amber_crimson"|"diverging"|"viridis", "heatmap_center": 0, "x_order": [...], "y_order": [...], "y_axis_format": ".1%"}
 - "markdown": {"markdown": "## Heading\\n- Bullet", "section_header": false}
 Metrics can be SQL: {"expressionType": "SQL", "sqlExpression": "SUM(profit)/NULLIF(SUM(revenue), 0)", "label": "Margin"}.
 Filters: "adhoc_filters": [{"expressionType": "SIMPLE", "subject": "<col>", "operator": "=="|"IN"|">", "comparator": ..., "clause": "WHERE"}] or SQL WHERE.

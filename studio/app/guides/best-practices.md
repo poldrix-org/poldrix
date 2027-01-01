@@ -32,10 +32,15 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
 
 ## Workspaces and stages
 
-- **One workspace per team per stage**, linked as a deployment pipeline: *WWI Sales [dev]*, *WWI Sales [test]*, *WWI
-  Sales*. Roles differ per stage (analysts only in production). *guidance*
-- **Three stages: dev, test, production.** Build in dev, check in test, deploy with `compare_stages` → `deploy_items`
-  (`map_stage_lakehouses` maps the lakehouse names). Git linked for history and review. *guidance*
+- **Right-size stages to the workspace's role (two tiers):** *guidance*
+  - **Shared / Production Domain** (teams publishing certified data products, e.g. Finance, Sales, Logistics): three
+    stages — **dev, test, production** (*WWI Sales [dev]*, *WWI Sales [test]*, *WWI Sales*) linked by a deployment
+    pipeline (`compare_stages` → `deploy_items`, `map_stage_lakehouses`), Git-linked, assigned to a domain, with
+    analysts in production only.
+  - **Solo / Exploratory / Showcase Workspace** (1–2 person team, prototype, or single-source public showcase): **one
+    workspace + one lakehouse** is first-class — skip multi-stage ceremony, but still keep `bronze_`/`silver_`/`gold_`
+    schemas, item prefixes, Title Case reports, and landing quality checks so promoting to 3 stages later takes zero
+    renaming.
 - **Test holds a copy of production data, with production's rules.** A pipeline loads it from production; row and column
   rules travel with a deployment made by an admin of both stages (otherwise a new table is closed to viewers until an
   admin sets them). *guidance; rules: enforced*
@@ -74,10 +79,12 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
   lakehouse*
 - **Every landing pipeline ends with a quality step** in warn mode: freshness, row counts, keys present.
   A new copy job starts that way: named `pl_bronze_<source>`, landing in `bronze_<source>`, its tables checked after each copy. *guidance*
-- **Keep what a source sent, as it sent it,** in `Files/raw/<source>/` before parsing it into tables: sources change and
-  disappear (a public archive can be the only copy left), and a kept file can be parsed again when the code was wrong.
-  Raw files follow the same retention and access rules as the data parsed from them: what holds private data is kept no
-  longer, and opened to no more people, than its tables. *guidance*
+- **Tiered raw-file retention (`Files/raw/<source>/`):** keep raw source files before parsing when they are **mutable
+  or overwritten in place** (live catalog URLs, SFTP drops, API snapshots), **messy/non-tabular** (`.zip`, commented
+  TSVs, nested JSON, PDFs), or modest in size (`< ~1 GB`) where re-parsing is likely. **Skip `Files/raw/` and land
+  directly into `bronze_<source>`** when the source is already clean, immutable, versioned Parquet/CSV at multi-GB scale
+  — on a single-node server, `bronze_<source>` *is* your lossless raw record and duplicating 20+ GB wastes disk and I/O.
+  Raw files follow the same retention and access rules as the data parsed from them. *guidance*
 - **Be gentle with source systems:** few parallel workers, a bounded run time per run, and an eye on the source's own load;
   a long history is loaded over several runs, not in one. *guidance*
 - **A notebook reaches a source's API through its connection,** never a password in code: `poldrix.connection(name)`
@@ -96,9 +103,17 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
 
 ## Building tables (silver and gold)
 
-- **Lake views first.** Materialized lake views (SQL) refresh by dependency and give lineage for free. Use a notebook only
-  for what SQL can't do (ML, Python libraries, parsing), and dataflows or Query Studio for people who don't write code.
-  Pipelines orchestrate: land, refresh, check. *guidance*
+- **Three-step compute ladder (simplest tool that fits):** *guidance*
+  1. **Landing (`bronze_*`):** `Copy data` / `Mirror` (or `For each` + `Copy`) first for databases, REST, SFTP, and
+     clean CSV/TSV/Parquet/NDJSON/XLSX — `Copy data` streams multi-GB CSV & Parquet via DuckDB in ~400 MB RAM into
+     Iceberg atomically. Use a **lightweight Python + PyIceberg/DuckDB notebook** inside a `pl_bronze_*` pipeline only
+     when a source requires decompression (`.zip`/`.gz`), non-standard CSV dialects (`#` comments, fuzzy dates), or
+     custom HTTP headers.
+  2. **Silver & Gold transforms:** **Materialized lake views (SQL) first, always.** They refresh by dependency and give
+     column/table lineage for free. Use a notebook only for what SQL genuinely cannot do (ML, scientific Python, NLP),
+     and dataflows or Query Studio for people who don't write code. Pipelines orchestrate: land, refresh, check.
+  3. **Apache Spark (`lh.spark()`):** strictly **last resort** — only when a single transform exceeds single-node
+     Python/DuckDB memory or needs Spark-specific APIs (Structured Streaming, MLlib).
 - **Within your own lakehouse, copy freely between layers:** bronze → silver → gold is the normal flow. *guidance*
 - **Another team's data enters your tables through views, not copies** (next section). *checked*
 - **Views run as their reader** (`SECURITY INVOKER`), so every reader's own rules hold. *enforced for views made in
@@ -111,10 +126,12 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
   `max(batch_id)` from the log for that name). Share the log with the tables. It holds when: one writer per batch name at
   a time (its pipeline runs one at a time, the default); writes inside a batch are appends; and a reader takes the last
   complete id once and uses that same id for every table of one read. *guidance*
-- **A notebook run has 3.5 GB, and the Spark driver counts in it.** A result that fits in pandas is written with PyIceberg
-  (`lh.table("gold_x.t").overwrite(arrow_table)`) instead of starting Spark; big tables are read in slices (a month at a
-  time, `scan(row_filter=...)`); big arrays are freed before writing. A heavy job that needs more asks for it (the
-  pipeline's memory) rather than every run getting more. The run page shows the run's memory peak and the cell that
+- **A notebook run has 3.5 GB, and the Spark driver counts in it.** Booting Spark's JVM costs ~1.5 GB RAM and 15–30s
+  before reading a single row. When data fits in pandas/DuckDB/Arrow, write directly with PyIceberg (`cat = lh.catalog;
+  cat.create_namespace_if_not_exists("bronze_x"); tbl = cat.create_table_if_not_exists("bronze_x.t",
+  schema=arrow_table.schema); tbl.overwrite(arrow_table)`) instead of starting Spark; read large tables in slices
+  (`scan(row_filter=...)`); free large arrays before writing. A heavy job that genuinely needs more asks for it (the
+  pipeline's memory) rather than raising the default for every run. The run page shows peak memory and the cell that
   reached it. *guidance*
 - **A model that must keep its versions gets a named environment** (Environment page, `set_environment(name=…)`): locked
   at its first use, so another project's upgrade can't change it. Runs record their data, code and packages by themselves.
@@ -198,18 +215,27 @@ Planning, Customer Service, Executive, and Data & IT as the platform team.
   product's model for another team's data); gold tables directly only for detail lists or where no model exists.
   *guidance*
 - **Reports run as the viewer,** so rules hold. *enforced*
-- **Choose the chart by the question it answers.** *guidance*
-  - One headline figure: a big number, with the period it covers.
-  - Change over time: a line chart, one measure per chart with its own scale. Never two y axes: two measures of
-    different size are two charts side by side.
-  - Parts of a whole (they add up to 100%): stacked bars, one bar per period; for a single period, one stacked bar.
-  - A few groups on the same measure (three regions' sales each year): a dot plot on one shared scale.
-  - A ranking of many items: horizontal bars, sorted, the top N.
-  - When something happens (weekday by hour): a heatmap.
-  - Exact figures to look up: a plain table, below the charts that tell the story.
-- **No bars inside table cells** (legacy Superset's *cell bars*, on by default; off by default in native reports). Each column is scaled to its own largest value,
-  so 6% and 43% look alike and close values (88 to 95%) fill every cell. Turn them off (`"show_cell_bars": false`); a
-  figure worth comparing gets its own chart. *guidance*
+- **Choose the chart by the question it answers (Native Reports):** *guidance*
+  - **One headline figure:** a big number (`big_number_total`, or `big_number` with sparkline/target), stating the period.
+  - **Change over time:** a line or area chart (`echarts_timeseries_line`, `echarts_area`), adding vertical event
+    `reference_lines` to mark inflection points directly on the chart. Prefer side-by-side charts for unrelated measures;
+    use a dual-axis **`combo`** chart (Bar + Line) only when pairing a volume bar with its derived rate or percentage on
+    the same X axis, with both axes explicitly titled and formatted.
+  - **Parts of a whole (adding up to 100%):** stacked bars (`echarts_timeseries_bar` with `stack: "Stack"` or
+    `"percent"`), one bar per period.
+  - **Before/after or range comparison across items:** a horizontal dumbbell chart (`echarts_timeseries_bar` with
+    `dumbbell_mode: true`) showing start → end dots and percentage-point/unit deltas.
+  - **Ranking of many items:** horizontal bars (`orientation: "horizontal"`), sorted, top N.
+  - **Distribution, correlation, or large point clouds (up to 50,000 points):** XY scatter or bubble (`scatter`,
+    `scatter_mode: "xy"`, `scatter_raw: true` for ungrouped points), using `canvas_theme: "obsidian"` and lowered
+    `point_opacity` for dense starfields with leader-line `annotations`.
+  - **When or where patterns cluster (matrix):** a heatmap (`heatmap_v2`) — sequential perceptual ramp (`teal`, `magma`,
+    `amber_crimson`) for 0-to-max magnitude, or `diverging` with `heatmap_center` when values diverge above/below a
+    baseline (0, average, target).
+  - **Exact figures to look up:** a plain table (`table` or `pivot_table_v2`), placed below the charts that tell the
+    story.
+- **No bars inside table cells** (`"show_cell_bars": false`, the default in Native Reports). Each column scales to its
+  own maximum, so 6% and 43% look identical; a figure worth comparing gets its own chart. *guidance*
 - **A chart's title says what it shows,** with its unit and period ("Returned orders per month, % of orders shipped"), and a
   caveat sits beside the number it qualifies, on the chart. *guidance*
 - **Logic a chart can't hold goes into a view:** "the latest day" as a `*_latest` view rather than a subquery in a

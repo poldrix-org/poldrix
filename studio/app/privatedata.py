@@ -179,7 +179,7 @@ def looks_like_json(values: list) -> tuple[str, float, list[dict]]:
             continue
         try:
             obj = json.loads(s)
-        except ValueError:
+        except (ValueError, RecursionError):                  # (RecursionError: nested thousands deep)
             continue
         parsed += 1
         _flatten_json(obj, "", paths)
@@ -238,13 +238,13 @@ async def scan_new_columns(user, pid: str, catalog: str, schema: str, table: str
     """Scan a table now (incl. JSON payloads) and say what it holds, what's in columns that came since the last scan, and what
     no mask hides yet. auto_mask (a workspace admin): give each of those the mask the Security tab suggests, next to the rules
     the table has; not the columns somebody said aren't private."""
-    from . import tablesecurity
+    from . import quality, tablesecurity
     schema, table = schema.strip().lower(), table.strip().lower()
+    types = {c["name"]: c["type"] for c in await svc.describe(user, catalog, schema, table)}       # (who may not read it stops here)
     if auto_mask:
         await svc.require(user, pid, "read_grants", "set row and column security")
     prev_row = db.q("select columns_json from private_schema_seen where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
-    await scan(user, catalog, schema, table)
-    types = {c["name"]: c["type"] for c in await svc.describe(user, catalog, schema, table)}
+    await scan(await quality._reader(pid, user), catalog, schema, table)     # (not as a person who sees masks: nothing would be found, and what was known forgotten)
     new_cols = sorted(set(types) - set(json.loads(prev_row[0]["columns_json"]))) if prev_row else sorted(types)
     findings = [{"column": c["column_name"], "kind": c["kind"], "share": c["share"], "json_paths": c["json_paths"]} for c in columns_of(catalog, schema, table)]
     rules = (tablesecurity.get(pid, catalog, schema, table) or {}).get("definition") or {}

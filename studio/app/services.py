@@ -11,9 +11,10 @@ import time
 import httpx
 import trino
 
-from . import background, config, db, listcache
+from . import background, config, db, listcache, sqlguard  # noqa: F401 — (sqlguard: limits every use of sqlglot)
 from . import trinotoken  # noqa: E402
 from .auth import User
+from .errors import ApiError, Forbidden
 
 import logging
 log = logging.getLogger("studio.services")
@@ -27,14 +28,6 @@ ROLE_GRANTS = {  # workspace role -> Lakekeeper project assignments (detection c
 }
 ALL_ROLE_TYPES = sorted({t for g in ROLE_GRANTS.values() for t in g})
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
-
-
-class ApiError(Exception):
-    pass
-
-
-class Forbidden(ApiError):
-    """A refusal for lack of a role or right (403, "You don't have access"), not a mistake in what was asked (400)."""
 
 
 # One HTTP client per event loop for the platform's own services (Lakekeeper and others), reused: a new client per call

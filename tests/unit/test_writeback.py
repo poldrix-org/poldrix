@@ -524,6 +524,12 @@ def test_only_who_can_change_a_write_backs_function_calls_it_directly(ws, monkey
     db.x("delete from app_writebacks where app_id=999")
 
 
+def test_rows_with_ever_other_fields_are_refused(ws):
+    define(ws, "odd", "function", "erp.approve", approval=True)
+    with pytest.raises(ApiError, match="different fields"):
+        ask(ws, name="odd", rows=[{"id": 1, "invoice": "i", **{f"f{i}_{j}": 1 for j in range(20)}} for i in range(10)])
+
+
 def test_what_waits_is_limited_and_large_rows_have_a_page_of_their_own(ws, monkeypatch):
     define(ws, "big", "function", "erp.approve", approval=True)
     monkeypatch.setattr(wb, "SHOWN_BYTES", 300)

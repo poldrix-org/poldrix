@@ -231,9 +231,13 @@ def _rows(rows, w: dict) -> str:
         raise ApiError("rows: a list of objects, one per row.")
     if len(rows) > w["max_rows"]:
         raise ApiError(f"{w['name']} takes at most {w['max_rows']:,} rows at once; these are {len(rows):,}.")
+    names: set[str] = set()
     for i, r in enumerate(rows, 1):
         if not isinstance(r, dict):
             raise ApiError(f"Row {i} isn't an object of field names and values.")
+        names.update(map(str, r))
+        if len(names) > MAX_FIELDS:                            # (over all rows: the approver's page shows a column for each)
+            raise ApiError(f"These rows have more than {MAX_FIELDS} different fields: give them all the same ones.")
         if len({str(k).strip().casefold() for k in r}) != len(r):
             raise ApiError(f"Row {i} has two fields whose names differ only in capitals or spaces: whoever approves it couldn't tell them apart.")
         for f in json.loads(w["fields"]):

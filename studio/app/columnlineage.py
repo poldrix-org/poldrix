@@ -100,6 +100,7 @@ class _Reader:
                 out[name] = list(parts[0][name])
                 for other in parts[1:]:
                     out[name] += other["*"] if "*" in other else list(other.values())[i] if i < len(other) else []
+                out[name] = list(dict.fromkeys(out[name]))
             return out
         for i, e in enumerate(scope.expression.selects):
             inner = e.unalias()
@@ -114,6 +115,9 @@ class _Reader:
                             out.setdefault(k, []).extend(v)
                 continue
             out.setdefault(e.alias_or_name or f"col_{i + 1}", []).extend(x for c in inner.find_all(exp.Column) if not c.is_star for x in self.column(c))
+            # (each once: a CTE read twice by the next, and so on, would double the list every time)
+        for k, v in out.items():
+            out[k] = list(dict.fromkeys(v))
         return out
 
     def needed(self) -> list[tuple[str, str]]:

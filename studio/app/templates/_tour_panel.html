@@ -51,7 +51,7 @@
   <div class="tour-result {{ 'ok' if result.ok else ('wait' if running else '') }}"
        {% if running %}hx-post="{{ R }}/check" hx-trigger="every 8s" hx-target="#tour-dock"{% endif %}>
     {% if result.did and result.did is string %}<div><small>{{ result.did | tourhtml }}</small></div>{% endif %}
-    <small>{{ '✓ ' if result.ok else ('⏳ ' if running else '') }}{{ result.detail | tourhtml }}</small>
+    <small>{% if running and not result.ok %}<span class="status started is-live">running</span> {% elif result.ok %}✓ {% endif %}{{ result.detail | tourhtml }}</small>
   </div>
   {% endif %}
   {% if i + 1 == n and t.outro and step.id in done %}<p class="tour-intro">{{ t.outro | tourhtml }}</p>{% endif %}

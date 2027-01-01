@@ -68,6 +68,7 @@
 </div>
 {% if tour_run %}<aside id="tour-dock" class="tour-dock" hx-get="/tours/run/{{ tour_run.id }}/panel" hx-trigger="load" aria-label="Guided tour"></aside>
 <script src="/static/tour.js?v={{ static_v }}" defer></script>{% endif %}
+<script src="/static/live.js?v={{ static_v }}" defer></script>
 <script src="/static/nav-resize.js?v={{ static_v }}" defer></script>
 <script src="/static/tab-edges.js?v={{ static_v }}" defer></script>
 <script src="/static/table-cards.js?v={{ static_v }}" defer></script>

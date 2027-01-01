@@ -126,7 +126,7 @@
     <tr><td class="name">{% if k.url %}<a href="{{ k.url }}">{{ icon('notebook', 'sm') }} {{ k.name }}</a>{% else %}{{ icon('notebook', 'sm') }} {{ k.path }}{% endif %}</td>
       <td>{% if k.pid %}<a href="/w/{{ k.pid }}">{{ k.workspace }}</a>{% endif %}</td>
       {% if account_kind == 'admin' %}<td><small>{{ k.who }}{% if k.mine %} (you){% endif %}</small></td>{% endif %}
-      <td><span class="status {{ 'started' if k.state == 'busy' else 'idle' }}">{{ 'running code' if k.state == 'busy' else k.state }}</span></td>
+      <td><span class="status {{ 'started is-live' if k.state == 'busy' else 'idle' }}">{{ 'running code' if k.state == 'busy' else k.state }}</span></td>
       <td><small>{{ k.last_activity | rel }}</small></td>
       <td class="item-actions"><form method="post" action="/monitor/kernels/stop" data-confirm="Stop {{ k.name }}'s kernel{{ ' (it is running code)' if k.state == 'busy' }}? Its variables are lost; the notebook file stays.">
         <input type="hidden" name="who" value="{{ k.who }}"><input type="hidden" name="session_id" value="{{ k.id }}"><input type="hidden" name="back" value="{{ back }}">
@@ -139,7 +139,7 @@
   <thead><tr><th>Query</th><th>State</th><th>Started</th><th>From</th><th></th></tr></thead>
   <tbody>{% for q in queries %}
     <tr><td><code class="sql-snippet">{{ q.sql }}</code></td>
-      <td><span class="status started">{{ q.state | lower }}</span></td>
+      <td><span class="status started{{ ' is-live' if q.state == 'RUNNING' }}">{{ q.state | lower }}</span></td>
       <td><small>{{ q.created | rel }}</small></td>
       <td><small>{{ q.source or '' }}</small></td>
       <td class="item-actions"><form method="post" action="/monitor/queries/stop" data-confirm="Stop this query?">

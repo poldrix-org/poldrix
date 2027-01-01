@@ -1,12 +1,12 @@
-{% from "_canvas.html" import canvas %}
+{% from "_canvas.html" import canvas %}{% from "_macros.html" import elapsed %}
 <div id="run" {% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %}hx-get="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ run_id }}" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %}>
-  <div class="page-head"><div><h1>Run <code>{{ run_id[:8] }}</code> <span class="status {{ (status or 'unknown') | lower }}" role="status">{{ status | run_word }}{% if status == 'SUCCESS' and handled %} · {{ handled }} step{{ 's' if handled != 1 }} failed (handled){% endif %}</span></h1>
+  <div class="page-head"><div><h1>Run <code>{{ run_id[:8] }}</code> <span class="status {{ (status or 'unknown') | lower }}{{ ' is-live' if status in ('STARTED', 'STARTING') }}" role="status">{{ status | run_word }}{% if status == 'SUCCESS' and handled %} · {{ handled }} step{{ 's' if handled != 1 }} failed (handled){% endif %}</span></h1>
     <div class="sub"><a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}">{{ p.name }}</a>
       {% if info.start %} · started {{ info.start | ts }}{% if info.by and info.by != 'schedule' %} by {{ info.by }}{% endif %}{% if info.trigger %} ({{ info.trigger }}){% endif %}{% endif %}
       {% if info.start and info.end %} · took {{ (info.end - info.start) | dur }}{% endif %}
       {% for k, v in info.params.items() %} · <code>{{ k }}={{ v }}</code>{% endfor %}
       {% if info.continues %} · continues run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ info.continues }}"><code>{{ info.continues[:8] }}</code></a>{% endif %}
-      {% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %} · updates live{% endif %}</div>
+      {% if status not in ('SUCCESS', 'FAILURE', 'CANCELED', 'WAITING', 'CONTINUED') %}{% if info.start and status in ('STARTED', 'STARTING') %} · {{ elapsed(info.start) }} so far{% endif %}{% if steps_done and steps_done.of > 1 %} · <span id="run-progress">{{ steps_done.n }} of {{ steps_done.of }} steps done</span>{% endif %} · updates live{% endif %}</div>
       {% if waits %}<p class="muted" id="run-waits"><small>Waiting to start: {{ waits }}.</small></p>{% endif %}
       {% if status == 'WAITING' %}<p class="muted"><small>It waits for an answer to its Approval step (below) without holding a place in the queue: once somebody answers, or the time is up, it goes on from that step as a new run.</small></p>{% endif %}
       {% if status == 'CONTINUED' and went_on %}<p class="muted"><small>It paused at its Approval step; after the answer it went on as run <a href="/w/{{ ws['project-id'] }}/pipelines/{{ p.id }}/runs/{{ went_on }}"><code>{{ went_on[:8] }}</code></a>.</small></p>{% endif %}</div>

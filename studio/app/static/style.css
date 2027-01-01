@@ -200,6 +200,14 @@ td form { margin: 0; display: inline; }
 .editor textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; min-height: 140px; }
 .toolbar { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; flex-wrap: wrap; }
 .toolbar select { width: auto; margin: 0; }
+/* busy right now (static/live.js): a dot that breathes, still without motion when the person asked for less */
+.status.is-live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: live-dot 1.6s ease-in-out infinite; }
+@keyframes live-dot { 50% { opacity: .25; } }
+.elapsed, .wait-s, .wait-pct { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.htmx-indicator::before { content: ""; display: inline-block; width: .8em; height: .8em; margin-right: .4em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -.1em; }
+.htmx-request .htmx-indicator::before, .htmx-indicator.htmx-request::before { animation: live-spin .8s linear infinite; }
+@keyframes live-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status.is-live::before, .htmx-request .htmx-indicator::before, .htmx-indicator.htmx-request::before { animation: none; } }
 .htmx-indicator { opacity: 0; transition: opacity .2s; } .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
 
 /* ── embedded apps (notebook, report) ── */

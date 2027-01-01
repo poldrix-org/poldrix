@@ -52,10 +52,10 @@ viewing them.)</small></p>
     builder) import it. It comes after the apps' own packages, so it can't replace one of them; one that needs other versions of them is refused.</p>
   {% if packages %}<table class="items">
     <thead><tr><th>Package</th><th>Version</th><th>Import as</th><th>State</th><th>Approved by</th><th></th></tr></thead>
-    <tbody>{% for p in packages %}<tr><td class="name"><code>{{ p.name }}</code></td><td>{{ p.version or '—' }}</td>
+    <tbody>{% for p in packages %}<tr data-live="app-{{ p.name }}"><td class="name"><code>{{ p.name }}</code></td><td>{{ p.version or '—' }}</td>
       <td><small>{% for m in p.modules[:5] %}<code>{{ m }}</code>{{ ', ' if not loop.last }}{% endfor %}</small></td>
       <td>{% if p.status == 'ok' %}<span class="badge mark-certified">ready</span> <small class="muted">{{ (p.bytes / 1048576) | round(1) }} MB</small>{% if p.error %}<div class="meta">{{ p.error }}</div>{% endif %}
-          {% elif p.status == 'installing' %}<span class="muted" role="status">installing and trying…</span>
+          {% elif p.status == 'installing' %}<span class="status started is-live" role="status">installing and trying</span>
           {% else %}<span class="badge gov-issue bad">failed</span><div class="meta">{{ p.error }}</div>{% endif %}</td>
       <td><small>{{ p.by }} {{ p.at | rel }}</small></td>
       <td>{% if p.status != 'installing' %}<form method="post" action="/admin/ai-apps/packages/remove"><input type="hidden" name="name" value="{{ p.name }}">
@@ -78,7 +78,7 @@ viewing them.)</small></p>
     <tbody>{% for p in fn_packages %}<tr><td class="name"><code>{{ p.name }}</code></td><td>{{ p.version or '—' }}</td>
       <td><small>{% for m in p.modules[:5] %}<code>{{ m }}</code>{{ ', ' if not loop.last }}{% endfor %}</small></td>
       <td>{% if p.status == 'ok' %}<span class="badge mark-certified">ready</span> <small class="muted">{{ (p.bytes / 1048576) | round(1) }} MB</small>{% if p.error %}<div class="meta">{{ p.error }}</div>{% endif %}
-          {% elif p.status == 'installing' %}<span class="muted" role="status">installing and trying…</span>
+          {% elif p.status == 'installing' %}<span class="status started is-live" role="status">installing and trying</span>
           {% else %}<span class="badge gov-issue bad">failed</span><div class="meta">{{ p.error }}</div>{% endif %}</td>
       <td><small>{{ p.by }} {{ p.at | rel }}</small></td>
       <td>{% if p.status != 'installing' %}<form method="post" action="/admin/ai-apps/packages/remove"><input type="hidden" name="target" value="functions"><input type="hidden" name="name" value="{{ p.name }}">

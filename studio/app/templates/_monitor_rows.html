@@ -1,4 +1,4 @@
-{% from "_macros.html" import icon, ai_explain %}{% set type_icon = {'pipeline': 'pipeline', 'notebook': 'notebook', 'mirror': 'mirror', 'alert': 'alert', 'lakeview': 'view', 'job': 'lakehouse'} %}
+{% from "_macros.html" import icon, ai_explain, elapsed %}{% set type_icon = {'pipeline': 'pipeline', 'notebook': 'notebook', 'mirror': 'mirror', 'alert': 'alert', 'lakeview': 'view', 'job': 'lakehouse'} %}
 {# Monitor's rows of runs: a run each, or a day's good runs of one pipeline (r.fold); also what such a row opens to (fold_key) #}
 {% macro starter(trigger, by) %}{% set who = people.get(by, by) if people is defined else by %}{% if trigger == 'schedule' %}schedule{% elif trigger == 'pipeline' %}after {{ who }}{% elif trigger == 'alert' %}alert {{ who }}{% elif trigger == 'file' %}file arrival{% else %}{{ who }}{% endif %}{% endmacro %}
 {% for r in runs %}
@@ -9,10 +9,10 @@
         {% if why %}<button type="button" class="why-toggle" data-why="why-{{ loop.index }}" aria-expanded="false" aria-controls="why-{{ loop.index }}">Why it failed</button>{% endif %}
         {% if fold %}{% set key = r.run_id or r.kind ~ loop.index %}<button type="button" class="fold-toggle" aria-expanded="false" data-key="{{ key }}" data-show="Show all" data-hide="Hide" aria-label="All {{ '{:,}'.format(fold.n) }} runs of {{ r.name }} on {{ (fold.last | ts)[:10] }}"
           hx-get="/monitor/fold?{{ qs(f, key=key, kind=r.kind, pid=r.pid, item=fold['item'], name=fold.name, first=fold.first, last=fold.last) }}" hx-trigger="click once" hx-target="closest tr" hx-swap="afterend">Show all</button>{% endif %}</td>
-      <td><span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled'}.get(r.status, r.status) }}">{% if fold %}{{ '{:,}'.format(fold.n) }} {% endif %}{{ statuses.get(r.status, r.status) | lower }}</span></td>
+      <td><span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started is-live', 'canceled': 'canceled'}.get(r.status, r.status) }}">{% if fold %}{{ '{:,}'.format(fold.n) }} {% endif %}{{ statuses.get(r.status, r.status) | lower }}</span></td>
       <td>{% if open %}<a href="/w/{{ r.pid }}">{{ r.workspace }}</a>{% else %}{{ r.workspace }}<div><small class="muted">not your workspace</small></div>{% endif %}</td>
       <td><small>{% if fold %}<span title="{{ fold.first | ts }} to {{ (fold.last | ts)[11:] }}">{{ (fold.last | ts)[:10] }}</span>{% else %}{{ r.start | ts if r.start else '' }}{% endif %}</small></td>
-      <td><small>{% if fold %}{% if fold.took is not none %}about {{ fold.took | dur }}{% endif %}{% elif r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.status == 'running' and r.start %}{{ r.start | rel | replace(' ago', '') }} so far{% endif %}</small></td>
+      <td><small>{% if fold %}{% if fold.took is not none %}about {{ fold.took | dur }}{% endif %}{% elif r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.status == 'running' and r.start %}{{ elapsed(r.start) }} so far{% endif %}</small></td>
       <td><small>{% if fold %}{% set names = [] %}{% for b in fold.bys %}{% set n = starter(b.trigger, b.by) | trim %}{% if n and n not in names %}{% set _ = names.append(n) %}{% endif %}{% endfor %}{{ names[:3] | join(', ') }}{% if names | length > 3 %} and {{ names | length - 3 }} more{% endif %}{% else %}{{ starter(r.trigger, r.by) }}{% endif %}</small></td>
       <td class="item-actions">{% if r.pid in writable and r.kind == 'pipeline' and r.exists %}
         {% if r.status == 'running' %}

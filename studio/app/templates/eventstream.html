@@ -77,7 +77,7 @@ p.produce("{{ topic }}", b'{"id": 1, "item": "apple"}'); p.flush()</pre></div>{%
     {% if sample %}
     <form method="post" action="/w/{{ P }}/eventstreams/{{ short }}/sample" class="inline">
       <input type="hidden" name="action" value="stop">
-      <span><span class="status started">running</span> {{ sample.kind }} · {{ sample.sent }} events sent · {{ sample.minutes_left }} min left</span>
+      <span><span class="status started is-live">running</span> {{ sample.kind }} · {{ sample.sent }} events sent · {{ sample.minutes_left }} min left</span>
       <button class="secondary small" type="submit">Stop</button>
     </form>
     {% else %}

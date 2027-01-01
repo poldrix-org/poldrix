@@ -137,7 +137,7 @@ def test_five_runs_first_and_a_steps_settings_wait_for_a_click(web):
     for i in range(7):
         add(f"r{i}", p, "SUCCESS", 60 + i * 60)
     page = web.get(f"/w/w1/pipelines/{p}").text
-    assert page.count("<tr hidden>") == 2 and "Show all 7 runs" in page and 'aria-label="Selected step" hidden' in page
+    assert page.count("<tr hidden ") == 2 and "Show all 7 runs" in page and 'aria-label="Selected step" hidden' in page
     assert page.index('class="page-head"') < page.index('id="schedules"') < page.index("pl-graph") < page.index('id="pipeline-runs"') < page.index('id="pipe-uses"')
     assert "2 schedules" in text(page) and "no next run: switched off" in page and page.count('/switch"') == 2
 

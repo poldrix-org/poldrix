@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import item_menu, icon, folder_crumbs, run_marks, run_status, schedule_switch %}
+{% from "_macros.html" import item_menu, icon, folder_crumbs, run_marks, run_status, schedule_switch, elapsed %}
 {% block item_meta %}<meta name="poldrix-item" content='{{ {"type": 'copyjob' if copy_tables else 'sparkjob' if (p.settings or {}).get('spark_job') else 'alert' if p.steps|length == 1 and p.steps[0].kind == 'alert' else 'mirror' if p.steps|length == 1 and p.steps[0].kind == 'mirror' else 'pipeline', "title": p.name, "ws": ws["project-name"], "url": '/w/' ~ ws['project-id'] ~ '/pipelines/' ~ p.id} | tojson | forceescape }}'>{% endblock %}
 {% block title %}{{ p.name }}{% endblock %}
 {% block contentclass %}{{ '' if copy_tables or (p.settings or {}).get('spark_job') else 'wide' }}{% endblock %}
@@ -34,7 +34,7 @@
   </div>{% endif %}
 </div>
 {% if runs and not stream %}{% set last = marks[0] %}{% set row = namespace(n=0, ok=none) %}{% for m in marks if row.ok is none %}{% if m.status == 'success' %}{% set row.ok = m.start %}{% elif m.status == 'failed' and row.n == loop.index0 %}{% set row.n = row.n + 1 %}{% endif %}{% endfor %}
-<div class="card last-runs">{{ run_status(last.status) }}
+<div class="card last-runs" data-live="last-{{ runs[0].id }}">{{ run_status(last.status) }}
   <span>{% if row.n > 1 %}<b>Failed {{ row.n }}{{ ' or more' if row.n == marks | length and row.n >= 20 }} times in a row</b> {% endif %}<small class="muted">last run {{ last.start | rel if last.start else 'not started yet' }}{% if last.status != 'success' and row.ok %} · last success {{ row.ok | rel }}{% endif %}</small></span>
   {{ run_marks(marks | reverse | list) }}
   <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ runs[0].id }}">Open the last run</a>
@@ -50,7 +50,7 @@
 {% if stream %}
 <h2 id="streaming">Streaming</h2>
 <div class="card stream-status">
-  <p><span class="status {{ 'started' if stream.state == 'running' else 'failure' if stream.state == 'failed' else 'queued' if stream.state in ('starting', 'restarting') else 'canceled' }}">{{ stream.words }}</span>
+  <p><span class="status {{ 'started is-live' if stream.state == 'running' else 'failure' if stream.state == 'failed' else 'queued' if stream.state in ('starting', 'restarting') else 'canceled' }}">{{ stream.words }}</span>
     {% if stream.running_since %} · running since {{ stream.running_since | ts }}{% endif %}
     {% if stream.restarts %} · restarted {{ '{:,}'.format(stream.restarts) }} time{{ 's' if stream.restarts != 1 }}{% endif %}
     {% if stream.next_try %} · tries again {{ stream.next_try | rel }}{% endif %}
@@ -67,7 +67,7 @@
 </div>
 {% endif %}
 {% if copy_tables %}{% set ct = copy_tables.tables %}
-<h2 id="copy-tables">Tables{% if copy_tables.run %} <small class="muted">as the last run left them ({{ copy_tables.run.start | rel }}, <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ copy_tables.run.id }}">see the run</a>)</small>{% endif %}</h2>
+<div data-live="copy-tables"><h2 id="copy-tables">Tables{% if copy_tables.run %} <small class="muted">as the last run left them ({{ copy_tables.run.start | rel }}, <a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ copy_tables.run.id }}">see the run</a>)</small>{% endif %}</h2>
 {% if copy_tables.run %}{% set n_ok = ct | selectattr('state', 'equalto', 'success') | list | length %}{% set n_bad = ct | selectattr('state', 'equalto', 'failed') | list | length %}
 <p>{{ n_ok }} copied{% if n_bad %}, <span class="error">{{ n_bad }} failed</span>{% endif %}{% set n_wait = ct | length - n_ok - n_bad %}{% if n_wait %}, {{ n_wait }} not done{% endif %}.</p>{% endif %}
 <div class="table-scroll"><table class="items panel" id="copyjob-tables">
@@ -77,12 +77,12 @@
   <tr><td class="name"><code>{{ t.source }}</code></td>
     <td><a href="/w/{{ P }}/lh/{{ p.settings.copy_job.lakehouse }}/table?schema={{ p.settings.copy_job.schema | urlencode }}&table={{ t.target | urlencode }}">{{ p.settings.copy_job.schema }}.{{ t.target }}</a></td>
     <td><small>{{ modes[t.mode] }}{% if t.watermark %} · by <code>{{ t.watermark }}</code>{% endif %}{% if t['keys'] %} · key <code>{{ t['keys'] }}</code>{% endif %}{% if t.deleted %} · gone rows {{ 'deleted' if t.deleted == 'delete' else 'marked' }}{% endif %}</small></td>
-    <td>{% if t.state %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started', 'canceled': 'canceled', 'pending': 'not_started'}.get(t.state, '') }}">{{ {'success': 'copied', 'failed': 'failed', 'running': 'copying', 'pending': 'waiting', 'skipped': 'skipped', 'canceled': 'canceled'}.get(t.state, t.state) }}</span>
+    <td>{% if t.state %}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started is-live', 'canceled': 'canceled', 'pending': 'not_started'}.get(t.state, '') }}">{{ {'success': 'copied', 'failed': 'failed', 'running': 'copying', 'pending': 'waiting', 'skipped': 'skipped', 'canceled': 'canceled'}.get(t.state, t.state) }}</span>
       {% if t.error %}{% if t.error | length > 200 %}<details><summary><small class="error">{{ t.error[:200] }}…</small></summary><small class="error">{{ t.error }}</small></details>
       {% else %}<div><small class="error">{{ t.error }}</small></div>{% endif %}{% endif %}{% else %}<span class="muted">not yet</span>{% endif %}</td>
     <td class="num">{{ '{:,}'.format(t.rows) if t.rows is not none else ('—' if t.state == 'failed' else '') }}</td></tr>
   {% endfor %}</tbody></table></div>
-<p><small class="muted">Each table is copied on its own, {{ p.settings.parallel }} at a time; one that fails doesn't stop the others.</small></p>
+<p><small class="muted">Each table is copied on its own, {{ p.settings.parallel }} at a time; one that fails doesn't stop the others.</small></p></div>
 {% else %}
 {% from "_canvas.html" import canvas %}
 {{ canvas(p, P, stopped=failure.here if failure else none) }}
@@ -110,10 +110,10 @@
 <div class="table-scroll"><table class="items panel" id="pipeline-runs">
   <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Took</th>{% if stops %}<th>Stopped at</th>{% endif %}{% set any_moved = can_write and runs | selectattr('moved') | list %}{% if any_moved %}<th>Brought in</th>{% endif %}<th>Started by</th></tr></thead>
   <tbody>{% for r in runs %}
-    <tr{{ ' hidden' if loop.index > 5 }}><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
-        <td><span class="status {{ r.status | lower }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
+    <tr{{ ' hidden' if loop.index > 5 }} data-live="run-{{ r.id }}"><td class="name"><a href="/w/{{ P }}/pipelines/{{ p.id }}/runs/{{ r.id }}"><code>{{ r.id[:8] }}</code></a></td>
+        <td><span class="status {{ r.status | lower }}{{ ' is-live' if r.status in ('STARTED', 'STARTING') }}">{{ r.status | run_word }}</span>{% if handled.get(r.id) %} <small class="muted">· {{ handled[r.id] }} step{{ 's' if handled[r.id] != 1 }} failed (handled)</small>{% endif %}</td>
         <td><small>{{ r.start | ts if r.start else '' }}</small></td>
-        <td><small>{{ (r.end - r.start) | dur if r.start and r.end else '' }}</small></td>
+        <td><small>{% if r.start and r.end %}{{ (r.end - r.start) | dur }}{% elif r.start and r.status in ('STARTED', 'STARTING') %}{{ elapsed(r.start) }} so far{% endif %}</small></td>
         {% if stops %}<td class="run-stop"><small>{% if stops.get(r.id) %}{% set at = stops[r.id] %}{{ at.n }} · {{ at.title | breakable }}{% if at.more %} <span class="muted">and {{ at.more }} more</span>{% endif %}{% endif %}</small></td>{% endif %}
         {% if any_moved %}<td><small>{% if r.moved %}{% set w = moved_words(r.moved) %}{{ w.what }} {{ w.where }}{% endif %}</small></td>{% endif %}
         <td><small>{% if r.trigger in by_person %}{{ names.get(r.by, r.by) or 'by hand' }}{{ ' · after an approval' if r.trigger == 'approval' }}{% elif r.trigger == 'pipeline' %}after {{ r.by }}{% elif r.trigger == 'alert' %}alert {{ r.by }}{% elif r.trigger == 'schedule' or not r.by %}{{ r.trigger or '' }}{% else %}{{ r.by }}{% endif %}</small></td></tr>

@@ -414,14 +414,15 @@ async def _run_state(pid, pipeline_id, run_id, steps=None, full: bool = True):
     states = pl.step_states(steps, status, events, outputs)
     for s in states:
         s["why"] = pl.error_parts(s)
+    steps_done = {"n": sum(s["state"] in ("success", "skipped", "failed") for s in states), "of": len(states)}
     waits = rq.why_waiting().get(run_id, "") if status == "QUEUED" else ""
     if not full:
-        return {"status": status, "waits": waits, "info": {**info, "params": {}}, "handled": pl.handled([run_id]).get(run_id, 0), "events": [], "outputs": [],
+        return {"status": status, "steps_done": steps_done, "waits": waits, "info": {**info, "params": {}}, "handled": pl.handled([run_id]).get(run_id, 0), "events": [], "outputs": [],
                 "went_on": approvals.went_on(run_id) if status == "CONTINUED" else None, "failed_items": {},
                 "states": pl.bare_states(states), "setup": [], "advice": None, "hidden": pl.OUTPUTS_HIDDEN,
                 "summary": pl.error_summary(run_id) if status in ("FAILURE", "CANCELED") else ""}
     moved = pl.moved(steps, events) or rq.moved(rq.get(run_id) or {})
-    return {"status": status, "waits": waits, "info": info, "moved": moved, "moved_words": pl.moved_words(moved) if moved else None, "handled": pl.handled([run_id]).get(run_id, 0), "events": events, "outputs": outputs,
+    return {"status": status, "steps_done": steps_done, "waits": waits, "info": info, "moved": moved, "moved_words": pl.moved_words(moved) if moved else None, "handled": pl.handled([run_id]).get(run_id, 0), "events": events, "outputs": outputs,
             "went_on": approvals.went_on(run_id) if status == "CONTINUED" else None,
             "failed_items": pl.failed_items(run_id) if status in ("FAILURE", "CANCELED") else {},
             "states": states, "setup": pl.setup_lines(events, len(steps)),

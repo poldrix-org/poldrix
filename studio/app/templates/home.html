@@ -32,7 +32,7 @@
 {% endif %}
 
 {% if runs %}{% set bad = runs | rejectattr('last.status', 'in', ['success', 'running']) | list %}{% set now_ = runs | selectattr('last.status', 'equalto', 'running') | list %}
-<details class="panel fold-card home-runs" {{ 'open' if bad and to_open is none }}><summary>Recent runs <small class="muted">{{ runs | length }} pipeline{{ 's' if runs | length != 1 }} and jobs · {% if bad %}<span class="error">the last run of {{ bad | length }} did not succeed</span>{% elif now_ %}{{ now_ | length }} running now, the last run of the others succeeded{% else %}the last run of each succeeded{% endif %}</small></summary>
+<details class="panel fold-card home-runs" data-live="home-runs" {{ 'open' if bad and to_open is none }}><summary>Recent runs <small class="muted">{{ runs | length }} pipeline{{ 's' if runs | length != 1 }} and jobs · {% if bad %}<span class="error">the last run of {{ bad | length }} did not succeed</span>{% elif now_ %}{{ now_ | length }} running now, the last run of the others succeeded{% else %}the last run of each succeeded{% endif %}</small></summary>
 <table class="items">
   <thead><tr><th>Pipeline</th><th>Workspace</th><th>Status</th><th>Last runs</th><th>Started</th></tr></thead>
   <tbody>{% for r in runs %}

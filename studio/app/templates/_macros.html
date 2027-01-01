@@ -55,7 +55,9 @@
 {% macro size(n) -%}{% if n is none %}{% elif n < 1024 %}{{ n }} B{% elif n < 1048576 %}{{ (n / 1024) | round(1) }} KB{% elif n < 1073741824 %}{{ (n / 1048576) | round(1) }} MB{% else %}{{ (n / 1073741824) | round(2) }} GB{% endif %}{%- endmacro %}
 
 {# A run's result in Monitor's words (monitor.latest: success, failed, running, …), and the last few as small marks, oldest first #}
-{% macro run_status(s) -%}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started'}.get(s, s) }}">{{ s | run_word }}</span>{%- endmacro %}
+{# How long something has been busy; it ticks (static/live.js) #}
+{% macro elapsed(start) -%}{% if start %}{% set s = [now() - start, 0] | max | int %}<span class="elapsed" role="timer" data-elapsed="{{ s }}">{{ s | dur }}</span>{% endif %}{%- endmacro %}
+{% macro run_status(s) -%}<span class="status {{ {'success': 'success', 'failed': 'failure', 'running': 'started is-live'}.get(s, s) }}">{{ s | run_word }}</span>{%- endmacro %}
 {% macro run_marks(runs) -%}<span class="run-marks" role="img" aria-label="Last {{ runs | length }} run{{ 's' if runs | length != 1 }}, oldest first: {% for r in runs %}{{ r.status | run_word }}{{ ', ' if not loop.last }}{% endfor %}">
 {%- for r in runs %}<i class="st-{{ r.status }}" title="{{ r.status | run_word }}{% if r.start %} · {{ r.start | ts }}{% endif %}"></i>{% endfor %}</span>{%- endmacro %}
 

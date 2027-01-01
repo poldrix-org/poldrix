@@ -303,7 +303,8 @@ async def bar(user: User) -> dict:
 async def _bar() -> dict:
     now_ = await live()
     h, out = now_["host"], {"parts": [], "level": OK, "text": "All services running"}
-    services = [(r["level"], f"{r['label']} {r['note']}") for g in now_["groups"] for r in g["rows"] if r["level"] in (BAD, WARN)]
+    services = [(r["level"], f"{r['label']} {r['note']}") for g in now_["groups"] for r in g["rows"]
+                if r["level"] in (BAD, WARN) and not (r.get("name") or "").startswith("poldrix-run-")]      # (a run that failed isn't a service that's down)
     if now_["errors"]:
         out |= {"level": WARN, "text": "The services' state isn't known"}
     elif services:

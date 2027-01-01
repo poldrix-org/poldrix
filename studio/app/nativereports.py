@@ -624,9 +624,12 @@ def report_spec_for_ui(dash_id: int, pid: str) -> dict:
         }
     else:
         t = appguides.theme()
+        chosen = (t.get("primaryColor") or "").lower()
+        if chosen in (appguides.THEME_DEFAULT["primaryColor"], "#0f7b6c"):      # (nobody chose one; the second: the default before 2027.01.1)
+            chosen = ""                                                         # Studio's own accent, which has a step for dark pages
         brand_info = {
             "name": "",
-            "primary": t.get("primaryColor") or "",
+            "primary": chosen,
             "background": "",
             "secondary_background": "",
             "text": "",

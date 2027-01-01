@@ -55,7 +55,26 @@ def test_only_what_is_wrong_is_coloured(server):
     assert [(p["level"]) for p in b["parts"]] == ["ok", "warn", "bad"] and "(94%)" in b["parts"][1]["text"]
 
 
+def test_a_failed_run_is_not_a_service_that_is_down(server):
+    server.groups = [{"rows": [{"level": "bad", "label": "poldrix-run-1", "name": "poldrix-run-1", "note": "stopped (exit 1)"}]}]
+    assert _bar()["level"] == "ok"
+
+
 def test_no_collector(server):
     server.host, server.errors = None, ["the collector didn't answer"]
     b = _bar()
     assert b["level"] == "warn" and b["parts"] == []
+
+
+def test_reports_without_a_brand_use_studios_accent(monkeypatch):
+    """(a fixed petrol would be unreadable on a dark page)"""
+    from app import appguides, brands, nativereports as nr
+    monkeypatch.setattr(nr, "get_report", lambda d: {"dashboard_id": d, "project_id": "p", "title": "T", "updated_at": 0, "refresh_frequency": 0, "settings": {}, "charts": []})
+    monkeypatch.setattr(nr, "layout_rows", lambda d: [])
+    monkeypatch.setattr(brands, "of_workspace", lambda pid: None)
+    got = {}
+    for c in ("#0f4c5c", "#0F7B6C", "#aa0000"):
+        monkeypatch.setattr(appguides, "theme", lambda c=c: {"primaryColor": c})
+        got[c] = nr.report_spec_for_ui(1, "p")["brand"]["primary"]
+    assert got == {"#0f4c5c": "", "#0F7B6C": "", "#aa0000": "#aa0000"}
+

@@ -240,11 +240,13 @@ async def merge_branch(user, catalog: str, schema: str, table: str, branch: str,
 async def drop_branch(user, catalog: str, schema: str, table: str, branch: str) -> dict:
     branch = validate_branch(branch)
     rec = get_branch(catalog, schema, table, branch)
-    if not rec:
+    there = branch in await _refs(user, catalog, schema, table, branch)
+    if not there and not rec:
         raise ApiError(f"Branch {branch!r} not found on {catalog}.{schema}.{table}.")
-    if branch in await _refs(user, catalog, schema, table, branch):        # (else only its note is left)
+    if there:                                             # (else only its note is left; one made outside Studio has none)
         await asyncio.to_thread(_drop_iceberg_branch, getattr(user, "token", ""), catalog, schema, table, branch)
-    db.x("delete from iceberg_branches where id=?", rec["id"])
+    if rec:
+        db.x("delete from iceberg_branches where id=?", rec["id"])
     return {"dropped": branch, "table": f"{catalog}.{schema}.{table}"}
 
 
@@ -489,7 +491,7 @@ async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sq
             noted(rid, status, done, len(on))
             ended.set()
         if status == "failed":
-            raise ApiError(f"Stopped at {results[-1]['partition']} ({done} of {len(windows)} windows done): {results[-1]['error']}")
+            raise ApiError(f"Stopped at {results[-1]['partition']} ({done} of {len(windows)} windows done): list_backfill_runs says why")     # (everyone reads a job)
         return f"{done} of {len(windows)} windows"
     try:
         job = jobs.start(pid, "backfill", f"Backfill {table_ref} ({start_date} to {end_date})"[:200], "", user.username, work)

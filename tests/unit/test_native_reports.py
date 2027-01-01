@@ -948,6 +948,12 @@ def test_a_native_definition_never_goes_through_superset(fresh_db, monkeypatch):
     with pytest.raises(ApiError, match="Convert the one here first"):
         asyncio.run(reportdefs.apply(u, "ws-c", "Orders", d))
     assert not went
+    with pytest.raises(ApiError, match="Convert the one here first"):                                # (also without charts yet)
+        asyncio.run(reportdefs.apply(u, "ws-c", "Orders", nr.export_definition(nr.create_report("ws-a", "Empty", u))))
+    plain = reportdefs.text_of({"css": "", "position": "{}", "metadata": "{}", "datasets": [
+        {"id": 3, "name": "lh.dbo.orders", "sql": 'SELECT * FROM "lh"."dbo"."orders"', "database": "Lakehouses", "columns": {"region": "varchar"}}],
+        "charts": [{"id": 1, "name": "All", "type": "big_number_total", "dataset": 3, "params": '{"metric": "count"}', "query_context": None}]})
+    assert plain["columns"] == {} and reportdefs.from_superset(plain) and not reportdefs.from_native(plain)
     by_hand = {"charts": {"Rows": {"type": "table", "table": "lh.dbo.orders", "params": {"groupby": ["region"]}}}}
     assert not reportdefs.from_native(by_hand)
 
@@ -970,5 +976,19 @@ def test_readers_get_no_report_definitions_from_the_tools(fresh_db, monkeypatch)
     for call in (lambda: m.list_reports("w"), lambda: m.get_report("w", did), lambda: m.report_embed_code("w", did)):
         with pytest.raises(m.ToolError, match="viewer role"):
             asyncio.run(call())
+    async def access(user, pid):
+        return True, False
+
+    async def read(*a, **k):
+        return b"{}"
+
+    async def diff(*a, **k):
+        return []
+    monkeypatch.setattr(m.nbstore, "access", access)
+    monkeypatch.setattr(m.localgit, "read", read)
+    monkeypatch.setattr(m.localgit, "diff", diff)
+    with pytest.raises(m.ToolError, match="viewer role"):                                            # (nor as it was)
+        asyncio.run(m.history_commit("w", "abc", "reports/Orders.json"))
+    assert asyncio.run(m.history_commit("w", "abc", "queries/q.sql"))["text"] == "{}"
     role[0] = "viewer"
     assert asyncio.run(m.list_reports("w"))["reports"] and asyncio.run(m.get_report("w", did))

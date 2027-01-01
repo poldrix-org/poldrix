@@ -1,6 +1,6 @@
 """`git clone` of a workspace's own history, read-only, with a personal access token as the password.
 
-The token is the person's (tokens.py), so whoever can read the workspace can clone it, as long as the token and the access last.
+The token is the person's (tokens.py), so whoever can read the workspace (viewers and up, not readers) can clone it, as long as the token and the access last.
 Nothing can be pushed: only git's reading side (upload-pack) is ever started, shut off as in gitcmd.py, with limits on time,
 size and how many at once. Studio's copies of external repositories aren't served."""
 import asyncio
@@ -60,6 +60,9 @@ async def _may(request: Request, pid: str):
     from . import recycle
     if not ok or pid in recycle.workspaces():
         return None, _no(404, "No such workspace.")          # (not told from one that isn't there)
+    from . import dataroles
+    if await dataroles.role_of(user, pid) == "reader":       # (it holds the workspace's reports, which readers don't open)
+        return None, _no(403, "Readers can't clone a workspace's history: ask an admin for the viewer role.")
     return user, None
 
 

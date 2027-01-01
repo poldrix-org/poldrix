@@ -111,7 +111,8 @@ def text_of(d: dict) -> dict:
         if (t := tables[ds["id"]]) is not None:
             used = set(_strings([c for c in charts.values() if c["table"] == t] + [f for f in filters if any(isinstance(x, dict) and x.get("table") == t for x in f.get("targets") or [])]))
             cols[t] = {n: typ for n, typ in (ds.get("columns") or {}).items() if n in used}
-    return {"charts": charts, "layout": layout, "settings": settings, "columns": {t: c for t, c in cols.items() if c}}
+    out = {"charts": charts, "layout": layout, "settings": settings, "columns": {t: c for t, c in cols.items() if c}}
+    return out if from_superset(out) else {**out, "engine": "superset"}      # (nothing in it tells: said, or it reads as a native one)
 
 
 def _strings(x):
@@ -175,12 +176,12 @@ def check(d: dict):
 def from_superset(d: dict) -> bool:
     """Whether a definition was read from a Superset dashboard (text_of), not from a native report."""
     filters = (d.get("settings") or {}).get("filters") or []
-    return bool(d.get("columns")) or any("query" in c for c in d["charts"].values()) or any(isinstance(f, dict) and ("targets" in f or "filterType" in f) for f in filters)
+    return d.get("engine") == "superset" or bool(d.get("columns")) or any("query" in c for c in d["charts"].values()) or any(isinstance(f, dict) and ("targets" in f or "filterType" in f) for f in filters)
 
 
 def from_native(d: dict) -> bool:
     """Whether a definition was read from a native report (nativereports.export_definition): it always has "columns", empty."""
-    return not from_superset(d) and bool(d["charts"]) and (
+    return not from_superset(d) and (
         "columns" in d or bool((d.get("settings") or {}).get("pages")) or any(c["type"] in ("combo", "note") for c in d["charts"].values()))
 
 

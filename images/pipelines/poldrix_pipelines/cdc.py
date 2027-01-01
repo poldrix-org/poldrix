@@ -400,7 +400,7 @@ class MySQL:
                     if (e.schema.decode(errors="replace") if isinstance(e.schema, bytes) else str(e.schema or "")) != self.schema:
                         continue
                     text = e.query if isinstance(e.query, str) else e.query.decode(errors="replace")
-                    m = re.match(r"(?is)^\s*(?:/\*.*?\*/\s*)*(truncate(?:\s+table)?|alter\s+table|rename\s+table|create\s+table|drop\s+table)\s+(.*)", text)
+                    m = re.match(r"(?is)^\s*+(?>/\*.*?\*/\s*)*+(truncate(?:\s+table)?|alter\s+table|rename\s+table|create\s+table|drop\s+table)\s+(.*)", text)
                     if m:
                         for t in self.tables:
                             if re.search(rf"(?i)(^|[\s`.,]){re.escape(t)}($|[\s`.,;])", m[2]):

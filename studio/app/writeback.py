@@ -47,6 +47,10 @@ MAX_ROWS, MAX_FIELDS, MAX_APPROVERS = 1000, 100, 50
 MAX_BYTES = {"function": 900_000, "pipeline": 60_000}      # (a function's arguments: 1 MB; a run's parameters travel with the run)
 MAX_RESULT = 20_000
 PER_PERSON = (60, 600)                                    # requests per person and app in 10 minutes
+MAX_WAITING, MAX_WAITING_BYTES = 200, 20_000_000          # what may wait for an answer at once, per app
+SHOWN_BYTES = 2_000_000                                   # rows shown on one page (the other requests: one at a time)
+LISTED = ("id, writeback_id, app_id, project_id, action, idempotency_key, row_count, status, fingerprint, needs_other, via, note, asked_by, asked_sub, "
+          "asked_at, by, comment, decided_at, started_at, done_at, result, error, run_id, length(cast(rows as blob)) as size")       # (not the rows)
 STALE = 900                                               # (a function has two minutes, then its answer is written down)
 STATUSES = ("waiting", "running", "done", "failed", "rejected", "unclear")
 
@@ -406,6 +410,10 @@ async def submit(user, role: str, pid: str, app_id: int, action: str, rows, idem
     print_ = _fingerprint(w, _target(w)[2])
     waits = bool(w["approval"]) or via != "app"
     status, started = ("waiting", None) if waits else ("running", now)
+    if waits:
+        q = db.q("select count(*) as n, coalesce(sum(length(cast(rows as blob))), 0) as b from app_writeback_requests where app_id=? and status='waiting'", app_id)[0]
+        if q["n"] >= MAX_WAITING or q["b"] + len(text.encode()) > MAX_WAITING_BYTES:
+            raise ApiError("Too much of this app waits for an answer already: have those answered first.")
     values = (w["id"], status, print_, w["approval"], via, str(note or "").strip()[:500], user.username, user.sub, now, started)
     if before:                                                 # (it failed: the same change once more, asked again when it needs a yes)
         if not db.claim("update app_writeback_requests set writeback_id=?, status=?, fingerprint=?, needs_other=?, via=?, note=?, asked_by=?, asked_sub=?, "
@@ -552,24 +560,31 @@ async def answer(user, role: str, pid: str, rid: int, yes: bool, comment: str = 
     return await _run(user, w, get(pid, rid))
 
 
-def requests(user, role: str, pid: str, app_id: int | None = None, status: str = "", rows: bool = False) -> list[dict]:
-    """The requests this person has to do with, newest first: their own, the ones they may answer, and all for an admin."""
+def requests(user, role: str, pid: str, app_id: int | None = None, status: str = "", rows: bool = False, only: int = 0) -> list[dict]:
+    """The requests this person has to do with, newest first: their own, the ones they may answer, and all for an admin.
+    rows: with their rows ("values"), up to SHOWN_BYTES in all; None for the rest (only: that one request, always with its rows)."""
     from . import apps
     if status and status not in STATUSES:
         raise ApiError(f"status: {', '.join(STATUSES)}.")
     names = {x["id"]: x["name"] for x in apps.list_for(pid)}
     ws = {w["id"]: w for w in db.q("select * from app_writebacks where project_id=?", pid)}
-    out = []
-    for r in db.q("select * from app_writeback_requests where project_id=? order by (status in ('waiting','unclear')) desc, id desc limit 500", pid):
+    out, room = [], SHOWN_BYTES
+    for r in db.q(f"select {LISTED} from app_writeback_requests where project_id=? and (?=0 or id=?) "
+                  "order by (status in ('waiting','unclear')) desc, id desc limit 500", pid, only, only):
+        size = r["size"]
         r = _fresh(r)
         w = ws.get(r["writeback_id"])
         if (app_id is not None and r["app_id"] != app_id) or (status and r["status"] != status):
             continue
         if role != "admin" and r["asked_sub"] != user.sub and not _named(user, w, role):
             continue
+        if len(out) == 200:
+            break
+        show = rows and (only or size <= room)
+        room -= size if show else 0
         out.append({**_answer(r), "app": names.get(r["app_id"], ""), "app_id": r["app_id"], "why_not": why_not(user, r, w, role),
-                    **({"values": json.loads(r["rows"])} if rows else {})})
-    return out[:200]
+                    **({"values": json.loads(db.q("select rows from app_writeback_requests where id=?", r["id"])[0]["rows"]) if show else None} if rows else {})})
+    return out
 
 
 def to_answer(user, role: str, pid: str) -> int:

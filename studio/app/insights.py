@@ -84,7 +84,8 @@ _CHECK_SQL = re.compile(                # what ran before they had their own sou
     r'|count\(\*\), count_if\(here = 1 AND there = 1 AND )')
 _FROM = re.compile(r'\bFROM "([^"]+)"\."([^"]+)"\."([^"]+)"')
 _PART = r'(?:"(?:[^"]|"")+"|\w+)'
-_WRITES = re.compile(r"(?is)^(?:\s+|--[^\n]*\n|/\*.*?\*/)*"
+# (*+ and (?>…): never tried again another way. Without, 40 spaces before a SELECT keep Studio busy for days)
+_WRITES = re.compile(r"(?is)^(?>\s+|--[^\n]*\n|/\*.*?\*/)*+"
                      r"(create\s+(?:or\s+replace\s+)?(?:materialized\s+view|table|view)(?:\s+if\s+not\s+exists)?|refresh\s+materialized\s+view"
                      r"|insert\s+into|merge\s+into|update|delete\s+from|truncate\s+table)"
                      rf"\s+({_PART}(?:\s*\.\s*{_PART}){{0,2}})")
@@ -146,7 +147,7 @@ def shape(sql: str) -> str:
     s = re.sub(r"--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S)
     s = re.sub(r"'(?:[^']|'')*'", "?", s)
     s = re.sub(r"\b\d+(?:\.\d+)?\b", "?", s)
-    s = re.sub(r"\s*,\s*", ",", s)
+    s = re.sub(r"(?<!\s)\s*,\s*", ",", s)
     s = re.sub(r"\(\s*\?(\s*,\s*\?)*\s*\)", "(?)", s)
     return hashlib.sha256(re.sub(r"\s+", " ", s).strip().lower().encode()).hexdigest()[:24]
 
@@ -280,7 +281,7 @@ COMMON, COMMON_SHARE = 5, 1 / 3        # failures on one table are worth a line 
 def _failed_on(tables: str, sql: str) -> set[str]:
     """The tables a failed query was about: what Trino reported, else (it failed before it read) the first one its SQL names."""
     names = {t.split("$")[0] for t in (tables or "").split(", ") if t.count(".") >= 2}
-    if not names and (m := re.search(r'"?(\w+)"?\."?(\w+)"?\."?(\w+)', sql or "")):
+    if not names and (m := re.search(r'(?<!\w)"?(\w+)"?\."?(\w+)"?\."?(\w+)', sql or "")):
         names = {".".join(m.groups())}
     return names
 

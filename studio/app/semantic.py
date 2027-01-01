@@ -357,7 +357,7 @@ class Model:
         if conds:
             out += " WHERE " + " AND ".join(conds)
         o = order.strip().lower()
-        if m := re.fullmatch(r'["`]?(.+?)["`]?(?:\s+(asc|desc))?["`]?', o):      # ("total_sales" DESC, as SQL has it)
+        if m := re.fullmatch(r'["`]?(.+?)["`]?(?:\s+(asc|desc))?["`]?', o[:500]):      # ("total_sales" DESC, as SQL has it)
             o, desc = m[1].strip(' "`'), desc if not m[2] else m[2] == "desc"
         o = o.replace("@", "_")
         if o:

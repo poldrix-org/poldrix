@@ -157,6 +157,7 @@ NAMES.update({
     "POST /api/v1/workspaces/{pid}/semantic-models/{mid}/publish": "Published a semantic model",
     "POST /excel-addin/api/signout": "Signed out of the Excel add-in",
     "POST /excel-addin/connect": "Connected the Excel add-in",
+    "POST /w/{pid}/lh/{catalog}/visualize": "Opened a table in a report",
     "POST /governance/domains/{did}/brand": "Chose a domain's brand",
     "POST /governance/domains/{did}/group-roles": "Changed a group's role in a domain",
     "POST /governance/domains/{did}/groups": "Made a group in a domain",

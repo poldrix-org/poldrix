@@ -247,8 +247,8 @@ LAKEHOUSE_FORMAT = "poldrix-lakehouse/1"
 
 def _ddl_clean(sql: str) -> str:
     """SHOW CREATE's text without what belongs to this copy (where its files are, their format's version)."""
-    sql = re.sub(r"(?im)^\s*location\s*=\s*'[^']*',?\s*\n", "", sql)
-    sql = re.sub(r"(?im)^\s*format_version\s*=\s*\d+,?\s*\n", "", sql)
+    sql = re.sub(r"(?im)^[ \t]*location\s*=\s*'[^']*',?\s*\n", "", sql)
+    sql = re.sub(r"(?im)^[ \t]*format_version\s*=\s*\d+,?\s*\n", "", sql)
     sql = re.sub(r",(\s*\))\s*$", r"\1", sql.strip())
     return sql.strip() + "\n"
 
@@ -363,7 +363,7 @@ def ddl_columns(ddl: str) -> dict[str, str]:
 
 def _without_comments(ddl: str) -> str:
     """The DDL without COMMENT '…' (descriptions come with the lakehouse's file) and with its spacing evened."""
-    return " ".join(re.sub(r"\s+COMMENT\s+'(?:[^']|'')*'", "", ddl).split())
+    return " ".join(re.sub(r"(?<!\s)\s+COMMENT\s+'(?:[^']|'')*'", "", ddl).split())
 
 
 def table_differences(want: str, have: str) -> list[str]:

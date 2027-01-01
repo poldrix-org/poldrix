@@ -54,9 +54,9 @@ NAME = r"((?:`[^`]+`|\"[^\"]+\"|[A-Za-z_][\w$]*)(?:\s*\.\s*(?:`[^`]+`|\"[^\"]+\"
 CREATE = re.compile(r"^\s*create\s+(?P<replace>or\s+replace\s+)?materialized\s+lake\s+view\s+"
                     r"(?P<ine>if\s+not\s+exists\s+)?" + NAME.replace("(", "(?P<name>", 1) + r"\s*(?P<rest>.*)$",
                     re.I | re.S)
-REFRESH = re.compile(r"^\s*refresh\s+materialized\s+lake\s+view\s+" + NAME + r"(\s+full)?\s*;?\s*$", re.I | re.S)
-REFRESH_ALL = re.compile(r"^\s*refresh\s+materialized\s+lake\s+views\s*;?\s*$", re.I)
-DROP = re.compile(r"^\s*drop\s+materialized\s+lake\s+view\s+(if\s+exists\s+)?" + NAME + r"\s*;?\s*$", re.I | re.S)
+REFRESH = re.compile(r"^\s*refresh\s+materialized\s+lake\s+view\s+" + NAME + r"(\s+full)?\s*(?:;\s*)?$", re.I | re.S)
+REFRESH_ALL = re.compile(r"^\s*refresh\s+materialized\s+lake\s+views\s*(?:;\s*)?$", re.I)
+DROP = re.compile(r"^\s*drop\s+materialized\s+lake\s+view\s+(if\s+exists\s+)?" + NAME + r"\s*(?:;\s*)?$", re.I | re.S)
 CONSTRAINT = re.compile(r"^\s*constraint\s+(?P<name>[A-Za-z_]\w*)\s+check\s*(?P<expr>\(.*\))\s*"
                         r"(?:on\s+mismatch\s+(?P<action>drop|fail))?\s*$", re.I | re.S)
 

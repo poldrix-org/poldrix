@@ -59,6 +59,8 @@ on_host_quick() {
   if [ -n "$POLDRIX_HOST" ]; then ssh -o ConnectTimeout=10 -o BatchMode=yes "$POLDRIX_HOST" "$@"; else bash -c "$*"; fi
 }
 # to_host <file...> <dir>: copy files to a directory where the stack is
+# (to install something as root: into a folder of "$(new_dir_on_host)", never a fixed name in /tmp another account can make first)
+new_dir_on_host() { on_host 'mktemp -d /tmp/poldrix-install.XXXXXXXXXX'; }
 to_host() {
   local dest=${*: -1}
   if [ -n "$POLDRIX_HOST" ]; then scp -q "${@:1:$#-1}" "$POLDRIX_HOST:$dest"; else cp "${@:1:$#-1}" "$dest"; fi

@@ -721,7 +721,7 @@ def reports(c: Ctx):
           rows is not None and rows[0]["n"] == want, str(err or rows)[:300])
     if NATIVE:
         return native_reports(c, want)
-    r_vis = c.s.get(f"{STUDIO}/w/{c.pid}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "orders"})
+    r_vis = c.s.post(f"{STUDIO}/w/{c.pid}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "orders"}, headers={"Origin": STUDIO})
     m = re.search(r"datasource_id(?:=|%3D)(\d+)", r_vis.text)
     check("Visualize table -> Superset dataset + chart builder in Studio", bool(m), text(r_vis))
     c.title = f"Sales {c.run}"
@@ -749,7 +749,7 @@ def reports(c: Ctx):
 def native_reports(c, want):
     """The same with Studio's own reports: Visualize, a new report, a chart with its data and CSV, duplicate, delete."""
     O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
-    r = c.s.get(f"{W}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "orders"})
+    r = c.s.post(f"{W}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "orders"}, headers={"Origin": STUDIO})
     made = re.search(r"/report/(\d+)\?chart=", r.url)
     check("Visualize table -> a native report with the chart editor on the table", r.status_code == 200 and bool(made) and f'data-chart-of="{c.lh}.bronze.orders"' in r.text, r.url)
     c.s.post(f"{W}/items/delete", headers=O, data={"ref": f"report:{made.group(1)}"})
@@ -5506,7 +5506,7 @@ def downloads_everywhere(c: Ctx):
             dsid = (m.json() or {}).get("id") or 0
             check("a dataset for it", bool(dsid), m.text[:200])
         else:
-            m = re.search(r"datasource_id(?:=|%3D)(\d+)", c.s.get(f"{W}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "dlx_people"}).text)
+            m = re.search(r"datasource_id(?:=|%3D)(\d+)", c.s.post(f"{W}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "dlx_people"}, headers={"Origin": STUDIO}).text)
             check("a dataset for it", bool(m), "")
             dsid = int(m.group(1)) if m else 0
         export = lambda cols, fmt="csv": ss.post(f"{rep}/api/v1/chart/data", headers=hdr, timeout=120, json={   # noqa: E731

@@ -18,7 +18,7 @@ _AT = r"(?:\s*,\s*(?:workspace\s*=\s*)?" + _S + r")?\s*\)"
 _LIB = re.compile(r"(?:\b(\w+)\s*=\s*[\w.]*)?\bgetLibrary\(\s*(?:name\s*=\s*)?" + _S + _AT + r"(?:\.(?:getVariable\(\s*" + _S + r"|(\w+)))?")
 _REF = re.compile(r"\$\(/\*\*/([^/\s]+)/([^/)\s]+)\)")
 _FN = re.compile(r"\bgetFunctions\(\s*(?:name\s*=\s*)?" + _S + _AT)
-_ENV = re.compile(r"\bpoldrix\.environment\(([^)\n]*)\)")
+_ENV = re.compile(r"\bpoldrix\.environment\(([^)\n]{0,500})\)")
 _notebooks: dict[tuple[str, str], tuple[str, dict]] = {}
 
 

@@ -193,6 +193,11 @@ def test_an_explanation_names_nothing_of_workspaces_the_person_isnt_in(monkeypat
         return {"see": p["name"] == "Seen"}
     monkeypatch.setattr(products, "powers", powers)
     up = qe._upstream(("sales", "gold", "x"), {"w1"}, {"Sales"})
+    theirs = db.x("insert into pipelines (project_id, name, steps) values ('w2', 'pl_secret', '[]')")
+    with monkeypatch.context() as m:
+        m.setattr(openlineage, "into", lambda *n: [{**row, "src": "sales.silver.a", "via_kind": "pipeline", "via": f"{theirs}:nb_secret.ipynb"}])
+        assert "nb_secret" not in qe._upstream(("sales", "gold", "x"), {"w1"}, set())[0]
+    db.x("delete from pipelines where id=?", theirs)
     down = asyncio.run(qe._downstream(None, ("sales", "gold", "x"), {"w1"}))
     assert "sales.silver.a" in up[0] and "nb.ipynb" in up[0] and "secret" not in " ".join(up) and "layoffs" not in " ".join(up) and "that's gone" in up[3]
     assert down == ["table sales.gold.t", "1 table in workspaces you're not in", "data product Seen"]

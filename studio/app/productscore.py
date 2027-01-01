@@ -65,7 +65,7 @@ def _usage_of(p: dict, datasets: list[dict], now: float) -> dict:
     first = (db.q("select min(at) at from product_versions where product_id=?", p["id"])[0]["at"]) or now
     since = max(now - DAYS * 86400, first)                          # (not before it was published: a product removed and made again under the same name starts from nothing)
     rows = db.q("select sub, source, projects, sql from trino_queries where at >= ? and (sql like ? or sql like ?) and " + _COUNTED, since, f'%"{schema}"%', f"%.{schema}.%")
-    named = re.compile(r'"?([A-Za-z0-9_]+)"?\s*\.\s*"?' + re.escape(schema) + r'"?\s*\.', re.I)
+    named = re.compile(r'(?<![A-Za-z0-9_])"?([A-Za-z0-9_]+)"?\s*\.\s*"?' + re.escape(schema) + r'"?\s*\.', re.I)
     per_ws: dict[str, int] = {}
     for r in rows:
         # the workspace whose lakehouse holds the views it names: not every workspace the query reached through them (a

@@ -4563,6 +4563,13 @@
 ],
 [
 [
+"POST"
+],
+"/w/{pid}/lh/{catalog}/visualize",
+"visualize"
+],
+[
+[
 "GET"
 ],
 "/w/{pid}/lh/{catalog}/visualize",

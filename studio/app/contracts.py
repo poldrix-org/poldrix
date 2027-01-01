@@ -42,7 +42,7 @@ def init():
 
 def spelled(t: str) -> str:
     """A type as Trino spells it: int -> integer, string -> varchar, decimal(10, 2) -> decimal(10,2)."""
-    t = re.sub(r"\s*,\s*", ",", str(t or "").strip().lower())
+    t = re.sub(r"(?<!\s)\s*,\s*", ",", str(t or "").strip().lower())
     if t.startswith("fixed["):
         return "varbinary"
     return _ICEBERG.get(t, t)

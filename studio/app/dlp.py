@@ -216,7 +216,7 @@ def _reads_nothing(sql: str) -> bool:
                                for t in trees)
 
 
-_METADATA = __import__("re").compile(r"(?is)^(?:\s|--[^\n]*\n|/\*.*?\*/)*(?:show\s+(?!\s*stats\b)(?!.*\bstats\s+for\b)|describe\b|desc\b)")
+_METADATA = __import__("re").compile(r"(?is)^(?>\s|--[^\n]*\n|/\*.*?\*/)*+(?:show\s+(?!\s*stats\b)(?!.*\bstats\s+for\b)|describe\b|desc\b)")
 
 
 def _metadata_only(sql: str) -> bool:

@@ -878,7 +878,7 @@ async def run_sql(user, query, catalog=None, schema=None, limit=500, _healed=Fal
 
 async def about_drop(user, query: str, message: str, catalog: str | None) -> str | None:
     """DROP and TRUNCATE that didn't work, with what they don't say: it's a view, it was dropped already, or a schema still has things in the recycle bin."""
-    st = re.match(r"(?:\s|--[^\n]*(?:\n|$)|/\*.*?\*/)*(truncate|drop)\s+(\w+)", query, re.I | re.S)
+    st = re.match(r"(?>\s|--[^\n]*(?:\n|$)|/\*.*?\*/)*+(truncate|drop)\s+(\w+)", query, re.I | re.S)
     if not st:
         return None
     if "Cannot truncate a view" in (message or ""):

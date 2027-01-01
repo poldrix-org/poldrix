@@ -231,7 +231,7 @@ def main():
     if title not in c.s.get(W).text:
         ds = {}
         for t in ("aggregate_sale_by_date_city", "aggregate_sale_by_date_employee"):
-            r = c.s.get(f"{W}/lh/{LH}/visualize", params={"schema": "dbo", "table": t})
+            r = c.s.post(f"{W}/lh/{LH}/visualize", params={"schema": "dbo", "table": t}, headers={"Origin": STUDIO})
             m = re.search(r"datasource_id(?:=|%3D)(\d+)", r.text)
             check(f"dataset for {t}", bool(m), plain(r.text)[:300])
             ds[t] = int(m.group(1))

@@ -962,7 +962,7 @@ async def failing_rows(user, pid: str, cid: int, result_id: int | None = None, l
     return out
 
 
-_LONG = re.compile(r"-?\d+\.\d{5,}")
+_LONG = re.compile(r"(?<!\d)-?\d+\.\d{5,}")
 
 
 def failing_first(c: dict, found: dict, checks: list[dict]) -> dict:

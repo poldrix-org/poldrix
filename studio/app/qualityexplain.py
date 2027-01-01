@@ -141,6 +141,10 @@ def _upstream(names: tuple[str, str, str], mine: set[str], folders: set[str]) ->
     for w in openlineage.into(*names)[:8]:
         if w["via_kind"] == "notebook" and w["via"].startswith("shared/") and w["via"].split("/")[1] not in folders:
             w = {**w, "via": "of a workspace you're not in"}
+        elif w["via_kind"] == "pipeline":
+            p = db.q("select project_id from pipelines where id=?", int(i)) if (i := w["via"].partition(":")[0]).isdigit() else []
+            if p and p[0]["project_id"] not in mine:
+                w = {**w, "via": "of a workspace you're not in"}
         if w["src_kind"] in ("table", "files") and not _seen(lh := re.split(r"[./]", w["src"])[0], mine):
             what = "a table" if w["src_kind"] == "table" else "files"
             where = "a workspace you're not in" if lakefiles.project_of(lh) else "a lakehouse that's gone"

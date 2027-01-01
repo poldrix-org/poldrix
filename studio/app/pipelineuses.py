@@ -69,7 +69,7 @@ def _sql_tables(s: dict) -> list[tuple[tuple[str, str, str], str]]:
     """[((catalog, schema, table), statement)] a SQL step on a lakehouse writes, as far as its text says so."""
     out = []
     for stmt in split_sql(s.get("sql") or ""):
-        m = _WRITES.match(re.sub(r"^(\s*(--[^\n]*\n|/\*.*?\*/))+", "", stmt, flags=re.S))
+        m = _WRITES.match(re.sub(r"^(?>\s*(?:--[^\n]*\n|/\*.*?\*/))++", "", stmt, flags=re.S))
         if not m:
             continue
         parts = [x.strip().strip('"').lower() for x in re.findall(r'"[^"]+"|\w+', m[1])]
@@ -102,7 +102,7 @@ def _columns(sql) -> set[str] | None:
     if not sql or "{%" in sql:
         return None
     try:
-        tree = sqlglot.parse_one(re.sub(r"\{\{.*?\}\}", "x", str(sql)).replace("[", '"').replace("]", '"'))
+        tree = sqlglot.parse_one(re.sub(r"\{\{(?:(?!\{\{).)*?\}\}", "x", str(sql)).replace("[", '"').replace("]", '"'))
         while isinstance(tree, exp.Subquery):
             tree = tree.this
         names = [x.alias_or_name.lower() for x in tree.selects]

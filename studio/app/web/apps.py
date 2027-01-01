@@ -36,12 +36,12 @@ async def _app_page(request, user, pid, x, edit: bool = False):
 
 
 @router.get("/w/{pid}/writebacks", response_class=HTMLResponse)
-async def writebacks_page(request: Request, pid: str, app: int = 0, status: str = "", user: User = Depends(current_user)):
+async def writebacks_page(request: Request, pid: str, app: int = 0, status: str = "", one: int = 0, user: User = Depends(current_user)):
     """What apps ask to write back (writeback.py): the rows, and Approve and Reject for who may answer."""
     ws = await _workspace(user, pid)
     role = await apps._role(user, pid)
     return await page(request, "writebacks.html", user, ws=ws, app=app, status=status, statuses=writeback.STATUSES,
-                      requests=writeback.requests(user, role, pid, app or None, status, rows=True))
+                      requests=writeback.requests(user, role, pid, app or None, status, rows=True, only=one))
 
 
 @router.post("/w/{pid}/writebacks/{rid}")

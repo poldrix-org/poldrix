@@ -201,7 +201,7 @@ def main():
     rows, err = c.superset_query(c.s, c.user, "SELECT 1 AS ok")
     check("Superset authorized", rows is not None, str(err))
     if title not in c.s.get(W).text:
-        r = c.s.get(f"{W}/lh/{LH}/visualize", params={"schema": "dbo", "table": "df_pred_results"})
+        r = c.s.post(f"{W}/lh/{LH}/visualize", params={"schema": "dbo", "table": "df_pred_results"}, headers={"Origin": STUDIO})
         ds = int(re.search(r"datasource_id(?:=|%3D)(\d+)", r.text).group(1))
         dash = int(re.search(r"/report/(\d+)", c.s.post(f"{W}/reports", data={"title": title}).url).group(1))
 

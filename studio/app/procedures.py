@@ -249,7 +249,7 @@ def in_steps(pid: str, steps: list[dict]) -> list[dict]:
 
 
 def is_exec_in(sql: str) -> bool:
-    return bool(re.search(r"(?im)^\s*exec\s", sql or "")) and any(is_exec(p) for p in split_sql(sql))
+    return bool(re.search(r"(?im)^[ \t]*exec\s", sql or "")) and any(is_exec(p) for p in split_sql(sql))
 
 
 def expand(pid: str, sql: str, catalog: str, templates: bool = False) -> str:

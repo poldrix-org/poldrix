@@ -106,7 +106,7 @@ def spark_readers(files: dict[str, bytes], shortcuts: list[str]) -> list[dict]:
     spark.sql(...) / spark.table(...) / spark.read.table(...) call (the nearest call before the name). A name in a
     lakehouse's .sql(...) goes through the SQL endpoint, as does all of a Python-kernel notebook."""
     pats = {sc: re.compile(r"(?<![\w$.`\"])" + r"\.".join(map(re.escape, sc.split(".")[1:])) + r"(?![\w$])", re.I) for sc in shortcuts}
-    call = re.compile(r"([\w.]+)\.(sql|table)\s*\(")
+    call = re.compile(r"(?<![\w.])([\w.]+)\.(sql|table)\s*\(")
     out = []
     for path, data in sorted(files.items()):
         if not path.startswith("notebooks/") or not path.endswith(".ipynb"):

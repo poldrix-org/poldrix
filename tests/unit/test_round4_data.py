@@ -172,3 +172,13 @@ def test_excel_names_only_what_is_unmasked_for_the_person(web, monkeypatch):  # 
     assert "phone" in (now := web.get(url).text) and "email" not in now
     masks["phone"] = "null"
     assert "xl-private" not in web.get(url).text
+
+
+def test_a_link_to_visualize_makes_no_report(web):  # noqa: F811
+    made = lambda: db.q("select count(*) as n from reports where project_id=?", SALES)[0]["n"]               # noqa: E731
+    n, url = made(), f"{LH}/visualize?{FACT}"
+    r = web.get(url, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"{LH}?{FACT}" and made() == n
+    r = web.post(url, follow_redirects=False)                                                     # (the button)
+    assert r.status_code == 303 and "/report/" in r.headers["location"] and made() == n + 1
+    assert web.get(url, follow_redirects=False).headers["location"] == r.headers["location"] and made() == n + 1

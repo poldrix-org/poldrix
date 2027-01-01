@@ -82,7 +82,7 @@ def maintenance(now: float, mine: set[str]) -> list[dict]:
     nights: dict[str, list[dict]] = {}
     for j in db.q("select project_id, title, url, status, message, started from jobs where kind='maintenance' and who='schedule' and started > ? "
                   "order by started desc", now - 60 * DAY):
-        m = re.search(r"\((.+)\)$", j["title"] or "")
+        m = re.search(r"\((.+)\)$", (j["title"] or "")[:500])
         if m and m[1] in lakes and lakes[m[1]]["project_id"] == j["project_id"]:
             nights.setdefault(m[1], []).append(j)
     out, today = [], day(now)

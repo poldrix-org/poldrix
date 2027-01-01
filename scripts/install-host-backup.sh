@@ -53,17 +53,19 @@ KEY=${1:-}
 [ -z "$KEY" ] || [[ $KEY =~ ^[a-z0-9@.-]+\ [A-Za-z0-9+/=]+(\ [^[:cntrl:]]*)?$ ]] ||
   { echo "the backup server's key: one SSH public key on one line (ssh-ed25519 AAAA... comment)" >&2; exit 2; }
 AGE_PUB=${BACKUP_AGE_PUB:?BACKUP_AGE_PUB: the age public key of the backups (site.env)}
-to_host deploy/host/poldrix-backup.sh deploy/host/poldrix-backup-check.service deploy/host/poldrix-backup-check.timer /tmp/
-to_host "$AGE_PUB" /tmp/backup-age.pub
+NEW=$(new_dir_on_host)
+to_host deploy/host/poldrix-backup.sh deploy/host/poldrix-backup-check.service deploy/host/poldrix-backup-check.timer "$NEW/"
+to_host "$AGE_PUB" "$NEW/backup-age.pub"
 # (%q: the key's comment may hold any character, and the host's shell reads these as words, not as code)
-on_host "$(printf 'KEY=%q NAS_IP=%q' "$KEY" "$NAS_IP") bash -s" <<'REMOTE'
+on_host "$(printf 'KEY=%q NAS_IP=%q NEW=%q' "$KEY" "$NAS_IP" "$NEW") bash -s" <<'REMOTE'
 set -euo pipefail
-sudo install -m 755 /tmp/poldrix-backup.sh /usr/local/sbin/poldrix-backup
-sudo install -m 644 /tmp/poldrix-backup-check.service /tmp/poldrix-backup-check.timer /etc/systemd/system/
+trap 'rm -rf "$NEW"' EXIT
+sudo install -m 755 "$NEW"/poldrix-backup.sh /usr/local/sbin/poldrix-backup
+sudo install -m 644 "$NEW"/poldrix-backup-check.service "$NEW"/poldrix-backup-check.timer /etc/systemd/system/
 sudo install -d -m 700 /var/backups/poldrix
 # secrets in the backups are encrypted to the platform owner's age key: only its public half is here (docs/backup.md)
 command -v age >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq age >/dev/null
-sudo install -d -m 755 /etc/poldrix-backup && sudo install -m 644 /tmp/backup-age.pub /etc/poldrix-backup/age.pub
+sudo install -d -m 755 /etc/poldrix-backup && sudo install -m 644 "$NEW"/backup-age.pub /etc/poldrix-backup/age.pub
 id poldrixbackup >/dev/null 2>&1 || sudo useradd --system --create-home --shell /bin/bash poldrixbackup
 echo 'poldrixbackup ALL=(root) NOPASSWD: /usr/local/sbin/poldrix-backup *' | sudo tee /etc/sudoers.d/poldrix-backup >/dev/null
 sudo chmod 440 /etc/sudoers.d/poldrix-backup && sudo visudo -cf /etc/sudoers.d/poldrix-backup >/dev/null
@@ -74,6 +76,5 @@ if [ -n "$KEY" ]; then
   sudo chown poldrixbackup:poldrixbackup ~poldrixbackup/.ssh/authorized_keys && sudo chmod 600 ~poldrixbackup/.ssh/authorized_keys
 fi
 sudo systemctl daemon-reload && sudo systemctl enable --now poldrix-backup-check.timer >/dev/null 2>&1
-rm -f /tmp/poldrix-backup.sh /tmp/poldrix-backup-check.service /tmp/poldrix-backup-check.timer /tmp/backup-age.pub
 echo "installed; authorized key: $(sudo test -s ~poldrixbackup/.ssh/authorized_keys && echo yes || echo 'none yet')"
 REMOTE

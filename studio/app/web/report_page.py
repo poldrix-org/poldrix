@@ -879,9 +879,11 @@ async def internal_native_reports(request: Request):
 
 
 @router.get("/w/{pid}/lh/{catalog}/visualize", response_class=HTMLResponse)
+@router.post("/w/{pid}/lh/{catalog}/visualize", response_class=HTMLResponse)
 async def visualize(request: Request, pid: str, catalog: str, schema: str, table: str,
                     user: User = Depends(current_user)):
-    """Table -> native report chart builder (or Superset Explore when REPORTS_ENGINE=superset)."""
+    """Table -> native report chart builder (or Superset Explore when REPORTS_ENGINE=superset). Only the button (a POST)
+    makes a report: a link somebody else wrote opens the one there is, or the table."""
     from urllib.parse import quote as q
     ws = await _workspace(user, pid)
     if nr.use_native():
@@ -889,6 +891,8 @@ async def visualize(request: Request, pid: str, catalog: str, schema: str, table
         if can_write:
             title = f"{schema}.{table}"
             have = next((r for r in rpt.linked(pid) if r["title"].lower() == title.lower() and nr.is_native(r["dashboard_id"])), None)
+            if not have and request.method != "POST":
+                return RedirectResponse(f"/w/{pid}/lh/{catalog}?schema={q(schema)}&table={q(table)}", status_code=303)
             dash_id = have["dashboard_id"] if have else nr.create_report(pid, title, user)
             return RedirectResponse(f"/w/{pid}/report/{dash_id}?chart={q(f'{catalog}.{schema}.{table}')}", status_code=303)
     try:

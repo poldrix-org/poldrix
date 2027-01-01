@@ -1267,7 +1267,7 @@ def _check_copy_from_connection(pid, s, steps):
                 raise ApiError("Copy from an API: GET or POST.")
             if s.get("method") == "POST" and (s.get("body") or "").strip():
                 try:                                  # ({{ }} filled in at the run: checked with a stand-in)
-                    json.loads(re.sub(r"\{\{.*?\}\}", "0", s["body"]))
+                    json.loads(re.sub(r"\{\{(?:(?!\{\{).)*?\}\}", "0", s["body"]))
                 except ValueError as e:
                     raise ApiError(f"Copy from an API: the body isn't JSON ({e}).") from None
         elif ck == "sftp":                            # files of an SFTP server into Files or a table

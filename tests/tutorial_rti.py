@@ -113,7 +113,7 @@ WHERE rn = 1""")
     rows, err = c.superset_query(c.s, c.user, "SELECT 1 AS ok")
     check("Superset authorized", rows is not None, str(err))
     if title not in c.s.get(W).text:
-        r = c.s.get(f"{W}/lh/{LH}/visualize", params={"schema": "rt", "table": "bikes"})
+        r = c.s.post(f"{W}/lh/{LH}/visualize", params={"schema": "rt", "table": "bikes"}, headers={"Origin": STUDIO})
         m = re.search(r"datasource_id(?:=|%3D)(\d+)", r.text)
         check("dataset rt.bikes", bool(m), plain(r.text)[:300])
         ds = int(m.group(1))

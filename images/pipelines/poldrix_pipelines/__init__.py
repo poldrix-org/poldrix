@@ -1553,7 +1553,7 @@ def _run_notebook(context, config, token, i, step, label, item=None):
 
 # ── a failed cell, in one line ──────────────────────────────────────────────────────────────────────────────────────
 _CREDENTIALS = [
-    (re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/@'\"]+@", re.I), r"\1•••@"),                                       # user:password@host
+    (re.compile(r"(\b[a-z][a-z0-9+.-]{0,30}://)[^\s/@'\"]+@", re.I), r"\1•••@"),                                       # user:password@host
     (re.compile(r"\b(bearer|basic)\s+[\w.~+/=-]{8,}", re.I), r"\1 •••"),
     # key=…, "password": "…", ?sig=…: a name that says it's a credential, and its value
     (re.compile(r"""(?<![A-Za-z0-9])((?:[A-Za-z0-9]+[_-])*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|sig|signature|credentials?|auth(?:orization)?)["']?\s*[=:]\s*)"""

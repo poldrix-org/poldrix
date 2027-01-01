@@ -2,7 +2,7 @@
 <div class="page-head table-head">
   <div class="table-title">{{ icon(kind, 'lg') }}<h1>{{ schema }}.{{ table }} {{ mark_badges(mark_of(pid, 'table:' ~ catalog ~ '.' ~ schema ~ '.' ~ table)) }}{% if checks and checks.state in ('failing', 'broken', 'warning') %} <a class="badge gov-issue{{ ' bad' if checks.state == 'failing' }}" href="#quality" data-table-tab="quality">{{ checks.text }}</a>{% endif %}</h1></div>
   <div class="actions">
-    <a role="button" class="secondary" href="/w/{{ pid }}/lh/{{ catalog }}/visualize?schema={{ schema | urlencode }}&table={{ table | urlencode }}">Visualize</a>
+    <form method="post" action="/w/{{ pid }}/lh/{{ catalog }}/visualize?schema={{ schema | urlencode }}&table={{ table | urlencode }}" style="display:contents"><button class="secondary">Visualize</button></form>
     <a role="button" class="secondary" href="#" hx-get="/w/{{ pid }}/lh/{{ catalog }}/excel?schema={{ schema | urlencode }}&table={{ table | urlencode }}" hx-target="#pane" title="Its schema as an OData feed, for Excel and Power BI Desktop">Use in Excel</a>
     <details class="menu"><summary role="button" class="secondary">Analyze ▾</summary>
       <div class="menu-list" style="min-width:220px">

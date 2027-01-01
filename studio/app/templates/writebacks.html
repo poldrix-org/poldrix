@@ -17,14 +17,16 @@
 {% macro head(r) %}<b>{{ icon('app', 'sm') }} {{ r.action }}</b> in {{ caller() }}
   <span class="status {{ LOOK[r.status] }}">{{ LABEL[r.status] }}</span>{% endmacro %}
 {% macro body(r) %}  {% if r.note %}<p style="white-space:pre-wrap;margin:8px 0">{{ r.note }}</p>{% endif %}
+  {% if r['values'] is none %}<p style="margin:8px 0"><a href="/w/{{ P }}/writebacks?one={{ r.request_id }}">See its rows</a> <span class="muted">(on a page of their own: there are many)</span></p>{% else %}
   {% set columns = r['values'] | map('list') | sum(start=[]) | unique(case_sensitive=true) | list %}
   <details{% if r.status in ('waiting', 'unclear') %} open{% endif %} style="margin:8px 0"><summary>The rows</summary>
     <div class="table-wrap" style="max-height:360px;overflow:auto"><table><thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
       <tbody>{% for v in r['values'] %}<tr>{% for c in columns %}<td>{% if v[c] is not defined or v[c] is none %}<span class="muted">empty</span>{% else %}{{ v[c] }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
+  {% endif %}
   {% if r.error %}<p class="error" style="margin:6px 0 0">{{ r.error }}</p>{% endif %}
   {% if r.decided_by %}<p class="muted" style="margin:6px 0 0">{{ 'Rejected' if r.status == 'rejected' else 'Approved' }} by {{ r.decided_by }} {{ r.decided_at | rel }}{% if r.comment %}: “{{ r.comment }}”{% endif %}</p>
   {% elif r.status == 'rejected' %}<p class="muted" style="margin:6px 0 0">{{ r.comment }}</p>{% endif %}
-  {% if r.status in ('waiting', 'unclear') %}{% if not r.why_not %}<form method="post" action="/w/{{ P }}/writebacks/{{ r.request_id }}" style="margin-top:8px">
+  {% if r.status in ('waiting', 'unclear') %}{% if r['values'] is none %}{% elif not r.why_not %}<form method="post" action="/w/{{ P }}/writebacks/{{ r.request_id }}" style="margin-top:8px">
     <label>Comment <small class="muted">(optional)</small><input name="comment" maxlength="1000"></label>
     <button name="answer" value="approve">{{ 'Run it again' if r.status == 'unclear' else 'Approve' }}</button> <button name="answer" value="reject" class="danger">{{ 'Close it' if r.status == 'unclear' else 'Reject' }}</button>
   </form>{% else %}<p class="muted" style="margin:6px 0 0">{{ r.why_not }}</p>{% endif %}{% endif %}

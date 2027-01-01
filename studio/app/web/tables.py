@@ -366,11 +366,11 @@ async def table_quality_check(request: Request, pid: str, catalog: str, schema: 
         rows = {"error": str(e)}
     from .. import qualityexplain
     can_write = (await nbstore.access(user, pid))[1]
-    if not can_write:                      # (slices and the cached explanation were read with full rights: values a viewer's
+    if not can_write:                      # (slices were read with full rights: values a viewer's
         for h in full:                     #  rules may hide; a viewer sees the overall result and their own failing rows)
             h["slices"] = None
     return _part(request, "_quality_check.html", user, pid=pid, catalog=catalog, schema=schema, table=table, c=c, history=full, chosen=chosen,
-                 rows=rows, why=explained or (qualityexplain.cached(check) if chosen and not result and can_write else None), can_write=can_write)
+                 rows=rows, why=explained or (qualityexplain.cached(user, check) if chosen and not result and can_write else None), can_write=can_write)
 
 
 @router.post("/w/{pid}/lh/{catalog}/table/quality/accept-values", response_class=HTMLResponse)

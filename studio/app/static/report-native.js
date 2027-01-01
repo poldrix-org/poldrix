@@ -1972,7 +1972,7 @@
     if (p.label_colors && p.label_colors[name]) return p.label_colors[name];
     const rptCols = spec.settings && spec.settings.label_colors;
     if (rptCols && rptCols[name]) return rptCols[name];
-    const pal = palette();
+    const pal = palette(isDark() || p.canvas_theme === "obsidian");
     return pal[idx % pal.length];
   }
 
@@ -4188,7 +4188,7 @@
       list.append(bar);
     }
 
-    const pal = palette();
+    const pal = palette(isDark() || (((editState.originalChart || {}).params || {}).canvas_theme === "obsidian"));
     let dragFromIdx = -1;
     names.forEach((nm, idx) => {
       const sc = editState.seriesConfig[nm] || {};

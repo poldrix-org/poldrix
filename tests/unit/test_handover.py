@@ -309,3 +309,25 @@ def test_tables_are_ticked_or_typed_when_they_cant_be_listed(monkeypatch):
     page = show(["dbo.orders"])
     assert "<textarea" in page and "dbo.orders" in page and "type their names" in page
     db.x("delete from lakehouses where catalog='pick_lh'")
+
+
+def test_private_json_paths_and_locks_follow_the_table():
+    """Without its JSON paths, a column with an e-mail address and a phone number was suggested the e-mail mask."""
+    from app import history, privatedata, schemamove, tablebranch
+    for m in (history, privatedata, tablebranch):
+        m.init()
+    tables = {"private_json_paths": "column_name", "private_schema_seen": "columns_json", "period_locks": "tag", "iceberg_branches": "branch_name"}
+
+    def where(t):
+        return [r["catalog"] + "." + r["schema_name"] for r in db.q(f"select * from {t} where table_name='moving'")]
+    for renamed in (False, True):
+        for t, col in tables.items():
+            db.x(f"delete from {t} where table_name='moving'")
+            db.x(f"insert into {t} (catalog, schema_name, table_name, {col}) values ('a','s','moving','x')")
+        handover._rekey(("a", "s", "moving"), ("b", "s2", "moving"), "sales", renamed=renamed)
+        assert where("private_json_paths") == where("private_schema_seen") == ["b.s2"]
+        # a copy starts with a history of its own: no snapshot of the old table is locked or branched there
+        assert where("period_locks") == where("iceberg_branches") == (["b.s2"] if renamed else ["a.s"])
+    assert schemamove.handover_rows(("b", "s2", "moving")) and not schemamove.handover_rows(("a", "s", "moving"))
+    for t in tables:
+        db.x(f"delete from {t} where table_name='moving'")

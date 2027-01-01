@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 
 MISSING = "not known"
@@ -23,17 +24,28 @@ _facts: dict = {}
 _last: dict = {}                                           # the run being recorded: {"client", "id"}
 _said: list = []
 _pool = None
+_tagging = threading.Lock()                                # (two look-ups at once: the later list is the one that stays)
 
 
 # ── noticed while the notebook works ──────────────────────────────────────────────────────────────────────────────────
-def table_read(name: str):
+def run_now() -> str | None:
+    """The run this thread is in, when it's the one being recorded. MLflow knows it per thread: a look-up in the background
+    is told."""
+    def now():
+        import mlflow
+        run = mlflow.active_run()
+        return run.info.run_id if run and run.info.run_id == _last.get("id") else None
+    return _quietly(now) if _last else None
+
+
+def table_read(name: str, run: str | None = None):
     """poldrix._read: a table was read. During a run, the run hears of a table that's new at once (one read over and over in a
     loop isn't looked up each time)."""
     new = name not in _seen
     if len(_seen) < 500 or name in _seen:
         _seen[name] = time.time()
     if _last and new:
-        _quietly(_tables_again)
+        _quietly(_tables_again, run)
 
 
 def ai_used(function: str, options: dict):
@@ -76,12 +88,13 @@ _known: dict = {}                                          # (table, read at) ->
 
 def tables() -> list[dict]:
     import poldrix
-    for t in list(poldrix._pending):                       # (lh.sql reads still being looked up)
+    waiting = list(poldrix._pending)                       # (lh.sql reads still being looked up; one of them doesn't wait for itself)
+    for t in waiting if threading.current_thread() not in waiting else ():
         t.join(3)
     out = []
     quiet, poldrix._quiet[0] = poldrix._quiet[0], True     # (looking a snapshot up isn't a read)
     try:
-        for name, at in sorted(_seen.items(), key=lambda x: -x[1])[:MOST]:
+        for name, at in sorted(list(_seen.items()), key=lambda x: -x[1])[:MOST]:
             if (name, at) not in _known:
                 try:
                     _known[name, at] = _snapshot(name, at)
@@ -145,13 +158,15 @@ def _set(client, run_id: str, values: dict):
     client.log_batch(run_id, tags=[RunTag(k, str(v)) for k, v in values.items()])
 
 
-def _tables_again():
-    """A table read, or a prompt loaded, while the run is going."""
-    import mlflow
-    run = mlflow.active_run()
-    if run is None or run.info.run_id != _last.get("id"):
+def _tables_again(run: str | None = None):
+    """A table read, or a prompt loaded, while the run is going. run: the one it was in, if another thread asks (it may have
+    ended by now: its tags can still be set)."""
+    run = run or run_now()
+    if not run:
         return
-    _set(_last["client"], _last["id"], {"poldrix.tables": _fit(tables()), **({"poldrix.prompts": _fit(_prompts)} if _prompts else {})})
+    tables()                                               # (waits for look-ups: before the lock, which they need too)
+    with _tagging:
+        _set(_last["client"], run, {"poldrix.tables": _fit(tables()), **({"poldrix.prompts": _fit(_prompts)} if _prompts else {})})
 
 
 def record(client, run_id: str):

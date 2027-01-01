@@ -500,6 +500,7 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
         ol_by_src.setdefault(e["src_table"], []).append(e)
     downstream_unparsed: list[dict] = []
     seen_ol: set[str] = set(impacted_cols) | whole_tables
+    reached: set[str] = set()                              # written from an affected table: which columns isn't known, so all of it
     tq: deque[tuple[str, int]] = deque((t, 0) for t in list(seen_ol))
     while tq:
         ct, d = tq.popleft()
@@ -509,6 +510,16 @@ def impact(target: str, *, max_depth: int = 10, allowed_projects: set[str] | Non
         for e in [*(ol_by_src.get(ct) or []), *({"dst_table": u["view"], "via": "lake view (its SQL couldn't be read)"} for u in unread if word in u["words"])]:
             dt = e["dst_table"]
             if dt not in seen_ol:
+                seen_ol.add(dt)
+                whole_tables.add(dt)
+                reached.add(dt)
+                if dt not in parsed_dsts:
+                    downstream_unparsed.append({"table": dt, "via": e["via"], "hop": d + 1})
+                tq.append((dt, d + 1))
+        for e in (by_src.get(ct) or []) if ct in reached else []:       # (the lake views that read such a table)
+            dt = e["dst_table"]
+            if dt not in reached and dt != table:
+                reached.add(dt)
                 seen_ol.add(dt)
                 whole_tables.add(dt)
                 if dt not in parsed_dsts:

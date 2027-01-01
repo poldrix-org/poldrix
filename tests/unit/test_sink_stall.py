@@ -7,7 +7,7 @@ from app import datagov, realtime as rt
 
 def test_stalled_needs_failures_and_no_commits():
     now = 10_000.0
-    fails = ['{"sinkFail": {"sinkName": "s_to_events_t", "error": "schema evolution not supported"}}']
+    fails = [('{"sinkFail": {"sinkName": "s_to_events_t", "error": "schema evolution not supported"}}', now - 120)]
     assert rt.stalled("s_to_events_t", fails, now - rt.STALL_AFTER - 1, now)
     assert rt.stalled("s_to_events_t", fails, None, now)
     assert not rt.stalled("s_to_events_t", fails, now - 60, now)            # failed, but commits again (credentials renewed)
@@ -23,11 +23,30 @@ def test_a_failure_is_remembered_until_the_sink_commits(monkeypatch):
     """RisingWave tells of a commit it keeps retrying about once an hour: a round without a new failure isn't a recovery."""
     fresh(monkeypatch)
     now, commit = 100_000.0, 95_000.0
-    assert rt.stalled("s", ["s failed"], commit, now)
+    assert rt.stalled("s", [("s failed", now)], commit, now)
     assert rt.stalled("s", [], commit, now + 1800)
     assert not rt.stalled("s", [], now + 1900, now + 3600)                  # it wrote again
     assert not rt.stalled("s", [], now + 1900, now + 9000)                  # and stays fine while no events come
-    assert rt.stalled("s", ["s failed"], commit, now) and not rt.stalled("s", [], commit, now + rt.FAIL_KEPT + 1)
+    assert rt.stalled("s", [("s failed", now)], commit, now) and not rt.stalled("s", [], commit, now + rt.FAIL_KEPT + 1)
+
+
+def test_a_failure_the_sink_got_over_is_no_alert(monkeypatch):
+    """It failed once and committed again; the event log tells of that failure for another half hour."""
+    fresh(monkeypatch)
+    noon = 100_000.0
+    failed, committed = [("s failed", noon)], noon + 300
+    for minutes in (6, 20, 34):
+        assert not rt.stalled("s", failed, committed, noon + minutes * 60)
+    assert not rt.stalled("s", [], committed, noon + 40 * 60) and not rt.stalled("s", [], committed, noon + 90 * 60)
+
+
+def test_the_time_of_a_failure_is_the_event_logs(monkeypatch):
+    from decimal import Decimal
+    async def root(db, statements, last):
+        assert "extract(epoch FROM timestamp)" in statements[0]
+        return "SELECT", [("s failed", Decimal("1798835177.5")), (None, Decimal("1"))]
+    monkeypatch.setattr(rt, "_root", root)
+    assert asyncio.run(rt.failing_sinks()) == [("s failed", 1798835177.5)]
 
 
 LOST = ('TrinoExternalError(type=EXTERNAL, name=ICEBERG_MISSING_METADATA, message="Metadata not found in metadata location '
@@ -44,8 +63,8 @@ def test_a_table_that_lost_a_file_is_told_at_once(monkeypatch):
 def test_an_unreadable_last_commit_is_told_once_it_lasts(monkeypatch):
     fresh(monkeypatch)
     ask = lambda fails, now: rt.sink_problem("s", "lh.e.t", "p", fails, None, "connection refused", now)  # noqa: E731
-    assert ask(["s failed"], 1000.0) is None                                 # the engine may just be starting
-    assert "connection refused" in ask(["s failed"], 1000.0 + rt.STALL_AFTER + 1)
+    assert ask([("s failed", 990.0)], 1000.0) is None                                 # the engine may just be starting
+    assert "connection refused" in ask([("s failed", 2000.0)], 1000.0 + rt.STALL_AFTER + 1)
     fresh(monkeypatch)
     assert ask([], 1000.0) is None and ask([], 1000.0 + 9 * rt.STALL_AFTER) is None               # the sink itself doesn't fail
 

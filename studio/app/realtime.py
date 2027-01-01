@@ -909,23 +909,24 @@ STALL_AFTER = 1800              # failing, and nothing committed for 30 minutes:
 STALLED: dict[str, str] = {}    # sink → what's wrong (platformalerts mails the platform admins)
 
 
-async def failing_sinks(seconds: int = STALL_AFTER + 300) -> list[str]:
-    """The texts of RisingWave's sink failures of the last `seconds` (the whole cluster's event log, as root)."""
-    res = await _root("dev", [f"SELECT CAST(info AS varchar) FROM rw_catalog.rw_event_logs WHERE event_type = 'SINK_FAIL' "
+async def failing_sinks(seconds: int = STALL_AFTER + 300) -> list[tuple[str, float]]:
+    """(text, when) of RisingWave's sink failures of the last `seconds` (the whole cluster's event log, as root)."""
+    res = await _root("dev", [f"SELECT CAST(info AS varchar), extract(epoch FROM timestamp) FROM rw_catalog.rw_event_logs WHERE event_type = 'SINK_FAIL' "
                               f"AND timestamp > now() - INTERVAL '{int(seconds)} seconds'"], True)
-    return [t for (t,) in (res[1] if res else []) if t]
+    return [(t, float(at)) for t, at in (res[1] if res else []) if t]
 
 
-FAILED: dict[str, float] = {}   # sink → when it was last seen failing (RisingWave tells of a commit it keeps retrying about hourly)
+FAILED: dict[str, float] = {}   # sink → when it last failed (RisingWave tells of a commit it keeps retrying about hourly)
 UNREAD: dict[str, float] = {}   # sink → since when its table's last commit can't be read
 FAIL_KEPT = 3 * 3600
 LOST_FILE = ("ICEBERG_MISSING_METADATA", "Failed to get status for file", "Metadata not found in metadata location", "ICEBERG_INVALID_METADATA")
 
 
-def stalled(sink: str, fails: list[str], last_commit: float | None, now: float) -> bool:
+def stalled(sink: str, fails: list[tuple[str, float]], last_commit: float | None, now: float) -> bool:
     """A sink is stalled when it failed lately (and hasn't committed since) and its table has taken nothing for STALL_AFTER seconds."""
-    if any(sink in f for f in fails):
-        FAILED[sink] = now
+    at = [when for text, when in fails if sink in text]
+    if at:                                       # (when it failed, not when we looked: it may have committed since)
+        FAILED[sink] = max(*at, FAILED.get(sink, 0))
     failed = FAILED.get(sink)
     if failed is None or now - failed > FAIL_KEPT or (last_commit is not None and last_commit >= failed):
         FAILED.pop(sink, None)
@@ -933,7 +934,7 @@ def stalled(sink: str, fails: list[str], last_commit: float | None, now: float) 
     return last_commit is None or now - last_commit > STALL_AFTER
 
 
-def sink_problem(sink: str, table: str, pid: str, fails: list[str], last_commit: float | None, error: str, now: float) -> str | None:
+def sink_problem(sink: str, table: str, pid: str, fails: list[tuple[str, float]], last_commit: float | None, error: str, now: float) -> str | None:
     """What's wrong with a sink, for the platform admins; None: nothing known. error: why the table's last commit couldn't be
     read ("" when it could). A table that lost a file is told at once: nobody can read it, and nothing can be written to it.
     Any other error (the SQL engine is away) counts as not known, until it has lasted STALL_AFTER while the sink fails."""
@@ -960,7 +961,7 @@ def _opt(definition: str, key: str) -> str | None:
     return m.group(1) if m else None
 
 
-async def maintain_workspace(pid, fails: list[str] | None = None) -> list[str]:
+async def maintain_workspace(pid, fails: list[tuple[str, float]] | None = None) -> list[str]:
     """Bring old sinks up to SINK_UPKEEP and compact the Iceberg tables they write (as the
     workspace identity, so lakehouse permissions apply). Returns the tables compacted."""
     from . import pipelines, services

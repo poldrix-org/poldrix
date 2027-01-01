@@ -172,6 +172,33 @@ def environment(workspace: str | None = None, name: str | None = None):
     print("installed:", ", ".join(l.strip() for l in r.text.splitlines() if l.strip() and not l.startswith("#")))
 
 
+_env_held: dict = {}                                       # an environment's copy → its lock, held until this kernel ends
+
+
+def _env_hold(site):
+    """This kernel uses this copy of an environment (or is about to make it): another notebook doesn't clear it away."""
+    import fcntl
+    if site not in _env_held:
+        f = open(site.parent / f".{site.name}.lock", "w")
+        fcntl.flock(f, fcntl.LOCK_SH)
+        _env_held[site] = f
+
+
+def _env_clear(root, keep):
+    """The copies of an environment's other versions, except the ones a running notebook still imports from."""
+    import fcntl
+    import shutil
+    for old in root.iterdir():
+        if old == keep or old in _env_held or old.name.startswith("."):
+            continue
+        with open(root / f".{old.name}.lock", "w") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                continue
+            shutil.rmtree(old, ignore_errors=True)
+
+
 def _named_environment(workspace: str | None, name: str):
     """Put a named environment first on this kernel's path. Kept in the home folder: installed once per set of versions."""
     import importlib
@@ -204,6 +231,8 @@ def _named_environment(workspace: str | None, name: str):
     root.mkdir(parents=True, exist_ok=True)
     had = envs.usable(req, lock)
     site = root / envs.key(lock) if had else None
+    if site:
+        _env_hold(site)
     if site is None or not site.is_dir():
         print(f"environment {name}: installing " + ("its locked versions" if had else "and locking the versions") + " …", flush=True)
         work = Path(tempfile.mkdtemp(prefix=".new-", dir=root))
@@ -220,13 +249,12 @@ def _named_environment(workspace: str | None, name: str):
                 if r.status_code >= 300:
                     print(f"(the versions weren't locked for the others: {r.status_code}; a contributor's notebook or a pipeline run does that)")
                 site = root / envs.key(lock)
+                _env_hold(site)
             if not site.is_dir():
                 os.replace(work / "site", site)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        for old in root.iterdir():                             # (earlier versions' copies)
-            if old != site and not old.name.startswith(".new-"):
-                shutil.rmtree(old, ignore_errors=True)
+        _env_clear(root, site)
     here = {p.name.removesuffix(".py") for p in site.iterdir()}
     stale = sorted(m for m, mod in list(sys.modules.items()) if m in here and not str(getattr(mod, "__file__", "") or "").startswith(str(site)))
     sys.path.insert(0, str(site))
@@ -861,7 +889,17 @@ def _committed(write, tries: int = 4):
             time.sleep(0.5 * (i + 1))
 
 
-_quiet: list = [0]
+class _Quiet(threading.local):                             # (per thread: a look-up in the background doesn't hide this thread's reads)
+    n = 0
+
+    def __getitem__(self, _):
+        return self.n
+
+    def __setitem__(self, _, n):
+        self.n = n
+
+
+_quiet = _Quiet()
 
 
 class _no_lineage:
@@ -1059,7 +1097,8 @@ _patched: list = []
 _ol_key: dict = {}
 
 
-def _read(ns: str, name: str):
+def _read(ns: str, name: str, run: str | None = None):
+    """run: the MLflow run it was read in, when this isn't the thread that read it."""
     if _quiet[0]:
         return
     if (ns, name) not in _reads:
@@ -1067,7 +1106,7 @@ def _read(ns: str, name: str):
     if ns == "poldrix":
         try:
             import poldrix_runrecord
-            poldrix_runrecord.table_read(name)
+            poldrix_runrecord.table_read(name, run)
         except Exception:                  # noqa: BLE001 — (for a run's record only: a read never fails over it)
             pass
 
@@ -1076,7 +1115,9 @@ def _sql_read(query_id: str | None):
     """The tables an lh.sql query read (Trino's query info), looked up in the background."""
     if not query_id:
         return
-    tok = token()
+    tok, run = token(), None
+    if "poldrix_runrecord" in sys.modules:
+        run = sys.modules["poldrix_runrecord"].run_now()
 
     def look():
         try:
@@ -1085,12 +1126,12 @@ def _sql_read(query_id: str | None):
             if j.get("output"):                  # a write: Trino reported it itself
                 return
             for i in j.get("inputs") or []:
-                _read("poldrix", f'{i["catalogName"]}.{i["schema"]}.{i["table"]}')
+                _read("poldrix", f'{i["catalogName"]}.{i["schema"]}.{i["table"]}', run)
         except Exception:
             pass
     t = threading.Thread(target=look, daemon=True)
-    t.start()
     _pending.append(t)
+    t.start()
 
 
 def _table_name(tbl) -> str | None:

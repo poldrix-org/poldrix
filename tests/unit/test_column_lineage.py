@@ -261,3 +261,13 @@ def test_mcp_and_cli_impact_commands(lineage_graph, monkeypatch, capsys):
 
     assert cli.main(["impact", "sales.bronze.orders.unused_note", "--fail-on-any"]) == 0
     assert "No downstream consumers" in capsys.readouterr().out
+
+
+def test_impact_goes_on_through_the_views_of_a_table_a_notebook_wrote(lineage_graph):
+    """staging.orders -(notebook)-> bronze.orders -(lake views)-> gold.rev_summary, which a certified model reads."""
+    db.x("insert into lineage_writes (out_catalog, out_schema, out_table, src_kind, src, via_kind, via, who, engine, last_seen, runs) "
+         "values (?,?,?,?,?,?,?,?,?,?,?)", "sales", "bronze", "orders", "table", "sales.staging.orders", "notebook", "shared/load.ipynb", "ml", "pyiceberg", 1.0, 1)
+    rep = cl.impact("sales.staging.orders.amount")
+    hops = {d["table"]: d["hop"] for d in rep["downstream_tables_unparsed"]}
+    assert hops["sales.bronze.orders"] == 1 and hops["sales.silver.orders_clean"] == 2 and hops["sales.gold.rev_summary"] == 3
+    assert rep["severity"] == "breaking" and any(s["certified"] for s in rep["semantic_models"]) and rep["data_products"]

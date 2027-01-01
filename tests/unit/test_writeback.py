@@ -337,3 +337,21 @@ def test_who_asked_confirms_only_while_the_rules_and_their_role_still_allow_it(w
     assert ws.calls == [] and say("dave", first)["status"] == "done"
     define(ws, approval=False)
     assert say("bob", second)["status"] == "done"
+
+
+def test_a_workspace_deleted_for_good_takes_the_rows_people_sent_along(ws):
+    def add(pid, app_id):
+        db.x("insert into app_writebacks (app_id, project_id, name, kind, target_id, max_rows) values (?,?,?,?,?,?)", app_id, pid, "w", "function", 1, 10)
+        db.x("insert into app_writeback_requests (writeback_id, app_id, project_id, action, idempotency_key, sha256, rows, row_count, status, fingerprint, asked_by, "
+             "asked_sub, asked_at) values (1,?,?,'w','k','s','[{\"name\": \"A Customer\"}]',1,'done','f','ann','a',1.0)", app_id, pid)
+    other = db.x("insert into apps (project_id, name, code, updated_by, updated_at) values ('elsewhere','x','x','ann',1.0)")
+    add(PID, ws.app)
+    add("elsewhere", other)
+    add("purged earlier", 987654)
+    left = lambda: [{r["project_id"] for r in db.q(f"select project_id from {t}")} for t in ("app_writebacks", "app_writeback_requests")]  # noqa: E731
+    wb.init()                                          # (an upgrade: what an earlier version left behind goes)
+    assert left() == [{PID, "elsewhere"}] * 2
+    asyncio.run(apps.forget_workspace(PID))
+    assert left() == [{"elsewhere"}] * 2
+    db.x("delete from apps where id=?", other)
+    wb.init()

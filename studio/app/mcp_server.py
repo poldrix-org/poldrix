@@ -4191,6 +4191,10 @@ STEP_HELP = """Steps (run in order, as the workspace identity):
   files, into a table, append or upsert); outputs files
   "leading_zeros": "number": CSV values written with leading zeros (01, 0042) are read as numbers; default: those columns stay
   text (codes such as postcodes). A table that exists keeps its column types. Also on an SFTP copy into a table.
+  "file_options": {"delimiter": "|" or "tab", "quote": "'", "comment": "#", "skip_rows": 2, "null": "-" or ["-", "NA"], "all_text": true,
+  "header": false, "encoding": "latin-1", "file": "*.csv"}: how CSV files are written, each only when it differs (URL, Files or SFTP, into a
+  table). A .gz or .zip is unpacked by itself; "file" picks from a .zip with several (a wildcard: all that match, same columns)
+  "headers": {"User-Agent": "our-team"}: request headers of a copy from a URL (no credentials: those go in a REST connection)
 - {"kind": "refresh", "lakehouse": "<lh>", "target": "<schema>.<lake view>"}  (target empty: every materialized lake view)
 - {"kind": "dataflow", "target": "<dataflow name or id>"}  (Fabric's Dataflow activity: runs the dataflow's steps inside this run and waits; outputs ran)
 - {"kind": "semantic", "target": "<semantic model name or id>"}  (Fabric's Semantic model refresh: publishes the model again where it was last

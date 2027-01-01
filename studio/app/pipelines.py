@@ -429,7 +429,7 @@ MAX_DEPTH = 5                           # pipelines running pipelines
 INNER_KINDS = ("notebook", "sql", "script", "copy", "web", "lookup", "set", "wait", "fail", "refresh", "email", "pipeline", "function", "quality", "delete", "eventhouse",
                "dataflow", "semantic")   # inside a For each
 INNER_KEYS = ("kind", "name", "notebook", "lakehouse", "sql", "script", "source_url", "target", "mode", "connection",
-              "parameters", "retries", "retry_wait", "timeout", "method", "headers", "body", "variable", "value", "keys", "to", "subject", "watermark", "deleted", "leading_zeros", "idempotent", "environment")
+              "parameters", "retries", "retry_wait", "timeout", "method", "headers", "body", "variable", "value", "keys", "to", "subject", "watermark", "deleted", "leading_zeros", "file_options", "idempotent", "environment")
 CONDITIONS = ("success", "failure", "completion", "true", "false")
 
 
@@ -632,6 +632,10 @@ def _normalize(s: dict, label: str):
         s["parameters"] = parameters_json(s["parameters"])
     if s.get("kind") == "copy" and s.get("parameters"):
         s["parameters"] = json.dumps(rest_options(s["parameters"]))   # (a REST copy's options; checked again, stored as JSON)
+    if s.get("kind") == "copy":
+        for k in ("file_options", "headers"):
+            if isinstance(s.get(k), dict):
+                s[k] = json.dumps(s[k]) if s[k] else ""
     if s.get("kind") == "ai":
         from . import aitransform
         s["parameters"] = json.dumps(aitransform.options(s.get("parameters"), s.get("mode") or ""))
@@ -1285,7 +1289,64 @@ def _check_copy_from_connection(pid, s, steps):
                 raise ApiError("Copy target as <schema>.<table>.")
 
 
+FILE_OPTIONS = {"delimiter": "the character between values (tab: \"tab\")", "quote": "the character around values", "comment": "the character that starts a comment line",
+                "skip_rows": "lines to leave out at the top", "null": "what stands for no value", "all_text": "every column as text",
+                "header": "false: the first line is data", "encoding": "utf-8, latin-1 or utf-16", "file": "which file of a .zip (wildcards: several)"}
+SECRET_HEADERS = re.compile(r"authorization|cookie|token|secret|password|api.?key|^x-.*key$", re.I)
+
+
+def _check_file_options(s) -> None:
+    """A Copy's file_options: how the files of a URL, of Files or of an SFTP server are written."""
+    try:
+        o = json.loads(s["file_options"])
+    except ValueError:
+        o = None
+    if not isinstance(o, dict):
+        raise ApiError('Copy: file_options is a JSON object, e.g. {"delimiter": "tab", "comment": "#"}.')
+    if unknown := sorted(set(o) - set(FILE_OPTIONS)):
+        raise ApiError(f"Copy: no file option {', '.join(unknown)}. There are: " + "; ".join(f"{k} ({v})" for k, v in FILE_OPTIONS.items()) + ".")
+    one = lambda v: isinstance(v, str) and len(v) == 1 and v not in "\r\n"           # noqa: E731
+    if "delimiter" in o and not (one(o["delimiter"]) or o["delimiter"] in ("tab", "\\t")):
+        raise ApiError('Copy: the delimiter is one character, or "tab".')
+    if "quote" in o and not (o["quote"] == "" or one(o["quote"])):
+        raise ApiError("Copy: the quote is one character, or empty for none.")
+    if "comment" in o and not one(o["comment"]):
+        raise ApiError("Copy: a comment line starts with one character, e.g. #.")
+    if "skip_rows" in o and (type(o["skip_rows"]) is not int or not 0 <= o["skip_rows"] <= 10_000):
+        raise ApiError("Copy: skip_rows is a number of lines, 0 to 10,000.")
+    nulls = [o["null"]] if isinstance(o.get("null"), str) else o.get("null", [])
+    if not isinstance(nulls, list) or len(nulls) > 10 or not all(isinstance(x, str) and len(x) <= 50 for x in nulls):
+        raise ApiError('Copy: null is a text, or a list of up to 10, e.g. ["-", "NA"].')
+    for k in ("all_text", "header"):
+        if k in o and not isinstance(o[k], bool):
+            raise ApiError(f"Copy: {k} is true or false.")
+    if o.get("encoding", "utf-8") not in ("utf-8", "latin-1", "utf-16"):
+        raise ApiError("Copy: the encoding is utf-8, latin-1 or utf-16.")
+    if "file" in o and not (isinstance(o["file"], str) and 0 < len(o["file"]) <= 300):
+        raise ApiError("Copy: file is a file's name in the .zip, or a wildcard such as *.csv.")
+
+
+def _check_copy_headers(s) -> None:
+    if s.get("connection"):
+        raise ApiError("Copy: request headers are for copies from a URL; a connection has its own.")
+    try:
+        h = json.loads(s["headers"])
+    except ValueError:
+        h = None
+    if not isinstance(h, dict) or not all(isinstance(v, str) and "\n" not in v + k and "\r" not in v + k for k, v in h.items()):
+        raise ApiError('Copy: request headers as a JSON object of texts, e.g. {"User-Agent": "our-team"}.')
+    if bad := [k for k in h if SECRET_HEADERS.search(k)]:
+        raise ApiError(f"Copy: {', '.join(bad)} holds a credential, and anyone who may edit the pipeline would see it: make a REST API "
+                       "connection with it and copy from that.")
+
+
 def _check_copy_options(pid, s, steps):
+    if s.get("headers"):
+        _check_copy_headers(s)
+    if s.get("file_options"):
+        if s.get("connection") and _conn_kind(pid, s["connection"], shared=True) != "sftp" or s.get("target", "").startswith("Files/"):
+            raise ApiError("Copy: file_options are for files (a URL, Files or SFTP) loaded into a table.")
+        _check_file_options(s)
     if s.get("parameters") and not (s.get("connection") and _conn_kind(pid, s["connection"], shared=True) == "rest"):
         raise ApiError("Copy: options (parameters) are for copies from an API only.")
 
@@ -1665,7 +1726,7 @@ def all_specs():
 # an alert's actions on save).
 STEP_KEYS = ("kind", "notebook", "lakehouse", "sql", "script", "source_url", "target", "mode", "connection", "parameters",
              "retries", "retry_wait", "timeout", "method", "headers", "body", "name", "variable", "value", "after", "condition",
-             "items", "on_error", "inner", "keys", "to", "subject", "actions", "cases", "tries", "at_once", "watermark", "deleted", "leading_zeros", "tables", "idempotent", "environment")
+             "items", "on_error", "inner", "keys", "to", "subject", "actions", "cases", "tries", "at_once", "watermark", "deleted", "leading_zeros", "file_options", "tables", "idempotent", "environment")
 
 
 # ── launching ───────────────────────────────────────────────────────────
@@ -1673,7 +1734,7 @@ LAUNCH_KEYS = ("notebook", "lakehouse", "sql", "script", "source_url", "target",
                "method", "headers", "body", "variable", "value", "condition", "items", "on_error", "keys", "to", "subject", "actions", "cases", "tries", "at_once", "watermark", "deleted")
 
 
-LAUNCH_IF_SET = ("leading_zeros", "tables", "environment")      # (sent only when set, like idempotent: a runner older than the setting doesn't know it)
+LAUNCH_IF_SET = ("leading_zeros", "file_options", "tables", "environment")      # (sent only when set, like idempotent: a runner older than the setting doesn't know it)
 
 
 def _launch_step(s: dict, name: str) -> dict:

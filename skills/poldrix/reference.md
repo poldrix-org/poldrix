@@ -174,6 +174,9 @@ Steps (JSON objects):
 - Leading zeros: a Copy of CSV into a table (URL, Files or SFTP) keeps columns whose values are written with leading zeros
   (01234) as text; `"leading_zeros": "number"` reads them as numbers (zero-padded numbers, as Fabric does). Same choice
   as load_file_to_table's `leading_zeros`.
+- Messy files: a Copy unpacks `.gz` and `.zip` by itself; `"file_options"` says how a CSV is written (`delimiter`, `quote`,
+  `comment`, `skip_rows`, `null`, `all_text`, `header`, `encoding`, and `file` to pick from a `.zip`), `"headers"` sends
+  request headers with a URL (a `User-Agent`; credentials go in a REST connection). Try these before a notebook.
 - Retries: transient eventhouse/Trino errors are retried by the run for reads and deletes; mark an INSERT/UPDATE/MERGE step
   `"idempotent": true` when running it twice is harmless, so it's retried too.
 - Changing one step of a long pipeline: `update_pipeline(step_ops=[{"op": "move", "step": "x", "before": "y"}])` (also

@@ -643,6 +643,37 @@
             field("Stop after", inp("max_pages", "1000", "Stop after pages", true), "pages (default 1,000)")) : null,
           note("Records become rows: nested fields as a_b columns, lists as JSON text. At most 500,000 records a run.")];
       };
+  // How the files of a copy are written (file_options) and the headers a URL is asked with: closed unless one is set.
+  const openFileOptions = new WeakSet();
+  function fileOptions(s, table, url) {
+    let o = {}, h = s.headers || "";
+    try { o = JSON.parse(s.file_options || "{}"); } catch (e) { o = {}; }
+    if (typeof s.file_options === "object" && s.file_options) o = {...s.file_options};
+    if (typeof h === "object") h = JSON.stringify(h);
+    const put = (k, v) => { if (v === "" || v === undefined || v === null) delete o[k]; else o[k] = v; if (Object.keys(o).length) s.file_options = JSON.stringify(o); else delete s.file_options; };
+    const box = (k, ph, label, read) => { const e = el("input", {placeholder: ph, "aria-label": label, class: "code", spellcheck: "false"});
+      e.value = o[k] === undefined ? "" : Array.isArray(o[k]) ? o[k].join(", ") : String(o[k]); e.addEventListener("input", () => put(k, read ? read(e.value) : e.value)); return e; };
+    const tick = (k, when, label) => { const e = el("input", {type: "checkbox"}); e.checked = k === "header" ? o.header !== false : !!o[k];
+      e.addEventListener("change", () => put(k, e.checked === when ? when : undefined)); return el("label", {class: "check"}, e, " " + label); };
+    const heads = el("input", {placeholder: '{"User-Agent": "our-team"}', "aria-label": "Request headers", class: "code", spellcheck: "false"});
+    heads.value = h; heads.addEventListener("input", () => { if (heads.value.trim()) s.headers = heads.value.trim(); else delete s.headers; });
+    const enc = el("select", {"aria-label": "Encoding"}, ...[["", "UTF-8"], ["latin-1", "Latin-1 (Windows, older files)"], ["utf-16", "UTF-16"]].map(([v, l]) => { const x = el("option", {value: v}, l); x.selected = (o.encoding || "") === v; return x; }));
+    enc.addEventListener("change", () => put("encoding", enc.value));
+    const d = el("details", {class: "pe-fileopts"}, el("summary", {}, table ? "File format and request" : "Request"),
+      ...(table ? [
+        field("Separator", box("delimiter", ", (or tab)", "Separator", (v) => v.length > 1 ? v.trim() : v)),
+        field("Comment lines start with", box("comment", "#", "Comment lines start with", (v) => v.trim()), "column names on such a first line are still used"),
+        field("Lines to skip at the top", box("skip_rows", "0", "Lines to skip at the top", (v) => /^\d+$/.test(v.trim()) ? Number(v.trim()) || "" : v.trim())),
+        field("Written for no value", box("null", "-, NA", "Written for no value", (v) => { const l = v.split(",").map((x) => x.trim()).filter(Boolean); return l.length > 1 ? l : l[0] || ""; })),
+        field("File in a .zip", box("file", "*.csv", "File in a .zip", (v) => v.trim()), "only when it holds several"),
+        field("Encoding", enc),
+        tick("header", false, "The first line has the column names"), tick("all_text", true, "Keep every column as text")] : []),
+      ...(url ? [field("Request headers", heads, "some public sources ask for a User-Agent; credentials go in an API connection")] : []),
+      table ? note(".gz and .zip files are unpacked by themselves.") : null);
+    d.open = !!(s.file_options || s.headers) || openFileOptions.has(s);
+    d.addEventListener("toggle", () => { if (d.open) openFileOptions.add(s); else openFileOptions.delete(s); });
+    return d;
+  }
       const sftpSource = (s) => [field("Connection", el("span", {class: "pe-with"}, choose(s.connection, opts(SFTP), (v) => { s.connection = v; render(); }), open(`${D.base}/connections`, "Manage"))),
         field("Path", text("source_url", s, {tpl: "text", label: "Path on the server", placeholder: "/outgoing/*.csv", attrs: {required: true}}), "one file, or a wildcard in one folder (*.csv, orders-*.parquet)")];
       const src = srcOf(s), filesOk = src === "url" || src === "sftp";
@@ -658,7 +689,8 @@
           segmented(src, [["url", "URL"], ["db", "Database"], ["api", "API"], ["sftp", "SFTP"]], (v) => {
             const pick = {db: DB, api: API, sftp: SFTP}[v];
             chosenSrc.set(s, v);
-            delete s.watermark; delete s.deleted; if (v === "db" || v === "api") delete s.leading_zeros;
+            delete s.watermark; delete s.deleted; if (v === "db" || v === "api") { delete s.leading_zeros; delete s.file_options; }
+            if (v !== "url") delete s.headers;
             if (v !== "db") delete s.sql;
             if (v !== "api") { delete s.parameters; delete s.method; delete s.body; }
             s.source_url = v === "api" ? "/" : "";
@@ -683,7 +715,7 @@
             (v) => {
               s.target = v === "files" ? "Files/" : "";
               if (v === "files" && s.mode === "upsert") s.mode = "overwrite";
-              if (v === "files") delete s.leading_zeros;
+              if (v === "files") { delete s.leading_zeros; delete s.file_options; }
               render();
             },
             "Destination"
@@ -698,6 +730,7 @@
             segmented(s.leading_zeros || "", [["", "Keep as text"], ["number", "Read as numbers"]], (v) => { if (v) s.leading_zeros = v; else delete s.leading_zeros; renderPane(); }, "Values with leading zeros"),
             note(s.leading_zeros === "number" ? "Zero-padded numbers (01, 0042) become numbers, as Fabric reads them. A table that exists keeps its column types."
               : "Codes such as postcodes keep their zeros: those columns become text.")) : null,
+          src === "url" || (src === "sftp" && !files) ? fileOptions(s, !files, src === "url") : null,
           src === "sftp" ? note(!files && (s.mode || "overwrite") === "overwrite"
               ? "When any file is new or changed, the table is rebuilt from all matching files; otherwise the run does nothing."
               : "Only new or changed files (by size and time) are copied each run; the others stay as they are.")

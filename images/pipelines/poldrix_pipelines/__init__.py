@@ -95,6 +95,7 @@ class StepConfig(Config):
     watermark: str = ""            # copy from a database: only rows whose value here is above the table's highest
     deleted: str = ""              # copy from a database, upsert: rows gone from the source are left (""), delete or mark (deleted_at)
     leading_zeros: str = ""        # copy from CSV: values written with leading zeros (01234) stay text ("" / text: codes) or are read as numbers (number)
+    file_options: str = ""         # copy of files into a table: how they're written, a JSON object (fileoptions.py)
     tables: str = ""               # mirror: only these tables of the source schema, comma-separated ("": every table)
     at_once: str = ""              # foreach: items at the same time (1 to 4)
     inner: str = ""                # foreach: JSON list of the steps to run for every item
@@ -109,7 +110,7 @@ class StepConfig(Config):
     connection: str = ""
     parameters: str = ""           # notebook: JSON object for papermill (replaces the parameters cell)
     method: str = ""               # web: GET / POST / PUT / PATCH / DELETE
-    headers: str = ""              # web: JSON object
+    headers: str = ""              # web, and copy from a URL: JSON object
     body: str = ""                 # web: request body
     idempotent: str = ""           # eventhouse, sql, lookup: "true" when the statements may run again (transient.py retries them then)
     retries: int = 0               # any step: tries again this many times when it fails
@@ -2589,7 +2590,7 @@ def _col(c: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", c.strip().lower()).strip("_") or "col"
 
 
-def _padded_sql(columns, types, table: dict[str, str] | None) -> tuple[list[str], str]:
+def _padded_sql(columns, types, table: dict[str, str] | None, args: str = "delim = $d, header = true") -> tuple[list[str], str]:
     """The columns that are numbers (to the reader, or in the table they go to), and a query telling
     which have values written with leading zeros (01234: codes, not numbers); the file is read as
     text for it."""
@@ -2598,7 +2599,7 @@ def _padded_sql(columns, types, table: dict[str, str] | None) -> tuple[list[str]
             or str(t).upper() == "VARCHAR" or (table or {}).get(_col(c), "") in AS_NUMBER]
     cols = ", ".join(f"coalesce(bool_or(regexp_matches(trim({_sql_q(c)}), '^[+-]?0[0-9]')) "
                      f"AND bool_and({_sql_q(c)} IS NULL OR regexp_matches(trim({_sql_q(c)}), '^[+-]?[0-9]+$')), false)" for c in nums)
-    return nums, f"SELECT {cols} FROM read_csv($p, delim = $d, header = true, all_varchar = true)"
+    return nums, f"SELECT {cols} FROM read_csv($p, {args}, all_varchar = true)"
 
 
 def _csv_types(columns, table: dict[str, str]) -> dict[str, str]:
@@ -3263,6 +3264,11 @@ def _mirror(context, config, token, step, label):
     return {"tables": len(tables), "rows": total}
 
 
+def _copy_headers(step) -> dict | None:
+    """The request headers a copy from a URL sends (a User-Agent some public sources ask for)."""
+    return json.loads(step.headers) if step.headers else None
+
+
 def _source_files(url):
     """(relative name, url) pairs: an Azure Blob folder (public container) or a single file."""
     import re
@@ -3300,7 +3306,7 @@ def _copy_to_files(context, token, step, label):
         known = _Copied(context, token, step, f"{step.lakehouse}/{step.target.strip('/')}")
         stamps = {}
         for rel, url in files:
-            h = _fetch(context, label, lambda url=url: requests.head(url, timeout=(30, 60), allow_redirects=True))
+            h = _fetch(context, label, lambda url=url: requests.head(url, timeout=(30, 60), allow_redirects=True, headers=_copy_headers(step)))
             stamps[rel] = _stamp(h.headers) if h.ok else ""
         files = [(rel, url) for rel, url in files if not stamps[rel] or known.seen.get(rel) != stamps[rel] or not fs.exists(f"{root}/{rel}")]
         context.log.info(f"{label}: {len(files)} new or changed of {all_files} file(s)")
@@ -3314,7 +3320,7 @@ def _copy_to_files(context, token, step, label):
         local = os.path.join(tmp, f"{abs(hash(rel))}.part")
         def once():                          # Fabric's copy retries too
             n = 0
-            with requests.get(url, stream=True, timeout=(30, 60)) as r:
+            with requests.get(url, stream=True, timeout=(30, 60), headers=_copy_headers(step)) as r:
                 r.raise_for_status()
                 with open(local, "wb") as f:
                     for chunk in r.iter_content(1024 * 1024):
@@ -3499,6 +3505,7 @@ def _load_file(context, token, step, label):
         return
     import pyarrow as pa
     import pyarrow.json as pjson
+    from poldrix_pipelines import fileoptions as fo
 
     low = step.source_url.lower().split("?")[0]
     existing = _columns(_attach(step.lakehouse), *step.target.split("."))     # None: a new table
@@ -3513,7 +3520,7 @@ def _load_file(context, token, step, label):
             known = _Copied(context, token, step, _table_scope(_attach(step.lakehouse), step))
         def download():                          # to disk (big files never sit in memory): (type, headers), None when unchanged
             context.log.info(f"{label}: downloading {step.source_url}")
-            with requests.get(step.source_url, stream=True, timeout=(30, 120)) as r:
+            with requests.get(step.source_url, stream=True, timeout=(30, 120), headers=_copy_headers(step)) as r:
                 r.raise_for_status()
                 if known is not None and _stamp(r.headers) and known.seen.get(key) == _stamp(r.headers):
                     return None
@@ -3535,6 +3542,14 @@ def _load_file(context, token, step, label):
                 context.log.info(f"{label}: unchanged since the last copy")
                 return {"rows": 0, "files": 0}
         context.log.info(f"{label}: {size / 1e6:.1f} MB downloaded; loading in batches")
+        opts = fo.options(step.file_options)
+        try:
+            files, inner = fo.unpacked(local, low.rsplit("/", 1)[-1], tmp, opts.get("file") or "")
+        except fo.Problem as e:
+            raise Failure(f"{label}: {e}") from None
+        if files != [local]:                    # (what's inside tells the kind, not the archive's name or type)
+            low, ctype, local = inner.lower(), "", files[0]
+            context.log.info(f"{label}: unpacked {len(files)} file(s), {sum(map(os.path.getsize, files)) / 1e6:.1f} MB: {inner}{', …' if files[1:] else ''}")
 
         def batches():
             # DuckDB streams with bounded memory even when a file has huge row groups
@@ -3549,21 +3564,25 @@ def _load_file(context, token, step, label):
                 yield excel_table(local)
                 return
             if low.endswith(".parquet") or "parquet" in ctype:
-                rel = con.sql("SELECT * FROM read_parquet($p)", params={"p": local})
+                rel = con.sql("SELECT * FROM read_parquet($p)", params={"p": files})
             elif low.endswith((".json", ".jsonl", ".ndjson")) or "json" in ctype:
                 yield pjson.read_json(local)
                 return
             else:
-                prm = {"p": local, "d": "\t" if low.endswith(".tsv") else ","}
-                read = "SELECT * FROM read_csv($p, delim = $d, header = true{})"
+                args, prm = fo.csv_args(fo.topped(files, opts), local, low)
+                prm["p"] = files
+                text = bool(opts.get("all_text"))
+                read = f"SELECT * FROM read_csv($p, {args}{', all_varchar = true' if text else ''}{{}})"
                 rel = con.sql(read.format(""), params=prm)
-                nums, sql = _padded_sql(rel.columns, rel.types, existing)
+                nums, sql = ([], "") if text else _padded_sql(rel.columns, rel.types, existing, args)
                 found = []
                 if nums:                        # a cursor of its own: DuckDB refuses other work on a
                     with con.cursor() as cur:   # connection whose result isn't read to the end
                         found = cur.execute(sql, prm).fetchall()[0]
                 padded = [c for c, yes in zip(nums, found) if yes]
-                if existing is None and step.leading_zeros == "number":
+                if text:
+                    types = {}
+                elif existing is None and step.leading_zeros == "number":
                     types = {c: "BIGINT" for c in padded}
                     if padded:
                         context.log.info(f"{label}: read as numbers, written with leading zeros: {', '.join(padded)}")

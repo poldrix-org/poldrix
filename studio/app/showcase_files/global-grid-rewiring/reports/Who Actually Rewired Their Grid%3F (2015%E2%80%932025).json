@@ -1,0 +1,177 @@
+{
+  "charts": {
+    "The Global Power Mix: Wind & Solar vs. Coal and Gas (2000–2024)": {
+      "params": {
+        "adhoc_filters": [
+          {
+            "clause": "WHERE",
+            "expressionType": "SQL",
+            "sqlExpression": "area = 'World' AND year BETWEEN 2000 AND 2024 AND source IN ('Coal', 'Gas', 'Hydro', 'Nuclear', 'Wind', 'Solar')"
+          }
+        ],
+        "canvas_theme": "obsidian",
+        "groupby": [
+          "source"
+        ],
+        "legendOrientation": "top",
+        "metrics": [
+          {
+            "aggregate": "SUM",
+            "column": {
+              "column_name": "generation_twh"
+            },
+            "expressionType": "SIMPLE",
+            "label": "Generation (TWh)"
+          }
+        ],
+        "row_limit": 500,
+        "series_order": [
+          "Coal",
+          "Gas",
+          "Hydro",
+          "Nuclear",
+          "Wind",
+          "Solar"
+        ],
+        "show_legend": true,
+        "source_note": "Source: Ember Global Electricity Review (World aggregate, CC-BY-4.0)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "Global electricity generation by major source (2000–2024) — wind & solar scaled from 32 TWh to 4,625+ TWh while coal flattened",
+        "x_axis": "year",
+        "x_axis_format": ".0f",
+        "x_axis_sort": "year",
+        "x_axis_sort_asc": true,
+        "x_axis_title": "Year (full global dataset 2000–2024)",
+        "y_axis_format": ",.0f",
+        "y_axis_title": "Global electricity generation (TWh)"
+      },
+      "table": "ember_energy.gold_ember.world_power_mix",
+      "type": "echarts_timeseries_line"
+    },
+    "Who Actually Rewired Their Grid? Clean Electricity Share (2015 vs. 2025)": {
+      "params": {
+        "canvas_theme": "obsidian",
+        "dumbbell_labels": [
+          "2015 Clean Share",
+          "2025 Clean Share"
+        ],
+        "dumbbell_mode": true,
+        "metrics": [
+          {
+            "aggregate": "AVG",
+            "column": {
+              "column_name": "clean_2015_pct"
+            },
+            "expressionType": "SIMPLE",
+            "label": "2015 Clean %"
+          },
+          {
+            "aggregate": "AVG",
+            "column": {
+              "column_name": "clean_2025_pct"
+            },
+            "expressionType": "SIMPLE",
+            "label": "2025 Clean %"
+          }
+        ],
+        "row_limit": 30,
+        "source_note": "Source: Ember Global Electricity Review (2025 release, CC-BY-4.0)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "Clean electricity share across the 30 largest power grids with 2025 data — hollow dot = 2015, filled dot = 2025, sorted highest to lowest",
+        "x_axis": "country",
+        "x_axis_sort": "2025 Clean %",
+        "x_axis_sort_asc": false,
+        "x_axis_title": "Share of electricity generated from clean sources (solar, wind, hydro, nuclear, bioenergy)",
+        "x_max": 106,
+        "x_min": 0,
+        "y_axis_format": ".0f",
+        "y_axis_suffix": "%"
+      },
+      "table": "ember_energy.gold_ember.grid_shift_2015_2025",
+      "type": "echarts_timeseries_bar"
+    }
+  },
+  "columns": {},
+  "layout": {
+    "CHART-156": {
+      "children": [],
+      "id": "CHART-156",
+      "meta": {
+        "chart": "Who Actually Rewired Their Grid? Clean Electricity Share (2015 vs. 2025)",
+        "height": 135,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-0"
+      ],
+      "type": "CHART"
+    },
+    "CHART-157": {
+      "children": [],
+      "id": "CHART-157",
+      "meta": {
+        "chart": "The Global Power Mix: Wind & Solar vs. Coal and Gas (2000–2024)",
+        "height": 74,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-1"
+      ],
+      "type": "CHART"
+    },
+    "GRID_ID": {
+      "children": [
+        "ROW-0",
+        "ROW-1"
+      ],
+      "id": "GRID_ID",
+      "parents": [
+        "ROOT_ID"
+      ],
+      "type": "GRID"
+    },
+    "HEADER_ID": {
+      "id": "HEADER_ID",
+      "meta": {},
+      "type": "HEADER"
+    },
+    "ROOT_ID": {
+      "children": [
+        "GRID_ID"
+      ],
+      "id": "ROOT_ID",
+      "type": "ROOT"
+    },
+    "ROW-0": {
+      "children": [
+        "CHART-156"
+      ],
+      "id": "ROW-0",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    },
+    "ROW-1": {
+      "children": [
+        "CHART-157"
+      ],
+      "id": "ROW-1",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    }
+  },
+  "settings": {}
+}

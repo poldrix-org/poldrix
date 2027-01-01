@@ -1,0 +1,12 @@
+{
+  "parallel": 2,
+  "parameters": [],
+  "schedules": [],
+  "steps": [
+    {
+      "kind": "notebook",
+      "name": "ingest_tlc",
+      "notebook": "ingest_nyc_tlc_2025.ipynb"
+    }
+  ]
+}

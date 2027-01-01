@@ -7607,6 +7607,45 @@ async def set_tenant_setting(key: str, on: bool) -> dict:
 
 
 @tool("reads")
+async def list_showcases() -> dict:
+    """Finished examples on public data that import_showcase puts in a new workspace: size, source and license, and a warning
+    when this server is small for one."""
+    from . import showcases
+    me()
+    memory = await showcases.server_memory()
+    return {"showcases": [{k: s[k] for k in ("slug", "title", "summary", "rows", "scale", "download", "source")} | ({"warning": w} if (w := showcases.tight(s, memory)) else {})
+                          for s in showcases.gallery()]}
+
+
+@tool("adds")
+async def import_showcase(slug: str) -> dict:
+    """Import a showcase (slugs: list_showcases) into a new workspace: its tables, pipeline and report; the pipeline then loads all its
+    data from the public source. Ask first when list_showcases gives a warning. Follow with get_job, then monitor_runs."""
+    from . import showcases
+    try:
+        got = await showcases.start(me(), slug)
+    except ApiError as e:
+        raise ToolError(str(e)) from None
+    audit.record(me().username, me().sub, "mcp", "Imported a showcase", got["pid"], detail={"showcase": slug})
+    return {"workspace": got["name"], "workspace_id": got["pid"], "job": got["job"]}
+
+
+@tool("adds")
+async def set_help_links(who: str = "admins", support_url: str = "") -> dict:
+    """Who sees the Help & feedback menu's links to Poldrix's GitHub: "admins" (default), "everyone" or "nobody" (platform admins
+    set it). support_url: the organisation's own support page, shown instead. Audited."""
+    from . import helplinks
+    if me().kind != "admin":
+        raise ToolError("platform admins change the help links")
+    try:
+        got = helplinks.set_(who, support_url, me().name or me().username)
+    except ApiError as e:
+        raise ToolError(str(e)) from None
+    audit.record(me().username, me().sub, "mcp", "Changed the help links", detail={"who": got["who"], "support_url": got["support_url"]})
+    return got
+
+
+@tool("reads")
 async def embed_sites() -> dict:
     """Reports in other sites: the sites that may show the platform's reports in their pages (platform admins set them)."""
     from . import embed

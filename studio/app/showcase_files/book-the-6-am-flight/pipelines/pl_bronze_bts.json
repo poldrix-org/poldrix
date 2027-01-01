@@ -1,0 +1,12 @@
+{
+  "parallel": 2,
+  "parameters": [],
+  "schedules": [],
+  "steps": [
+    {
+      "kind": "notebook",
+      "name": "ingest_bts",
+      "notebook": "ingest_bts_flights_2025.ipynb"
+    }
+  ]
+}

@@ -27,6 +27,13 @@ async def status_page(request: Request, user: User = Depends(current_user)):
     return await page(request, "status.html", user, live=live, needs=await needs.box(user, live))
 
 
+@router.get("/admin/status/bar", response_class=HTMLResponse)
+async def status_bar(request: Request, user: User = Depends(current_user)):
+    """The status along the bottom of every page, for platform admins who turned it on (status.bar)."""
+    platform_status.require_admin(user)
+    return _part(request, "_status_bar.html", user, bar=await platform_status.bar(user))
+
+
 @router.get("/admin/status/alerts", response_class=HTMLResponse)
 async def status_alerts(request: Request, user: User = Depends(current_user)):
     """The Status page's Alerts card: what's open, what was resolved, the last emails, who gets them."""

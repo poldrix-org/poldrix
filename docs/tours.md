@@ -1,5 +1,15 @@
 # Guided tours
 
+## Showcases
+
+**Tours** also has six finished examples on public data ([examples/showcases](../examples/showcases/README.md)). **Import** makes a workspace
+of your own with the example's tables, pipeline, quality checks and report, and starts the pipeline, which downloads the data, in
+full, from its public source. Each tile says how large it is, where the data comes from and under which license; the gallery
+warns when the server has less memory than an example likes. With `POLDRIX_EXTERNAL_LINKS=off` there's no gallery.
+Over MCP: `list_showcases`, `import_showcase`. The files are in `studio/app/showcase_files/`, the code in `showcases.py`.
+
+## Tours
+
 Studio › **Tours** (left menu; the home page links to it too) lists seven of Microsoft Fabric's
 tutorials, and one of our own, as guided tours:
 

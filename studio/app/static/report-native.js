@@ -69,13 +69,16 @@
     return saveQueue;
   }
 
+  // ten hues whose neighbours stay apart for color-blind readers too, each with a lighter step for dark pages
   const DEFAULT_PALETTE = [
-    "#0f7b6c", "#2563eb", "#d97706", "#dc2626", "#7c3aed",
-    "#0891b2", "#059669", "#ea580c", "#db2777", "#4f46e5"
+    "#00779c", "#d99a1c", "#c43a4b", "#4b57c9", "#a05a12",
+    "#12988a", "#7350c4", "#6a8f1d", "#b8387f", "#2f7fd0"
   ];
-  const BI_PRESET_COLORS = [
-    "#0f7b6c", "#059669", "#2563eb", "#7c3aed", "#d97706", "#dc2626", "#0891b2", "#475569"
+  const DEFAULT_PALETTE_DARK = [
+    "#1fa0bd", "#c98f1f", "#dc5b68", "#7484ea", "#b5783a",
+    "#2aa493", "#9b7be0", "#86a93a", "#d55c9a", "#4f93dc"
   ];
+  const BI_PRESET_COLORS = [...DEFAULT_PALETTE.slice(0, 7), "#475569"];
   const AGG_LABELS = [
     ["SUM", "Sum"], ["AVG", "Avg"], ["COUNT", "Count"],
     ["COUNT_DISTINCT", "Distinct"], ["MAX", "Max"], ["MIN", "Min"],
@@ -123,7 +126,7 @@
 
   function palette() {
     return (spec.brand && Array.isArray(spec.brand.palette) && spec.brand.palette.length)
-      ? spec.brand.palette : DEFAULT_PALETTE;
+      ? spec.brand.palette : isDark() ? DEFAULT_PALETTE_DARK : DEFAULT_PALETTE;
   }
 
   function applyBrand() {
@@ -301,7 +304,7 @@
       foot.className = "nr-pop-custom-col";
       const inp = document.createElement("input");
       inp.type = "color";
-      inp.value = (curColor && /^#[0-9a-f]{6}$/i.test(curColor)) ? curColor : "#0f7b6c";
+      inp.value = (curColor && /^#[0-9a-f]{6}$/i.test(curColor)) ? curColor : DEFAULT_PALETTE[0];
       inp.oninput = () => onPick(inp.value);
       const rst = document.createElement("button");
       rst.type = "button";

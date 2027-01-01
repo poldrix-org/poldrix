@@ -101,7 +101,7 @@ def test_theme_save_redirects_back_to_brands_when_requested(monkeypatch):
     monkeypatch.setattr(audit, "record", lambda *a, **k: None)
     fresh_admin = _user(["poldrix-admins"], signed_in_ago=60.0)
     r = asyncio.run(admin_ai.admin_ai_apps_save(
-        _req("/admin/ai-apps", "POST", b"what=theme&primary=%230f7b6c&base=light&font=sans+serif&return_to=/admin/brands%23theme"),
+        _req("/admin/ai-apps", "POST", b"what=theme&primary=%230f4c5c&base=light&font=sans+serif&return_to=/admin/brands%23theme"),
         user=fresh_admin))
     assert r.status_code == 303 and r.headers["location"] == "/admin/brands#theme"
     assert len(saved) == 1

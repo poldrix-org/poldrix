@@ -6,6 +6,8 @@
   <div class="sub">{% if h %}{{ h.hostname or 'The host' }} · up {{ h.uptime | dur }} · {% endif %}every service of the stack and who's working, live.</div></div>
   <div class="actions">
     <a role="button" class="obs-launch" href="/admin/observatory" title="Open the full-screen 3D Observatory cockpit">◆ Launch Observatory ↗</a>
+    <form method="post" action="/account/status-bar" style="margin:0"><input type="hidden" name="on" value="{{ '0' if status_bar else '1' }}">
+      <label class="check" title="A thin bar with these numbers along the bottom of every page, for you only"><input type="checkbox" {{ 'checked' if status_bar }} onchange="this.form.requestSubmit()"> Status bar</label></form>
     <label class="check st-livebox" title="Host and services every 5 s, activity every 30 s, storage every 5 min"><input type="checkbox" id="status-live-toggle" checked> Live</label>
   </div></div>
 {% include "_status_needs.html" %}

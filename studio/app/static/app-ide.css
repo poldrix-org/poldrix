@@ -1,5 +1,5 @@
 /* The app builder (app_ide.html) and the app's page for viewers (app_view.html). */
-.ide { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; height: calc(100vh - 57px); height: calc(100dvh - 57px); position: relative; }
+.ide { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; height: calc(100vh - 57px); height: calc(100dvh - 57px - var(--bar-h)); position: relative; }
 .ide-head { display: flex; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
 .ide-head .btn, .ide-head button { margin: 0; white-space: nowrap; }
 .ide-name { field-sizing: content; font-weight: 650; font-size: 15px; border: 1px solid transparent; background: transparent; padding: 3px 6px; margin: 0; width: auto; min-width: 8ch; max-width: 24ch; }

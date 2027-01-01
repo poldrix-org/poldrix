@@ -143,7 +143,7 @@ def test_anything_but_drawing_is_refused_and_said(svg, says):
 # ── apps ──
 def test_config_toml_is_the_company_theme_without_a_brand():
     before = appguides.config_toml()
-    assert appguides.config_toml("w1") == before == '[theme]\nprimaryColor = "#0f7b6c"\nfont = "sans serif"\n'
+    assert appguides.config_toml("w1") == before == '[theme]\nprimaryColor = "#0f4c5c"\nfont = "sans serif"\n'
     branded_workspace()
     assert appguides.config_toml("w2") == before and appguides.config_toml() == before
     t = appguides.config_toml("w1")
@@ -178,7 +178,7 @@ def test_poldrix_app_brand_reads_what_studio_writes_next_to_app_py(tmp_path, mon
 
 def test_the_builders_prompt_and_app_guidelines_carry_the_brand(monkeypatch):
     plain = appguides.for_prompt("w1")
-    assert "BRAND" not in plain and "primary colour #0f7b6c" in plain and plain == appguides.for_prompt()
+    assert "BRAND" not in plain and "primary colour #0f4c5c" in plain and plain == appguides.for_prompt()
     branded_workspace()
     p = appguides.for_prompt("w1")
     assert "THE WORKSPACE'S BRAND: Alder Trading" in p and "primary colour #1f4e79" in p and "#1f4e79, #2e86c1, #f39c12" in p

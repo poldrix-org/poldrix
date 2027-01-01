@@ -1,0 +1,12 @@
+{
+  "descriptions": {},
+  "files_shortcuts": {},
+  "format": "poldrix-lakehouse/1",
+  "quality": {},
+  "schemas": [
+    "bts",
+    "dbo"
+  ],
+  "security": [],
+  "table_shortcuts": {}
+}

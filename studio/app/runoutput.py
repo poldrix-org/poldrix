@@ -15,11 +15,11 @@ _TEMPLATE = """{% extends 'lab/index.html.j2' %}
 {% block html_head_css %}{{ super() }}<style>""" + """
 .px-head { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 9px 24px; margin: 0 0 18px; background: #fff; border-bottom: 1px solid #dfe3e8;
   font: 14px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #56606c; }
-.px-head a { color: #0f766e; text-decoration: none; } .px-head a:hover { text-decoration: underline; } .px-head b { color: #1b232c; overflow-wrap: anywhere; } .px-right { margin-left: auto; display: flex; align-items: center; gap: 12px; } .px-with { flex: 1 0 100%; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.px-head a { color: #0f4c5c; text-decoration: none; } .px-head a:hover { text-decoration: underline; } .px-head b { color: #1b232c; overflow-wrap: anywhere; } .px-right { margin-left: auto; display: flex; align-items: center; gap: 12px; } .px-with { flex: 1 0 100%; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 .px-head .ok, .px-head .bad { padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; } .px-head .ok { background: #e6f4ea; color: #1a6b33; border: 1px solid #b5dcc0; } .px-head .bad { background: #fdeceb; color: #b42318; border: 1px solid #f3c1bc; }
-.px-seg { display: inline-flex; border: 1px solid #c3cad2; border-radius: 6px; overflow: hidden; } .px-seg a { padding: 4px 11px; color: #1b232c; } .px-seg a[aria-current] { background: #0f766e; color: #fff; }
+.px-seg { display: inline-flex; border: 1px solid #c3cad2; border-radius: 6px; overflow: hidden; } .px-seg a { padding: 4px 11px; color: #1b232c; } .px-seg a[aria-current] { background: #0f4c5c; color: #fff; }
 .px-code { margin: 0 0 4px; scroll-margin-top: 70px; } #error { scroll-margin-top: 70px; } .px-code > summary { cursor: pointer; padding: 4px 0 4px 76px; font: 13px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #56606c; }
-.px-code > summary:focus-visible, .px-head a:focus-visible { outline: 2px solid #0f766e; }
+.px-code > summary:focus-visible, .px-head a:focus-visible { outline: 2px solid #0f4c5c; }
 body.jp-Notebook { padding-top: 0; }
 .jp-InputPrompt.jp-InputArea-prompt, .jp-OutputPrompt.jp-OutputArea-prompt { color: #5b6470 !important; opacity: 1 !important; }
 .highlight :is(.c, .c1, .ch, .cm, .cpf, .cs) { color: #2f6666; }

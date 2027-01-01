@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 from html import escape
 from urllib.parse import quote
-from .. import apps, datagov, audit, people, reports as rpt
+from .. import apps, datagov, audit, helplinks, people, reports as rpt
 from ..auth import User, current_user
 from ..services import ApiError
 from .common import _admin, _part, _writer, flash_redirect, page, tpl
@@ -169,7 +169,20 @@ async def admin_tenant(request: Request, user: User = Depends(current_user)):
     from .. import tenant
     _admin(user)
     from .. import embed
-    return await page(request, "admin_tenant.html", user, settings=tenant.all_(), used=await asyncio.to_thread(tenant.used), embed_sites=embed.sites())
+    return await page(request, "admin_tenant.html", user, settings=tenant.all_(), used=await asyncio.to_thread(tenant.used), embed_sites=embed.sites(),
+                      help=helplinks.settings(), help_who=helplinks.WHO)
+
+
+@router.post("/admin/tenant/help")
+async def admin_help_links(who: str = Form(...), support_url: str = Form(""), user: User = Depends(current_user)):
+    """Who sees the Help & feedback menu's outside links, and the organisation's own support page (helplinks.py)."""
+    _admin(user)
+    try:
+        got = helplinks.set_(who, support_url, user.name or user.username)
+    except ApiError as e:
+        return flash_redirect("/admin/tenant#help", str(e), "error")
+    audit.record(user.username, user.sub, "studio", "Changed the help links", detail={"who": got["who"], "support_url": got["support_url"]})
+    return flash_redirect("/admin/tenant#help", "Saved.")
 
 
 @router.post("/admin/tenant/embed")

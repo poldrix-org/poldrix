@@ -55,6 +55,7 @@
   </div>
   {% endif %}
   {% if i + 1 == n and t.outro and step.id in done %}<p class="tour-intro">{{ t.outro | tourhtml }}</p>{% endif %}
+  {% if i + 1 == n and step.id in done and help.links %}<p class="tour-intro"><small>How did it go? <a href="{{ help.links[1][2] }}" target="_blank" rel="noopener noreferrer">Tell us on GitHub ↗</a></small></p>{% endif %}
   </div>
   <div class="tour-nav">
     {% if i > 0 %}<button type="button" class="small secondary" hx-post="{{ R }}/step" hx-vals='{{ {"step": i - 1} | tojson }}' hx-target="#tour-dock">← Back</button>{% else %}<span></span>{% endif %}

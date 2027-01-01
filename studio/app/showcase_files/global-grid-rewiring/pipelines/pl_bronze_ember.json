@@ -1,0 +1,26 @@
+{
+  "parallel": 2,
+  "parameters": [],
+  "schedules": [],
+  "steps": [
+    {
+      "kind": "copy",
+      "lakehouse": "ember_energy",
+      "mode": "overwrite",
+      "name": "land_ember",
+      "source_url": "https://files.ember-energy.org/public-downloads/generation/outputs/release_generation_yearly_global.csv",
+      "target": "bronze_ember.generation_yearly"
+    },
+    {
+      "kind": "refresh",
+      "lakehouse": "ember_energy",
+      "name": "refresh_gold"
+    },
+    {
+      "kind": "quality",
+      "lakehouse": "ember_energy",
+      "name": "quality_bronze",
+      "target": "bronze_ember.generation_yearly"
+    }
+  ]
+}

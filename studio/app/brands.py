@@ -139,7 +139,7 @@ def data_uri(svg: str) -> str:
 # ── the store ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 def _row(r: dict) -> dict:
     s = json.loads(r["spec"] or "{}")
-    return {"id": r["id"], "name": r["name"], "primary": s.get("primary", "#0f7b6c"), "base": s.get("base", ""),
+    return {"id": r["id"], "name": r["name"], "primary": s.get("primary", "#0f4c5c"), "base": s.get("base", ""),
             "font": s.get("font", "sans serif"), "background": s.get("background", ""), "secondary_background": s.get("secondary_background", ""),
             "text": s.get("text", ""), "palette": list(s.get("palette") or []), "logo": r["logo"] or "", "icon": r["icon"] or "",
             "rules": r["rules"] or "", "by": r["by"] or "", "at": r["at"] or 0}

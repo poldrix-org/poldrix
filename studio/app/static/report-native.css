@@ -12,7 +12,7 @@
 .nr-live-pill {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0;
   padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500;
-  background: var(--accent-soft, rgba(15, 123, 108, .12)); color: var(--accent);
+  background: var(--accent-soft, rgba(15, 76, 92, .12)); color: var(--accent);
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .nr-live-dot {
@@ -126,7 +126,7 @@
 /* Bottom Multi-Page Tab Strip (Power BI style) */
 .nr-page-bar {
   display: flex; align-items: center; gap: 4px; flex: 0 0 auto;
-  height: 36px; padding: 0 14px; position: sticky; bottom: 0; z-index: 12;
+  height: 36px; padding: 0 14px; position: sticky; bottom: var(--bar-h, 0px); z-index: 12;
   background: var(--panel, #fff); border-top: 1px solid var(--border);
 }
 .nr-page-bar[hidden] { display: none; }
@@ -573,7 +573,7 @@
   width: min(364px, 94vw); flex: 0 0 auto; display: flex; flex-direction: column;
   background: var(--panel, #fff); border-left: 1px solid var(--border);
   box-shadow: -8px 0 24px rgba(0, 0, 0, .08); z-index: 20;
-  position: sticky; top: 0; height: calc(100dvh - 140px); max-height: calc(100dvh - 140px);
+  position: sticky; top: 0; height: calc(100dvh - 140px - var(--bar-h, 0px)); max-height: calc(100dvh - 140px - var(--bar-h, 0px));
   overflow: hidden;
 }
 .nr-drawer-head {
@@ -636,7 +636,7 @@
   border-bottom: 2px solid transparent; transition: color .12s ease, border-color .12s ease;
 }
 .nr-tab:hover { background: transparent; color: var(--text); }
-.nr-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.nr-tab.active { color: var(--accent); border-bottom-color: var(--gold); }
 .nr-tab-badge {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;

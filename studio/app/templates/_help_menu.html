@@ -1,0 +1,11 @@
+{# Help & feedback (helplinks.py): the browser's own popover, so it closes with Esc or a click beside it. #}
+<div id="help-menu" class="help-menu" popover aria-label="Help and feedback">
+  <a href="/tours">Guided tours</a>
+  <a href="/best-practices">Best practices</a>
+  {% if external_links() %}<a href="https://github.com/poldrix-org/poldrix/tree/main/docs" target="_blank" rel="noopener noreferrer">Documentation ↗</a>{% endif %}
+  {% if help_menu.links or help_menu.support %}<hr>{% endif %}
+  {% if help_menu.support %}<a href="{{ help_menu.support }}" target="_blank" rel="noopener noreferrer">Get help ↗<small>Your organisation's support page</small></a>{% endif %}
+  {% for label, what, url in help_menu.links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }} ↗{% if what %}<small>{{ what }}</small>{% endif %}</a>{% endfor %}
+  {% if help_menu.report %}<a href="/help/report?from={{ request.url.path | urlencode }}">Report a problem<small>Shows you the details first, without names or addresses</small></a>{% endif %}
+  <p>Poldrix{{ ' ' ~ help_menu.version if help_menu.version }}.{% if help_menu.links %} Nothing is sent from here: the links open GitHub.{% endif %}{% if account_kind == 'admin' and (help_menu.links or help_menu.support) %} {{ 'Only admins see them' if help_menu.who == 'admins' else 'Everyone sees them' }}; change that in <a href="/admin/tenant#help">Configuration</a>.{% endif %}</p>
+</div>

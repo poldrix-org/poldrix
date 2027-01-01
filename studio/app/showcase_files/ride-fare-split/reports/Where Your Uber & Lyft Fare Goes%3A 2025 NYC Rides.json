@@ -1,0 +1,188 @@
+{
+  "charts": {
+    "When Do Platforms Take the Biggest Cut? Take-Rate % by Day & Hour": {
+      "params": {
+        "all_columns_x": "hour_label",
+        "all_columns_y": "day_name",
+        "canvas_theme": "obsidian",
+        "heatmap_decimals": 0,
+        "heatmap_ramp": "amber_crimson",
+        "heatmap_suffix": "%",
+        "metric": {
+          "aggregate": "AVG",
+          "column": {
+            "column_name": "take_rate_pct"
+          },
+          "expressionType": "SIMPLE",
+          "label": "Platform Take-Rate %"
+        },
+        "row_limit": 200,
+        "show_values": true,
+        "source_note": "Source: NYC TLC HVFHV Trip Records (Full Year 2025)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "Uber & Lyft platform take-rate (% of base passenger fare kept by platform) by day and hour across 243,130,320 NYC rides in 2025",
+        "x_axis_title": "Pickup hour (local NYC time)",
+        "x_order": [
+          "12 AM",
+          "1 AM",
+          "2 AM",
+          "3 AM",
+          "4 AM",
+          "5 AM",
+          "6 AM",
+          "7 AM",
+          "8 AM",
+          "9 AM",
+          "10 AM",
+          "11 AM",
+          "12 PM",
+          "1 PM",
+          "2 PM",
+          "3 PM",
+          "4 PM",
+          "5 PM",
+          "6 PM",
+          "7 PM",
+          "8 PM",
+          "9 PM",
+          "10 PM",
+          "11 PM"
+        ],
+        "y_axis_title": "Day of week",
+        "y_order": [
+          "Sun",
+          "Sat",
+          "Fri",
+          "Thu",
+          "Wed",
+          "Tue",
+          "Mon"
+        ]
+      },
+      "table": "nyc_rides.tlc.hourly_surge_profile",
+      "type": "heatmap_v2"
+    },
+    "Where Your Uber & Lyft Fare Actually Goes (243M+ NYC Rides, 2025)": {
+      "params": {
+        "canvas_theme": "obsidian",
+        "groupby": [
+          "fare_component"
+        ],
+        "legendOrientation": "top",
+        "metrics": [
+          {
+            "aggregate": "AVG",
+            "column": {
+              "column_name": "avg_usd"
+            },
+            "expressionType": "SIMPLE",
+            "label": "Average USD / Ride"
+          }
+        ],
+        "row_limit": 100,
+        "series_order": [
+          "Driver Pay",
+          "Platform Cut (Uber/Lyft)",
+          "Taxes, Tolls & Congestion",
+          "Rider Tip"
+        ],
+        "show_legend": true,
+        "source_note": "Source: NYC TLC High-Volume FHV Trip Records (Full Year 2025 Native Parquet)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "stack": "Stack",
+        "subtitle": "Across 243,130,320 NYC rides in 2025, riders paid $33.40 on average — drivers kept $20.81, platforms took $6.72 (24.8% take-rate), and only 19.0% of trips included a tip",
+        "x_axis": "month",
+        "x_axis_sort": "month",
+        "x_axis_sort_asc": true,
+        "x_axis_title": "Month (Full Year 2025 — Uber & Lyft combined)",
+        "y_axis_format": "$,.0f",
+        "y_axis_title": "Average rider outlay per trip (USD)"
+      },
+      "table": "nyc_rides.tlc.fare_split_monthly",
+      "type": "echarts_timeseries_bar"
+    }
+  },
+  "columns": {},
+  "layout": {
+    "CHART-164": {
+      "children": [],
+      "id": "CHART-164",
+      "meta": {
+        "chart": "Where Your Uber & Lyft Fare Actually Goes (243M+ NYC Rides, 2025)",
+        "height": 84,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-0"
+      ],
+      "type": "CHART"
+    },
+    "CHART-165": {
+      "children": [],
+      "id": "CHART-165",
+      "meta": {
+        "chart": "When Do Platforms Take the Biggest Cut? Take-Rate % by Day & Hour",
+        "height": 86,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-1"
+      ],
+      "type": "CHART"
+    },
+    "GRID_ID": {
+      "children": [
+        "ROW-0",
+        "ROW-1"
+      ],
+      "id": "GRID_ID",
+      "parents": [
+        "ROOT_ID"
+      ],
+      "type": "GRID"
+    },
+    "HEADER_ID": {
+      "id": "HEADER_ID",
+      "meta": {},
+      "type": "HEADER"
+    },
+    "ROOT_ID": {
+      "children": [
+        "GRID_ID"
+      ],
+      "id": "ROOT_ID",
+      "type": "ROOT"
+    },
+    "ROW-0": {
+      "children": [
+        "CHART-164"
+      ],
+      "id": "ROW-0",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    },
+    "ROW-1": {
+      "children": [
+        "CHART-165"
+      ],
+      "id": "ROW-1",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    }
+  },
+  "settings": {}
+}

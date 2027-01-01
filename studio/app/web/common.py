@@ -65,7 +65,8 @@ tpl.env.globals["is_item"] = lambda url: finder.is_item(url)
 tpl.env.globals["item_key"] = lambda url: finder.key(url)
 tpl.env.globals["ai_for"] = lambda user, feature="": aiconfig.describe(aiconfig.model_for(feature) if feature else aiconfig.default_model()) if aiconfig.allowed(user) else ""
 tpl.env.globals["marks_for"] = marks.all_for
-from .. import tenant as _tenant
+from .. import helplinks, tenant as _tenant
+tpl.env.globals["external_links"] = helplinks.external
 tpl.env.globals["tenant_on"] = _tenant.on
 tpl.env.globals["mail_on"] = lambda: mailer.enabled()
 tpl.env.globals["mark_of"] = marks.get
@@ -203,7 +204,11 @@ async def page(request, template, user, **ctx):
             ctx["monitor_failures"] = 0
     quota = svc.workspace_quota(user) if user else 0
     left = None if quota is None or not user else max(0, quota - svc.workspaces_created(user))
-    theme = (db.q("select theme from prefs where sub=?", user.sub) or [{"theme": ""}])[0]["theme"] if user else ""
+    prefs = (db.q("select theme, status_bar from prefs where sub=?", user.sub) if user else []) or [{"theme": "", "status_bar": 0}]
+    theme = prefs[0]["theme"]
+    if user:
+        ctx.setdefault("help_menu", helplinks.menu(user.kind))
+        ctx.setdefault("status_bar", bool(prefs[0]["status_bar"]) and user.kind == "admin")
     if user:
         svc.prewarm_soon(user.username)      # notebooks open at once for people who use them
     if user and request.method == "GET" and finder.is_item(request.url.path) and "ws" in ctx:

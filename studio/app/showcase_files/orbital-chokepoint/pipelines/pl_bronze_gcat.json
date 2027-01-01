@@ -1,0 +1,22 @@
+{
+  "parallel": 2,
+  "parameters": [],
+  "schedules": [],
+  "steps": [
+    {
+      "kind": "notebook",
+      "name": "land_gcat",
+      "notebook": "nb_bronze_gcat.ipynb"
+    },
+    {
+      "kind": "refresh",
+      "lakehouse": "orbital_catalog",
+      "name": "refresh_gold"
+    },
+    {
+      "kind": "quality",
+      "lakehouse": "orbital_catalog",
+      "name": "quality_bronze"
+    }
+  ]
+}

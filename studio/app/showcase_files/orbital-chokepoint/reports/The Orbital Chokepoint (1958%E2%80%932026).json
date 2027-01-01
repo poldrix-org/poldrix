@@ -1,0 +1,283 @@
+{
+  "charts": {
+    "The Launch Inflection: Satellites & Payloads Put Into Space Each Year (1957–2025)": {
+      "params": {
+        "adhoc_filters": [
+          {
+            "clause": "WHERE",
+            "expressionType": "SQL",
+            "sqlExpression": "launch_year BETWEEN 1957 AND 2025 AND category IN ('Megaconstellations', 'Other Satellites & Payloads')"
+          }
+        ],
+        "canvas_theme": "obsidian",
+        "groupby": [
+          "category"
+        ],
+        "legendOrientation": "top",
+        "metrics": [
+          "count"
+        ],
+        "reference_lines": [
+          {
+            "axis": "y",
+            "color": "#94A3B8",
+            "label": "1,000 / year",
+            "label_only": true,
+            "opacity": 0.4,
+            "position": "insideStartTop",
+            "style": "dashed",
+            "value": 1000
+          }
+        ],
+        "row_limit": 500,
+        "series_order": [
+          "Other Satellites & Payloads",
+          "Megaconstellations"
+        ],
+        "show_legend": true,
+        "source_note": "Source: Jonathan McDowell GCAT (satcat.tsv, all launched payloads incl. decayed; 2026 partial year omitted)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "stack": "Stack",
+        "subtitle": "25,278 satellites & payloads launched across 1957–2025 — 2025 alone (4,511) exceeded the entire first 30 years of the Space Age (4,005)",
+        "x_axis": "launch_year",
+        "x_axis_format": ".0f",
+        "x_axis_sort": "launch_year",
+        "x_axis_sort_asc": true,
+        "x_axis_title": "Launch year (full calendar years 1957–2025)",
+        "y_axis_format": ",.0f",
+        "y_axis_title": "Satellites & payloads launched"
+      },
+      "table": "orbital_catalog.gold_orbital.objects",
+      "type": "echarts_timeseries_bar"
+    },
+    "The Orbital Chokepoint: 69 Years of Objects Still Orbiting Earth (1958–2026)": {
+      "params": {
+        "adhoc_filters": [
+          {
+            "clause": "WHERE",
+            "expressionType": "SQL",
+            "sqlExpression": "in_orbit = TRUE AND mean_alt_km >= 150 AND mean_alt_km <= 50000 AND event_year >= 1957"
+          }
+        ],
+        "annotations": [
+          {
+            "color": "#93C5FD",
+            "distance": 10,
+            "label": "Vanguard I (1958)\nOldest object still in orbit",
+            "position": "right",
+            "x": 1958.21,
+            "y": 2234.5
+          },
+          {
+            "color": "#FB7185",
+            "distance": 3,
+            "label": "2007 Fengyun-1C ASAT\n2,338 fragments still aloft",
+            "label_x": 2003.2,
+            "label_y": 2500,
+            "position": "top",
+            "x": 2007.03,
+            "y": 985
+          },
+          {
+            "color": "#FB7185",
+            "distance": 3,
+            "label": "2009 Iridium–Cosmos\n726 fragments still aloft",
+            "label_x": 2005.0,
+            "label_y": 265,
+            "position": "bottom",
+            "x": 2009.11,
+            "y": 630
+          },
+          {
+            "color": "#22D3EE",
+            "distance": 3,
+            "label": "2019–2026 Megaconstellations\n11,868 satellites (35% of all objects)",
+            "label_x": 2021.8,
+            "label_y": 3200,
+            "position": "top",
+            "x": 2024.8,
+            "y": 480
+          }
+        ],
+        "canvas_theme": "obsidian",
+        "entity": "name",
+        "groupby": [
+          "category"
+        ],
+        "legendOrientation": "top",
+        "log_axis": true,
+        "point_opacity": 0.56,
+        "point_size": 2.8,
+        "reference_lines": [
+          {
+            "axis": "y",
+            "color": "#94A3B8",
+            "label": "ISS · 420 km",
+            "label_only": true,
+            "opacity": 0.48,
+            "position": "insideStartTop",
+            "style": "dashed",
+            "value": 420
+          },
+          {
+            "axis": "y",
+            "color": "#22D3EE",
+            "label": "OneWeb · 1,200 km",
+            "label_only": true,
+            "opacity": 0.52,
+            "position": "insideStartTop",
+            "style": "dotted",
+            "value": 1200
+          },
+          {
+            "axis": "y",
+            "color": "#94A3B8",
+            "label": "GPS · 20,180 km",
+            "label_only": true,
+            "opacity": 0.42,
+            "position": "insideStartTop",
+            "style": "dashed",
+            "value": 20180
+          },
+          {
+            "axis": "y",
+            "color": "#94A3B8",
+            "label": "GEO Belt · 35,786 km",
+            "label_only": true,
+            "opacity": 0.55,
+            "position": "insideStartTop",
+            "style": "dashed",
+            "value": 35786
+          }
+        ],
+        "row_limit": 50000,
+        "scatter_mode": "xy",
+        "scatter_raw": true,
+        "series_config": {
+          "Derelict Rocket Bodies": {
+            "opacity": 0.62,
+            "size": 2.8
+          },
+          "Fragmentation & Debris": {
+            "opacity": 0.58,
+            "size": 2.7
+          },
+          "Megaconstellations": {
+            "opacity": 0.64,
+            "size": 2.7
+          },
+          "Other Satellites & Payloads": {
+            "opacity": 0.48,
+            "size": 2.6
+          }
+        },
+        "series_order": [
+          "Other Satellites & Payloads",
+          "Derelict Rocket Bodies",
+          "Fragmentation & Debris",
+          "Megaconstellations"
+        ],
+        "show_legend": true,
+        "source_note": "Source: Jonathan McDowell GCAT (satcat.tsv + currentcat.tsv, Dec 31, 2026)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "33,451 cataloged objects still orbiting Earth (150–50,000 km) as of Dec 31, 2026 — plotted by launch/breakup year and live altitude",
+        "x_axis_format": ".0f",
+        "x_axis_title": "Year of launch or breakup event",
+        "x_max": 2028,
+        "x_metric": "event_year",
+        "x_min": 1956,
+        "y_axis_format": ",.0f",
+        "y_axis_suffix": " km",
+        "y_axis_title": "Current mean orbital altitude (log scale)",
+        "y_max": 50000,
+        "y_metric": "mean_alt_km",
+        "y_min": 150
+      },
+      "table": "orbital_catalog.gold_orbital.objects",
+      "type": "scatter"
+    }
+  },
+  "columns": {},
+  "layout": {
+    "CHART-orbital-154": {
+      "children": [],
+      "id": "CHART-orbital-154",
+      "meta": {
+        "chart": "The Orbital Chokepoint: 69 Years of Objects Still Orbiting Earth (1958–2026)",
+        "height": 112,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-orbital-0"
+      ],
+      "type": "CHART"
+    },
+    "CHART-orbital-155": {
+      "children": [],
+      "id": "CHART-orbital-155",
+      "meta": {
+        "chart": "The Launch Inflection: Satellites & Payloads Put Into Space Each Year (1957–2025)",
+        "height": 66,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-orbital-1"
+      ],
+      "type": "CHART"
+    },
+    "GRID_ID": {
+      "children": [
+        "ROW-orbital-0",
+        "ROW-orbital-1"
+      ],
+      "id": "GRID_ID",
+      "parents": [
+        "ROOT_ID"
+      ],
+      "type": "GRID"
+    },
+    "HEADER_ID": {
+      "id": "HEADER_ID",
+      "meta": {},
+      "type": "HEADER"
+    },
+    "ROOT_ID": {
+      "children": [
+        "GRID_ID"
+      ],
+      "id": "ROOT_ID",
+      "type": "ROOT"
+    },
+    "ROW-orbital-0": {
+      "children": [
+        "CHART-orbital-154"
+      ],
+      "id": "ROW-orbital-0",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    },
+    "ROW-orbital-1": {
+      "children": [
+        "CHART-orbital-155"
+      ],
+      "id": "ROW-orbital-1",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    }
+  },
+  "settings": {}
+}

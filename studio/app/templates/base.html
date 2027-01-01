@@ -44,6 +44,7 @@
     <a class="nav-item {{ 'active' if here.startswith('/admin') and not config_tab }}" href="/admin/status">{{ icon('status', 'sm flat') }} Status</a>
     <a class="nav-item {{ 'active' if config_tab }}" href="/admin/people">{{ icon('settings', 'sm flat') }} Configuration</a>{% endif %}
     <a class="nav-item {{ 'active' if here == '/tools' }}" href="/tools">{{ icon('server', 'sm flat') }} Tools</a>
+    {% if user %}<button type="button" class="nav-item nav-help" popovertarget="help-menu">{{ icon('help', 'sm flat') }} Help &amp; feedback</button>{% endif %}
     {% if user %}<form method="post" action="/logout" class="nav-phone nav-signout"><button type="submit" class="as-link">Sign out</button></form>{% endif %}
   </aside>
   <div class="nav-resize" role="separator" aria-orientation="vertical" aria-controls="nav-more" aria-label="Width of the navigation" tabindex="0"
@@ -66,6 +67,8 @@
     </main>
   </div>
 </div>
+{% if user and help_menu is defined %}{% include "_help_menu.html" %}{% endif %}
+{% if status_bar %}<div id="status-bar" class="status-bar" hx-get="/admin/status/bar" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
 {% if tour_run %}<aside id="tour-dock" class="tour-dock" hx-get="/tours/run/{{ tour_run.id }}/panel" hx-trigger="load" aria-label="Guided tour"></aside>
 <script src="/static/tour.js?v={{ static_v }}" defer></script>{% endif %}
 <script src="/static/live.js?v={{ static_v }}" defer></script>

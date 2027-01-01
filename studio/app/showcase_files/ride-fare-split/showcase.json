@@ -1,0 +1,20 @@
+{
+  "slug": "ride-fare-split",
+  "title": "Where Your Uber & Lyft Fare Goes",
+  "summary": "What riders pay and what drivers get, for every app-hailed ride in New York City in 2025.",
+  "rows": "243 million rows",
+  "scale": "Heavy",
+  "charts": [
+    "Bars",
+    "KPIs"
+  ],
+  "memory_gb": 32,
+  "download": "5.6 GB",
+  "source": {
+    "name": "NYC Taxi & Limousine Commission, High Volume For-Hire Vehicle trips",
+    "url": "https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page",
+    "license": "NYC.gov terms of use"
+  },
+  "lakehouse": "nyc_rides",
+  "pipeline": "pl_bronze_tlc"
+}

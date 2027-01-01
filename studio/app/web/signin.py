@@ -2,9 +2,9 @@
 import urllib.parse
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from .. import audit, auth, tours, services as svc, tokens
+from .. import audit, auth, helplinks, tours, services as svc, tokens
 from ..auth import User, current_user
-from ..services import ApiError
+from ..services import ApiError, Forbidden
 from .common import _part, flash_redirect, page, tpl
 
 router = APIRouter()
@@ -80,7 +80,26 @@ async def tours_page(request: Request, user: User = Depends(current_user)):
     by_slug = {t.slug: t for t in tours.all_tours()}
     shown = [dict(r, tour=by_slug[r["slug"]]) for r in runs
              if r["slug"] in by_slug and r["pid"] in have and r["status"] != "removed"]
-    return await page(request, "tours.html", user, tours=list(by_slug.values()), runs=shown)
+    from .. import jobs, showcases
+    gallery = showcases.gallery()
+    memory = await showcases.server_memory() if gallery else None
+    job = request.query_params.get("job", "")
+    job = jobs.get(int(job)) if job.isdigit() else None
+    return await page(request, "tours.html", user, tours=list(by_slug.values()), runs=shown,
+                      showcases=[dict(s, tight=showcases.tight(s, memory)) for s in gallery],
+                      job=job if job and job["kind"] == "showcase" and job["who"] == user.username else None)
+
+
+@router.post("/showcases/{slug}/import")
+async def showcase_import(slug: str, user: User = Depends(current_user)):
+    """A showcase into a fresh workspace of the person's own (showcases.py)."""
+    from .. import showcases
+    try:
+        got = await showcases.start(user, slug)
+    except ApiError as e:
+        return flash_redirect("/tours", str(e), "error")
+    audit.record(user.username, user.sub, "studio", "Imported a showcase", got["pid"], detail={"showcase": slug})
+    return RedirectResponse(f"/tours?job={got['job']}", status_code=303)
 
 
 @router.post("/tours/{slug}/start")
@@ -116,7 +135,7 @@ async def _tour_panel(request, user, rid: int, result: dict | None = None, auto_
     if polling and result and result.get("ok"):
         ctx.state["polling"] = [x for x in ctx.state["polling"] if x != step.id]
         ctx.save()
-    return _part(request, "_tour_panel.html", t=t, run=ctx.run, i=i, step=step,
+    return _part(request, "_tour_panel.html", help=helplinks.menu(user.kind), t=t, run=ctx.run, i=i, step=step,
                  body=ctx.fmt(step.body), where=tours.where(ctx, step), snippets=tours.snippets(ctx, step),
                  mcp=tours.mcp_calls(ctx, t, step),
                  result=result, running=running, done=set(ctx.run["done"]))
@@ -211,6 +230,18 @@ async def healthz():
 
 
 # ── workspaces ──
+@router.get("/help/report", response_class=HTMLResponse)
+async def help_report(request: Request, user: User = Depends(current_user)):
+    """Help & feedback > Report a problem: what to paste, shown before anything leaves (helplinks.report)."""
+    from .. import helplinks, status as platform_status
+    if not helplinks.menu(user.kind)["report"]:
+        raise Forbidden("Links to Poldrix's GitHub are off for you on this platform. Ask a platform admin for help.")
+    live = await platform_status.live() if user.kind == "admin" else {}
+    asked = request.query_params.get("from", "")
+    return await page(request, "help_report.html", user, repo=helplinks.REPO,
+                      details=helplinks.report(user.kind, live.get("host"), live.get("groups"), helplinks.route(asked) if asked else ""))
+
+
 @router.get("/tools", response_class=HTMLResponse)
 async def tools_page(request: Request, user: User = Depends(current_user)):
     return await page(request, "tools.html", user)

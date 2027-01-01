@@ -1,0 +1,9 @@
+{# The server's status along the bottom (status.bar): every 10 s while the page is looked at. #}
+<div id="status-bar" class="status-bar" role="region" aria-label="Server status" hx-get="/admin/status/bar" hx-trigger="every 10s [!document.hidden]" hx-swap="outerHTML">
+  <a href="/admin/status" class="sb-{{ bar.level }}"><i class="sb-dot" aria-hidden="true"></i>{{ bar.text }}</a>
+  {% for p in bar.parts %}<a href="{{ p.url }}" class="sb-{{ p.level }}">{{ p.text }}</a>{% endfor %}
+  <span class="sb-gap"></span>
+  <a href="/admin/runs">{{ bar.running or 'No' }} pipeline{{ '' if bar.running == 1 else 's' }} running{% if bar.queued %}, {{ bar.queued }} waiting{% endif %}</a>
+  {% if bar.queries is not none %}<a href="/monitor">{{ bar.queries or 'No' }} quer{{ 'y' if bar.queries == 1 else 'ies' }}</a>{% endif %}
+  <form method="post" action="/account/status-bar"><input type="hidden" name="on" value="0"><button type="submit" class="as-link" title="Hide this bar. Turn it on again on the Status page or in your account.">Hide</button></form>
+</div>

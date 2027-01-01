@@ -1,0 +1,214 @@
+{
+  "charts": {
+    "Book the 6 AM Flight: Delay & Cancellation Risk by Hour and Month (2025)": {
+      "params": {
+        "all_columns_x": "hour_label",
+        "all_columns_y": "month_label",
+        "canvas_theme": "obsidian",
+        "heatmap_decimals": 0,
+        "heatmap_max": 52,
+        "heatmap_min": 8,
+        "heatmap_ramp": "amber_crimson",
+        "heatmap_suffix": "%",
+        "metric": {
+          "aggregate": "AVG",
+          "column": {
+            "column_name": "delay_risk_pct"
+          },
+          "expressionType": "SIMPLE",
+          "label": "Delay Risk %"
+        },
+        "row_limit": 500,
+        "show_values": true,
+        "source_note": "Source: U.S. DOT Bureau of Transportation Statistics (On-Time Performance, Full Year 2025)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "Share of 6,984,564 US commercial flights delayed ≥15 min or cancelled in 2025 — 5–6 AM departures stay near 7–14% while June/July evenings hit 50–55%",
+        "x_axis_title": "Scheduled local departure hour",
+        "x_order": [
+          "5 AM",
+          "6 AM",
+          "7 AM",
+          "8 AM",
+          "9 AM",
+          "10 AM",
+          "11 AM",
+          "12 PM",
+          "1 PM",
+          "2 PM",
+          "3 PM",
+          "4 PM",
+          "5 PM",
+          "6 PM",
+          "7 PM",
+          "8 PM",
+          "9 PM",
+          "10 PM",
+          "11 PM"
+        ],
+        "y_axis_title": "Month (2025)",
+        "y_order": [
+          "Dec",
+          "Nov",
+          "Oct",
+          "Sep",
+          "Aug",
+          "Jul",
+          "Jun",
+          "May",
+          "Apr",
+          "Mar",
+          "Feb",
+          "Jan"
+        ]
+      },
+      "table": "bts_flights.bts.delay_by_month_hour",
+      "type": "heatmap_v2"
+    },
+    "The Domino Effect: What Causes Delays as the Day Unfolds?": {
+      "params": {
+        "canvas_theme": "obsidian",
+        "groupby": [
+          "delay_cause"
+        ],
+        "legendOrientation": "top",
+        "metrics": [
+          {
+            "aggregate": "AVG",
+            "column": {
+              "column_name": "cause_share_pct"
+            },
+            "expressionType": "SIMPLE",
+            "label": "Share of Delay Minutes (%)"
+          }
+        ],
+        "row_limit": 200,
+        "series_order": [
+          "Late Aircraft (Domino)",
+          "Airline / Carrier",
+          "Air Traffic (NAS)",
+          "Weather",
+          "Security"
+        ],
+        "show_legend": true,
+        "source_note": "Source: U.S. DOT BTS Delay Cause Breakdown (Full Year 2025)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "stack": "Stack",
+        "subtitle": "Why evening flights fall apart: by 4 PM, Late Aircraft domino cascades from earlier flights account for over 40% of all delay minutes",
+        "x_axis": "hour_label",
+        "x_axis_sort": "dep_hour",
+        "x_axis_sort_asc": true,
+        "x_axis_title": "Scheduled departure hour (5 AM – 11 PM)",
+        "x_order": [
+          "5 AM",
+          "6 AM",
+          "7 AM",
+          "8 AM",
+          "9 AM",
+          "10 AM",
+          "11 AM",
+          "12 PM",
+          "1 PM",
+          "2 PM",
+          "3 PM",
+          "4 PM",
+          "5 PM",
+          "6 PM",
+          "7 PM",
+          "8 PM",
+          "9 PM",
+          "10 PM",
+          "11 PM"
+        ],
+        "y_axis_format": ".0f",
+        "y_axis_title": "Share of total delay minutes (%)",
+        "y_max": 100,
+        "y_min": 0
+      },
+      "table": "bts_flights.bts.delay_causes_by_hour",
+      "type": "echarts_area"
+    }
+  },
+  "columns": {},
+  "layout": {
+    "CHART-162": {
+      "children": [],
+      "id": "CHART-162",
+      "meta": {
+        "chart": "Book the 6 AM Flight: Delay & Cancellation Risk by Hour and Month (2025)",
+        "height": 102,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-0"
+      ],
+      "type": "CHART"
+    },
+    "CHART-163": {
+      "children": [],
+      "id": "CHART-163",
+      "meta": {
+        "chart": "The Domino Effect: What Causes Delays as the Day Unfolds?",
+        "height": 74,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-1"
+      ],
+      "type": "CHART"
+    },
+    "GRID_ID": {
+      "children": [
+        "ROW-0",
+        "ROW-1"
+      ],
+      "id": "GRID_ID",
+      "parents": [
+        "ROOT_ID"
+      ],
+      "type": "GRID"
+    },
+    "HEADER_ID": {
+      "id": "HEADER_ID",
+      "meta": {},
+      "type": "HEADER"
+    },
+    "ROOT_ID": {
+      "children": [
+        "GRID_ID"
+      ],
+      "id": "ROOT_ID",
+      "type": "ROOT"
+    },
+    "ROW-0": {
+      "children": [
+        "CHART-162"
+      ],
+      "id": "ROW-0",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    },
+    "ROW-1": {
+      "children": [
+        "CHART-163"
+      ],
+      "id": "ROW-1",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    }
+  },
+  "settings": {}
+}

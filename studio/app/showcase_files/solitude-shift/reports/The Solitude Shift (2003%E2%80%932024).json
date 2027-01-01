@@ -1,0 +1,219 @@
+{
+  "charts": {
+    "The Generational Divergence: Daily Hours Alone by Age Cohort (2003–2024)": {
+      "params": {
+        "canvas_theme": "obsidian",
+        "groupby": [
+          "age_cohort"
+        ],
+        "legendOrientation": "top",
+        "metrics": [
+          {
+            "aggregate": "AVG",
+            "column": {
+              "column_name": "hours_alone"
+            },
+            "expressionType": "SIMPLE",
+            "label": "Hours Alone / Day"
+          }
+        ],
+        "reference_lines": [
+          {
+            "axis": "x",
+            "color": "#94A3B8",
+            "label": "2012 · Smartphone era",
+            "label_only": true,
+            "opacity": 0.55,
+            "position": "insideEndTop",
+            "style": "dashed",
+            "value": "2012"
+          },
+          {
+            "axis": "x",
+            "color": "#FB7185",
+            "label": "2020 · COVID-19",
+            "label_only": true,
+            "opacity": 0.72,
+            "position": "insideEndTop",
+            "style": "dashed",
+            "value": "2020"
+          }
+        ],
+        "row_limit": 300,
+        "series_order": [
+          "Ages 15–24 (Teens & Young Adults)",
+          "Ages 25–34",
+          "Ages 35–49",
+          "Ages 50–64",
+          "Ages 65+"
+        ],
+        "show_legend": true,
+        "source_note": "Source: U.S. BLS American Time Use Survey (2003–2024, TRTALONE weighted)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "Average daily waking hours spent completely alone by age cohort — surging after 2012, spiking in 2020, and never returning to baseline",
+        "x_axis": "year",
+        "x_axis_format": ".0f",
+        "x_axis_sort": "year",
+        "x_axis_sort_asc": true,
+        "x_axis_title": "Survey year (2003–2024)",
+        "y_axis_format": ".1f",
+        "y_axis_title": "Waking hours per day completely alone",
+        "y_max": 8.5,
+        "y_min": 2.5
+      },
+      "table": "bls_atus.atus.solitude_trends",
+      "type": "echarts_timeseries_line"
+    },
+    "The Solitude Shift: Waking Hours Per Day Americans Spend Completely Alone (2003–2024)": {
+      "params": {
+        "all_columns_x": "year_label",
+        "all_columns_y": "age_band",
+        "canvas_theme": "obsidian",
+        "heatmap_decimals": 1,
+        "heatmap_max": 8.5,
+        "heatmap_min": 2.5,
+        "heatmap_ramp": "magma",
+        "heatmap_suffix": "h",
+        "metric": {
+          "aggregate": "AVG",
+          "column": {
+            "column_name": "hours_alone"
+          },
+          "expressionType": "SIMPLE",
+          "label": "Hours Alone"
+        },
+        "row_limit": 500,
+        "show_values": true,
+        "source_note": "Source: U.S. BLS American Time Use Survey (atussum + atusresp 2003–2024, official survey weights)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "Survey-weighted waking hours per day Americans spend completely alone — across 252,808 BLS American Time Use Survey diaries",
+        "x_axis_title": "Survey year (2003–2024)",
+        "x_order": [
+          "2003",
+          "2004",
+          "2005",
+          "2006",
+          "2007",
+          "2008",
+          "2009",
+          "2010",
+          "2011",
+          "2012",
+          "2013",
+          "2014",
+          "2015",
+          "2016",
+          "2017",
+          "2018",
+          "2019",
+          "2020",
+          "2021",
+          "2022",
+          "2023",
+          "2024"
+        ],
+        "y_axis_title": "Age group (years)",
+        "y_order": [
+          "15–19",
+          "20–24",
+          "25–29",
+          "30–34",
+          "35–39",
+          "40–44",
+          "45–49",
+          "50–54",
+          "55–59",
+          "60–64",
+          "65–69",
+          "70–74",
+          "75+"
+        ]
+      },
+      "table": "bls_atus.atus.solitude_age_year",
+      "type": "heatmap_v2"
+    }
+  },
+  "columns": {},
+  "layout": {
+    "CHART-160": {
+      "children": [],
+      "id": "CHART-160",
+      "meta": {
+        "chart": "The Solitude Shift: Waking Hours Per Day Americans Spend Completely Alone (2003–2024)",
+        "height": 108,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-0"
+      ],
+      "type": "CHART"
+    },
+    "CHART-161": {
+      "children": [],
+      "id": "CHART-161",
+      "meta": {
+        "chart": "The Generational Divergence: Daily Hours Alone by Age Cohort (2003–2024)",
+        "height": 74,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-1"
+      ],
+      "type": "CHART"
+    },
+    "GRID_ID": {
+      "children": [
+        "ROW-0",
+        "ROW-1"
+      ],
+      "id": "GRID_ID",
+      "parents": [
+        "ROOT_ID"
+      ],
+      "type": "GRID"
+    },
+    "HEADER_ID": {
+      "id": "HEADER_ID",
+      "meta": {},
+      "type": "HEADER"
+    },
+    "ROOT_ID": {
+      "children": [
+        "GRID_ID"
+      ],
+      "id": "ROOT_ID",
+      "type": "ROOT"
+    },
+    "ROW-0": {
+      "children": [
+        "CHART-160"
+      ],
+      "id": "ROW-0",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    },
+    "ROW-1": {
+      "children": [
+        "CHART-161"
+      ],
+      "id": "ROW-1",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    }
+  },
+  "settings": {}
+}

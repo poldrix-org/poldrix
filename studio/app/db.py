@@ -152,6 +152,8 @@ def init():
             c.execute("drop table workspace_aliases_old")
         if "query_lens" not in [r[1] for r in c.execute("pragma table_info(prefs)")]:
             c.execute("alter table prefs add column query_lens text")        # the view a new query opens in (Query Studio)
+        if "status_bar" not in [r[1] for r in c.execute("pragma table_info(prefs)")]:
+            c.execute("alter table prefs add column status_bar integer")     # the server's status along the bottom (platform admins)
 
 
 def q(sql, *args):

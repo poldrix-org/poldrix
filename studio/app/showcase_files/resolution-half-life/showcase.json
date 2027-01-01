@@ -1,0 +1,19 @@
+{
+  "slug": "resolution-half-life",
+  "title": "Half-Life of New Year's Resolutions",
+  "summary": "Which good intentions fade by February, told by five years of Wikipedia page views.",
+  "rows": "44 thousand rows",
+  "scale": "Light",
+  "charts": [
+    "Heatmap"
+  ],
+  "memory_gb": 16,
+  "download": "3 MB",
+  "source": {
+    "name": "Wikimedia Pageviews API",
+    "url": "https://wikimedia.org/api/rest_v1/",
+    "license": "CC0"
+  },
+  "lakehouse": "wiki_resolutions",
+  "pipeline": "pl_bronze_wiki"
+}

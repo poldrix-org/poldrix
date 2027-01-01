@@ -16,7 +16,7 @@ create table if not exists workspace_pins (sub text, project_id text, at real, p
 """
 KEEP, MAX_STARS, FRESH = 30, 200, 60
 ITEM = re.compile(r"^/w/[0-9a-f-]{36}/(?:(?:nb|lh|pipelines|queries|agents|models|rules|scorecards|functions|libraries|report|eventstreams|ml/experiments|ml/models|apps|sqldb)/[^/]+|eventhouse|environment|shortcuts)$")
-PAGES = [("Home", "/"), ("Workspaces", "/workspaces"), ("Catalog", "/catalog"), ("Apps", "/apps"), ("Monitor", "/monitor"), ("Alerts", "/alerts"), ("Real-time hub", "/hub"), ("Tours", "/tours"), ("Tools", "/tools"), ("API and command line", "/api"), ("Deployment pipelines", "/deployments"), ("Your account", "/account")]
+PAGES = [("Home", "/"), ("Workspaces", "/workspaces"), ("Catalog", "/catalog"), ("Apps", "/apps"), ("Monitor", "/monitor"), ("Alerts", "/alerts"), ("Real-time hub", "/hub"), ("Tours", "/tours"), ("Best practices", "/best-practices"), ("Tools", "/tools"), ("API and command line", "/api"), ("Deployment pipelines", "/deployments"), ("Your account", "/account")]
 ADMIN = [("People", "/admin/people"), ("All workspaces", "/admin/workspaces"), ("Audit log", "/admin/audit"), ("Query insights", "/admin/queries"), ("Capacity", "/admin/capacity"), ("AI settings", "/admin/ai"), ("Status", "/admin/status")]
 IN_WORKSPACE = [("Settings", "/settings"), ("History", "/history"), ("Recycle bin", "/recycle")]
 _last = 0.0                                          # when somebody last changed something

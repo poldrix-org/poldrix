@@ -22,6 +22,8 @@
       {% endfor %}
       <noscript><button type="submit">Save</button></noscript>
     </form>
+    {% if account_kind == 'admin' %}<form method="post" action="/account/status-bar" style="margin:12px 0">
+      <label class="check"><input type="hidden" name="on" value="{{ '0' if status_bar else '1' }}"><input type="checkbox" {{ 'checked' if status_bar }} onchange="this.form.requestSubmit()"> Show the server's status along the bottom of every page</label></form>{% endif %}
     <small class="muted">Studio's pages and MLflow. Notebooks and reports follow your system's light/dark setting.</small>
   </div>
 </div>

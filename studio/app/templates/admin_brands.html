@@ -26,7 +26,7 @@
     {% if b.id %}<input type="hidden" name="id" value="{{ b.id }}">{% endif %}
     <div class="filters" style="align-items:end">
       <label>Name <input name="name" required maxlength="60" value="{{ b.name or '' }}" placeholder="Wide World Importers"></label>
-      <label>Primary colour <span class="colour"><input type="color" name="primary" value="{{ b.primary or '#0f7b6c' }}"><code aria-hidden="true"></code></span></label>
+      <label>Primary colour <span class="colour"><input type="color" name="primary" value="{{ b.primary or '#0f4c5c' }}"><code aria-hidden="true"></code></span></label>
       <label>Light or dark <select name="base">
         <option value="" {{ 'selected' if not b.base }}>As the viewer's browser has it</option>
         <option value="light" {{ 'selected' if b.base == 'light' }}>Light</option>

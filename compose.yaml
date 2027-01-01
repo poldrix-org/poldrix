@@ -766,6 +766,9 @@ services:
       KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD:?set KAFKA_ADMIN_PASSWORD}
       RISINGWAVE_ROOT_PASSWORD: ${RISINGWAVE_ROOT_PASSWORD:?set RISINGWAVE_ROOT_PASSWORD}
       SYSMON_SECRET: ${SYSMON_SECRET:?set SYSMON_SECRET (scripts/gen-env.sh)}   # admin Status page (status.py)
+      POLDRIX_VERSION: ${STUDIO_TAG:-latest}                # shown in the Help & feedback menu and a problem report (helplinks.py)
+      POLDRIX_SUPPORT_URL: ${POLDRIX_SUPPORT_URL:-}         # your own support page there, until an admin sets one in Studio
+      POLDRIX_EXTERNAL_LINKS: ${POLDRIX_EXTERNAL_LINKS:-on}   # off: no link of that menu, and no showcase, leads outside (a closed network)
       POLDRIX_AI_URL: ${POLDRIX_AI_URL:-}                   # only seeds the first AI connection (Ollama); AI is set up in Admin > AI (aiconfig.py)
       POLDRIX_AI_MODEL: ${POLDRIX_AI_MODEL:-}
       POLDRIX_NB_PREWARM_DAYS: ${POLDRIX_NB_PREWARM_DAYS:-14}   # start notebook servers ahead for recent notebook users (0: off)

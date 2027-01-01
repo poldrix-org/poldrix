@@ -286,6 +286,44 @@ async def live() -> dict:
     return out
 
 
+BAR_TTL, BAR_QUERIES_TTL = 8, 30
+
+
+async def bar(user: User) -> dict:
+    """The status bar along the bottom (platform admins who turned it on): a few numbers from sysmon, whose answers are
+    kept 8 s for everybody, so more open pages don't ask more; the SQL engine is asked at most every 30 s."""
+    from . import runs as rq
+    out = dict(await _cached("bar", BAR_TTL, _bar))
+    counts = rq.counts()
+    q = await _cached(f"bar-queries:{user.sub}", BAR_QUERIES_TTL, lambda: _try(trino_activity(user), 4))
+    return {**out, "running": sum(v for k, v in counts.items() if k != "QUEUED"), "queued": counts["QUEUED"],
+            "queries": q.get("running")}
+
+
+async def _bar() -> dict:
+    now_ = await live()
+    h, out = now_["host"], {"parts": [], "level": OK, "text": "All services running"}
+    services = [(r["level"], f"{r['label']} {r['note']}") for g in now_["groups"] for r in g["rows"] if r["level"] in (BAD, WARN)]
+    if now_["errors"]:
+        out |= {"level": WARN, "text": "The services' state isn't known"}
+    elif services:
+        worst = min((lv for lv, _ in services), key=SEVERITY.get)
+        out |= {"level": worst, "text": services[0][1] if len(services) == 1 else f"{len(services)} services need a look"}
+    if h:
+        mem, cpu = h.get("mem") or {}, (h.get("cpu") or {}).get("pct")
+        if cpu is not None:
+            out["parts"].append({"text": f"CPU {cpu:.0f}%", "level": OK, "url": "/admin/status"})
+        if mem.get("total"):
+            pct, g = 100 * mem["used"] / mem["total"], 2 ** 30
+            tight = pct >= MEM_WARN
+            out["parts"].append({"text": f"Memory {mem['used'] / g:.1f} of {mem['total'] / g:.1f} GB" + (f" ({pct:.0f}%)" if tight else ""),
+                                 "level": WARN if tight else OK, "url": "/admin/status"})
+        pct = max((f.get("pct") or 0 for f in h.get("fs") or []), default=None)
+        if pct is not None:
+            out["parts"].append({"text": f"Disk {pct:.0f}%", "level": BAD if pct >= DISK_BAD else WARN if pct >= DISK_WARN else OK, "url": "/admin/capacity"})
+    return out
+
+
 # ── activity (Studio's own clients) ────────────────────────────────────────
 def studio_sessions(now: float | None = None) -> dict:
     now = now or time.time()

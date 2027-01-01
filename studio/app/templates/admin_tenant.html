@@ -15,6 +15,13 @@
       <button type="submit" class="small {{ 'secondary' if s.on }}" aria-label="Turn {{ s.label }} {{ 'off' if s.on else 'on' }}">Turn {{ 'off' if s.on else 'on' }}</button></form>{% endif %}</td></tr>
   {% endfor %}</tbody>
 </table>
+<h2 id="help">Help &amp; feedback links</h2>
+<p class="muted">The menu at the bottom left links to Poldrix's GitHub for questions, ideas and problem reports. Nothing is sent by itself.
+  {% if not help.external %}<b>Links outside this installation are off</b> (POLDRIX_EXTERNAL_LINKS in .env), so only a support page of your own shows.{% endif %}</p>
+<form method="post" action="/admin/tenant/help" style="max-width:640px">
+  <label>Who sees them<select name="who">{% for k, l in help_who.items() %}<option value="{{ k }}" {{ 'selected' if help.who == k }}>{{ l }}</option>{% endfor %}</select></label>
+  <label>Your own support page (instead of GitHub)<input name="support_url" value="{{ help.support_url }}" placeholder="https://support.example.com"></label>
+  <button type="submit">Save</button></form>
 <h2 id="embed">Reports in other sites</h2>
 <p class="muted">Sites that may show the platform's reports in their pages (a report's <b>Embed</b> code). Viewers sign in with
   their own account and see what they may see; nothing is public. One per line, as <code>https://intranet.example.com</code>

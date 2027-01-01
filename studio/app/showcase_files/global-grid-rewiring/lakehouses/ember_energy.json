@@ -1,0 +1,73 @@
+{
+  "descriptions": {
+    "gold_ember.grid_shift_2015_2025": {
+      "columns": {},
+      "description": "Top 30 power grids by 2025 generation with 2015 vs 2025 Clean electricity share (Ember CC-BY-4.0)"
+    },
+    "gold_ember.world_power_mix": {
+      "columns": {},
+      "description": "Clean yearly power generation mix by area and source (Ember CC-BY-4.0)"
+    }
+  },
+  "files_shortcuts": {},
+  "format": "poldrix-lakehouse/1",
+  "quality": {
+    "bronze_ember.generation_yearly": {
+      "checks": [
+        {
+          "columns": [],
+          "dimension": "completeness",
+          "kind": "volume",
+          "name": "Ember global dataset minimum row count",
+          "params": {
+            "min": 100000,
+            "what": "rows"
+          },
+          "severity": "fail",
+          "weight": 2
+        },
+        {
+          "columns": [
+            "area"
+          ],
+          "dimension": "completeness",
+          "kind": "not_null",
+          "name": "Area present on every row",
+          "params": {},
+          "severity": "fail",
+          "weight": 2
+        },
+        {
+          "columns": [
+            "year"
+          ],
+          "dimension": "completeness",
+          "kind": "not_null",
+          "name": "Year present on every row",
+          "params": {},
+          "severity": "fail",
+          "weight": 2
+        },
+        {
+          "columns": [
+            "electricity_source"
+          ],
+          "dimension": "completeness",
+          "kind": "not_null",
+          "name": "Electricity source present",
+          "params": {},
+          "severity": "fail",
+          "weight": 2
+        }
+      ],
+      "schedule": ""
+    }
+  },
+  "schemas": [
+    "bronze_ember",
+    "dbo",
+    "gold_ember"
+  ],
+  "security": [],
+  "table_shortcuts": {}
+}

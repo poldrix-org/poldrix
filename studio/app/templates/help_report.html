@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Report a problem{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Report a problem</h1>
+  <p class="sub">These are the details that help somebody reproduce it. Names, addresses, log lines and settings are left out.
+    Nothing is sent from here: copy the text, then describe on GitHub what you did and what happened. That page is public.</p></div></div>
+<div class="card" style="max-width:720px">
+  <label for="help-details">Details to paste</label>
+  <textarea id="help-details" rows="{{ [details.count('\n') + 1, 6] | max }}" spellcheck="false" class="mono">{{ details }}</textarea>
+  <div class="row-actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+    <button type="button" id="help-copy">Copy the details</button>
+    <a role="button" class="secondary" href="{{ repo }}/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer">Open GitHub ↗</a>
+  </div>
+  <p class="muted"><small>{% if account_kind == 'admin' %}For more, run <code>./poldrix doctor</code> on the server: it writes a longer report, also without names or addresses.{% else %}A platform admin can add the server's side.{% endif %}
+    A security problem? Don't post it: <a href="{{ repo }}/security/policy" target="_blank" rel="noopener noreferrer">report it privately ↗</a>.</small></p>
+</div>
+<script>
+document.getElementById("help-copy").addEventListener("click", async (e) => {
+  const t = document.getElementById("help-details"), b = e.currentTarget;
+  try { await navigator.clipboard.writeText(t.value); } catch (x) { t.select(); document.execCommand("copy"); }
+  b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy the details"; }, 2000);
+});
+</script>
+{% endblock %}

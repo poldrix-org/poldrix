@@ -1,0 +1,19 @@
+{
+  "slug": "solitude-shift",
+  "title": "The Solitude Shift",
+  "summary": "How many waking hours Americans of each age spend alone, from two decades of time diaries.",
+  "rows": "252 thousand diaries",
+  "scale": "Light",
+  "charts": [
+    "Lines"
+  ],
+  "memory_gb": 16,
+  "download": "31 MB",
+  "source": {
+    "name": "U.S. Bureau of Labor Statistics, American Time Use Survey",
+    "url": "https://www.bls.gov/tus/datafiles-0324.htm",
+    "license": "Public domain"
+  },
+  "lakehouse": "bls_atus",
+  "pipeline": "pl_bronze_atus"
+}

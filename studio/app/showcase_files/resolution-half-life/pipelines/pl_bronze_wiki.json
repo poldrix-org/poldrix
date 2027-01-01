@@ -1,0 +1,12 @@
+{
+  "parallel": 2,
+  "parameters": [],
+  "schedules": [],
+  "steps": [
+    {
+      "kind": "notebook",
+      "name": "ingest_wiki",
+      "notebook": "ingest_wiki_resolutions.ipynb"
+    }
+  ]
+}

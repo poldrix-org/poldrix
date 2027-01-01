@@ -1,0 +1,20 @@
+{
+  "slug": "orbital-chokepoint",
+  "title": "Orbital Chokepoint",
+  "summary": "Every object tracked in orbit since 1957, and how crowded each altitude has become.",
+  "rows": "69 thousand rows",
+  "scale": "Light",
+  "charts": [
+    "Heatmap",
+    "Scatter"
+  ],
+  "memory_gb": 16,
+  "download": "32 MB",
+  "source": {
+    "name": "Jonathan McDowell's General Catalog of Artificial Space Objects",
+    "url": "https://planet4589.org/space/gcat/",
+    "license": "CC BY 4.0"
+  },
+  "lakehouse": "orbital_catalog",
+  "pipeline": "pl_bronze_gcat"
+}

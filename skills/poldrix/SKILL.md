@@ -244,3 +244,4 @@ To replicate a Fabric tutorial (lakehouse end-to-end, medallion, data warehouse,
 customer churn, fraud detection, semantic model) or the Data apps tour, follow [tutorials.md](tutorials.md)
 with the person's own names. The tutorials keep Microsoft's own layout (a lakehouse per layer, `dbo`); for the
 organisation's own work, follow *How we build here* instead. People can take the same tutorials as guided tours in Studio (**Tours**).
+A finished example to look at or start from: `list_showcases`, `import_showcase` (public data, in a new workspace; relay its warning first).

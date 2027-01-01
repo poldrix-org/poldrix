@@ -1,0 +1,97 @@
+{
+  "descriptions": {
+    "gold_orbital.objects": {
+      "columns": {},
+      "description": "Every tracked orbital object (1957-2026) joined with live operational orbits and 4-tier classification (GCAT)"
+    }
+  },
+  "files_shortcuts": {},
+  "format": "poldrix-lakehouse/1",
+  "quality": {
+    "bronze_gcat.currentcat": {
+      "checks": [
+        {
+          "columns": [],
+          "dimension": "completeness",
+          "kind": "volume",
+          "name": "GCAT live catalog minimum count",
+          "params": {
+            "min": 30000,
+            "what": "rows"
+          },
+          "severity": "fail",
+          "weight": 2
+        },
+        {
+          "columns": [
+            "jcat"
+          ],
+          "dimension": "completeness",
+          "kind": "not_null",
+          "name": "Live JCAT identifier present",
+          "params": {},
+          "severity": "fail",
+          "weight": 2
+        }
+      ],
+      "schedule": ""
+    },
+    "bronze_gcat.satcat": {
+      "checks": [
+        {
+          "columns": [],
+          "dimension": "completeness",
+          "kind": "volume",
+          "name": "GCAT satcat minimum object count",
+          "params": {
+            "min": 60000,
+            "what": "rows"
+          },
+          "severity": "fail",
+          "weight": 2
+        },
+        {
+          "columns": [
+            "jcat"
+          ],
+          "dimension": "completeness",
+          "kind": "not_null",
+          "name": "JCAT identifier present",
+          "params": {},
+          "severity": "fail",
+          "weight": 2
+        },
+        {
+          "columns": [
+            "jcat"
+          ],
+          "dimension": "uniqueness",
+          "kind": "unique",
+          "name": "JCAT unique per object",
+          "params": {},
+          "severity": "fail",
+          "weight": 2
+        },
+        {
+          "columns": [
+            "name"
+          ],
+          "dimension": "completeness",
+          "kind": "not_null",
+          "name": "Object name present",
+          "params": {},
+          "severity": "fail",
+          "weight": 2
+        }
+      ],
+      "schedule": ""
+    }
+  },
+  "schemas": [
+    "bronze_gcat",
+    "dbo",
+    "gold_orbital"
+  ],
+  "security": [],
+  "table_shortcuts": {}
+}

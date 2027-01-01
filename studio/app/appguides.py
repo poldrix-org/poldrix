@@ -123,7 +123,7 @@ closest app that follows them, and say in your first line what was left out and 
 - The caption says what data the app uses and that each person sees the data they may read.
 """
 
-THEME_DEFAULT = {"primaryColor": "#0f7b6c", "base": "", "font": "sans serif"}
+THEME_DEFAULT = {"primaryColor": "#0f4c5c", "base": "", "font": "sans serif"}
 FONTS = ("sans serif", "serif", "monospace")
 
 

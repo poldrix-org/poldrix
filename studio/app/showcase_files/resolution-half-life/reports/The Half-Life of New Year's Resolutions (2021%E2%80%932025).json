@@ -1,0 +1,268 @@
+{
+  "charts": {
+    "Inside Q1: How Fast Do New Year's Resolutions Fade? (Jan 1 – Mar 31)": {
+      "params": {
+        "adhoc_filters": [
+          {
+            "clause": "WHERE",
+            "expressionType": "SQL",
+            "sqlExpression": "topic IN ('Dry January', 'Couch to 5K', 'Intermittent fasting', 'Personal budget', 'Income tax')"
+          }
+        ],
+        "canvas_theme": "obsidian",
+        "groupby": [
+          "topic"
+        ],
+        "legendOrientation": "top",
+        "log_axis": true,
+        "metrics": [
+          {
+            "aggregate": "AVG",
+            "column": {
+              "column_name": "index_vs_median"
+            },
+            "expressionType": "SIMPLE",
+            "label": "Index (100 = median)"
+          }
+        ],
+        "reference_lines": [
+          {
+            "axis": "y",
+            "color": "#94A3B8",
+            "label": "Annual median (100)",
+            "label_only": true,
+            "opacity": 0.45,
+            "position": "insideStartTop",
+            "style": "dashed",
+            "value": 100
+          },
+          {
+            "axis": "x",
+            "color": "#FB7185",
+            "label": "Day 17 · Quitter's Day",
+            "label_only": true,
+            "opacity": 0.78,
+            "position": "insideEndTop",
+            "style": "dashed",
+            "value": "17"
+          }
+        ],
+        "row_limit": 1000,
+        "series_order": [
+          "Dry January",
+          "Couch to 5K",
+          "Intermittent fasting",
+          "Personal budget",
+          "Income tax"
+        ],
+        "show_legend": true,
+        "source_note": "Source: Wikimedia REST Pageviews API (2021–2025 average)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "Daily Wikipedia pageviews indexed to each topic's annual median (= 100) — Dry January & Couch to 5K peak in Week 1 and fade right past Jan 17",
+        "x_axis": "day_of_year",
+        "x_axis_sort": "day_of_year",
+        "x_axis_sort_asc": true,
+        "x_axis_title": "Day of year (Day 1 = Jan 1  ·  Day 17 = Jan 17 Quitter's Day  ·  Day 32 = Feb 1  ·  Day 60 = Mar 1)",
+        "y_axis_format": ",.0f",
+        "y_axis_title": "Daily interest index (log scale, 100 = median)",
+        "y_max": 3000,
+        "y_min": 50
+      },
+      "table": "wiki_resolutions.wiki.jan_mar_decay",
+      "type": "echarts_timeseries_line"
+    },
+    "The Half-Life of New Year's Resolutions: 24 Topics Across 52 Weeks (Z-Score)": {
+      "params": {
+        "all_columns_x": "week_label",
+        "all_columns_y": "topic",
+        "canvas_theme": "obsidian",
+        "heatmap_center": 0,
+        "heatmap_decimals": 1,
+        "heatmap_max": 2.5,
+        "heatmap_min": -2.5,
+        "heatmap_ramp": "diverging",
+        "heatmap_suffix": "σ",
+        "metric": {
+          "aggregate": "AVG",
+          "column": {
+            "column_name": "z_score"
+          },
+          "expressionType": "SIMPLE",
+          "label": "Z-Score"
+        },
+        "row_limit": 2000,
+        "show_values": false,
+        "source_note": "Source: Wikimedia REST Pageviews API (en.wikipedia human views, 2021–2025)  •  Queried in Apache Iceberg + Trino  •  Rendered in Poldrix",
+        "subtitle": "5-year average weekly Wikipedia human pageviews (2021–2025) standardized per topic — red = surge above annual norm, blue = trough",
+        "x_axis_title": "Week of year (W01 = Jan 1–7  ·  W15 = mid-April Tax Day  ·  W52 = late December)",
+        "x_order": [
+          "W01",
+          "W02",
+          "W03",
+          "W04",
+          "W05",
+          "W06",
+          "W07",
+          "W08",
+          "W09",
+          "W10",
+          "W11",
+          "W12",
+          "W13",
+          "W14",
+          "W15",
+          "W16",
+          "W17",
+          "W18",
+          "W19",
+          "W20",
+          "W21",
+          "W22",
+          "W23",
+          "W24",
+          "W25",
+          "W26",
+          "W27",
+          "W28",
+          "W29",
+          "W30",
+          "W31",
+          "W32",
+          "W33",
+          "W34",
+          "W35",
+          "W36",
+          "W37",
+          "W38",
+          "W39",
+          "W40",
+          "W41",
+          "W42",
+          "W43",
+          "W44",
+          "W45",
+          "W46",
+          "W47",
+          "W48",
+          "W49",
+          "W50",
+          "W51",
+          "W52"
+        ],
+        "y_axis_title": "",
+        "y_order": [
+          "Couch to 5K",
+          "Marathon",
+          "Duolingo",
+          "Income tax",
+          "Smoking cessation",
+          "Personal budget",
+          "Gym",
+          "Yoga",
+          "Tax bracket",
+          "Occupational burnout",
+          "Divorce",
+          "Ketogenic diet",
+          "Python (programming)",
+          "Curriculum vitae",
+          "Weight loss",
+          "Procrastination",
+          "Index fund",
+          "Speed reading",
+          "Compound interest",
+          "Meditation",
+          "Stoicism",
+          "Intermittent fasting",
+          "Veganuary",
+          "Dry January"
+        ]
+      },
+      "table": "wiki_resolutions.wiki.weekly_zscore",
+      "type": "heatmap_v2"
+    }
+  },
+  "columns": {},
+  "layout": {
+    "CHART-158": {
+      "children": [],
+      "id": "CHART-158",
+      "meta": {
+        "chart": "The Half-Life of New Year's Resolutions: 24 Topics Across 52 Weeks (Z-Score)",
+        "height": 115,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-0"
+      ],
+      "type": "CHART"
+    },
+    "CHART-159": {
+      "children": [],
+      "id": "CHART-159",
+      "meta": {
+        "chart": "Inside Q1: How Fast Do New Year's Resolutions Fade? (Jan 1 – Mar 31)",
+        "height": 74,
+        "width": 12
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-1"
+      ],
+      "type": "CHART"
+    },
+    "GRID_ID": {
+      "children": [
+        "ROW-0",
+        "ROW-1"
+      ],
+      "id": "GRID_ID",
+      "parents": [
+        "ROOT_ID"
+      ],
+      "type": "GRID"
+    },
+    "HEADER_ID": {
+      "id": "HEADER_ID",
+      "meta": {},
+      "type": "HEADER"
+    },
+    "ROOT_ID": {
+      "children": [
+        "GRID_ID"
+      ],
+      "id": "ROOT_ID",
+      "type": "ROOT"
+    },
+    "ROW-0": {
+      "children": [
+        "CHART-158"
+      ],
+      "id": "ROW-0",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    },
+    "ROW-1": {
+      "children": [
+        "CHART-159"
+      ],
+      "id": "ROW-1",
+      "meta": {
+        "background": "BACKGROUND_TRANSPARENT"
+      },
+      "parents": [
+        "ROOT_ID",
+        "GRID_ID"
+      ],
+      "type": "ROW"
+    }
+  },
+  "settings": {}
+}

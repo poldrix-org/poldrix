@@ -22,6 +22,26 @@
   {% endfor %}</tbody>
 </table>
 {% endif %}
+{% if showcases %}
+<h2 id="showcases">Showcases</h2>
+<p class="muted">Finished examples on public data: the pipeline, tables and report, in a new workspace of yours. The data is downloaded from its public source, in full.</p>
+{% if job %}{% set j = job %}{% set elapsed = (j.finished or now()) - j.started %}{% include "_job.html" %}{% endif %}
+<div class="tour-grid">
+  {% for s in showcases %}
+  <article class="tour-tile">
+    <div class="tour-tile-head"><h3>{{ s.title }}</h3><span class="badge{{ ' warn' if s.scale == 'Heavy' }}">{{ s.scale }}</span></div>
+    <p>{{ s.summary }}</p>
+    <div class="chips"><span class="chip static">{{ s.rows }}</span>{% for c in s.charts %}<span class="chip static">{{ c }}</span>{% endfor %}</div>
+    {% if s.tight %}<p class="notice warning"><small>{{ s.tight }}</small></p>{% endif %}
+    <div class="tour-tile-foot">
+      <small class="muted"><a href="{{ s.source.url }}" target="_blank" rel="noopener noreferrer" title="{{ s.source.name }}: {{ s.source.license }}">Source and license ↗</a> · {{ s.download }}</small>
+      {% if can_create %}<form method="post" action="/showcases/{{ s.slug }}/import" style="margin:0" data-confirm="Import {{ s.title }}? It creates a new workspace for you{{ (' (' ~ quota_left ~ ' left)') if quota_left is not none }} and downloads {{ s.download }} from its public source.{{ ' ' ~ s.tight if s.tight }}" data-confirm-yes="Import">
+        <button type="submit" class="small">Import</button></form>{% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
 <h2>Tours</h2>
 {% if not can_create %}<p class="notice">Each tour makes a workspace of its own, and you can't create more workspaces: ask a platform admin.</p>{% endif %}
 <div class="tour-grid">

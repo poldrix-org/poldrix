@@ -5,5 +5,6 @@
   <h1>{% if refused %}You don't have access{% else %}Something went wrong{% endif %}</h1>
   <p class="notice error">{{ error }}</p>
   <a role="button" class="secondary" href="javascript:history.back()">Back</a> <a href="/" style="margin-left:10px">Home</a>
+  {% if not refused and help_menu is defined and help_menu.report %}<a href="/help/report" style="margin-left:10px">Report a problem</a>{% endif %}
 </div>
 {% endblock %}

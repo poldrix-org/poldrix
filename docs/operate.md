@@ -29,6 +29,18 @@ in the repository folder.
   from: `OriginStatus` is what the service answered, 0 when Traefik answered itself (a forwardAuth guard that refused or
   failed, a service that couldn't be reached). Paths are logged with their query; headers are not.
 
+The **status bar** is a thin line with these numbers along the bottom of every page: the services, CPU, memory, disk, running
+pipelines and queries. It's off until a platform admin turns it on for themselves (Status › Status bar, or Account), and only takes
+on a color when something needs a look. It refreshes every 10 seconds while the page is in view; not on phones.
+
+## Help and feedback
+
+The menu at the bottom left has the tours, the best practices and, for platform admins, links to Poldrix's GitHub to ask a question,
+suggest a feature or report a problem. Nothing is sent from Studio: *Report a problem* first shows the details (version, server size,
+which services aren't fine; no names, addresses or log lines), and you paste them yourself.
+Configuration › Tenant settings decides who sees the links (admins, everyone or nobody) and takes a support page of your own instead.
+On a closed network set `POLDRIX_EXTERNAL_LINKS=off` in `.env`: then none of these links, and no showcase, leads outside.
+
 ## What fills the disk
 
 **Status › Capacity** says when the disk is full at the pace of the time you chose (after three days of readings, and when

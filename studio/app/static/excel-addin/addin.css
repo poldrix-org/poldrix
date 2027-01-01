@@ -1,5 +1,5 @@
 /* The Poldrix add-in's panel (addin.js): narrow (Excel's task pane is ~320px), Studio's colours. */
-:root { --accent: #0f766e; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --bg: #fff; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+:root { --accent: #0f4c5c; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --bg: #fff; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
 body { margin: 0; color: var(--ink); background: var(--bg); font-size: 14px; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 main { padding: 10px 12px; flex: 1; min-height: 0; overflow: auto; }   /* (the header and footer stay; Sign out is always in reach) */
 .px-head { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }

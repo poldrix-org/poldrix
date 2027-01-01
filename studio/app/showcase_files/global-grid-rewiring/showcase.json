@@ -1,0 +1,19 @@
+{
+  "slug": "global-grid-rewiring",
+  "title": "Global Grid Rewiring",
+  "summary": "The 30 largest power grids and how far each moved to clean electricity between 2015 and 2025.",
+  "rows": "Over 100 thousand rows",
+  "scale": "Light",
+  "charts": [
+    "Range chart"
+  ],
+  "memory_gb": 16,
+  "download": "25 MB",
+  "source": {
+    "name": "Ember, Yearly Electricity Data",
+    "url": "https://ember-energy.org/data/yearly-electricity-data/",
+    "license": "CC BY 4.0"
+  },
+  "lakehouse": "ember_energy",
+  "pipeline": "pl_bronze_ember"
+}

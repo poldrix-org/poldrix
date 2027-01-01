@@ -3,7 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from .. import (
     agents, apps, dataroles, datagov, endpoints, sqldb, gateway, itemshares, monitoring, observatory, observatory_demo,
-    wsevents, alerts, audit, eventkeys, kafkakeys, capacity, folders, gitsync, governance, history, insights, jobs, finder,
+    wsevents, alerts, audit, eventkeys, kafkakeys, capacity, folders, gitsync, governance, helplinks, history, insights, jobs, finder,
     nbcomplete, localgit, monitor as mon, openlineage as ol, privatedata, retention, storageuse, lakeviews, mailer, maintenance,
     dataline, marks, needs, shortcuts, subs, tours, triggers, variables, config, connections as cn, crypto, deployments, people, db, approvals,
     mcp_server, modeling, sharing, quality, qualitytemplates, qualityincidents, ml, samples, scorecards, items as itm, pipelines as pl, realtime as rt, recycle,
@@ -151,6 +151,7 @@ async def lifespan(app):
     apps.init()
     from .. import meaning, aidocs, contracts, aievals, apppackages, dlp, tenant, wslimits
     tenant.init()
+    helplinks.init()
     wslimits.init()
     from .. import aitransform, collab, embed, dataflows, eventschema, nbcomments
     aitransform.init()

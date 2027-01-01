@@ -120,12 +120,15 @@ def failed_runs(now: float, names: dict[str, str], mine: set[str]) -> list[dict]
     since = {r["pipeline_id"]: r["since"] for r in db.q(
         "with ok as (select pipeline_id, max(ended) at from runs where status='SUCCESS' and pipeline_id in (select value from json_each(?)) group by pipeline_id) "
         "select r.pipeline_id, min(r.ended) since from runs r left join ok on ok.pipeline_id = r.pipeline_id where r.status='FAILURE' and r.pipeline_id in "
-        "(select value from json_each(?)) and r.ended > coalesce(ok.at, 0) group by r.pipeline_id", ids, ids)} if by else {}
+        "(select value from json_each(?)) and r.id not in (select value from json_each(?)) and r.ended > coalesce(ok.at, 0) group by r.pipeline_id",
+        ids, ids, json.dumps(sorted(paused)))} if by else {}
     named = {r["id"]: r["name"] for r in db.q("select id, name from pipelines where id in (select value from json_each(?))", ids)} if by else {}
     out = []
     for p, rs in by.items():
         if p in since and p in named:                                      # (a deleted pipeline needs nobody)
             fresh = [r for r in rs if r["ended"] >= since[p]]
+            if not fresh:
+                continue
             pid = rs[0]["workspace_id"]
             out.append(item(f"run:{p}", "warn", named[p], since=since[p], n=len(fresh), last=fresh[0]["ended"], workspace=names.get(pid, ""),
                             link=f"/w/{pid}/pipelines/{p}/runs/{fresh[0]['id']}" if pid in mine else "/admin/runs"))

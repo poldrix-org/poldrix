@@ -1102,7 +1102,7 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
         if not isinstance(f, dict):
             continue
         if (f.get("clause") or "WHERE").upper() != "WHERE":
-            continue
+            raise ApiError(f"a {str(f['clause']).upper()} filter isn't supported in a native chart: filter on a column, or chart a view that has the filter in it.")
         etype = (f.get("expressionType") or "").upper()
         if etype == "SQL" or (f.get("sqlExpression") and etype != "SIMPLE"):
             expr = str(f.get("sqlExpression") or "").strip()
@@ -1114,6 +1114,9 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             subj = str(f.get("subject") or "").strip()
             op = str(f.get("operator") or "==").upper()
             comp = f.get("comparator")
+            if op == "TEMPORAL_RANGE" and str(comp or "").strip().lower() not in ("", "no filter"):
+                raise ApiError(f"the time range {comp!r} on {subj or 'a column'} isn't supported in a native chart: use a WHERE filter, such as "
+                               "order_date >= current_date - interval '30' day.")
             if not subj or op == "TEMPORAL_RANGE":
                 continue
             if op not in SIMPLE_OPS:
@@ -1741,6 +1744,10 @@ def _is_active_param(k: str, v: Any, params: dict | None = None) -> bool:
     return True
 
 
+class NotConvertible(ApiError):
+    """A Superset report that would lose something, or show other numbers, as a native one."""
+
+
 def _validate_convertible(defn: dict) -> list[dict]:
     """H5: Strict allowlist check — refuse unsupported layout nodes, chart types, time grains,
     or analytical transforms explicitly instead of silently changing numbers or dropping content."""
@@ -1825,7 +1832,7 @@ def _validate_convertible(defn: dict) -> list[dict]:
             issues.append(f'dashboard filter "{nf.get("name") or ftype or "unknown"}" cannot be converted automatically')
 
     if issues:
-        raise ApiError("Cannot convert cleanly without losing fidelity: " + "; ".join(issues[:5]) + (" …" if len(issues) > 5 else ""))
+        raise NotConvertible("Cannot convert cleanly without losing fidelity: " + "; ".join(issues[:5]) + (" …" if len(issues) > 5 else ""))
     return converted_filters
 
 

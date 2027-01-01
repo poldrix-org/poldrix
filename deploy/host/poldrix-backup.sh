@@ -427,7 +427,7 @@ protect() {   # protect <snapshot>: tag an existing snapshot pre-upgrade so rete
   restic_env
   # restic snapshots are immutable: adding a tag writes a new snapshot id and removes the old one
   restic tag --quiet --add pre-upgrade "$snap" >&2
-  restic snapshots --host "$(rhost)" --tag poldrix --tag pre-upgrade --latest 1 --json |
+  restic snapshots --host "$(rhost)" --tag poldrix,pre-upgrade --latest 1 --json |   # (a comma: both tags; two --tag would be either)
     python3 -c 'import json, sys; s = json.load(sys.stdin); print(s[-1]["short_id"] if s else "")'
 }
 

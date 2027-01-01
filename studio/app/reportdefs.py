@@ -172,15 +172,29 @@ def check(d: dict):
             raise ApiError(f"chart {n}: a table as lakehouse.schema.table")
 
 
+def from_superset(d: dict) -> bool:
+    """Whether a definition was read from a Superset dashboard (text_of), not from a native report."""
+    filters = (d.get("settings") or {}).get("filters") or []
+    return bool(d.get("columns")) or any("query" in c for c in d["charts"].values()) or any(isinstance(f, dict) and ("targets" in f or "filterType" in f) for f in filters)
+
+
 async def apply(user, pid: str, title: str, d: dict) -> str:
     from . import nativereports as nr
     check(d)
     have = [r for r in rpt.linked(pid) if r["title"] == title]
     if len(have) > 1:
         raise ApiError("there are two of that name here: rename one first")
-    if (have and nr.is_native(have[0]["dashboard_id"])) or (not have and nr.use_native()):
-        nr.apply_definition(user, pid, title, d)
-        return "updated" if have else "added"
+    native = bool(have) and nr.is_native(have[0]["dashboard_id"])
+    if native or (not have and nr.use_native()):
+        try:
+            if from_superset(d):                    # (native charts can't do everything Superset's can: never other numbers without a word)
+                d = {**d, "settings": {**(d.get("settings") or {}), "filters": nr._validate_convertible(d)}}
+            nr.apply_definition(user, pid, title, d)
+            return "updated" if native else "added"
+        except nr.NotConvertible:
+            if native:
+                raise
+            # (a report that isn't here yet stays what it was: a Superset report)
     if have:
         old = (await _read([have[0]["dashboard_id"]])).get(have[0]["dashboard_id"])
         if old is None:

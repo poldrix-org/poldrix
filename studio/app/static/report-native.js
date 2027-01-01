@@ -4508,7 +4508,49 @@
 
   // ── Lossless Payload Builder ──────────────────────────────────────────────
 
+  // ── What the editor's fields can't show stays as it was ──
+  const DIM_KEYS = ["groupby", "groupbyRows", "groupbyColumns"];
+  function dimFamily(short) { return ["bar", "line", "area", "scatter"].includes(short) ? "series" : short; }
+  // The form has one field per place, a chart can have more columns there (an agent's, or one from Superset). As long as
+  // nobody changes those fields (or the kind of chart), `params` keeps the columns it had; `was`, `now`: {short, dim, dim2}.
+  function keepDims(params, original, was, now) {
+    if (!was || dimFamily(was.short) !== dimFamily(now.short) || was.dim !== now.dim || was.dim2 !== now.dim2 || params.query_mode === "raw") return params;
+    for (const k of DIM_KEYS) if (Array.isArray(original[k]) && original[k].length > (params[k] || []).length) params[k] = JSON.parse(JSON.stringify(original[k]));
+    if (now.short === "heatmap_v2" && original.time_grain_sqla) params.time_grain_sqla = original.time_grain_sqla;
+    return params;
+  }
+  // The columns a chart is grouped by that the form has no field for
+  function moreDims(p, short) {
+    const say = (c) => (c && typeof c === "object" ? c.label || c.column_name || c.sqlExpression || "" : String(c));
+    if (short === "pivot_table_v2") return [...(p.groupbyRows || []).slice(1), ...(p.groupbyColumns || []).slice(1)].map(say);
+    if (short === "table" || short === "treemap") return (p.groupby || []).slice(2).map(say);
+    return dimFamily(short) === "series" && p.x_axis ? (p.groupby || []).slice(1).map(say) : [];
+  }
+  // "Top rows": empty = no limit of its own
+  function setLimit(params, text, most) {
+    const t = String(text == null ? "" : text).trim();
+    if (t === "") delete params.row_limit;
+    else params.row_limit = Math.max(1, Math.min(most, Math.round(Number(t)) || 1));
+    return params;
+  }
+
+  // ── end ──
+  function dimFields() {
+    const at = (id) => document.getElementById(id).value;
+    return { short: at("nr-f-viz"), dim: at("nr-f-dim"), dim2: at("nr-f-dim2") };
+  }
+
   function buildDraftChart() {
+    const d = buildDraftFields();
+    if (!d.params || d.viz_type === "markdown") return d;
+    if (editState && editState.originalChart) keepDims(d.params, editState.originalChart.params || {}, editState.dimsAtOpen, dimFields());
+    const more = moreDims(d.params, document.getElementById("nr-f-viz").value), moreEl = document.getElementById("nr-dim-more");
+    moreEl.hidden = !more.length;
+    moreEl.textContent = more.length ? `Also grouped by ${more.join(", ")}. That stays, as long as you don't change these fields.` : "";
+    return d;
+  }
+
+  function buildDraftFields() {
     const short = document.getElementById("nr-f-viz").value;
     const isMd = short === "markdown";
     const name = ((isMd ? document.getElementById("nr-f-md-title").value : document.getElementById("nr-f-name").value) || "").trim() || (isMd ? "Note" : "Chart");
@@ -4567,7 +4609,7 @@
       params.groupbyRows = dim ? [dim] : (baseParams.groupbyRows || []);
       params.groupbyColumns = (dim2 && dim2 !== dim) ? [dim2] : [];
       params.metrics = compiledMetrics;
-      params.row_limit = Math.max(1, Math.min(10000, Number(document.getElementById("nr-f-limit").value || 200)));
+      setLimit(params, document.getElementById("nr-f-limit").value, 10000);
       params.show_totals = document.getElementById("nr-f-totals").checked;
       if (document.getElementById("nr-f-pivot-heat")?.checked) params.pivot_heatmap = true;
       else delete params.pivot_heatmap;
@@ -4580,7 +4622,6 @@
     }
 
     const tmode = document.getElementById("nr-f-tmode").value;
-    const limit = Math.max(1, Math.min(10000, Number(document.getElementById("nr-f-limit").value || 15)));
     const params = { ...baseParams };
     delete params.markdown;
     if (adhoc.length) params.adhoc_filters = adhoc; else delete params.adhoc_filters;
@@ -4624,7 +4665,7 @@
       const rawAsc = document.getElementById("nr-f-raw-dir").value === "asc";
       params.query_mode = "raw";
       params.all_columns = rawCols;
-      params.row_limit = limit;
+      setLimit(params, document.getElementById("nr-f-limit").value, 10000);
       params.show_cell_bars = document.getElementById("nr-f-cellbars").checked;
       delete params.groupby; delete params.metrics; delete params.metric; delete params.x_axis; delete params.time_grain_sqla;
       if (rawSort) params.order_by_cols = [JSON.stringify([rawSort, rawAsc])];
@@ -4642,7 +4683,7 @@
     const grain = grainVisible ? document.getElementById("nr-f-grain").value : "";
     const sortChoice = document.getElementById("nr-f-sort").value;
 
-    params.row_limit = limit;
+    setLimit(params, document.getElementById("nr-f-limit").value, 10000);
 
     // Drill-down flag
     if (document.getElementById("nr-f-drill")?.checked && !document.getElementById("nr-wrap-drill")?.hidden) {
@@ -4757,7 +4798,7 @@
 
       if (grain && (short === "line" || short === "area" || short === "bar" || short === "combo")) {
         params.time_grain_sqla = grain;
-        if (limit < 10000) params.row_limit = 10000;
+        if (params.row_limit < 10000) params.row_limit = 10000;
       } else {
         delete params.time_grain_sqla;
       }
@@ -5176,7 +5217,7 @@
         } catch (_e) {}
       }
       document.getElementById("nr-f-raw-dir").value = rawDir;
-      document.getElementById("nr-f-limit").value = String(p.row_limit || 15);
+      document.getElementById("nr-f-limit").value = p.row_limit ? String(p.row_limit) : "";
       document.getElementById("nr-f-grain").value = p.time_grain_sqla || "";
       document.getElementById("nr-f-other").checked = !!p.other_bucket;
 
@@ -5250,6 +5291,7 @@
         });
       }
       updateAccordionBadges();
+      editState.dimsAtOpen = dimFields();
       editState.lastQuerySig = querySignature(buildDraftChart());
     } else {
       const defSize = defaultSizeForViz("bar");

@@ -261,6 +261,7 @@
                 <span id="nr-dim2-label">Split by <small class="muted">(optional)</small></span>
                 <select id="nr-f-dim2"><option value="">(none)</option></select>
               </label>
+              <small class="muted" id="nr-dim-more" hidden></small>
 
               <label class="nr-check" id="nr-wrap-drill" hidden><input type="checkbox" id="nr-f-drill"> Enable click drill-down <small class="muted">(Year→Qtr→Mo or Dim1→Dim2)</small></label>
             </div>
@@ -269,7 +270,7 @@
               <div class="nr-row-2">
                 <label class="nr-field">
                   <span>Top rows</span>
-                  <input type="number" id="nr-f-limit" value="15" min="1" max="10000">
+                  <input type="number" id="nr-f-limit" value="15" min="1" max="10000" placeholder="No limit">
                 </label>
                 <label class="nr-field" id="nr-wrap-sort">
                   <span>Sort</span>

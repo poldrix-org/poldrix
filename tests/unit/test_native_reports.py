@@ -884,3 +884,44 @@ def test_raw_table_adhoc_sql_column():
     )
     assert '"customer_name", concat_ws(\', \', address_line_1, city) AS "delivery_address"' in compiled["sql"]
     assert compiled["dimensions"] == ["customer_name", "delivery_address"]
+
+
+def _superset_def(params, **chart):
+    return {"charts": {"Orders": {"type": "table", "table": "lh.dbo.orders", "params": {"groupby": ["region"], "metrics": ["count"], **params}, "query": [{}], **chart}},
+            "layout": {}, "settings": {}, "columns": {"lh.dbo.orders": {"region": "varchar"}}}
+
+
+def test_a_superset_report_never_loses_a_filter_on_its_way_in(fresh_db, monkeypatch):
+    """Deployed, restored or copied to where it isn't yet: native when that shows the same, else a Superset report as before"""
+    u, went = _user(), []
+
+    class S:
+        def __init__(self, user):
+            went.append("superset")
+            raise ApiError("stop here")
+    monkeypatch.setattr(rpt, "Superset", S)
+    monkeypatch.setattr(reportdefs.lakefiles, "project_of", lambda c: "ws-1")
+    last30 = {"adhoc_filters": [{"expressionType": "SIMPLE", "subject": "day", "operator": "TEMPORAL_RANGE", "comparator": "Last 30 days", "clause": "WHERE"}]}
+    having = {"adhoc_filters": [{"expressionType": "SQL", "sqlExpression": "sum(x) > 100", "clause": "HAVING"}]}
+    for p in (last30, having, {"time_range": "Last week"}):
+        with pytest.raises(ApiError, match="stop here"):
+            asyncio.run(reportdefs.apply(u, "ws-1", "Orders", _superset_def(p)))
+        assert went.pop() == "superset" and not rpt.linked("ws-1")
+    plain = _superset_def({"adhoc_filters": [{**last30["adhoc_filters"][0], "comparator": "No filter"}]})
+    plain["settings"] = {"filters": [{"filterType": "filter_select", "name": "Region", "targets": [{"table": "lh.dbo.orders", "column": {"name": "region"}}]}]}
+    assert asyncio.run(reportdefs.apply(u, "ws-1", "Orders", plain)) == "added" and not went
+    did = rpt.linked("ws-1")[0]["dashboard_id"]
+    assert nr.is_native(did) and nr.get_report(did)["settings"]["filters"][0]["column"] == "region"          # (and its dashboard filter works)
+    with pytest.raises(ApiError, match="Cannot convert"):                                                     # (over a native one: refused, not half of it)
+        asyncio.run(reportdefs.apply(u, "ws-1", "Orders", _superset_def(having)))
+    back = nr.export_definition(did)
+    assert not reportdefs.from_superset(back) and asyncio.run(reportdefs.apply(u, "ws-1", "Orders", back)) == "updated"
+
+
+def test_a_filter_the_engine_cant_apply_is_an_error():
+    for f, msg in (({"clause": "HAVING", "expressionType": "SQL", "sqlExpression": "sum(x) > 1"}, "HAVING"),
+                   ({"expressionType": "SIMPLE", "subject": "d", "operator": "TEMPORAL_RANGE", "comparator": "Last week"}, "time range")):
+        with pytest.raises(ApiError, match=msg):
+            nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [f]})
+    assert "WHERE" not in nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [
+        {"expressionType": "SIMPLE", "subject": "d", "operator": "TEMPORAL_RANGE", "comparator": "No filter"}]})["sql"]

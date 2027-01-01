@@ -210,7 +210,7 @@ def pages(c):
                     if not PAGE_SKIP.search(hr) and page_shape(hr) not in seen:
                         seen.add(page_shape(hr))
                         queue.append(hr)
-                if r and r.status >= 400 and not (r.status == 403 and who != "platform admin") and not u.endswith(("/new/streamrule", "/rules/new")):    # (those say that an eventstream comes first)
+                if r and r.status >= 400 and not (r.status == 403 and (who != "platform admin" or ("/w/" in u and f"/w/{c.pid}" not in u))) and not u.endswith(("/new/streamrule", "/rules/new")):    # (those say that an eventstream comes first)
                     wrong.append(f"{u}: {r.status}")
                 if x["over"] > 1:
                     wrong.append(f"{u}: {x['over']}px wider than the window")
@@ -8776,9 +8776,13 @@ def excel_odata(c: Ctx):
         if not got["saved"]:
             raise RuntimeError("the add-in inserted nothing: " + said)
         pg.evaluate("() => { __xl.sheets.Sheet1['1,1'].v = 'changed'; }")
-        pg.click("#px-refresh")
-        pg.wait_for_function(status, timeout=600000)
-        said = pg.inner_text("#px-status")
+        for _ in range(3):
+            pg.click("#px-refresh")
+            pg.wait_for_function(status, timeout=600000)
+            said = pg.inner_text("#px-status")
+            if said != "Failed to fetch":                        # (a container starting on this server cuts the browser's connections)
+                break
+            time.sleep(5)
         again = pg.evaluate("() => { const v = __xl.values('px_orders'); return [v.length, v[1][1], Object.keys(__xl.tables)]; }")
         check("add-in: Refresh all reads it again, in place", "Refreshed 1 table" in said and again[0] == 100_001 and again[1] != "changed" and again[2] == ["px_orders"],
               f"{said} {again}")

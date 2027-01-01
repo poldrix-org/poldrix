@@ -105,6 +105,7 @@
       {% if setup %}<h4>Setup log</h4><pre class="runlog">{% for l in setup %}{{ l.level }}  {{ l.message }}
 {% endfor %}</pre>{% endif %}
     </section>
+    {% set ran_by = pl_followers(p.steps) %}
     {% for s in p.steps %}
       {% set st = states[loop.index0] if states else None %}
       {% set n = pl_step_name(s, loop.index) %}
@@ -131,9 +132,8 @@
             {% if st %}<section class="pe-card pe-compact">{{ step_view(s, P) }}</section>{% endif %}
             {% set dl = pl_deps(s, loop.index, p.steps) %}
             <section class="pe-card"><h4>Runs after</h4>{% if dl %}<div class="pe-links">{% for d in dl %}<span class="pe-link on-{{ d.on.split(':')[0] }}"><b>{{ d.step }}</b><small>{{ on_words.get(d.on, 'else' if d.on == 'default' else 'when ' ~ d.on.replace('case:', '')) }}</small></span>{% endfor %}</div>{% else %}<p class="pe-note">Starts with the run.</p>{% endif %}</section>
-            {% set next = namespace(items=[]) %}
-            {% for x in p.steps %}{% set xi = loop.index %}{% for d in pl_deps(x, xi, p.steps) if d.step == n %}{% set next.items = next.items + [(pl_step_name(x, xi), d.on)] %}{% endfor %}{% endfor %}
-            {% if next.items %}<section class="pe-card"><h4>Then</h4><div class="pe-links">{% for nm, on in next.items %}<span class="pe-link on-{{ on.split(':')[0] }}"><b>{{ nm }}</b><small>{{ on_words.get(on, 'else' if on == 'default' else 'when ' ~ on.replace('case:', '')) }}</small></span>{% endfor %}</div></section>{% endif %}
+            {% set next = ran_by.get(n, []) %}
+            {% if next %}<section class="pe-card"><h4>Then</h4><div class="pe-links">{% for nm, on in next %}<span class="pe-link on-{{ on.split(':')[0] }}"><b>{{ nm }}</b><small>{{ on_words.get(on, 'else' if on == 'default' else 'when ' ~ on.replace('case:', '')) }}</small></span>{% endfor %}</div></section>{% endif %}
             {% if s.get('retries') not in (none, '', '0') or s.get('timeout') not in (none, '', '0') or s.get('idempotent') == 'true' %}<section class="pe-card"><h4>If it fails or hangs</h4>
               <p>{% if s.get('retries') not in (none, '', '0') %}Retries {{ s.retries }} time{{ 's' if s.retries | string != '1' }}, {{ s.get('retry_wait') or 30 }} s apart. {% endif %}{% if s.get('timeout') not in (none, '', '0') %}Stops after {{ s.timeout }} min.{% endif %}{% if s.get('idempotent') == 'true' %} Safe to run again: its statements are retried after a passing engine error.{% endif %}</p></section>{% endif %}
             {% if st %}</div></details>{% endif %}

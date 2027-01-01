@@ -41,7 +41,7 @@ def test_many_texts_of_one_request_share_their_time(monkeypatch):
 
     async def request():
         t = time.thread_time()
-        for i in range(20):
+        for i in range(sqlguard.REFUSALS - 5):
             with pytest.raises(ApiError):
                 sqlglot.parse_one(f"{bad} -- {i}", read="trino")
         assert sqlglot.parse_one("select a, count(*) from lh.gold.t where b > 1 group by a", read="trino")      # (ordinary SQL still goes)
@@ -56,6 +56,39 @@ def test_what_is_written_has_a_limit(monkeypatch):
     tree = sqlglot.parse_one("select " + "xor(" * 16 + "a" * 2000 + ",1)" * 16, read="trino")
     with pytest.raises(ApiError):
         tree.sql(dialect="trino")
+
+
+def test_many_pieces_share_one_longest_output(monkeypatch):
+    monkeypatch.setattr(sqlguard, "MAX_CPU", 2)
+    monkeypatch.setattr(sqlguard, "MAX_OUT", 2_000_000)
+    one = "xor(" * 10 + "a" * 300 + ",1)" * 10
+    sqlglot.parse_one("select " + one, read="trino").sql(dialect="trino")                 # (alone it fits)
+    with pytest.raises(ApiError):
+        sqlglot.parse_one("select " + ", ".join([one] * 30), read="trino").sql(dialect="trino")
+
+
+def test_after_many_refusals_the_rest_is_refused_at_once(monkeypatch):
+    monkeypatch.setattr(sqlguard, "BUDGET", 0.5)
+    bad = "select " + "array[" * 40 + "1" + "]" * 40
+
+    async def request():
+        t = time.thread_time()
+        for i in range(1000):
+            with pytest.raises(ApiError):
+                sqlglot.parse_one(f"{bad} -- {i}", read="trino")
+        return time.thread_time() - t
+    assert asyncio.run(request()) < 4
+
+
+def test_long_ordinary_work_in_one_task_goes(monkeypatch):
+    """A job that reads and writes many long statements: past the budget each still gets what it needs."""
+    monkeypatch.setattr(sqlguard, "BUDGET", 0.2)
+    sql = "select " + ", ".join(f"cast(json_extract_scalar(p, '$.a{i}') as decimal(18,2)) as c{i}" for i in range(400))
+
+    async def job():
+        for _ in range(12):
+            assert sqlglot.parse_one(sql, read="trino").sql(dialect="trino")
+    asyncio.run(job())
 
 
 def test_ordinary_sql_goes():
@@ -84,3 +117,14 @@ def test_lineage_through_ctes_read_twice_stays_small():
 def test_a_function_names_no_other_lakehouse_however_its_written(sql, monkeypatch):
     monkeypatch.setattr(udf.db, "q", lambda *a: [{"catalog": "producer"}, {"catalog": "mine"}])
     assert udf.named(sql, ["mine"]) == {"producer"}
+
+
+def test_the_steps_that_follow_each_step():
+    from app import pipelines as pl
+    steps = [{"name": "a"}, {"name": "b"}, {"name": "c", "after": '[{"step": "a", "on": "failure"}]'}]
+    assert pl.followers(steps) == {"a": [("b", "success"), ("c", "failure")]}
+
+
+def test_a_long_old_value_isnt_taken_apart():
+    from app import madefrom
+    assert madefrom.guess_text([("x" * 5000, {"a": "y"}), ("z" * 5000, {"a": "w"})], ["a"]) is None

@@ -423,24 +423,28 @@ def _restore_schedules(pid: str, pipeline_id: int | None, paused: list[dict]):
     db.x("update pipelines set settings=? where project_id=? and id=?", json.dumps({**settings, "schedules": scheds}), pid, pipeline_id)
 
 
+MAX_TEMPLATE = 50_000
+
+
 async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sql_template: str,
                        start_date: str, end_date: str, *, step: str = "day", pause_pipeline_id: int | None = None,
                        dry_run: bool = False, force: bool = False, wait_seconds: float = 30) -> dict:
     """Replay a table window by window, as a background job; what's done within wait_seconds comes back finished, else its
     status is "running" (get_job, list_backfill_runs)."""
     from . import audit, jobs
+    if len(str(sql_template or "")) > MAX_TEMPLATE:
+        raise ApiError(f"The SQL is at most {MAX_TEMPLATE:,} characters: put the long part in a view or a table.")
     windows = plan_partitions(start_date, end_date, step)
     step = str(step or "day").strip().lower()
     table_ref = f"{catalog}.{schema}.{table}"
     idem = check_idempotency(sql_template, table_ref, len(windows), step)
     if not idem["idempotent"] and (idem["never"] or not force):
         raise ApiError(idem["reason"])
-    script = [(w, svc.split_sql(_render(sql_template, w["start"], w["end"], w["partition"]))) for w in windows]
+    filled = lambda w: svc.split_sql(_render(sql_template, w["start"], w["end"], w["partition"]))     # noqa: E731 — (a window's, when its turn comes)
     from . import contracts
     if contracts.CONFIRM not in str(sql_template).lower():         # (as the SQL editor: a promised column isn't dropped without a word)
-        for _, stmts in script:
-            for q in stmts:
-                contracts.check_sql(q, catalog, svc.DEFAULT_SCHEMA)
+        for q in filled(windows[0]):                                 # (the others differ in their dates only)
+            contracts.check_sql(q, catalog, svc.DEFAULT_SCHEMA)
     values = (pid, table_ref, start_date, end_date, step, len(windows), user.username, time.time())
     cols = "project_id, table_ref, start_date, end_date, step, partitions_total, created_by, created_at"
 
@@ -449,7 +453,8 @@ async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sq
                      detail={"run_id": rid, "range": f"{start_date}..{end_date}", "step": step, "done": f"{done}/{len(windows)}", "status": status,
                              "idempotency": idem["pattern"], "forced": not idem["idempotent"], "dry_run": dry_run, "paused_schedules": paused})
     if dry_run:
-        results = [{**w, "status": "planned", "statements": stmts} for w, stmts in script]
+        show = len(windows) if len(windows) * len(sql_template) <= 200_000 else 1          # (long SQL: the first window's only)
+        results = [{**w, "status": "planned", **({"statements": filled(w)} if i < show else {})} for i, w in enumerate(windows)]
         rid = db.x(f"insert into backfill_runs ({cols}, status, partitions_done, dry_run, detail) values (?,?,?,?,?,?,?,?,'dry_run',?,1,?)",
                    *values, len(windows), json.dumps(results))
         noted(rid, "dry_run", len(windows), 0)
@@ -473,9 +478,9 @@ async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sq
     async def work():
         done, status = 0, "interrupted"                   # (what it stays when Studio stops meanwhile)
         try:
-            for w, stmts in script:
+            for w in windows:
                 try:
-                    for q in stmts:
+                    for q in filled(w):
                         await svc.run_sql(user, q, catalog=catalog)
                 except Exception as e:                    # noqa: BLE001 — the window's error, kept with the run
                     results.append({**w, "status": "error", "error": str(e)[:300]})

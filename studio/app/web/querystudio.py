@@ -197,7 +197,7 @@ async def sql_profile(pid: str, sql: str = Form(...), target: str = Form(...), e
     await _sql_target(user, pid, target)
     if not target.startswith("lakehouse:") or not results.reads(sql):
         raise ApiError("Profiles are of one query that reads, on a lakehouse.")
-    cat, q = target.split(":", 1)[1], svc.split_sql(sql)[0]
+    cat, q = target.split(":", 1)[1], (svc.split_sql(sql) or [sql])[0]
     cols = await svc.query_columns(user, q, cat)
     _, n = await svc.run_sql(user, sqltools.count_sql(q), catalog=cat, limit=1)
     sample = sqltools.sample_for(int(n[0][0] or 0) if n else 0, bool(exact))

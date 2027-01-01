@@ -323,11 +323,12 @@ async def dismiss(user, pid: str, catalog: str, schema: str, table: str, column:
 
 
 async def _whole(user, pid: str, catalog: str, schema: str, table: str):
-    """Who a scan reads as: the workspace identity, which sees the values. Without one the person, unless columns are hidden
-    from people: a scan of masks would find nothing and forget what's known."""
+    """Who a scan reads as: the workspace identity, which sees the values. Without one the person, unless rows or columns are
+    hidden from people: a scan of masks would find nothing and forget what's known."""
     from . import pipelines as pl, quality, tablesecurity
-    if pl.identity(pid) is None and ((tablesecurity.get(pid, catalog, schema, table) or {}).get("definition") or {}).get("columns"):
-        raise ApiError("This table hides columns, so a scan needs the workspace identity: a workspace admin turns it on in the workspace's settings.")
+    rules = (tablesecurity.get(pid, catalog, schema, table) or {}).get("definition") or {}
+    if pl.identity(pid) is None and (rules.get("columns") or rules.get("rows")):
+        raise ApiError("This table hides rows or columns, so a scan needs the workspace identity: a workspace admin turns it on in the workspace's settings.")
     return await quality._reader(pid, user)
 
 

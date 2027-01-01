@@ -1,8 +1,8 @@
 """SQL that would keep Studio busy for ever. sqlglot tries some constructs twice per level (array[array[…]], decimal(decimal(…)),
 or functions whose translation repeats their argument): thirty levels, two hundred characters, take hours. So reading or
 writing one SQL text gets MAX_CPU seconds of computing at most, and more for a long one (PER_KB, up to CEILING); all texts of
-one request share BUDGET, after which each gets only what ordinary SQL of its length needs. What's written is at most MAX_OUT
-long. Past that it's refused like SQL that can't be read. Imported by services.py, it holds for every use of sqlglot in Studio.
+one request share BUDGET, after which each gets only what ordinary SQL of its length needs, and none after REFUSALS refused
+ones. All pieces of what's written are at most MAX_OUT long together. Past that it's refused like SQL that can't be read. Imported by services.py, it holds for every use of sqlglot in Studio.
  (Ordinary SQL takes about 7 ms per KB.)"""
 import asyncio
 import threading
@@ -18,7 +18,8 @@ from .errors import ApiError
 MAX_CPU, PER_KB, CEILING = 2.0, 0.04, 6.0
 WRITING = 2.5                                             # times MAX_CPU, as a tree's size isn't known beforehand
 BUDGET, WINDOW = 5.0, 60                                  # per task (a request; one that goes on and on: a minute of it)
-MAX_OUT = 10_000_000
+REFUSALS = 20
+MAX_OUT = 50_000_000                                     # (ordinary SQL of 500 KB: 3 million)
 
 
 class TooComplex(ApiError, ParseError):
@@ -45,7 +46,7 @@ _spent: "weakref.WeakKeyDictionary[asyncio.Task, list]" = weakref.WeakKeyDiction
 
 
 def _account() -> list | None:
-    """[since, seconds spent] of the task this runs in; None outside the event loop (a thread of its own stops nobody)."""
+    """[since, seconds spent, texts refused] of the task this runs in; None outside the event loop (a thread of its own stops nobody)."""
     try:
         task = asyncio.current_task()
     except RuntimeError:
@@ -54,7 +55,7 @@ def _account() -> list | None:
         return None
     acc = _spent.get(task)
     if acc is None or time.monotonic() - acc[0] > WINDOW:
-        acc = _spent[task] = [time.monotonic(), 0.0]
+        acc = _spent[task] = [time.monotonic(), 0.0, 0]
     return acc
 
 
@@ -69,14 +70,21 @@ def _limited(cls, name):
             kb = len(k["raw_tokens"] if "raw_tokens" in k else a[1]) * 5 / 1000
             limit, least = MAX_CPU + PER_KB * kb, 0.02 + PER_KB * kb
         else:
-            limit, least = MAX_CPU * WRITING, 0.1
-        acc, start = _account(), time.thread_time()
+            limit, least = MAX_CPU * WRITING, None
+        acc = _account()
         if acc:
-            limit = min(limit, max(BUDGET - acc[1], least))
-        _now.until = start + min(limit, CEILING)
+            if acc[2] >= REFUSALS:
+                raise TooComplex
+            if least is None and acc[1] > BUDGET / 2:     # (by its size: about 13 µs per node)
+                least = 0.1 + 80e-6 * sum(1 for _ in a[0].walk())
+            limit = min(limit, max(BUDGET - acc[1], least or 0))
+        start = time.thread_time()
+        _now.until, _now.made = start + min(limit, CEILING), 0
         try:
             return inner(self, *a, **k)
         except _Stop:
+            if acc:
+                acc[2] += 1
             raise TooComplex from None
         finally:
             _now.until = None
@@ -91,8 +99,10 @@ def _checked(cls, name):
     def call(self, *a, **k):
         _check()
         out = inner(self, *a, **k)
-        if name == "sql" and len(out) > MAX_OUT:          # (joining long texts takes memory, and hardly any steps)
-            raise _Stop
+        if name == "sql" and getattr(_now, "until", None) is not None:       # (joining long texts takes memory, and hardly any steps)
+            _now.made += len(out)
+            if _now.made > MAX_OUT:
+                raise _Stop
         return out
     setattr(cls, name, call)
 

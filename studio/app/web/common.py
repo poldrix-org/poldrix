@@ -149,7 +149,7 @@ tpl.env.filters["ts"] = lambda t: __import__("datetime").datetime.fromtimestamp(
     float(t), __import__("zoneinfo").ZoneInfo(schedules.TZ)).strftime("%Y-%m-%d\u00a0%H:%M")   # (date and time stay on one line)
 tpl.env.globals.update(number_formats=lambda: NUMBER_FORMATS, domain=config.DOMAIN, notebooks_url=config.NOTEBOOKS_URL, chart_types={"big_number_total": "Big number", "bar": "Bar (top N)", "line": "Line over time", "pie": "Pie", "table": "Table"},
                        superset_url=config.SUPERSET_URL, step_summary=pl.step_summary, step_line=pl.step_line, kind_labels=pl.KIND_LABELS,
-                       pl_layout=pl.layout, pl_deps=pl.deps, pl_step_name=pl.step_name, pl_inner=pl.inner_steps, pl_cases=pl.cases_of,
+                       pl_layout=pl.layout, pl_deps=pl.deps, pl_followers=pl.followers, pl_step_name=pl.step_name, pl_inner=pl.inner_steps, pl_cases=pl.cases_of,
                        json_keys=lambda t: list(_json_object(t)), json_items=lambda t: list(_json_object(t).items()))
 
 

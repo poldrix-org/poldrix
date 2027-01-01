@@ -207,7 +207,7 @@ async def sql_report(request: Request, pid: str, query: str = Form(...), target:
     if report != "new" and not (report.isdigit() and any(r["dashboard_id"] == int(report) for r in rpt.linked(pid))):
         raise ApiError("This report isn't part of the workspace.")
     await svc.run_sql(user, f"CREATE SCHEMA IF NOT EXISTS {svc._q(cat, parts[0])}")
-    sql = svc.split_sql(query)[0]
+    sql = (svc.split_sql(query) or [query])[0]
     # (as whoever looks: a viewer sees what they may read of the tables underneath)
     await svc.run_sql(user, f"CREATE VIEW {svc._q(cat, *parts)} SECURITY INVOKER AS\n{sql}", catalog=cat)
     if report == "new":

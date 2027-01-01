@@ -79,7 +79,7 @@ def blocked(sql: str) -> str | None:
 
 _OUT = [
     (re.compile(r"\bconnector\b"), "connectors"),
-    (re.compile(r"\b(create|alter)\s+(or\s+replace\s+)?(connection|secret)\b"), "connections and secrets"),
+    (re.compile(r"\b(create|alter|drop)\s+(or\s+replace\s+)?(connection|secret)s?\b"), "connections and secrets"),
     (re.compile(r"\bformat\s+[a-z_]+\s+encode\b"), "FORMAT … ENCODE options"),
     (re.compile(r"\busing\s+link\b"), "external functions (USING LINK)"),
     (re.compile(r"\blanguage\s+(?!sql\b)[a-z_]"), "functions in languages other than SQL"),

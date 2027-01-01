@@ -463,6 +463,15 @@ def map_steps(steps: list[dict], fn) -> list[dict]:
     return out
 
 
+def followers(steps: list[dict]) -> dict[str, list[tuple[str, str]]]:
+    """{step name: [(the step that runs after it, when)]}"""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for n, s in enumerate(steps, 1):
+        for d in deps(s, n, steps):
+            out.setdefault(d["step"], []).append((step_name(s, n), d["on"]))
+    return out
+
+
 def deps(s: dict, i: int, steps: list[dict]) -> list[dict]:
     """What step i (1-based) runs after: its `after` list [{"step": name, "on": condition}], or by
     default the step before it on success (the first step: at the start)."""

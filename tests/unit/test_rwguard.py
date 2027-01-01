@@ -90,6 +90,9 @@ def test_eventhouse_sql_refuses(monkeypatch):
     "ALTER SOURCE s CONNECTOR WITH (properties.sasl.password = secret kafka_password)",
     "CREATE SECRET mine WITH (backend = 'meta') AS 'x'",
     "DROP SECRET workspace_identity",
+    "SELECT '/*'; DROP SECRET workspace_identity",
+    "SELECT '--'; DROP SECRET workspace_identity",
+    "SELECT '/*'; DROP /* */ SECRET kafka_password",
 ])
 def test_eventhouse_sql_keeps_studios_secrets(monkeypatch, sql):
     """People's SQL runs as the login that owns the workspace identity's secret, so a source made

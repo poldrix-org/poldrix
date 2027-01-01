@@ -121,13 +121,16 @@ def test_only_an_admin_auto_masks_and_nothing_is_scanned_before(table):
     assert not db.q("select 1 from private_scans") and _rules() == ([], {})
 
 
-def test_without_an_identity_a_table_with_masks_isnt_scanned_and_nothing_is_forgotten(table):
+def test_without_an_identity_a_table_with_masks_isnt_scanned_and_nothing_is_forgotten(table, monkeypatch):
     run(pd.scan_new_columns(U, "w-hr", "hr", "bronze", "events", auto_mask=True))
     known = db.q("select column_name from private_columns")
     table["identity"] = None
     with pytest.raises(ApiError, match="workspace identity"):
         run(pd.scan_new_columns(U, "w-hr", "hr", "bronze", "events"))
     assert known and db.q("select column_name from private_columns") == known
+    monkeypatch.setattr(tablesecurity, "get", lambda *a: {"definition": {"rows": [{"filter": "false"}], "columns": []}})
+    with pytest.raises(ApiError, match="workspace identity"):
+        run(pd.scan_new_columns(U, "w-hr", "hr", "bronze", "events"))
 
 
 def test_a_column_somebody_said_isnt_private_stays_unmasked(table):

@@ -276,6 +276,8 @@ def guess_text(rows: list[tuple[str, dict[str, str | None]]], fresh: list[str]) 
     for words in (True, False):
         tried = set()
         for s, r in sorted(rows, key=lambda x: -sum(1 for c in fresh if x[1].get(c)))[:3]:
+            if len(s) > 500:                              # (a step per character; such a text isn't put together from columns)
+                continue
             for names in (fresh, list(r)):
                 vals = {c: r[c] for c in names if r.get(c) and (words or len(r[c]) > 1)}
                 for parts in _readings(s, vals, words):

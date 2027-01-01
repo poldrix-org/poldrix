@@ -9,7 +9,7 @@
     <b>What changed: how subscribers move</b>
     <small class="muted">Say what became of each table and column {{ v.version if v else '' }} had and this version doesn't. Subscribers' queries, notebooks, reports and agents are repointed from it when they move{% if not pw.edit %} (people who may write in the workspace say it){% endif %}.</small>
     {% for g in o.draft.what_changed %}{% set t = g.told or {} %}{% set col = '.' in g.gone %}
-    <div class="prod-change">
+    <div class="prod-change"{% if col and pw.edit %} data-made-from="{{ g.gone }}" data-url="/products/{{ p.id }}/changes/check"{% endif %}>
       <div class="prod-change-head"><code>{{ g.gone }}</code>{% if not g.told %} <span class="badge prod-move-needs">not said yet</span>{% endif %}</div>
       <div class="prod-change-opts">
         <span class="prod-choice"><label class="check"><input type="radio" name="how:{{ g.gone }}" value="to" {{ 'checked' if 'to' in t or (not t and g.maybe) }}> renamed to</label>
@@ -21,7 +21,8 @@
           <input name="note:{{ g.gone }}" value="{{ t.gone or '' }}" placeholder="What to use instead" aria-label="What to use instead of {{ g.gone }}"></span>
       </div>
     </div>{% endfor %}
-    {% if pw.edit %}<div class="gov-row"><button type="submit" class="secondary">Save what changed</button></div>{% endif %}
+    {% if pw.edit %}<script src="/static/column-builder.js?v={{ static_v }}" defer></script>
+    <div class="gov-row"><button type="submit" class="secondary">Save what changed</button></div>{% endif %}
   </form>
   {% endif %}
 

@@ -107,6 +107,15 @@ likely names), what became of each table and column the latest version has and t
 | **made from** an expression over the new version's columns | `delivery_address` → `concat_ws(', ', address_line_1, city, postal_code)` | the expression, `AS delivery_address` |
 | **removed**, with what to use instead | `fax`: *we stopped faxing; use email* | nothing: the item is listed, with the note, to change by hand |
 
+**Made from** opens a builder, so nobody has to type SQL. Studio compares up to 20 rows of both versions and suggests the
+answer when it finds one (columns joined with text, a column times a number, two columns added, subtracted, multiplied or
+divided, or just another name). Change it with **Combine columns** (click columns and the text between them; a column
+without a value is left out, with its separator), **Calculate** (`quantity * unit_price`; the result keeps the old column's
+type) or, with AI on, **Describe in words** (the model gets the columns' names and types, no values). The preview shows old
+and new values side by side, what differs first. The SQL stays under **Advanced**, to read or to type yourself; nothing is
+kept until **Save what changed**. Comparing needs a column that is unique in both versions, such as an id, and the old
+values still readable: in the old version's view, or in the table as it was when that version was published.
+
 The version keeps it (the product page's **Moving from 1.x**), and moving subscribers' items is worked out from it
 (below). A type change needs nothing said: the column is still there.
 

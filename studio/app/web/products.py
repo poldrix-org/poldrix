@@ -401,6 +401,23 @@ async def product_changes(request: Request, ref: str, user: User = Depends(curre
     return flash_redirect(back, "Saved what changed.")
 
 
+@router.post("/products/{ref}/changes/check")
+async def product_change_check(request: Request, ref: str, user: User = Depends(current_user)):
+    """The column builder (madefrom.py, static/column-builder.js): a suggestion, the SQL of what was clicked together and a preview
+    of old and new values. Changes nothing: "Save what changed" does."""
+    from .. import madefrom
+    p, pw = await _product(user, ref)
+    if not pw["edit"]:
+        raise HTTPException(403, "People who may write in its workspace change the draft.")
+    if not request.headers.get("content-type", "").startswith("application/json"):
+        raise HTTPException(415, "JSON expected")
+    body = await request.json()
+    try:
+        return await madefrom.build(user, p, body if isinstance(body, dict) else {})
+    except ApiError as e:
+        return {"error": str(e)}
+
+
 @router.get("/products/{ref}/subs/{sid}/move", response_class=HTMLResponse)
 async def product_move_plan(request: Request, ref: str, sid: int, version: str = "", user: User = Depends(current_user)):
     """What moving a subscription to another version would do to the workspace's items (productmigrate.py): nothing changes."""

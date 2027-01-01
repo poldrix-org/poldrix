@@ -54,7 +54,7 @@ SECTIONS = ["notebooks", "tokens", "isolation", "reports", "pipelines", "realtim
 EXTRA = ["schedule",            # slow (waits for a cron tick): only when named in --only
          "long_run",            # slow (about 105 minutes): a run outlives its first sign-in
          "pages",               # every page as a platform admin, a workspace admin and a viewer: errors, dead buttons, speed
-         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1", "workspace_requests", "governed_writeback", "source_limits", "ml_record"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
+         "pipeline_extras", "pipeline_triggers", "alert_events", "table_maintenance", "report_subs", "pipeline_parallel", "table_history", "schedules_fire", "sql_extras", "steps_more", "endorsement", "load_text", "recycle", "audit_log", "query_insights", "incremental", "stream_triggers", "live_report", "data_agent", "ai_functions", "mcp_tools", "copy_new", "dropped_tables", "variable_libraries", "deployment_pipelines", "git_sync", "semantic_model", "user_functions", "revoking", "files_sql", "quality", "chart_alert", "scorecards", "sql_server", "streaming_alerts", "table_security", "cdc", "overviews", "query_limits", "to_report", "eventhouse_more", "private_data", "scoring", "local_git", "history_admin", "finder", "delete_steps", "usage", "git_clone", "branch_out", "anomaly", "inline_ai", "audit_renames", "default_schema", "model_time", "model_build", "table_sharing", "procs_approvals", "watched_folder", "report_coedit", "governance", "copy_job", "rest_cli", "spark_job", "automl", "item_sharing", "ws_events", "mcp_more", "monitoring", "observatory", "data_roles", "sql_database", "model_endpoint", "admin_workspaces", "lakeview_on_change", "ddl_in_history", "env_spark", "conn_from_code", "stream_sources", "rest_sftp", "apps", "table_locations", "meaning_search", "ai_docs", "contracts", "apps_gallery", "app_subs", "dlp_policy", "open_mirror", "tenant_settings", "stream_transform", "proc_flow", "excel_files", "eventhouse_lake", "run_limits", "viewer_subs", "mssql_cdc", "lakeview_incremental", "vscode", "sign_in_callbacks", "superset_csp", "coedit", "embed_reports", "dataflows", "downloads_everywhere", "cell_comments", "admin_signin", "ui_cleanup", "query_studio", "handover", "share_policy", "demand_map", "shared_connection", "view_products", "product_rules", "excel_odata", "release_2027_1", "workspace_requests", "governed_writeback", "source_limits", "ml_record", "column_builder"]     # parameters, Web step, retry, timeout, notifications (httpbin.org, ntfy.sh)
 
 
 def results_only(page: str, *, strip_to_report: bool = True) -> str:
@@ -8517,6 +8517,138 @@ def handover(c: Ctx):
     finally:
         c.s.post(f"{STUDIO}/w/{pid2}/delete", headers=O, data={"confirm_name": name2})
         c.s.post(f"{STUDIO}/workspaces/{pid2}/purge", headers=O, data={"confirm_name": name2})
+
+
+def column_builder(c: Ctx):
+    """"Made from" on a product's new major without typing SQL: the table's columns are split and its amounts turned to cents in place, so the
+    old version's view breaks and its values come from the table's past; the suggestions in the browser, a column moved and put back, a
+    formula, the preview, saved and opened again; the expression gives the old values for every row."""
+    O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
+    rest = lambda tool_, **a: requests.post(f"{STUDIO}/api/rest/{tool_}", headers=c.studio_token(c.user), json={"workspace": c.pid, **a}, timeout=300)   # noqa: E731
+    name = f"E2E builder {c.run}"
+    out = remote("docker exec -i -e PYTHONPATH=/srv/studio poldrix-studio-1 python -", stdin=(
+        "import asyncio; from app import datagov as g; g._dir['at'] = 0\n"
+        f"p = asyncio.run(g.person('{c.user}')); a = g.save_domain(None, 'E2E CB {c.run}', 'e2e', 'e2e')\n"
+        "g.set_person(a, p, 'owner', True, 'e2e'); print(a)")).stdout.strip().splitlines()
+    did = out[-1] if out else ""
+    pid_ = None
+    try:
+        for _ in range(3):                                       # (a workspace seconds old isn't always known yet)
+            t = c.s.post(f"{STUDIO}/governance/domains/{did}/workspaces/{c.pid}", headers=O, data={"on": "1"}).text
+            if "No such workspace" not in t:
+                break
+            time.sleep(6)
+        check("the workspace in a domain of the tester", "No such workspace" not in t and c.ws_name in html.unescape(t), " ".join(re.sub(r"<[^>]+>", " ", t).split())[:400])
+        c.sql("CREATE SCHEMA IF NOT EXISTS bronze")
+        line = "concat_ws(', ', street, unit, city, concat(state, ' ', zip))"
+        c.sql("CREATE OR REPLACE TABLE bronze.cb_customers AS SELECT id, delivery_address, amount, street, unit, city, state, zip FROM (SELECT *, "
+              + line + " AS delivery_address FROM (SELECT x AS id, CAST(x * 7.35 AS decimal(12,2)) AS amount, cast(x AS varchar) || ' Harbour St' AS street, "
+              "IF(x % 3 = 0, 'Unit ' || cast(x % 9 + 1 AS varchar)) AS unit, element_at(ARRAY['Ashford','Elbe','Mineral','Salem'], cast(x % 4 + 1 AS integer)) AS city, "
+              "IF(x % 2 = 0, 'WA', 'OR') AS state, cast(97000 + x AS varchar) AS zip FROM UNNEST(sequence(1, 400)) AS t(x)))")
+        c.sql("CREATE OR REPLACE TABLE bronze.cb_was AS SELECT id, delivery_address, amount FROM bronze.cb_customers")
+        for col in ("street", "unit", "city", "state", "zip"):
+            c.sql(f"ALTER TABLE bronze.cb_customers DROP COLUMN {col}")
+        r = rest("save_product_draft", lakehouse=c.lh, name=name, description="Customers and their address.", terms="Internal use.", tables=["bronze.cb_customers"])
+        check("a product drafted", r.status_code == 200, r.text[:300])
+        rest("submit_product", product=name)
+        r = rest("review_product", product=name, publish=True)
+        check("1.0.0 published", r.status_code == 200, r.text[:300])
+        pid_ = rest("get_product", product=name).json().get("id")
+        # the next version's table, changed in place
+        for col in ("address_line varchar", "unit varchar", "city varchar", "state varchar", "postal_code varchar", "amount_cents bigint"):
+            c.sql(f"ALTER TABLE bronze.cb_customers ADD COLUMN {col}")
+        c.sql("UPDATE bronze.cb_customers SET address_line = split_part(delivery_address, ', ', 1), unit = regexp_extract(delivery_address, 'Unit \\d+'), "
+              "city = element_at(split(delivery_address, ', '), -2), state = substr(element_at(split(delivery_address, ', '), -1), 1, 2), "
+              "postal_code = substr(element_at(split(delivery_address, ', '), -1), 4), amount_cents = CAST(amount * 100 AS bigint)")
+        for col in ("delivery_address", "amount"):
+            c.sql(f"ALTER TABLE bronze.cb_customers DROP COLUMN {col}")
+        c.s.get(f"{W}/lh/{c.lh}/table", params={"schema": "bronze", "table": "cb_customers"})              # (opened: Studio knows its columns as they are)
+        r = rest("save_product_draft", product=name, tables=["bronze.cb_customers"])
+        said = {x["gone"] for x in (rest("get_product", product=name).json().get("draft") or {}).get("what_changed", [])}
+        check("the draft lists the two columns that are gone", said == {"cb_customers.delivery_address", "cb_customers.amount"}, f"{said} {r.text[:200]}")
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(executable_path=CHROMIUM)
+            ctx = b.new_context(viewport={"width": 1440, "height": 1300})
+            ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in c.s.cookies if D in k.domain])
+            pg, wrong = ctx.new_page(), []
+            pg.on("pageerror", lambda e: wrong.append(str(e)[:200]))
+            url = f"{STUDIO}/products/{pid_}"
+            box = lambda col: pg.locator(f'[data-made-from="cb_customers.{col}"]')                        # noqa: E731
+            matches = lambda col, n: box(col).locator("small[role=status]", has_text=re.compile(rf"Matches {n} of \d+ sample rows")).wait_for(timeout=90000)   # noqa: E731
+
+            def open_():
+                pg.goto(url, wait_until="networkidle")
+                if pg.locator("[data-made-from]").count() and not box("amount").is_visible():
+                    pg.locator('a[href="#draft"], [aria-controls=draft]').first.click()
+            open_()
+            a = box("delivery_address")
+            a.locator("input[value=expr]").check()
+            a.locator(".cb-suggest").wait_for(timeout=120000)
+            t = a.locator(".cb-suggest").inner_text()
+            check("an address split over five columns: suggested", all(x in t for x in ("address_line", "unit", "city", "state", "postal_code")) and "Matches 20 of 20" in t, t)
+            a.locator(".cb-suggest button").click()
+            matches("delivery_address", 20)
+            sql = a.locator('input[name^="expr:"]').input_value()
+            check("...taken over, with its SQL", sql.startswith("CONCAT_WS(', '") or sql.startswith("concat_ws(', '"), sql)
+            a.locator(".cb-col", has_text="city").click()
+            a.get_by_role("button", name="Move city earlier").click()
+            matches("delivery_address", r"(?!20)\d+")
+            check("a column moved: the preview says what differs", "Differs" in a.locator(".cb-preview").inner_text(), a.locator(".cb-preview").inner_text()[:300])
+            a.get_by_role("button", name="Move city later").click()
+            matches("delivery_address", 20)
+            m = box("amount")
+            m.locator("input[value=expr]").check()
+            m.locator(".cb-suggest").wait_for(timeout=120000)
+            t = m.locator(".cb-suggest").inner_text()
+            check("cents back to an amount: suggested", "amount_cents * 0.01" in t and "Matches 20 of 20" in t, t)
+            m.get_by_label("Formula", exact=True).fill("amount_cents / 100")
+            matches("amount", 20)
+            check("a formula typed in matches too", True)
+            m.get_by_label("Formula", exact=True).fill("amount_cents / city")
+            m.locator(".notice.error:visible").wait_for(timeout=30000)
+            check("a mistake is said in words", "city isn't a number" in m.locator(".notice.error").inner_text(), m.locator(".notice.error").inner_text())
+            m.get_by_label("Formula", exact=True).fill("amount_cents / 100")
+            matches("amount", 20)
+            if m.get_by_role("button", name="Describe in words").count():
+                m.get_by_role("button", name="Describe in words").click()
+                m.get_by_label("How it's made, in your own words").fill("the cents divided by one hundred, as a decimal with two digits")
+                m.get_by_role("button", name="Write it").click()
+                m.locator("small[role=status]", has_text="Asking").wait_for(timeout=5000)
+                m.locator("small[role=status]", has_text="Asking").wait_for(state="hidden", timeout=150000)
+                t = m.locator("small[role=status]").inner_text() + " " + m.locator(".notice.error").inner_text()
+                if "didn't answer" in t:
+                    print("  (the AI model is away: describing in words isn't tried)")
+                else:
+                    check("described in words: the AI model's SQL gives the old values", "Matches 20 of 20" in t, f"{t} {m.locator('details input').input_value()}")
+                m.get_by_role("button", name="Calculate").click()
+                matches("amount", 20)
+            if os.environ.get("E2E_SHOT"):
+                pg.locator("#what-changed").screenshot(path=os.environ["E2E_SHOT"])
+                pg.emulate_media(color_scheme="dark")
+                pg.set_viewport_size({"width": 390, "height": 1300})
+                pg.locator("#what-changed").screenshot(path=os.environ["E2E_SHOT"].replace(".png", "-phone.png"))
+                pg.set_viewport_size({"width": 1440, "height": 1300})
+            check("no sideways scroll", pg.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            pg.get_by_role("button", name="Save what changed").click()
+            pg.wait_for_load_state("networkidle")
+            kept = ((rest("get_product", product=name).json().get("draft") or {}).get("changes") or {}).get("columns", {}).get("cb_customers", {})
+            check("saved: both as plain expressions", "expr" in kept.get("delivery_address", {}) and "expr" in kept.get("amount", {}), str(kept)[:400])
+            open_()
+            matches("delivery_address", 20)
+            check("opened again: back in the blocks", box("delivery_address").locator(".cb-col").count() == 5 and box("amount").get_by_label("Formula", exact=True).input_value() == "amount_cents / 100",
+                  box("amount").inner_text()[:300])
+            check("no script errors", not wrong, wrong[:3])
+            b.close()
+        bad = c.count(f"bronze.cb_was w JOIN bronze.cb_customers n ON n.id = w.id WHERE w.delivery_address IS DISTINCT FROM ({kept['delivery_address']['expr']}) "
+                      f"OR w.amount IS DISTINCT FROM ({kept['amount']['expr']})")
+        check("the expressions give the old values for all 400 rows", bad == 0, str(bad))
+    finally:
+        remote("docker exec -i -e PYTHONPATH=/srv/studio poldrix-studio-1 python -", stdin=(
+            "from app import db\n"
+            f"for r in db.q(\"select id from products where name='{name}'\"):\n"
+            "    db.x('delete from product_versions where product_id=?', r['id']); db.x('delete from products where id=?', r['id'])\n"
+            f"db.x('delete from domain_people where domain_id=?', {did or 0}); db.x('delete from workspace_domains where domain_id=?', {did or 0}); db.x('delete from domains where id=?', {did or 0})"))
 
 
 def product_rules(c: Ctx):

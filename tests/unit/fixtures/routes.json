@@ -3645,6 +3645,13 @@
 ],
 [
 [
+"POST"
+],
+"/products/{ref}/changes/check",
+"product_change_check"
+],
+[
+[
 "GET"
 ],
 "/products/{ref}/subs/{sid}/move",

@@ -268,6 +268,24 @@ def test_what_changed_then_move_a_subscriber_with_its_items_and_undo(app, monkey
     app.post(url, data={"name": "Sales orders", "description": "d", "t": "dbo.orders", "terms": "Internal."}, follow_redirects=False)
     r = app.get(url)
     assert 'id="what-changed"' in r.text and "<code>orders.amount</code>" in r.text and "not said yet" in r.text
+    assert 'data-made-from="orders.amount"' in r.text and "/static/column-builder.js" in r.text               # (the builder: madefrom.py)
+    asked = []
+
+    async def sample(user, q, catalog=None, **k):
+        asked.append(q)
+        return ["x"], ([["1"], ["2"], ["3"]] if q.startswith("SELECT") and "__now" not in q else [["1", "10.0", "10.0", "1", "10.0"]])
+    monkeypatch.setattr(svc, "run_sql", sample)
+    look = lambda **b: app.post(url + "/changes/check", json={"column": "orders.amount", **b})               # noqa: E731
+    o = look(how="open").json()
+    assert o["version"] == "1.0.0" and {"name": "total", "type": "double", "new": True} in o["columns"] and o["number"] is True
+    got = look(how="calc", formula="total * 2").json()
+    assert got["sql"] == "CAST(total * 2 AS DOUBLE)" and "preview" in got
+    assert "isn't a column" in look(how="sql", sql="nope + 1").json()["error"] and "not a query" in look(how="sql", sql="(SELECT max(total) FROM x)").json()["error"]
+    assert "leaves out" in app.post(url + "/changes/check", json={"column": "orders.id", "how": "open"}).json()["error"]
+    assert app.post(url + "/changes/check", data={"column": "x"}).status_code == 415 and not (pr.get(int(url.rsplit("/", 1)[1])).get("changes") or {})
+    app.who["u"] = EVE
+    assert look(how="open").status_code in (403, 404)
+    app.who["u"] = PRIYA
     assert "Say how subscribers move" in _flash(app.post(url + "/publish", follow_redirects=False))
     assert "more than one has something typed in" in _flash(app.post(url + "/changes", data={"to:orders.amount": "total", "note:orders.amount": "x"},
                                                                      follow_redirects=False))

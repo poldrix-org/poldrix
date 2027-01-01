@@ -18,7 +18,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALONE = {"run_limits", "schedule", "long_run", "schedules_fire", "table_maintenance", "query_limits", "history_admin",
-         "cdc", "streaming_alerts", "tenant_settings"}  # (cdc: drops every replication slot of the test sources; streaming_alerts restarts Studio; tenant_settings switches features off for everyone)
+         "cdc", "streaming_alerts", "tenant_settings", "downloads_everywhere"}  # (cdc: drops every replication slot of the test sources; streaming_alerts restarts Studio; tenant_settings and downloads_everywhere switch features off for everyone)
 
 
 def run(section: str, log_dir: str, timeout: int) -> tuple[str, int, int, str, float]:

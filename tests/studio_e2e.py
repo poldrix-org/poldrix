@@ -66,6 +66,49 @@ def results_only(page: str, *, strip_to_report: bool = True) -> str:
     return page
 
 
+CHROMIUM = os.environ.get("E2E_CHROMIUM") or "/usr/bin/chromium"
+NATIVE = env.get("REPORTS_ENGINE", "native") != "superset"     # Studio's own reports (the default), or Superset's dashboards
+
+
+def mashup_package(b64):
+    """The first zip in a workbook's DataMashup (its queries); the blob holds another one after it."""
+    import base64, io, zipfile
+    blob = base64.b64decode(b64)
+    return zipfile.ZipFile(io.BytesIO(blob[8:8 + int.from_bytes(blob[4:8], "little")]))
+
+
+def quality_ok(out):
+    """A table's Quality tab as text: checked, and nothing warns or fails ("7 pass score 95% checked 0 s ago ...")."""
+    head = out[:out.find(" checked ")] if " checked " in out else ""
+    return bool(re.search(r"\b\d+ pass\b", head)) and not re.search(r"\b\d+ (fail|warn)", head)
+
+
+def platform_admin(uid, gid, h, on):
+    """A test user made a platform admin, or not any more: the Keycloak group, and with the test directory the role there
+    (a sign-in through the directory sets the group from it)."""
+    if env.get("DIRECTORY_SOURCE", "").strip() == "sim" and env.get("DIRECTORY_SIM_ADMIN_TOKEN"):
+        name = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}", headers=h).json().get("username", "")
+        requests.patch(f"https://directory.{D}/api/people/{name}", headers={"Authorization": f"Bearer {env['DIRECTORY_SIM_ADMIN_TOKEN']}"},
+                       json={"admin": on}, timeout=30)
+        time.sleep(3)                                            # (pushed to Studio over SCIM)
+    url = f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}"
+    return requests.put(url, headers=h) if on else requests.delete(url, headers=h)
+
+
+def report_charts(c, dash, sess=None, pid=None):
+    """A native report's charts, in the order they were added."""
+    have = (sess or c.s).get(f"{STUDIO}/w/{pid or c.pid}/report/{dash}/spec").json()["charts"]
+    return sorted(have.values() if isinstance(have, dict) else have, key=lambda x: int(x["id"]))
+
+
+def chart_rows(c, dash, which=-1, sess=None, pid=None):
+    """A native report's chart as Studio's page reads it: (the chart, its rows as dicts, the whole answer)."""
+    s_, base = sess or c.s, f"{STUDIO}/w/{pid or c.pid}/report/{dash}"
+    ch = report_charts(c, dash, s_, pid)[which]
+    res = s_.get(f"{base}/charts/{ch['id']}/data").json()
+    return ch, [dict(zip(res.get("columns") or [], r)) for r in res.get("rows") or []], res
+
+
 WRONG = []                                  # what failed so far (E2E_GO_ON=1: a run shows everything that fails, not the first only)
 
 
@@ -496,6 +539,8 @@ def reports(c: Ctx):
     want = c.count("bronze.orders")
     check(f"Superset: owner queries the lakehouse as themself ({want} rows)",
           rows is not None and rows[0]["n"] == want, str(err or rows)[:300])
+    if NATIVE:
+        return native_reports(c, want)
     r_vis = c.s.get(f"{STUDIO}/w/{c.pid}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "orders"})
     m = re.search(r"datasource_id(?:=|%3D)(\d+)", r_vis.text)
     check("Visualize table -> Superset dataset + chart builder in Studio", bool(m), text(r_vis))
@@ -521,6 +566,36 @@ def reports(c: Ctx):
     c.cleanups.append(undo)
 
 
+def native_reports(c, want):
+    """The same with Studio's own reports: Visualize, a new report, a chart with its data and CSV, duplicate, delete."""
+    O, W = {"Origin": STUDIO}, f"{STUDIO}/w/{c.pid}"
+    r = c.s.get(f"{W}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "orders"})
+    made = re.search(r"/report/(\d+)\?chart=", r.url)
+    check("Visualize table -> a native report with the chart editor on the table", r.status_code == 200 and bool(made) and f'data-chart-of="{c.lh}.bronze.orders"' in r.text, r.url)
+    c.s.post(f"{W}/items/delete", headers=O, data={"ref": f"report:{made.group(1)}"})
+    c.title = f"Sales {c.run}"
+    r = c.s.post(f"{W}/reports", headers=O, data={"title": c.title})
+    dash = re.search(r"/report/(\d+)", r.url)
+    check("New report opens in Studio, drawn by Studio", bool(dash) and "nr-canvas" in r.text and "%2Fsuperset%2Fdashboard%2F" not in r.text, r.url)
+    c.dash_id = int(dash.group(1))
+    base = f"{W}/report/{c.dash_id}"
+    check("report listed on the workspace page", c.title in c.s.get(W).text)
+    r = c.s.post(f"{base}/charts", headers=O, data={"table": f"{c.lh}.bronze.orders", "viz": "bar", "dim": "item", "agg": "COUNT", "measure": "id", "name": f"Orders {c.run}"})
+    check("chart added to the report", "Added chart" in r.text or "added=" in r.url, r.url + " " + text(r)[:300])
+    ch, rows, res = chart_rows(c, c.dash_id)
+    num = lambda x: next(float(v) for k, v in x.items() if k != "item")                       # noqa: E731
+    check(f"its bars add up to the table's {want} rows", rows and sum(num(x) for x in rows) == float(want), str(res)[:300])
+    r = c.s.get(f"{base}/charts/{ch['id']}/csv")
+    check("its CSV has a line per bar", r.ok and "item" in r.text.splitlines()[0] and len(r.text.strip().splitlines()) == len(rows) + 1, r.text[:200])
+    r = c.s.post(f"{base}/charts/{ch['id']}/duplicate", headers=O, json={})
+    check("a chart is duplicated", r.ok and len(report_charts(c, c.dash_id)) == 2, r.text[:200])
+    r = c.s.delete(f"{base}/charts/{report_charts(c, c.dash_id)[-1]['id']}", headers=O)
+    check("...and the copy deleted", r.ok and len(report_charts(c, c.dash_id)) == 1, r.text[:200])
+    r = c.s.post(f"{base}/charts", headers=O, data={"table": f"{c.lh}.bronze.orders", "viz": "bar", "dim": "item", "agg": "SUM", "measure": "no_such_column", "name": "x"})
+    check("a chart whose query fails isn't added", len(report_charts(c, c.dash_id)) == 1, text(r)[:200])
+    c.cleanups.append(lambda: c.s.post(f"{W}/reports/{c.dash_id}/unlink", headers=O))
+
+
 # ── pipelines: parameters, Web step, retry, timeout, notifications (internet: httpbin.org, ntfy.sh) ──
 def pipeline_parallel(c: Ctx):
     """Steps that don't depend on one another run at the same time, each on its own."""
@@ -536,7 +611,7 @@ def pipeline_parallel(c: Ctx):
         for _ in range(limit):
             t = c.s.get(r.url).text
             seen = max(seen, len(re.findall(r'class="pl-node running"', t)))
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -597,7 +672,7 @@ def pipeline_parallel(c: Ctx):
         r = c.s.post(url + "/resume", headers=O)
         for _ in range(40):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure"):
                 break
             time.sleep(3)
@@ -861,7 +936,7 @@ def incremental(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O, data={"p.batch": str(batch)})
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -938,7 +1013,7 @@ def stream_triggers(c: Ctx):
         check("it started by itself", len(ids()) == 1, str(ids()))
         for _ in range(40):
             t = c.s.get(f"{W}/pipelines/{i}/runs/{ids()[0]}").text
-            if re.search(r'class="status ([a-z_]+)"', t).group(1) in ("success", "failure"):
+            if re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1) in ("success", "failure"):
                 break
             time.sleep(3)
         lg = html.unescape(re.sub(r"<[^>]+>", " ", t))
@@ -969,9 +1044,12 @@ def live_report(c: Ctx):
     check("with its columns, n a number", 'value="n" data-num="1"' in cols, cols)
     r = c.s.post(f"{W}/report/{dash}/charts", headers=O, data={"table": f"~eventhouse.public.{mv}", "viz": "bar", "dim": "item", "agg": "SUM", "measure": "n", "name": f"Lv {c.run}"})
     check("chart added", "Added chart" in r.text, text(r)[-600:])
-    c.s.get(f"{REP}/login/keycloak")
-    ch = c.s.get(f"{REP}/api/v1/dashboard/{dash}/charts").json()["result"][0]["id"]
-    data = lambda: (c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json().get("result") or [{}])[0].get("data") or []
+    if NATIVE:
+        data = lambda: chart_rows(c, dash)[1]                                      # noqa: E731
+    else:
+        c.s.get(f"{REP}/login/keycloak")
+        ch = c.s.get(f"{REP}/api/v1/dashboard/{dash}/charts").json()["result"][0]["id"]
+        data = lambda: (c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json().get("result") or [{}])[0].get("data") or []
     val = lambda: next((list(v for k, v in x.items() if k != "item")[0] for x in data() if x.get("item") == "pear"), None)
     for _ in range(15):
         if val() == 2:
@@ -987,6 +1065,9 @@ def live_report(c: Ctx):
     check("refreshes every 2 s", 'value="2" selected' in r.text)
     r = c.s.post(f"{W}/report/{dash}/charts", headers=O, data={"table": "~eventhouse.public.rw_secrets", "viz": "table", "dim": "name", "agg": "COUNT"})
     check("only the eventhouse's own", "no rw_secrets in this workspace" in html.unescape(r.text), text(r)[-300:])
+    if NATIVE:
+        c.title, c.dash_id = f"Live {c.run}", dash
+        return
     names = [d["database_name"] for d in c.s.get(f"{REP}/api/v1/database/", params={"q": "(page_size:100)"}).json()["result"]]
     check("no other workspace's eventhouse", f"Eventhouse {c.pid}" in names and not [n for n in names if n.startswith("Eventhouse") and c.pid not in n], str(names))
     ds = c.s.get(f"{REP}/api/v1/database/", params={"q": "(page_size:100)"}).json()["result"]
@@ -1061,7 +1142,7 @@ def ai_functions(c: Ctx):
     r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
     for _ in range(100):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -1290,7 +1371,7 @@ def source_limits(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -1503,7 +1584,7 @@ def variable_libraries(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            if re.search(r'class="status (success|failure|canceled)"', t):
+            if re.search(r'class="status (success|failure|canceled)[^"]*"', t):
                 break
             time.sleep(3)
         return html.unescape(re.sub(r"<[^>]+>", " ", t))
@@ -1559,7 +1640,7 @@ def deployment_pipelines(c: Ctx):
         r = c.s.post(f"{P}/pipelines/{m.group(1)}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            if re.search(r'class="status (success|failure|canceled)"', t):
+            if re.search(r'class="status (success|failure|canceled)[^"]*"', t):
                 break
             time.sleep(3)
         check("and it runs there", 'class="status success"' in t, html.unescape(re.sub(r"<[^>]+>", " ", t))[-800:])
@@ -1580,16 +1661,18 @@ def deployment_pipelines(c: Ctx):
         check("the report is deployed", "Deployed." in r.text and "Failed:" not in r.text, text(r)[-600:])
         there = re.findall(r"/report/(\d+)", c.s.get(P).text)
         REP = f"https://reports.{D}"
-        ch = c.s.get(f"{REP}/api/v1/dashboard/{there[0]}/charts").json()["result"]
-        got = c.s.get(f"{REP}/api/v1/chart/{ch[0]['id']}").json()["result"] if ch else {}
+        charts = lambda: ([{"id": x["id"], "slice_name": x["name"]} for x in report_charts(c, there[0], pid=prod)] if NATIVE     # noqa: E731
+                          else c.s.get(f"{REP}/api/v1/dashboard/{there[0]}/charts").json()["result"])
+        ch = charts()
+        got = {} if NATIVE else c.s.get(f"{REP}/api/v1/chart/{ch[0]['id']}").json()["result"] if ch else {}
         d = html.unescape(c.s.get(f"{D_}/diff", params={"step": 0, "path": path}, headers={"HX-Request": "true"}).text)
         check("a copy of its own, nothing differs", there[0] != dash and [x["slice_name"] for x in ch] == ["Sum"] and "<span class=\"del\">" not in d, str(ch)[:300] + d[-500:])
         r = c.s.post(f"{STUDIO}/w/{prod}/lh/{lh2}/sql", headers={**O, "HX-Request": "true"}, data={"query": "CREATE OR REPLACE TABLE bronze.dep AS SELECT 7 AS v, 'b' AS k"})
-        data = (c.s.get(f"{REP}/api/v1/chart/{ch[0]['id']}/data/", params={"format": "json", "type": "full", "force": "true"}).json().get("result") or [{}])[0].get("data") or []
+        data = chart_rows(c, there[0], pid=prod)[1] if NATIVE else (c.s.get(f"{REP}/api/v1/chart/{ch[0]['id']}/data/", params={"format": "json", "type": "full", "force": "true"}).json().get("result") or [{}])[0].get("data") or []
         check("on the next stage's own data", [list(x.values()) for x in data] in ([["b", 7]], [[7, "b"]]), str(data)[:300] + str(got)[:200])
         chart("Second")
         r = c.s.post(f"{D_}/deploy", headers=O, data={"step": "0", "path": path})
-        ch2 = c.s.get(f"{REP}/api/v1/dashboard/{there[0]}/charts").json()["result"]
+        ch2 = charts()
         check("changed: the same report and chart, one more", set(re.findall(r"/report/(\d+)", c.s.get(P).text)) == {there[0]} and len(ch2) == 2 and ch[0]["id"] in {x["id"] for x in ch2}, str(ch2)[:400] + text(r)[-300:])
         check("history", c.s.get(D_).text.count(f"E2E prod {c.run}") >= 3)
     finally:
@@ -1780,7 +1863,7 @@ def exit():
     r = c.s.post(f"{pl_url}/run", headers=O)
     for _ in range(80):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -1846,12 +1929,15 @@ def semantic_model(c: Ctx):
         c.login(c.s, html.unescape(re.search(r'href="([^"]+)"[^>]*>Authorize Superset', r.text).group(1)), c.user)
         r = c.s.post(f"{W}/report/{dash}/charts", headers=O, data={"table": f"{c.lh}.models.sales_sales", "viz": "bar", "dim": "customers_region", "agg": "SUM", "measure": "measure:avg_order", "name": f"Avg {c.run}"})
     check("a chart of a measure", "Added chart" in r.text, text(r)[-900:])
-    ch = c.s.get(f"{REP}/api/v1/dashboard/{dash}/charts").json()["result"][0]["id"]
-    ch_res = c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json()
-    if any(e.get("error_type") == "OAUTH2_REDIRECT" for e in (ch_res.get("errors") or [])) or not (ch_res.get("result") or [{}])[0].get("data"):
-        c.superset_query(c.s, c.user, "SELECT 1")
+    if NATIVE:
+        data = chart_rows(c, dash)[1]
+    else:
+        ch = c.s.get(f"{REP}/api/v1/dashboard/{dash}/charts").json()["result"][0]["id"]
         ch_res = c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json()
-    data = (ch_res.get("result") or [{}])[0].get("data") or []
+        if any(e.get("error_type") == "OAUTH2_REDIRECT" for e in (ch_res.get("errors") or [])) or not (ch_res.get("result") or [{}])[0].get("data"):
+            c.superset_query(c.s, c.user, "SELECT 1")
+            ch_res = c.s.get(f"{REP}/api/v1/chart/{ch}/data/", params={"format": "json", "type": "full"}).json()
+        data = (ch_res.get("result") or [{}])[0].get("data") or []
     check("with its numbers", {x.get("customers_region"): float(next(v for k, v in x.items() if k != "customers_region")) for x in data} == {"north": 75.0, "south": 30.0}, str(data)[:400])
     r = c.s.post(f"{W}/agents", headers=O, data={"name": "SM agent", "model_id": mid})
     aid = re.search(r"/agents/(\d+)$", r.url).group(1)
@@ -1884,7 +1970,7 @@ def copy_new(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -1981,7 +2067,7 @@ print(asyncio.run(m.run({c.pid!r}, {c.lh!r}, ("bronze", "facts"))))
     row = re.search(r"bronze\.facts(.{0,600})", " ".join(t.split()))
     check("the catalog knows rows, size and change", bool(row) and re.search(r" 1 [\d.]+ (Bytes|kB)", row.group(1)) and "ago" in row.group(1), str(row and row.group(1)[:300]))
     t = html.unescape(c.s.get(f"{W}/lh/{c.lh}/table", params={"schema": "bronze", "table": "facts"}, headers=O).text)
-    check("so does the table's page", "· 1 row " in t, t[:800])
+    check("so does the table's page", bool(re.search(r">1 row\b", t)), t[:800])
     c.sql("DROP TABLE bronze.facts")
 
 
@@ -2001,7 +2087,7 @@ def steps_more(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
@@ -2045,7 +2131,7 @@ def steps_more(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{sw}/run", headers=O, data={"p.region": "EU"})
         for _ in range(40):
             t = c.s.get(r.url).text
-            if re.search(r'class="status (success|failure)"', t):
+            if re.search(r'class="status (success|failure)[^"]*"', t):
                 break
             time.sleep(4)
         check("switch, a case", "x = &#39;eu&#39;" in t and "x = &#39;other&#39;" not in t)
@@ -2173,7 +2259,7 @@ def quality(c: Ctx):
     out = post("add", kind="range", columns=["name"], min="1")
     check("a check that doesn't fit is refused", "don't fit" in out, out[:300])
     out = post("run")
-    check("all fine", out.startswith("ok") or " ok checked" in out, out[:800])
+    check("all fine", quality_ok(out), out[:800])
     check("what was found", "1 of 3 rows fail (33.33%)" in out and "all 3 rows pass" in out, out[:1200])
     out = post("settings", schedule="", webhook=f"https://ntfy.sh/{topic}", emails="someone@elsewhere.example")
     check("only members are mailed", "Only members" in out or "Email isn't set up" in out, out[:300])      # (an installation without mail says that first)
@@ -2208,7 +2294,7 @@ def quality(c: Ctx):
     r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
     for _ in range(60):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -2219,10 +2305,10 @@ def quality(c: Ctx):
     check("scheduled every minute", "Saved." in out, out[:300])
     for _ in range(45):
         out = strip(c.s.get(T, params={"schema": "bronze", "table": "dq"}).text)
-        if not (out.startswith("failing") or " failing checked" in out):
+        if quality_ok(out):
             break
         time.sleep(4)
-    check("the schedule checked it", out.startswith("ok") or " ok checked" in out, out[:400])
+    check("the schedule checked it", quality_ok(out), out[:400])
     m = heard(2)
     check("fine again: told once", len(m) == 2 and "fine again" in m[1]["title"], str(m)[:600])
     s = requests.Session()
@@ -2279,7 +2365,7 @@ def chart_alert(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i[1]}/run", headers=O)
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 return st, html.unescape(re.sub(r"<[^>]+>", " ", t))
             time.sleep(3)
@@ -2403,7 +2489,7 @@ CREATE TABLE dbo.[Order lines] (Id int, Qty int); INSERT INTO dbo.[Order lines] 
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -2474,7 +2560,7 @@ EXEC sys.sp_cdc_enable_db;""")
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -2560,10 +2646,10 @@ def streaming_alerts(c: Ctx):
         check(f"tried on what came: {out[:90]}", "It would have fired 4 times" in out, out[:400])
         send(m="silent", temp=1)
         t0 = time.time()
-        while time.time() - t0 < 25 and "nothing for 10 s silent" not in fired(made["gone"]):      # others keep the stream busy
+        while time.time() - t0 < 25 and "silent · nothing for 10 s" not in fired(made["gone"]):      # others keep the stream busy
             for _ in range(5):
                 send(m="busy", temp=1)
-        check("nothing for 10 s, on a busy stream too", "nothing for 10 s silent" in fired(made["gone"]) and " busy " not in fired(made["gone"]), fired(made["gone"])[:500])
+        check("nothing for 10 s, on a busy stream too", "silent · nothing for 10 s" in fired(made["gone"]) and " busy " not in fired(made["gone"]), fired(made["gone"])[:500])
         # a pipeline, with the event's values
         r = c.s.post(f"{W}/pipelines/save", headers=O, json={"name": f"sa {c.run}", "schedule": "", "steps": [{"kind": "set", "name": "s", "variable": "x", "value": "{{ machine }} at {{ temp }}"}],
                                                              "settings": {"parameters": [{"name": "machine", "default": ""}, {"name": "temp", "default": ""}]}})
@@ -2571,7 +2657,8 @@ def streaming_alerts(c: Ctx):
         r = c.s.post(f"{W}/rules/{made['hot']}", headers=O, data=form("hot", pipeline=pid_, pipeline_params="machine = {{ row.m }}\ntemp = {{ row.temp }}", webhook=""))
         check("changed", r.url.endswith(made["hot"]), text(r)[-200:])
         time.sleep(7)
-        n0 = fired(made["hot"]).count(" met ")
+        firings = lambda: len(re.findall(r"\bm \w+ · ", fired(made["hot"])))      # noqa: E731
+        n0 = firings()
         # Studio restarts while events come
         send(m="d", temp=10)
         remote("docker restart -t 5 poldrix-studio-1 >/dev/null")
@@ -2584,14 +2671,14 @@ def streaming_alerts(c: Ctx):
             time.sleep(2)
         send(m="a", temp=92)                       # (a was hot already: not again)
         send(m="d", temp=88)
-        check("after a restart: what's new fires", until(lambda: " met d " in fired(made["hot"]), 60) is not None, fired(made["hot"])[:400])
+        check("after a restart: what's new fires", until(lambda: "m d · temp 88" in fired(made["hot"]), 60) is not None, fired(made["hot"])[:400])
         time.sleep(4)
-        check("...and what was hot already doesn't", fired(made["hot"]).count(" met ") == n0 + 1, fired(made["hot"])[:600])
+        check("...and what was hot already doesn't", firings() == n0 + 1, fired(made["hot"])[:600])
         runs = lambda: list(dict.fromkeys(re.findall(rf"/pipelines/{pid_}/runs/([0-9a-f-]+)", c.s.get(f"{W}/pipelines/{pid_}").text)))
         check("the pipeline ran", until(lambda: len(runs()) == 1, 60) is not None, fired(made["hot"])[:300])
         for _ in range(40):
             t = c.s.get(f"{W}/pipelines/{pid_}/runs/{runs()[0]}").text
-            if re.search(r'class="status ([a-z_]+)"', t).group(1) in ("success", "failure"):
+            if re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1) in ("success", "failure"):
                 break
             time.sleep(3)
         check("with the event's values", "d at 88" in html.unescape(re.sub(r"<[^>]+>", " ", t)), "")
@@ -2604,7 +2691,7 @@ def streaming_alerts(c: Ctx):
         c.ensure_user(c.user2, False)
         c.login(s, f"{STUDIO}/login", c.user2)
         r = s.get(f"{W}/rules/{made['hot']}/events")
-        check("someone outside the workspace can't see it", "rule-events" not in r.text and " met" not in html.unescape(r.text), f"{r.status_code} {r.url}")
+        check("someone outside the workspace can't see it", r.status_code in (403, 404) and "rule-events" not in r.text and "temp 88" not in r.text, f"{r.status_code} {r.url}")
         c.s.post(f"{W}/pipelines/{pid_}/delete", headers=O)
     finally:
         for i in made.values():
@@ -2754,7 +2841,7 @@ def cdc(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -2996,7 +3083,8 @@ def to_report(c: Ctx):
     c.sql(f"DROP VIEW IF EXISTS reports.tr_{c.run}")
     r = post()
     dash = re.search(r"/report/(\d+)", r.url)
-    check("a new report, ready for a chart on the view", dash and f'value="{c.lh}.reports.tr_{c.run}" selected' in r.text and 'id="add-chart" open' in r.text, text(r)[-300:])
+    check("a new report, ready for a chart on the view", dash and (f'data-chart-of="{c.lh}.reports.tr_{c.run}"' in r.text if NATIVE else
+          f'value="{c.lh}.reports.tr_{c.run}" selected' in r.text and 'id="add-chart" open' in r.text), text(r)[-300:])
     c.title, c.dash_id = f"Tr {c.run}", int(dash[1])
     add = lambda: c.s.post(f"{W}/report/{dash[1]}/charts", headers=O, data={"table": f"{c.lh}.reports.tr_{c.run}", "viz": "bar", "dim": "region", "agg": "SUM", "measure": "total", "name": "Total"})
     r = add()
@@ -3111,7 +3199,7 @@ with mlflow.start_run():
         r = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(100):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
@@ -3161,7 +3249,7 @@ def local_git(c: Ctx):
             break
         time.sleep(5)
     check(f"and by itself ({time.time() - t0:.0f} s)", "print(2)" in log_, log_[-400:])
-    check("with the person's name, not their address or the outputs", "@example.invalid" not in log_ and "SECRET OUTPUT" not in log_ and re.search(rf"Author: {c.user}", log_), log_[:300])
+    check("with the person's name, not their address or the outputs", "@example.invalid" not in log_ and "SECRET OUTPUT" not in log_ and f"Author: {display_name(c.user)} <" in log_, log_[:300])
     page_ = c.s.get(f"{H}", params={"kind": "notebook", "item": nb}).text
     check("an item's own history", page_.count("/history/") >= 2 and f"Lg {c.run}" in page_, strip(page_)[:400])
     check("the item's menu leads there", "kind=notebook" in c.s.get(f"{W}/nb/{requests.utils.quote(nb)}").text)
@@ -3396,7 +3484,7 @@ def delete_steps(c: Ctx):
         t0, st, t = time.time(), "", ""
         while time.time() - t0 < 200:
             t = c.s.get(r.url).text
-            m = re.search(r'class="status ([a-z_]+)"', t)
+            m = re.search(r'class="status ([a-z_]+)[^"]*"', t)
             st = m[1] if m else ""
             if st in ("success", "failure", "canceled"):
                 break
@@ -3446,10 +3534,14 @@ def usage(c: Ctx):
     r = c.s.post(f"{W}/reports", headers=O, data={"title": f"Usage {c.run}"})
     dash = re.search(r"/report/(\d+)", r.url + r.text)[1]
     t = strip(c.s.get(f"{W}/report-usage").text)
-    check("a report nobody opened", f"Usage {c.run}" in t and "not opened in 90 days" in t, t[-400:])
-    m = re.search(r'src="([^"]*poldrix/go[^"]*)"', c.s.get(f"{W}/report/{dash}").text)
-    for _ in range(2):
-        c.login(c.s, html.unescape(m[1]), c.user)
+    if NATIVE:                                                   # (making one opens it: the first time)
+        check("a new report, opened once", f"Usage {c.run}" in t and "not opened in 90 days" not in t, t[-400:])
+        c.s.get(f"{W}/report/{dash}")
+    else:
+        check("a report nobody opened", f"Usage {c.run}" in t and "not opened in 90 days" in t, t[-400:])
+        m = re.search(r'src="([^"]*poldrix/go[^"]*)"', c.s.get(f"{W}/report/{dash}").text)
+        for _ in range(2):
+            c.login(c.s, html.unescape(m[1]), c.user)
     for _ in range(10):
         t = c.s.get(f"{W}/report-usage").text
         if "not opened in" not in t:
@@ -3612,7 +3704,7 @@ def branch_out(c: Ctx):
         check("the pipeline has no schedule", "0 3 * * *" not in t and "03:00" not in t, t[:400])
         r = c.s.post(f"{N}/pipelines/{i}/run", headers=O)
         for _ in range(40):
-            st = re.search(r'class="status ([a-z_]+)"', c.s.get(r.url).text)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', c.s.get(r.url).text)
             if st and st[1] in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -3752,7 +3844,7 @@ def default_schema(c: Ctx):
     r = c.s.post(f"{W}/pipelines/save", headers=O, json={"name": f"ds {c.run}", "schedule": "", "steps": [{"kind": "sql", "name": "q", "lakehouse": c.lh, "sql": "INSERT INTO fact_sale VALUES 9"}], "settings": {}})
     r = c.s.post(f"{W}/pipelines/{r.json()['url'].rsplit('/', 1)[1]}/run", headers=O)
     for _ in range(50):
-        st = re.search(r'class="status ([a-z_]+)"', c.s.get(r.url).text)
+        st = re.search(r'class="status ([a-z_]+)[^"]*"', c.s.get(r.url).text)
         if st and st[1] in ("success", "failure", "canceled"):
             break
         time.sleep(3)
@@ -4018,7 +4110,7 @@ def long_run(c: Ctx):
         time.sleep(60)
         try:
             t = c.s.get(run.url, timeout=30).text
-            st = re.search(r'class="status ([a-z_]+)"', t.split('id="run"', 1)[-1]).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t.split('id="run"', 1)[-1]).group(1)
         except Exception as e:
             print("  (poll failed:", type(e).__name__, ")", flush=True)
             continue
@@ -4041,7 +4133,7 @@ def procs_approvals(c: Ctx):
     form = {"name": name, "target": f"lakehouse:{c.lh}", "sql": body, "ptype.region": "text", "ptype.since": "date", "pdefault.since": "2024-02-01"}
     r = c.s.post(f"{W}/queries/{qid}", headers=O, data=form)
     t = strip(c.s.get(f"{W}/queries/{qid}").text)
-    check("a saved query with parameters", "Parameters 2: a stored procedure" in t and "EXEC Log_region" in t, t[-900:])
+    check("a saved query with parameters", "with them the query is a stored procedure" in t and "EXEC Log_region" in t, t[-900:])
     t = strip(c.s.post(f"{W}/queries/{qid}/run", headers={**O, "HX-Request": "true"}, data={**form, "pvalue.region": "north"}).text)
     check("run with a value (and a default)", "logged" in t and "1" in t, t[:500])
     val = lambda q: strip(c.sql(q))
@@ -4064,39 +4156,51 @@ def procs_approvals(c: Ctx):
         run = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         aid = None
         for _ in range(45):
-            t = c.s.get(run.url).text
+            t = c.s.get(run.url.split('#')[0]).text
             if m := re.search(r'id="approval-(\d+)"', t):
                 aid = m[1]
                 break
             time.sleep(4)
         check("the run waits for an approval", aid and "waiting for an answer" in t, strip(t)[-600:])
         r = c.s.post(f"{W}/approvals/{aid}", headers=O, data={"answer": "approve", "comment": "fine"})
+        check("not by who started the run", "Somebody else answers" in html.unescape(r.text) and "Approved by" not in strip(r.text), strip(r.text)[-300:])
+        c.ensure_user(c.user2, False)
+        s2 = requests.Session()
+        c.login(s2, f"{STUDIO}/login", c.user2)
+        c.s.post(f"{W}/members", headers=O, data={"email": f"{c.user2}@example.invalid", "role": "member"})
+        for _ in range(20):                                     # (permission checks are cached for some seconds)
+            r = s2.post(f"{W}/approvals/{aid}", headers=O, data={"answer": "approve", "comment": "fine"})
+            if r.ok and "answer approvals" not in r.text and ("Approved by" in strip(r.text) or aid not in r.text):
+                break
+            time.sleep(3)
+        run = r                                                 # (a run that paused goes on in a new one: the answer leads there)
         check("approved", r.ok and "Approved by" in strip(r.text), strip(r.text)[:300])
         st = ""
         for _ in range(60):
-            t = c.s.get(run.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t.split('id="run"', 1)[-1]).group(1)
+            t = c.s.get(run.url.split('#')[0]).text
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t.split('id="run"', 1)[-1]).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
         check("...then it went on", st == "success", strip(t)[-800:])
-        got = val("SELECT 'c=' || cast(count(*) AS varchar) FROM bronze.pr_log WHERE region = '" + c.user + "'")
+        got = val("SELECT 'c=' || cast(count(*) AS varchar) FROM bronze.pr_log WHERE region = '" + c.user2 + "'")
         check("...with the approver as the value", "c=1" in got, got)
         run = c.s.post(f"{W}/pipelines/{i}/run", headers=O)
         for _ in range(45):
-            t = c.s.get(run.url).text
+            t = c.s.get(run.url.split('#')[0]).text
             if m := re.search(r'id="approval-(\d+)"', t):
                 break
             time.sleep(4)
-        c.s.post(f"{W}/approvals/{m[1]}", headers=O, data={"answer": "reject", "comment": "not today"})
+        run = s2.post(f"{W}/approvals/{m[1]}", headers=O, data={"answer": "reject", "comment": "not today"})
         for _ in range(60):
-            t = c.s.get(run.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t.split('id="run"', 1)[-1]).group(1)
+            t = c.s.get(run.url.split('#')[0]).text
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t.split('id="run"', 1)[-1]).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(4)
         check("rejected: it stops there", st == "failure" and "rejected by" in strip(t) and "not today" in strip(t), strip(t)[-800:])
     finally:
+        c.s.post(f"{W}/members/remove", headers=O, data={"member": f"oidc~{c.kc_ids.get(c.user2, '')}"})
         c.s.post(f"{W}/pipelines/{i}/delete", headers=O)
         c.s.post(f"{W}/items/delete", headers=O, data={"ref": f"query:{qid}"})
 
@@ -4278,7 +4382,7 @@ def copy_job(c: Ctx):
         r = c.s.post(f"{W}/pipelines/{cid}/run", headers=O)
         st = ""
         for _ in range(100):                       # (5 minutes at most)
-            st = (re.search(r'class="status ([a-z_]+)"', c.s.get(r.url).text) or [None, ""])[1]
+            st = (re.search(r'class="status ([a-z_]+)[^"]*"', c.s.get(r.url).text) or [None, ""])[1]
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -4439,7 +4543,7 @@ def automl(c: Ctx):
     st = ""
     for _ in range(200):                                 # (10 minutes at most)
         page = c.s.get(r.url).text
-        st = (re.search(r'class="status ([a-z_]+)"', page) or [None, ""])[1]
+        st = (re.search(r'class="status ([a-z_]+)[^"]*"', page) or [None, ""])[1]
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(3)
@@ -4947,7 +5051,7 @@ def apps_gallery(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     s = requests.Session()
     try:
         c.login(s, f"{STUDIO}/login", c.user)
@@ -4989,7 +5093,7 @@ def apps_gallery(c: Ctx):
             rest("remove_app_package", name="tabulate")
         except Exception:                                   # noqa: BLE001
             pass
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        platform_admin(uid, gid, h, False)
 
 def app_subs(c: Ctx):
     """Apps 2.0 (2): a snapshot of an app by email on a schedule, opened as its subscriber in the run's browser (its
@@ -5024,7 +5128,7 @@ def app_subs(c: Ctx):
         st, t = "", ""
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -5038,7 +5142,7 @@ def app_subs(c: Ctx):
         enter = c.s.get(f"{W}/apps/{aid}/open", allow_redirects=False).headers.get("location", "")
         job = json.dumps({"kind": "app", "token": "", "format": "png", "url": enter, "out": keep})
         src = open(os.path.join(os.path.dirname(__file__), "..", "images", "pipelines", "poldrix_pipelines", "render.py")).read()
-        src = src.replace('p.chromium.launch(args=', 'p.chromium.launch(executable_path="/usr/bin/chromium", args=')
+        src = src.replace('p.chromium.launch(args=', f'p.chromium.launch(executable_path={CHROMIUM!r}, args=')
         out = subprocess.run(["uv", "run", "--with", "playwright", "python", "-c", src], env={**os.environ, "POLDRIX_RENDER": job}, capture_output=True, text=True, timeout=300)
         print("render:", out.stdout[-300:], out.stderr[-300:])
     c.s.post(f"{W}/items/delete", headers=O, data={"ref": f"app:{aid}"})
@@ -5053,7 +5157,7 @@ def dlp_policy(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     s = requests.Session()
     did, pid2 = None, None
     try:
@@ -5083,13 +5187,24 @@ def dlp_policy(c: Ctx):
         check("sharing it with another workspace is refused", "private data policy" in t and f"Shared with {name2}:" not in t, t[:300])
         c.s.post(f"{W}/lh/{c.lh}/table/security", headers={**O, "HX-Request": "true"}, data={"schema": "bronze", "table": "dlp_people", "what": "column", "column": "contact", "mask": "redact"}, timeout=90)
         r = dl("SELECT contact, n FROM bronze.dlp_people")
-        check("masked: the download goes", r.ok and r.text.lstrip("\ufeff").startswith("contact"), r.text[:200])
+        check("masked: still refused for who sees it raw (the workspace's writers)", r.status_code >= 400 and "private data policy" in text(r), f"{r.status_code} " + text(r)[-400:])
+        c.ensure_user(c.user2, False)
+        s2 = requests.Session()
+        c.login(s2, f"{STUDIO}/login", c.user2)
+        c.s.post(f"{W}/members", headers=O, data={"email": f"{c.user2}@example.invalid", "role": "viewer"})
+        for _ in range(20):                                     # (permission checks are cached for some seconds)
+            r = s2.post(f"{W}/sql-download", headers=O, data={"query": "SELECT contact, n FROM bronze.dlp_people", "target": f"lakehouse:{T}", "format": "csv"}, timeout=120)
+            if r.ok and "<html" not in r.text:
+                break
+            time.sleep(3)
+        check("...a viewer's goes, with the masked values", r.ok and r.text.lstrip("\ufeff").startswith("contact") and "@b.nl" not in r.text, f"{r.status_code} " + text(r)[-400:])
+        c.s.post(f"{W}/members/remove", headers=O, data={"member": f"oidc~{c.kc_ids[c.user2]}"})
         t = share()
         check("...and so does sharing", f"Shared with {name2}:" in t, t[:300])
         s.post(f"{STUDIO}/governance/domains/{did}/policy", headers=O, data={"level": "warn"})
         c.s.post(f"{W}/lh/{c.lh}/table/security", headers=O, data={"schema": "bronze", "table": "dlp_people", "what": "uncolumn", "column": "contact"}, timeout=90)
         r = dl("SELECT contact FROM bronze.dlp_people")
-        check("warn: allowed", r.ok and r.text.lstrip("\ufeff").startswith("contact"), r.text[:200])
+        check("warn: allowed", r.ok and r.text.lstrip("\ufeff").startswith("contact"), f"{r.status_code} " + text(r)[-500:])
         tok = c.studio_token(c.user)
         out = requests.post(f"{STUDIO}/api/rest/private_data_policy", headers=tok, json={"domain": f"E2E dlp {c.run}"}, timeout=60).json()
         check("MCP private_data_policy", out.get("level") == "warn", str(out)[:200])
@@ -5100,7 +5215,7 @@ def dlp_policy(c: Ctx):
         if did:
             s.post(f"{STUDIO}/governance/domains/{did}/workspaces/{c.pid}", headers=O, data={"on": "0"})
             s.post(f"{STUDIO}/governance/domains/{did}/delete", headers=O)
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        platform_admin(uid, gid, h, False)
 
 def open_mirror(c: Ctx):
     """Open mirroring: another tool drops change files in a landing zone of Files; each run applies the new ones in
@@ -5126,7 +5241,7 @@ def open_mirror(c: Ctx):
         st, t = "", ""
         for _ in range(80):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -5160,7 +5275,7 @@ def downloads_everywhere(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     s, did = requests.Session(), None
     switch = lambda on: s.post(f"{STUDIO}/admin/tenant", headers=O, data={"key": "downloads", "on": "1" if on else "0"})   # noqa: E731
     rep = f"https://reports.{D}"
@@ -5189,9 +5304,26 @@ def downloads_everywhere(c: Ctx):
         rows, err = c.superset_query(ss, c.user, "SELECT count(*) AS n FROM bronze.dlx_people")
         check("Superset: the table reads", rows is not None and rows[0]["n"] == 600, str(err or rows)[:200])
         hdr = {"X-CSRFToken": ss.get(f"{rep}/api/v1/security/csrf_token/").json()["result"], "Referer": rep}
-        m = re.search(r"datasource_id(?:=|%3D)(\d+)", c.s.get(f"{W}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "dlx_people"}).text)
-        check("a dataset for it", bool(m), "")
-        dsid = int(m.group(1)) if m else 0
+        if NATIVE:                                               # (Studio's own charts first; then a dataset made in Superset itself)
+            rid = re.search(r"/report/(\d+)", c.s.post(f"{W}/reports", headers=O, data={"title": f"Dlx {c.run}"}).url).group(1)
+            c.s.post(f"{W}/report/{rid}/charts", headers=O, data={"table": f"{c.lh}.bronze.dlx_people", "viz": "bar", "dim": "contact", "agg": "COUNT", "measure": "n", "name": "Private"})
+            c.s.post(f"{W}/report/{rid}/charts", headers=O, data={"table": f"{c.lh}.bronze.dlx_people", "viz": "bar", "dim": "region", "agg": "COUNT", "measure": "n", "name": "Open"})
+            for ch in report_charts(c, rid):
+                r = c.s.get(f"{W}/report/{rid}/charts/{ch['id']}/csv")
+                if ch["name"] == "Private":
+                    check("a report chart's CSV of the private column refused", "@example.com" not in r.text and "private data policy" in r.text, f"{r.status_code} {r.text[:300]}")
+                else:
+                    check("...other columns' CSV goes", r.ok and "North" in r.text, f"{r.status_code} {r.text[:200]}")
+            c.s.post(f"{W}/items/delete", headers=O, data={"ref": f"report:{rid}"})
+            db = next(d["id"] for d in ss.get(f"{rep}/api/v1/database/", headers=hdr).json()["result"] if d["database_name"] == "Lakehouses")
+            m = ss.post(f"{rep}/api/v1/dataset/", headers=hdr, json={"database": db, "catalog": c.lh, "schema": "bronze", "table_name": f"{c.lh}.bronze.dlx_people",
+                                                                        "sql": f'SELECT * FROM "{c.lh}"."bronze"."dlx_people"'})     # (as Studio makes them)
+            dsid = (m.json() or {}).get("id") or 0
+            check("a dataset for it", bool(dsid), m.text[:200])
+        else:
+            m = re.search(r"datasource_id(?:=|%3D)(\d+)", c.s.get(f"{W}/lh/{c.lh}/visualize", params={"schema": "bronze", "table": "dlx_people"}).text)
+            check("a dataset for it", bool(m), "")
+            dsid = int(m.group(1)) if m else 0
         export = lambda cols, fmt="csv": ss.post(f"{rep}/api/v1/chart/data", headers=hdr, timeout=120, json={   # noqa: E731
             "datasource": {"id": dsid, "type": "table"}, "result_format": fmt, "result_type": "full",
             "queries": [{"columns": cols, "metrics": [], "row_limit": 1000}]})
@@ -5237,7 +5369,7 @@ def downloads_everywhere(c: Ctx):
         if did:
             s.post(f"{STUDIO}/governance/domains/{did}/workspaces/{c.pid}", headers=O, data={"on": "0"})
             s.post(f"{STUDIO}/governance/domains/{did}/delete", headers=O)
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        platform_admin(uid, gid, h, False)
 
 def ui_cleanup(c: Ctx):
     """The UI's item menus and lists: every item can be deleted from its ⋯ menu (apps, experiments, dataflows too); folders open
@@ -5279,7 +5411,7 @@ def ui_cleanup(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     name = f"UI bin {c.run}"
     try:
         s = requests.Session()
@@ -5297,7 +5429,7 @@ def ui_cleanup(c: Ctx):
         r = c.s.post(f"{STUDIO}/workspaces/{pid2}/purge", headers=O, data={"confirm_name": name}, timeout=200)
         check("...and purges it", name not in strip(c.s.get(f"{STUDIO}/workspaces").text), strip(r.text)[:200])
     finally:
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=kc_admin())
+        platform_admin(uid, gid, kc_admin(), False)
 
 def tenant_settings(c: Ctx):
     """Tenant settings: a platform admin switches a feature off for everyone; it's refused (Studio and MCP) and
@@ -5307,7 +5439,7 @@ def tenant_settings(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     s = requests.Session()
     switch = lambda key, on: s.post(f"{STUDIO}/admin/tenant", headers=O, data={"key": key, "on": "1" if on else "0"})   # noqa: E731
     try:
@@ -5334,13 +5466,13 @@ def tenant_settings(c: Ctx):
         check("sharing off: refused", "turned off" in r.text, r.text[:200])
         switch("sharing", True)
         out = requests.post(f"{STUDIO}/api/rest/tenant_settings", headers=tok, json={}, timeout=60).json()
-        check("MCP tenant_settings: all on again", all(x["on"] for x in out.get("settings", [])) and len(out.get("settings", [])) == 6, str(out)[:300])
+        check("MCP tenant_settings: all on again", all(x["on"] for x in out.get("settings", []) if x["key"] != "studio_groups") and len(out.get("settings", [])) >= 6, str([x["key"] for x in out.get("settings", []) if not x["on"]] or out)[:300])
         audit = strip(s.get(f"{STUDIO}/admin/audit", params={"q": "tenant setting", "tests": "1"}).text)
         check("...and every switch in the audit log", audit.count("Changed a tenant setting") >= 6, audit[:300])
     finally:
         for k in ("downloads", "apps", "sharing"):
             switch(k, True)
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        platform_admin(uid, gid, h, False)
 
 def stream_transform(c: Ctx):
     """No-code stream transformations: filter and fields, and an aggregate per minute, made from the form as
@@ -5359,7 +5491,7 @@ def stream_transform(c: Ctx):
     if shot:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+            b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
             ctx = b.new_context(viewport={"width": 1400, "height": 1300})
             ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in c.s.cookies if "poldrix" in k.domain])
             pg = ctx.new_page()
@@ -5538,7 +5670,7 @@ def run_limits(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     a = requests.Session()
     made = None
     try:
@@ -5552,21 +5684,21 @@ def run_limits(c: Ctx):
         seen = []
         for _ in range(30):
             part = c.s.get(f"{W}/pipelines/{made}").text.split("<h2>Runs</h2>")[-1]
-            seen = re.findall(r'class="status ([a-z_]+)"', part)[:2]
-            if sorted(seen) == ["queued", "started"]:
+            seen = sorted(set(re.findall(r'class="status ([a-z_]+)[^"]*"', part)) & {"queued", "started", "success"})
+            if seen == ["queued", "started"]:
                 break
             time.sleep(2)
-        check(f"one runs, the other waits: {seen}", sorted(seen) == ["queued", "started"], seen)
+        check(f"one runs, the other waits: {seen}", seen == ["queued", "started"], seen)
         for _ in range(60):
             part = c.s.get(f"{W}/pipelines/{made}").text.split("<h2>Runs</h2>")[-1]
-            seen = re.findall(r'class="status ([a-z_]+)"', part)[:2]
+            seen = re.findall(r'class="status ([a-z_]+)[^"]*"', part)[:2]
             if seen == ["started", "success"] or seen == ["success", "success"]:
                 break
             time.sleep(3)
         check(f"...then it starts: {seen}", seen[:1] == ["started"] or seen == ["success", "success"], seen)
     finally:
         a.post(f"{STUDIO}/admin/workspaces/{c.pid}/limit", headers=O, data={"runs": ""})
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        platform_admin(uid, gid, h, False)
         if made:
             for rid in set(re.findall(rf"/pipelines/{made}/runs/([0-9a-f-]{{36}})", c.s.get(f"{W}/pipelines/{made}").text)):
                 c.s.post(f"{W}/pipelines/{made}/runs/{rid}/cancel", headers=O)
@@ -5583,7 +5715,7 @@ def observatory(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     try:
         s = requests.Session()
         c.login(s, f"{STUDIO}/login", c.user)
@@ -5591,7 +5723,7 @@ def observatory(c: Ctx):
         check("the page, for a platform admin", r.status_code == 200 and "obs-canvas" in r.text and "tools" in r.text, text(r)[-300:])
         from playwright.sync_api import sync_playwright   # (names in full: workspaces and people are never cut short)
         with sync_playwright() as p:
-            b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True, args=["--use-gl=angle", "--use-angle=swiftshader"])
+            b = p.chromium.launch(executable_path=CHROMIUM, headless=True, args=["--use-gl=angle", "--use-angle=swiftshader"])
             ctx = b.new_context(viewport={"width": 1600, "height": 1000})
             ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in s.cookies if "poldrix" in k.domain])
             pg = ctx.new_page()
@@ -5686,7 +5818,7 @@ def observatory(c: Ctx):
         check("questions are JSON only (not a form another site posts)", r.status_code == 415, r.status_code)
         rest("delete_folder", workspace=c.pid, path=tag)
     finally:
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=kc_admin())
+        platform_admin(uid, gid, kc_admin(), False)
 
 
 def data_roles(c: Ctx):
@@ -5883,7 +6015,7 @@ with mlflow.start_run():
     st = ""
     for _ in range(100):
         t = c.s.get(r.url).text
-        st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+        st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
         if st in ("success", "failure", "canceled"):
             break
         time.sleep(4)
@@ -5891,7 +6023,7 @@ with mlflow.start_run():
     check(f"a model is trained and registered: {st}", st == "success")
     rest = lambda hh, tool, **a: requests.post(f"{STUDIO}/api/rest/{tool}", headers=hh, json=a, timeout=240)     # noqa: E731
     r = c.s.post(f"{W}/ml/models/{name}/endpoint", headers=O, data={"version": "1"})
-    check("its endpoint turned on (Studio)", r.status_code == 200 and "on: version 1" in html.unescape(r.text), text(r)[-300:])
+    check("its endpoint turned on (Studio)", r.status_code == 200 and "on: version 1" in html.unescape(r.text).lower(), text(r)[-300:])
     rows = [{"a": 1.0, "b": 1.0}, {"a": 10.0, "b": 5.0}]
     r = requests.post(f"{STUDIO}/api/v1/models/{c.pid}/{name}/predict", headers=h, json={"rows": rows}, timeout=240)
     out = r.json() if r.status_code == 200 else {}
@@ -5926,7 +6058,7 @@ def admin_workspaces(c: Ctx):
     h = kc_admin()
     uid2 = c.ensure_user(c.user2, False)
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid2}/groups/{gid}", headers=h)
+    platform_admin(uid2, gid, h, True)
     try:
         s2 = requests.Session()
         c.login(s2, f"{STUDIO}/login", c.user2)
@@ -5943,7 +6075,7 @@ def admin_workspaces(c: Ctx):
         r = s2.post(f"{STUDIO}/admin/workspaces/{c.pid}/delete", headers=O, data={"confirm_name": "not it"})
         check("deleting needs the workspace's name", r.status_code >= 400 or "Type the workspace" in html.unescape(r.text), r.status_code)
     finally:
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid2}/groups/{gid}", headers=kc_admin())
+        platform_admin(uid2, gid, kc_admin(), False)
         c.s.post(f"{STUDIO}/w/{c.pid}/members/remove", headers=O, data={"member": f"oidc~{uid2}"})
 
 def lakeview_on_change(c: Ctx):
@@ -6033,7 +6165,7 @@ def vscode(c: Ctx):
     from playwright.sync_api import sync_playwright          # (a real browser: the way there is a few redirects, some in script)
     url, ok, title = "", False, ""
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
         ctx = b.new_context(viewport={"width": 1400, "height": 900})
         ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in c.s.cookies if D in k.domain])
         pg = ctx.new_page()
@@ -6120,7 +6252,7 @@ def cell_comments(c: Ctx):
     from playwright.sync_api import sync_playwright
     badge, went = "", False
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
         ctx = b.new_context(viewport={"width": 1500, "height": 950})
         ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in c.s.cookies if D in k.domain])
         pg = ctx.new_page()
@@ -6168,7 +6300,7 @@ def admin_signin(c: Ctx):
         "requiredActions": ["CONFIGURE_TOTP"], "credentials": [{"type": "password", "value": c.password, "temporary": False}]})
     uid = r.headers["Location"].rsplit("/", 1)[1]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     console = f"{KC_ADMIN}/admin/poldrix/console/"
     secret = {"v": "", "used": -1}
 
@@ -6204,7 +6336,7 @@ def admin_signin(c: Ctx):
 
     try:
         with sync_playwright() as p:
-            b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+            b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
             ctx = b.new_context(viewport={"width": 1300, "height": 900})
             pg = ctx.new_page()
             pg.goto(f"{STUDIO}/admin/people", timeout=60000)
@@ -6247,7 +6379,7 @@ def sign_in_callbacks(c: Ctx):
     check("Trino's web UI: signed in", r.status_code == 200 and "redirect_uri" not in r.url and "trino" in r.text.lower(), f"{r.status_code} {r.url[:120]}")
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
         ctx = b.new_context()
         ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in s.cookies if D in k.domain])
         pg = ctx.new_page()
@@ -6283,15 +6415,15 @@ def superset_csp(c: Ctx):
     from playwright.sync_api import sync_playwright
     refused, shots = [], os.environ.get("E2E_SHOT")
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
         ctx = b.new_context(viewport={"width": 1400, "height": 900})
         ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True}
                          for k in list(s2.cookies) + list(c.s.cookies) if D in k.domain])
         pg = ctx.new_page()
         pg.on("console", lambda m: refused.append(f"{pg.url[:60]} {m.text[:200]}") if ("Content Security Policy" in m.text or "Refused to" in m.text) else None)
-        for name, url, sel in (("dashboard", f"{rep}/superset/dashboard/{c.dash_id}/", ".dashboard-content, .grid-container"),
+        for name, url, sel in (*([] if NATIVE else [("dashboard", f"{rep}/superset/dashboard/{c.dash_id}/", ".dashboard-content, .grid-container")]),
                                ("SQL Lab", f"{rep}/sqllab/", "text=Add a new tab"),
-                               ("Studio's report page", f"{STUDIO}/w/{c.pid}/report/{c.dash_id}", "iframe")):
+                               ("Studio's report page", f"{STUDIO}/w/{c.pid}/report/{c.dash_id}", "#nr-canvas[data-nr-ready=true]" if NATIVE else "iframe")):
             try:
                 pg.goto(url, wait_until="networkidle", timeout=90000)
                 (pg.locator(".ace_editor").or_(pg.locator(sel)) if name == "SQL Lab" else pg.locator(sel)).first.wait_for(timeout=60000)
@@ -6303,7 +6435,7 @@ def superset_csp(c: Ctx):
             if shots:
                 pg.screenshot(path=shots.replace(".png", f"-{name.split()[0].lower()}.png"))
             check(f"{name} opens", ok, pg.url[:160])
-        if "report" in pg.url:
+        if "report" in pg.url and not NATIVE:
             fr = next((f for f in pg.frames if "reports." in f.url), None)
             check("...with Superset inside it", fr is not None and fr.url.startswith(rep), [f.url[:80] for f in pg.frames])
         b.close()
@@ -6342,7 +6474,7 @@ def coedit(c: Ctx):
         from playwright.sync_api import sync_playwright
         typed, seen, stray = f"y = {secrets.randbelow(10**6)}", "", ""
         with sync_playwright() as p:
-            b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+            b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
             pages = []
             for sess in (c.s, s2):
                 ctx = b.new_context(viewport={"width": 1300, "height": 850})
@@ -6406,7 +6538,7 @@ def embed_reports(c: Ctx):
     h = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=h).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=h).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+    platform_admin(uid, gid, h, True)
     a = requests.Session()
     try:
         c.login(a, f"{STUDIO}/login", c.user)
@@ -6422,7 +6554,7 @@ def embed_reports(c: Ctx):
         with sync_playwright() as p:
             # (the made-up outer site counts as public for Chrome, the platform as on the local network: Chrome's
             # Local Network Access check would stop that; an intranet site on the same network isn't stopped)
-            b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True, args=["--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests"])
+            b = p.chromium.launch(executable_path=CHROMIUM, headless=True, args=["--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests"])
             outer = lambda site: f'<!doctype html><title>{site}</title><h1>intranet</h1><iframe id="r" src="{url}" width="1200" height="700"></iframe>'   # noqa: E731
 
             def open_on(site, cookies):
@@ -6439,12 +6571,14 @@ def embed_reports(c: Ctx):
             pg, refused = open_on(ok_site, True)
             studio_f = next((f for f in pg.frames if f.url.startswith(f"{STUDIO}/embed/")), None)
             sup = next((f for f in pg.frames if f.url.startswith(f"https://reports.{D}/superset/dashboard/")), None)
+            if NATIVE:
+                sup = studio_f
             body = sup.content() if sup else ""
             if os.environ.get("E2E_SHOT"):
                 pg.screenshot(path=os.environ["E2E_SHOT"])
             check("an allowed site shows the report, Superset inside", studio_f is not None and sup is not None and not refused,
                   f"{[f.url[:90] for f in pg.frames]} {refused[:2]}")
-            check("...the report itself, as the person sees it", "dashboard" in body.lower(), body[-200:])
+            check("...the report itself, as the person sees it", ("nr-canvas" if NATIVE else "dashboard") in body.lower(), body[-200:])
             pg2, refused2 = open_on(other, True)
             framed = next((f for f in pg2.frames if f.url.startswith(f"{STUDIO}/embed/")), None)
             check("a site not on the list can't frame it", bool(refused2) or framed is None or "intranet" in (framed.content() if framed else ""), f"{refused2[:1]}")
@@ -6454,7 +6588,7 @@ def embed_reports(c: Ctx):
             b.close()
     finally:
         a.post(f"{STUDIO}/admin/tenant/embed", headers=O, data={"sites": ""})
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=h)
+        platform_admin(uid, gid, h, False)
 
 def query_studio(c: Ctx):
     """Query Studio (docs/query-studio.md): a run of only the selection, results with types; format, profiles, a
@@ -6573,7 +6707,7 @@ def dataflows(c: Ctx):
         pid_ = re.search(r"/pipelines/(\d+)", r.url)
         st = ""
         for _ in range(60):
-            st = (re.findall(r'class="status ([a-z_]+)"', c.s.get(f"{W}/pipelines/{pid_.group(1)}").text.split("<h2>Runs</h2>")[-1]) or [""])[0]
+            st = (re.findall(r'class="status ([a-z_]+)[^"]*"', c.s.get(f"{W}/pipelines/{pid_.group(1)}").text.split("<h2>Runs</h2>")[-1]) or [""])[0]
             if st in ("success", "failure"):
                 break
             time.sleep(4)
@@ -6608,7 +6742,7 @@ def dataflows(c: Ctx):
     if os.environ.get("E2E_SHOT"):                             # (to look at the editor: the first dataflow, after its last step)
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+            b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
             ctx = b.new_context(viewport={"width": 1400, "height": 1100})
             ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in c.s.cookies if "poldrix" in k.domain])
             pg = ctx.new_page()
@@ -6944,7 +7078,7 @@ def shared_connection(c: Ctx):
         st, t = "", ""
         for _ in range(100):                               # (5 minutes at most)
             t = c.s.get(r.url).text
-            st = (re.search(r'class="status ([a-z_]+)"', t) or [None, ""])[1]
+            st = (re.search(r'class="status ([a-z_]+)[^"]*"', t) or [None, ""])[1]
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(3)
@@ -7180,7 +7314,7 @@ def report_subs(c: Ctx):
         check("run started", "/runs/" in r.url, text(r)[:300])
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7260,7 +7394,7 @@ def viewer_subs(c: Ctx):
         check("not every five minutes", "once an hour" in toast(s2.post(base, headers=O, data={**form, "schedule": "*/5 * * * *"})))
         r = s2.post(base, headers=O, data=form)
         m = re.search(r'href="([^"]+)"[^>]*>Authorize Superset', r.text)
-        check("first, Superset's permission to open reports as them", m is not None, toast(r)[:300])
+        check("no permission of Superset's needed" if NATIVE else "first, Superset's permission to open reports as them", (m is None) == NATIVE, toast(r)[:300])
         if m:
             a_ = s2.get(html.unescape(m.group(1)), timeout=60)        # (signed in to Keycloak already: it comes straight back)
             check("...given", a_.ok, f"{a_.status_code} {a_.url[:200]}")
@@ -7276,7 +7410,7 @@ def viewer_subs(c: Ctx):
         st = ""
         for _ in range(60):
             t = c.s.get(r.url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7307,7 +7441,7 @@ def table_maintenance(c: Ctx):
         j = re.search(r'id="job-(\d+)"', r.text).group(1)
         for _ in range(90):
             t = c.s.get(f"{STUDIO}/jobs/{j}", headers=O).text
-            if "running…" not in t:
+            if 'hx-get="/jobs/' not in t:
                 return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t)))
             time.sleep(3)
         return "timeout"
@@ -7350,7 +7484,7 @@ def alert_events(c: Ctx):
     def wait_run(url, limit=90):
         for _ in range(limit):
             t = c.s.get(url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7461,7 +7595,7 @@ def pipeline_triggers(c: Ctx):
     def wait_run(url, limit=90):
         for _ in range(limit):
             t = c.s.get(url).text
-            st = re.search(r'class="status ([a-z_]+)"', t).group(1)
+            st = re.search(r'class="status ([a-z_]+)[^"]*"', t).group(1)
             if st in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7568,7 +7702,7 @@ def pipeline_extras(c: Ctx):
         txt, status = "", ""
         for _ in range(limit):
             txt = c.s.get(r.url).text
-            status = re.search(r'class="status ([a-z_]+)"', txt).group(1)
+            status = re.search(r'class="status ([a-z_]+)[^"]*"', txt).group(1)
             if status in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7621,7 +7755,7 @@ def pipeline_extras(c: Ctx):
             {"kind": "sql", "lakehouse": c.lh, "sql": "SELECT {{ steps.call.status }} AS s, {{ steps.call.json.json.top }} AS top"}], settings)
         status, txt = run(chain_id, {"region": "NL"})
         check(f"Lookup -> Set -> Web -> SQL with outputs: {status}", status == "success", txt[-1500:])
-        check("the variable and the outputs were filled in", "label = 'orders-" in txt and "-NL'" in txt and '"status": 200' in txt, txt[-1500:])
+        check("the variable and the outputs were filled in", "label = 'orders-" in txt and "-NL'" in txt and "SELECT 200 AS s" in txt, txt[-1500:])
         check("the secret never shows in the run log", secret not in txt)
         leak_id = save(f"leak {c.run}", [{"kind": "web", "method": "GET", "source_url": "https://example.com/",
                                           "headers": '{"X-Api-Key": "{{ secret(\'key-%s\') }}"}' % c.run}], {})
@@ -7768,7 +7902,7 @@ def pipelines(c: Ctx):
         status, txt = "", ""
         for _ in range(120):
             txt = c.s.get(r.url).text
-            status = re.search(r'class="status ([a-z_]+)"', txt).group(1)
+            status = re.search(r'class="status ([a-z_]+)[^"]*"', txt).group(1)
             if status in ("success", "failure", "canceled"):
                 break
             time.sleep(5)
@@ -7952,8 +8086,8 @@ def schedule(c: Ctx):
         status = None
         for _ in range(60):
             page = c.s.get(f"{STUDIO}/w/{c.pid}/pipelines/{pl_id}").text
-            m = re.search(r'class="status ([a-z_]+)">[a-z_]+</span></td>\s*<td><small>[^<]*</small></td>\s*'
-                          r'<td><small>schedule', page)
+            m = next((w for row in re.findall(r'<tr[^>]*data-live="run-.*?</tr>', page, re.S) if "<small>schedule</small>" in row
+                      for w in [re.search(r'class="status ([a-z_]+)', row)] if w and w.group(1) in ("success", "failure")), None)
             if m and m.group(1) in ("success", "failure"):
                 status = m.group(1)
                 break
@@ -7984,7 +8118,10 @@ def sharing(c: Ctx):
           rows is None and ("Access Denied" in (err or "") or "no access" in (err or "")), str(err or rows)[:300])
     r = requests.get(f"{STUDIO}/api/v1/workspaces/{c.pid}/files", headers=h2)
     check(f"non-member can't list workspace files ({r.status_code})", r.status_code == 404)
-    if c.title:          # Superset: dashboards (and their charts/datasets) per workspace role
+    if c.title and NATIVE:
+        r = c.s2.get(f"{STUDIO}/w/{c.pid}/report/{c.dash_id}/spec")
+        check(f"non-member can't read the workspace's report ({r.status_code})", r.status_code >= 400 and "charts" not in r.text, r.text[:200])
+    elif c.title:        # Superset: dashboards (and their charts/datasets) per workspace role
         r = requests.get(f"https://reports.{D}/api/v1/dashboard/{c.dash_id}", headers=h2)
         check(f"non-member can't see the workspace's dashboard in Superset ({r.status_code})",
               r.status_code in (403, 404), r.text[:200])
@@ -8027,9 +8164,15 @@ def sharing(c: Ctx):
         if c.title:
             check("viewer sees the workspace report", c.title in c.s2.get(f"{STUDIO}/w/{c.pid}").text)
             r = c.s2.get(f"{STUDIO}/w/{c.pid}/report/{c.dash_id}")
-            check(f"viewer opens the report in Studio ({r.status_code})", r.status_code == 200 and "superset" in r.text.lower(), r.text[:200])
-            r = requests.get(f"https://reports.{D}/api/v1/dashboard/{c.dash_id}", headers=h2)
-            check(f"viewer sees the dashboard in Superset ({r.status_code})", r.status_code == 200, r.text[:200])
+            check(f"viewer opens the report in Studio ({r.status_code})", r.status_code == 200 and ("nr-canvas" if NATIVE else "superset") in r.text.lower(), r.text[:200])
+            if NATIVE:
+                ch, rows, res = chart_rows(c, c.dash_id, sess=c.s2)
+                check("...with its chart's data", bool(rows), str(res)[:200])
+                r = c.s2.delete(f"{STUDIO}/w/{c.pid}/report/{c.dash_id}/charts/{ch['id']}", headers={"Origin": STUDIO})
+                check(f"...and can't change it ({r.status_code})", r.status_code >= 400 and len(report_charts(c, c.dash_id)) == 1, r.text[:200])
+            else:
+                r = requests.get(f"https://reports.{D}/api/v1/dashboard/{c.dash_id}", headers=h2)
+                check(f"viewer sees the dashboard in Superset ({r.status_code})", r.status_code == 200, r.text[:200])
         if c.mv:
             out = c.rsql(f"SELECT item, n FROM {c.mv} ORDER BY item", c.s2)
             check("viewer queries the eventhouse", "apple" in out, out[:200])
@@ -8077,7 +8220,7 @@ def teardown(c: Ctx, ok: bool):
         if ok:
             check("delete workspace (tables, SQL endpoint, lakehouse, reports, pipelines, real-time)",
                   r.url.rstrip("/") == STUDIO and c.ws_name not in r.text, text(r))
-            if c.title:
+            if c.title and not NATIVE:
                 gone = c.s.get(f"https://reports.{D}/api/v1/dashboard/{c.dash_id}")
                 check(f"...and its dashboard in Superset ({gone.status_code})", gone.status_code == 404)
                 q = "(filters:!((col:slice_name,opr:eq,value:'Orders %s')))" % c.run
@@ -8304,9 +8447,13 @@ def excel_odata(c: Ctx):
           and x.get("display_name") == "Order amount" for x in r.json().get("columns", [])), r.text[:300])
     check("...a display name of its own (not another column's name)", "is the name of the column" in rest("document_table", table=f"{c.lh}.gold_xl.orders", display_names={"day": "region"}).text)
     check("...only of a number column", "only number columns" in rest("document_table", table=f"{c.lh}.gold_xl.orders", formats={"region": "$,.0f"}).text)
-    r = requests.get(feed + "$metadata", headers=B, timeout=120)
-    t = ET.fromstring(r.content).find(".//e:EntityType[@Name='orders_type']", ns) if r.ok else None
-    amt = {a.get("Term"): a.get("String") or a.get("Int") for a in t.findall("e:Property[@Name='amount']/e:Annotation", ns)} if t is not None else {}
+    for _ in range(15):                                         # (the feed keeps its tables' layout for a minute)
+        r = requests.get(feed + "$metadata", headers=B, timeout=120)
+        t = ET.fromstring(r.content).find(".//e:EntityType[@Name='orders_type']", ns) if r.ok else None
+        amt = {a.get("Term"): a.get("String") or a.get("Int") for a in t.findall("e:Property[@Name='amount']/e:Annotation", ns)} if t is not None else {}
+        if amt:
+            break
+        time.sleep(5)
     check("...said in $metadata (Measures: USD, 2 decimals; Common.Label)", amt == {"Measures.ISOCurrency": "USD", "Measures.Scale": "2", "Common.Label": "Order amount"},
           str(amt) or r.text[:300])
     rows, pages = all_pages(feed + "orders", B)
@@ -8371,20 +8518,21 @@ def excel_odata(c: Ctx):
     if ok:
         z = zipfile.ZipFile(io.BytesIO(r.content))
         item = z.read("customXml/item1.xml").decode("utf-16")
-        code = zipfile.ZipFile(io.BytesIO(base64.b64decode(re.search(r">([^<]+)</DataMashup>", item)[1])[8:])).read("Formulas/Section1.m").decode()
+        blob = base64.b64decode(re.search(r">([^<]+)</DataMashup>", item)[1])
+        code = zipfile.ZipFile(io.BytesIO(blob[8:8 + int.from_bytes(blob[4:8], "little")])).read("Formulas/Section1.m").decode()   # (its package; a second one follows)
         ok = f'OData.Feed("{feed}"' in code and 'Name="orders"' in code and "Query - orders" in z.read("xl/connections.xml").decode()
         named = 'Table.RenameColumns(Rows, {{"amount", "Order amount"}}' in code
     check("Open in Excel: a workbook whose query reads the schema's feed", ok, r.text[:200] if not r.ok else "")
     check("...its columns headed by their display names", ok and named, code[-400:] if ok else "")
     r = c.s.get(feed.replace(f"{STUDIO}/odata/", f"{STUDIO}/odata-workbook/"), params={"sets": "orders", "heads": "technical"})
-    code = zipfile.ZipFile(io.BytesIO(base64.b64decode(re.search(r">([^<]+)</DataMashup>", zipfile.ZipFile(io.BytesIO(r.content)).read("customXml/item1.xml").decode("utf-16"))[1])[8:])).read("Formulas/Section1.m").decode() if r.ok else ""
+    code = mashup_package(re.search(r">([^<]+)</DataMashup>", zipfile.ZipFile(io.BytesIO(r.content)).read("customXml/item1.xml").decode("utf-16"))[1]).read("Formulas/Section1.m").decode() if r.ok else ""
     check("...or by their own (heads=technical)", r.ok and "RenameColumns" not in code and 'Name="orders"' in code, r.text[:200])
     r = c.s.get(q.replace(f"{STUDIO}/odata/", f"{STUDIO}/odata-workbook/"))
     check("...and a model question's", r.ok and r.content[:2] == b"PK" and "filename=" in r.headers.get("content-disposition", ""), r.text[:200])
     from playwright.sync_api import sync_playwright          # (the question picker builds the address in the browser)
     shot = os.environ.get("E2E_SHOT")                          # (a folder: screenshots of both)
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
         ctx = b.new_context(viewport={"width": 1400, "height": 1000})
         ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in c.s.cookies if D in k.domain])
         pg = ctx.new_page()
@@ -8415,7 +8563,7 @@ def excel_odata(c: Ctx):
     north_sum = float(rest("run_sql", lakehouse=c.lh, sql="SELECT sum(amount) FROM gold_xl.orders WHERE region = 'north'").json()["rows"][0][0])
     status = "document.querySelector('#px-status').className !== 'px-muted' && document.querySelector('#px-status').textContent"
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        b = p.chromium.launch(executable_path=CHROMIUM, headless=True)
         pg = b.new_context(viewport={"width": 360, "height": 900}).new_page()
         pg.route("https://appsforoffice.microsoft.com/**", lambda route: route.fulfill(status=200, content_type="text/javascript", body=stub))
         pg.goto(f"{STUDIO}/excel-addin/taskpane.html", wait_until="networkidle")
@@ -8482,7 +8630,7 @@ def excel_odata(c: Ctx):
     hk = kc_admin()
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=hk).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=hk).json()[0]["id"]
-    requests.put(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=hk)
+    platform_admin(uid, gid, hk, True)
     s, did = requests.Session(), None
     switch = lambda on: s.post(f"{STUDIO}/admin/tenant", headers=O, data={"key": "downloads", "on": "1" if on else "0"})   # noqa: E731
     try:
@@ -8512,7 +8660,7 @@ def excel_odata(c: Ctx):
         if did:
             s.post(f"{STUDIO}/governance/domains/{did}/workspaces/{c.pid}", headers=O, data={"on": "0"})
             s.post(f"{STUDIO}/governance/domains/{did}/delete", headers=O)
-        requests.delete(f"{KC_ADMIN}/admin/realms/poldrix/users/{uid}/groups/{gid}", headers=hk)
+        platform_admin(uid, gid, hk, False)
 
     # a viewer: their rows, masked
     c.ensure_user(c.user2, False)
@@ -8564,7 +8712,9 @@ def main():
                 except Exception as e:                       # noqa: BLE001
                     if not os.environ.get("E2E_GO_ON"):
                         raise
-                    check(f"{name} runs to its end", False, f"{type(e).__name__}: {e}"[:400])
+                    import traceback
+                    at = [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename.endswith("studio_e2e.py")]
+                    check(f"{name} runs to its end", False, f"{type(e).__name__}: {e} (line {at[-1] if at else '?'})"[:400])
         ok = not WRONG
     finally:
         if a.dev:

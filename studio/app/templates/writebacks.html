@@ -17,7 +17,7 @@
 {% macro head(r) %}<b>{{ icon('app', 'sm') }} {{ r.action }}</b> in {{ caller() }}
   <span class="status {{ LOOK[r.status] }}">{{ LABEL[r.status] }}</span>{% endmacro %}
 {% macro body(r) %}  {% if r.note %}<p style="white-space:pre-wrap;margin:8px 0">{{ r.note }}</p>{% endif %}
-  {% set columns = r['values'] | map('list') | sum(start=[]) | unique | list %}
+  {% set columns = r['values'] | map('list') | sum(start=[]) | unique(case_sensitive=true) | list %}
   <details{% if r.status in ('waiting', 'unclear') %} open{% endif %} style="margin:8px 0"><summary>The rows</summary>
     <div class="table-wrap" style="max-height:360px;overflow:auto"><table><thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
       <tbody>{% for v in r['values'] %}<tr>{% for c in columns %}<td>{% if v[c] is not defined or v[c] is none %}<span class="muted">empty</span>{% else %}{{ v[c] }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>

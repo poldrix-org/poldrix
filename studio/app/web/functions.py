@@ -69,6 +69,9 @@ async def call_functions(request: Request, pid: str, uid: int, user: User = Depe
     b = await request.json()
     try:
         x = udf.get(pid, uid)
+        if not trying:
+            from .. import writeback
+            await writeback.not_directly(user, pid, x, str(b.get("function") or ""))
         return await udf.run(user, pid, x, str(b.get("function") or ""), b.get("parameters"), source=str(b.get("source") or "") if trying else None)
     except ApiError as e:
         audit.failed(str(e))

@@ -10,7 +10,7 @@ Kept per check for the run it explained, so opening the check again shows it wit
 import re
 import time
 
-from . import db, openlineage, quality, qualityrules as qr, services as svc
+from . import db, lakefiles, openlineage, quality, qualityrules as qr, services as svc
 from .services import ApiError
 
 CANDIDATES = 12            # columns looked at
@@ -54,8 +54,9 @@ async def explain(user, pid: str, cid: int) -> dict:
                                 f"({qr.fmt_pct(s['pct'])} correct there).")
         elif not any(x.startswith("Couldn't") for x in out["lines"]):
             out["lines"].append("The failures are spread evenly: no value of the table's grouping columns stands out.")
-    out["upstream"] = _upstream(names)
-    out["downstream"] = _downstream(names)
+    mine = {w["project-id"] for w in await svc.my_workspaces(user)}
+    out["upstream"] = _upstream(names, mine)
+    out["downstream"] = await _downstream(user, names, mine)
     last = db.q("select id from quality_results where check_id=? order by id desc limit 1", cid)
     if last:
         if len(_cache) >= KEPT:
@@ -129,9 +130,17 @@ def _ago(at: float) -> str:
     return f"{h:.0f} h ago" if h < 48 else f"{h / 24:.0f} days ago"
 
 
-def _upstream(names: tuple[str, str, str]) -> list[str]:
+def _seen(catalog: str, mine: set[str]) -> bool:
+    return lakefiles.project_of(catalog) in mine
+
+
+def _upstream(names: tuple[str, str, str], mine: set[str]) -> list[str]:
+    """What wrote the table. What's in a workspace the person isn't in has no name here."""
     out = []
     for w in openlineage.into(*names)[:8]:
+        if w["src_kind"] == "table" and not _seen(w["src"].split(".")[0], mine):
+            out.append(f"Written from a table of a workspace you're not in, last {_ago(w['last_seen'])}.")
+            continue
         src = f" from {w['src']}" if w["src_kind"] == "table" else (f" from {w['src_kind']} {w['src'][:60]}" if w["src"] else "")
         line = f"Written by {w['via_kind']} {w['via'][:60]}{src}, last {_ago(w['last_seen'])}"
         if w["src_kind"] == "table" and w["src"].count(".") == 2:
@@ -143,10 +152,15 @@ def _upstream(names: tuple[str, str, str]) -> list[str]:
     return out
 
 
-def _downstream(names: tuple[str, str, str]) -> list[str]:
-    out = [f"table {w['out_catalog']}.{w['out_schema']}.{w['out_table']}" for w in openlineage.out_of(*names)[:10]]
+async def _downstream(user, names: tuple[str, str, str], mine: set[str]) -> list[str]:
     from . import products
+    made = openlineage.out_of(*names)
+    seen = [w for w in made if _seen(w["out_catalog"], mine)]
+    out = list(dict.fromkeys(f"table {w['out_catalog']}.{w['out_schema']}.{w['out_table']}" for w in seen))[:10]
+    if n := len({(w["out_catalog"], w["out_schema"], w["out_table"]) for w in made if w not in seen}):
+        out.append(f"{n} table{'' if n == 1 else 's'} in workspaces you're not in")
     for p in products.all_products():
-        if p["catalog"] == names[0] and any(t["schema"] == names[1] and t["table"] == names[2] for t in p["tables"]):
+        if p["catalog"] == names[0] and any(t["schema"] == names[1] and t["table"] == names[2] for t in p["tables"]) \
+                and (await products.powers(user, p))["see"]:
             out.append(f"data product {p['name']}")
     return out

@@ -5861,7 +5861,9 @@ async def save_functions(workspace: str, name: str, source: str) -> dict:
 async def run_function(workspace: str, name: str, function: str, parameters: dict | None = None) -> dict:
     """Call a user data function as you: {"result" or "error", "log", "ms"}."""
     w = await _ws(workspace)
-    return await udf.run(me(), w["project-id"], udf.find(w["project-id"], name), function, parameters, "mcp")
+    from . import writeback
+    await writeback.not_directly(me(), w["project-id"], x := udf.find(w["project-id"], name), function)
+    return await udf.run(me(), w["project-id"], x, function, parameters, "mcp")
 
 
 @tool("destroys")

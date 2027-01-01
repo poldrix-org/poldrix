@@ -176,6 +176,11 @@ def _unmapped(data: bytes, lh_a, lh_b, m) -> list[str]:
 async def diff(user, did: int, i: int, path: str) -> list:
     c = await compare(user, did, i)
     hide = False
+    if path.startswith("reports/"):
+        from . import dataroles
+        for s in (c["source"], c["target"]):
+            if await dataroles.role_of(user, s["pid"]) == "reader":
+                raise Forbidden("Readers don't open a workspace's reports: ask an admin for the viewer role.")
     for s in (c["source"], c["target"]):                  # (a viewer or reader of either: no step headers or webhooks)
         hide = hide or not (await nbstore.access(user, s["pid"]))[1]
 

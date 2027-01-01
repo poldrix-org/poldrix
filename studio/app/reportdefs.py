@@ -112,7 +112,7 @@ def text_of(d: dict) -> dict:
             used = set(_strings([c for c in charts.values() if c["table"] == t] + [f for f in filters if any(isinstance(x, dict) and x.get("table") == t for x in f.get("targets") or [])]))
             cols[t] = {n: typ for n, typ in (ds.get("columns") or {}).items() if n in used}
     out = {"charts": charts, "layout": layout, "settings": settings, "columns": {t: c for t, c in cols.items() if c}}
-    return out if from_superset(out) else {**out, "engine": "superset"}      # (nothing in it tells: said, or it reads as a native one)
+    return out if from_superset(out) or not charts else {**out, "engine": "superset"}      # (nothing in it tells: said, or it reads as a native one)
 
 
 def _strings(x):
@@ -181,6 +181,10 @@ def from_superset(d: dict) -> bool:
 
 def from_native(d: dict) -> bool:
     """Whether a definition was read from a native report (nativereports.export_definition): it always has "columns", empty."""
+    if d.get("engine") == "native":
+        return True
+    if not d["charts"]:                             # (nothing tells an older text without charts)
+        return False
     return not from_superset(d) and (
         "columns" in d or bool((d.get("settings") or {}).get("pages")) or any(c["type"] in ("combo", "note") for c in d["charts"].values()))
 

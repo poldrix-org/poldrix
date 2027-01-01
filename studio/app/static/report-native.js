@@ -93,6 +93,11 @@
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
+  /** A color for a style attribute: esc() leaves ";" and url() in, so what isn't a color is left out. */
+  function cssColor(c) {
+    return c && CSS.supports("color", String(c)) ? esc(c) : "inherit";
+  }
+
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -1696,7 +1701,7 @@
 
     const subTxt = p.subheader || p.subtitle || "";
     body.innerHTML = `<div class="nr-kpi${hasTrend ? " has-spark" : ""}">
-      <div class="nr-kpi-val" title="${esc(val)}"${valColor ? ` style="color:${esc(valColor)}"` : ""}>${esc(fmt(val))}</div>
+      <div class="nr-kpi-val" title="${esc(val)}"${valColor ? ` style="color:${cssColor(valColor)}"` : ""}>${esc(fmt(val))}</div>
       ${deltaHtml}
       ${goalHtml}
       ${subTxt ? `<div class="nr-kpi-sub">${esc(subTxt)}</div>` : ""}
@@ -2845,8 +2850,8 @@
           const rule = isNum[vi] ? evalCondRules(condRules, v, cols[vi]) : null;
           let styleAttr = "";
           if (rule) {
-            if (rule.target === "text") styleAttr = ` style="color:${esc(rule.colorScheme)};font-weight:600"`;
-            else styleAttr = ` style="background:color-mix(in srgb, ${esc(rule.colorScheme)} 16%, transparent)"`;
+            if (rule.target === "text") styleAttr = ` style="color:${cssColor(rule.colorScheme)};font-weight:600"`;
+            else styleAttr = ` style="background:color-mix(in srgb, ${cssColor(rule.colorScheme)} 16%, transparent)"`;
           }
           if (showBars && isNum[vi] && typeof v === "number") {
             const pct = Math.min(100, Math.round((Math.abs(v) / maxNum[vi]) * 100));

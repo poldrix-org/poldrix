@@ -200,3 +200,20 @@ def test_two_of_one_name(two):
         items.save_query("prod", None, "q", "lakehouse:x", "SELECT 1", U)
     log = run(df.apply(U, "prod", "Prod", {"pipelines/p.json": df.dump({"steps": [{"kind": "wait", "value": "2"}]}), "queries/q.sql": b"-- runs on: lakehouse:x\nSELECT 2"}, ["pipelines/p.json"]))
     assert not any(x["ok"] for x in log) and all("two of that name" in x["message"] for x in log) and len(pl.list_for("prod")) == 2
+
+
+def test_a_reader_of_a_stage_doesnt_compare_its_reports(two, monkeypatch):
+    from app import dataroles
+    role = ["reader"]
+
+    async def compare(user, did, i):
+        return {"source": {"pid": "a"}, "target": {"pid": "b"}, "new": {"reports/Orders.json": b"{}\n"}, "old": {}}
+
+    async def role_of(user, pid):
+        return role[0] if pid == "b" else "contributor"
+    monkeypatch.setattr(dp, "compare", compare)
+    monkeypatch.setattr(dataroles, "role_of", role_of)
+    with pytest.raises(dp.Forbidden, match="Readers"):
+        run(dp.diff(U, 1, 0, "reports/Orders.json"))
+    role[0] = "viewer"
+    assert run(dp.diff(U, 1, 0, "reports/Orders.json"))

@@ -41,7 +41,7 @@ def test_zero_copy_branch_lifecycle_diff_and_breaking_merge_guard(tb_env, monkey
     async def fake_sql(user, sql, catalog=None, limit=None, **kw):
         if "$refs" in sql:
             made = len(tb_env["created"]) > len(tb_env["dropped"])
-            return ["name", "snapshot_id"], [("main", 1001), *([("feat/pricing-v2", 2002)] if made else [])]
+            return ["name", "snapshot_id"], [("main", 1001, "BRANCH"), *([("feat/pricing-v2", 2002, "BRANCH")] if made else [])]
         if "$refs" in sql:
             return ["snapshot_id"], [(1001,)]
         if "FOR VERSION AS OF 1001" in sql:
@@ -325,7 +325,7 @@ def test_what_the_table_has_counts_not_the_note_of_a_branch(tb_env, monkeypatch)
     refs = {"main": 7}
 
     async def sql(user, q, catalog=None, limit=None, **kw):
-        return [], list(refs.items())
+        return [], [(n, s, "TAG" if n.endswith("CLOSE") else "BRANCH") for n, s in refs.items()]
 
     async def describe(*a):
         return []
@@ -343,6 +343,11 @@ def test_what_the_table_has_counts_not_the_note_of_a_branch(tb_env, monkeypatch)
     assert tb_env["dropped"] == [("lh", "gold", "orders", "y")]
     with pytest.raises(ApiError, match="not found"):
         run(tb.drop_branch(U, "lh", "gold", "orders", "z"))
+    refs["2026-Q3-CLOSE"] = 9                                                   # (a period lock isn't dropped as a branch)
+    for go in (tb.drop_branch, tb.create_branch):
+        with pytest.raises(ApiError, match="period lock"):
+            run(go(U, "lh", "gold", "orders", "2026-Q3-CLOSE"))
+    assert len(tb_env["dropped"]) == 1
 
 
 def test_what_is_deleted_for_good_leaves_no_branches_or_backfills(tb_env):

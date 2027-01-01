@@ -74,7 +74,7 @@ async def monitor_page(request: Request, view: str = "runs", status: str = "", w
         got = await asyncio.to_thread(mon.runs, user, wss, status, ws, type, range, by, q, p, mon.PAGE, True)
         ctx |= {"runs": got["rows"], "total": got["total"], "counts": got["counts"], "all_runs": got["all"], "p": got["page"], "size": mon.PAGE,
                 "pages": got["pages"], "first": got["from"], "last": got["to"]}
-        ctx["failing"] = [] if status == mon.STILL else await asyncio.to_thread(mon.failing_now, {ws: wss[ws]} if ws else wss, mon.RANGES[range][1] // 86400)
+        ctx["failing"] = [] if status == mon.STILL else await asyncio.to_thread(mon.failing_now, {ws: wss[ws]} if ws else wss, mon.RANGES[range][1] // 86400, ctx["writable"])
         ctx["resumable"] = pl.resumable({r["run_id"] for r in got["rows"] + ctx["failing"] if r["status"] == "failed" and r["run_id"]})
         ctx["people"] = await _people(got["rows"], wss)
     elif view == "health":

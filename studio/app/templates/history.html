@@ -52,6 +52,6 @@ document.addEventListener("click", (e) => {
 {% elif q %}<div class="empty">No change is about “{{ q }}”. <a href="/w/{{ P }}/history">Show every change</a></div>
 {% else %}<div class="empty">{{ 'Nothing kept of this item yet.' if path else 'Nothing kept yet.' }} Changes are kept a minute or so after they're made.</div>{% endif %}
 {% if more or not path %}<div class="hist-end">{% if more %}<a href="/w/{{ P }}/history?{{ qs({'q': q, 'path': path}, skip=skip + 50) }}">Older</a>{% endif %}
-{% if not path %}<details><summary>Clone this history (read-only)</summary><pre>git clone {{ clone }}</pre><p class="muted"><small>Any user name; the password is one of <a href="/tokens">your access tokens</a>. Everyone who can read this workspace can. Push to an external repository instead of here.</small></p></details>{% endif %}</div>{% endif %}
+{% if not path and can_write %}<details><summary>Clone this history (read-only)</summary><pre>git clone {{ clone }}</pre><p class="muted"><small>Any user name; the password is one of <a href="/tokens">your access tokens</a>. Contributors and up can. Push to an external repository instead of here.</small></p></details>{% endif %}</div>{% endif %}
 {% endif %}
 {% endblock %}

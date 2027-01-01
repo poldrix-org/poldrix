@@ -1460,6 +1460,18 @@ def _default_lakehouse_env(notebook: bytes) -> dict:
     return env
 
 
+def _place(path: str, mode: str = "wb"):
+    """A new file of this process's in a folder user code writes in too: whatever is there by that name goes, and a link
+    planted there is never written through (it could lead to this process's own code)."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+    os.fchmod(fd, 0o640)                       # (its group: the folder's, setgid)
+    return os.fdopen(fd, mode)
+
+
 def _sandbox(work: str, extra: dict | None = None) -> str:
     """Prepare `work` for user code running as `runner`: group-accessible, plus the environment
     it gets (this run's, minus database credentials and other secrets; POLDRIX_TOKEN, the
@@ -1475,9 +1487,8 @@ def _sandbox(work: str, extra: dict | None = None) -> str:
     if _STEP_ENV[1] or _WS_ENV:                # the step's named environment, or the workspace's: for user code only
         env["PYTHONPATH"] = (_STEP_ENV[1] or _WS_ENV) + os.pathsep + env.get("PYTHONPATH", "")
     path = os.path.join(work, "sandbox-env.json")
-    with open(path, "w") as f:
+    with _place(path, "w") as f:
         json.dump(env, f)
-    os.chmod(path, 0o640)
     return path
 
 
@@ -1937,10 +1948,9 @@ def _environment(context, config, token):
     work = tempfile.mkdtemp(prefix="wsenv-")
     target = os.path.join(work, "site")
     req = os.path.join(work, "requirements.txt")
-    open(req, "wb").write(r.content)
     envfile = _sandbox(work)
-    os.chmod(req, 0o640)
-    os.chown(req, -1, SANDBOX_GID)
+    with _place(req) as f:
+        f.write(r.content)
     context.log.info("installing the workspace environment (requirements.txt)")
     p = subprocess.run(["sudo", "-n", "-u", "runner", "/opt/poldrix/sandbox-run", envfile, sys.executable, "-m", "pip",
                         "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir",
@@ -1983,10 +1993,9 @@ def _kept_environment(context, token, requirements, work, envfile, target) -> bo
     with _to_studio("GET", url, headers=headers, timeout=600, stream=True) as r:
         if r.status_code != 200:
             return False
-        with open(copy, "wb") as f:
+        with _place(copy) as f:
             for part in r.iter_content(1 << 20):
                 f.write(part)
-    os.chmod(copy, 0o640)
     p = _sandboxed(envfile, "sh", "-c", 'mkdir -p "$2" && tar -xzf "$1" -C "$2"', "sh", copy, target)
     os.unlink(copy)
     return p.returncode == 0
@@ -2077,10 +2086,9 @@ def _named_environment(context, config, token, name: str) -> str:
         with _to_studio("GET", stored(envs.key(lock)), headers=keyed, timeout=600, stream=True) as r:
             if r.status_code == 200:
                 copy = os.path.join(work, "copy.tar.gz")
-                with open(copy, "wb") as f:
+                with _place(copy) as f:
                     for part in r.iter_content(1 << 20):
                         f.write(part)
-                os.chmod(copy, 0o640)
                 p = run("sh", "-c", 'mkdir -p "$2" && tar -xzf "$1" -C "$2"', "sh", copy, target)
                 os.unlink(copy)
                 if p.returncode == 0:
@@ -2091,9 +2099,8 @@ def _named_environment(context, config, token, name: str) -> str:
                 target = os.path.join(work, "site2")
     context.log.info(f"environment {name}: installing " + ("its locked versions" if had else "and locking the versions"))
     file = os.path.join(work, "requirements.txt")
-    with open(file, "w") as f:
+    with _place(file, "w") as f:
         f.write(lock if had else req)
-    os.chmod(file, 0o640)
     p = run(*envs.pip_install(sys.executable, target, file, had))
     if p.returncode != 0:
         raise Failure(f"environment {name} couldn't be installed:\n" + (p.stderr or p.stdout)[-3000:])
@@ -2333,7 +2340,7 @@ def _run_streaming(context, config, token, step, label, d, path, job):
         if status and time.time() - reported >= STREAM_REPORT:
             if _stream_report(context, {**status, "error": _redact(str(status.get("error") or ""))[:1000]}) and stop_asked is None:
                 context.log.info(f"{label}: Studio says stop: stopping the queries")
-                open(os.path.join(d, "stop"), "w").close()
+                _place(os.path.join(d, "stop")).close()
                 stop_asked = time.time()
             reported = time.time()
         if time.time() - renewed >= STREAM_RENEW:

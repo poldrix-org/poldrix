@@ -335,6 +335,22 @@ def test_an_old_run_isnt_rerun_once_its_rows_were_sent_again(ws):
     assert wb.take_up("run-1") == 0
 
 
+def test_a_rerun_that_did_nothing_leaves_the_run_before_it_to_rerun(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    ends("run-1", "FAILURE")
+    assert wb.take_up("run-1") == rid
+    wb.goes_on(rid, a_run("run-b", tags={"poldrix/writeback": str(rid), "poldrix/continues": "run-1"}))
+    ends("run-b", "CANCELED")
+    assert wb.get(PID, rid)["status"] == "failed" and wb.take_up("run-1") == rid
+    wb.goes_on(rid, a_run("run-c", tags={"poldrix/writeback": str(rid), "poldrix/continues": "run-1"}))
+    pl.save_record("run-c", {"write": {"state": "failed"}})
+    ends("run-c", "FAILURE")
+    with pytest.raises(ApiError, match="write the same rows twice"):            # (that one did something: it's the one to rerun)
+        wb.take_up("run-1")
+    db.x("delete from run_records where run_id='run-c'")
+
+
 def test_a_run_that_was_queued_is_never_called_failed(ws, monkeypatch):
     define(ws, "journal", "pipeline", "post_journal")
     note, said = wb._note, []
@@ -367,10 +383,12 @@ def test_who_asked_reads_no_more_of_the_runs_error_than_on_its_page(ws):
 
 def test_who_asked_in_an_app_doesnt_approve_whoever_reran_it(ws):
     a_run("run-r", tags={"poldrix/started-by": "carol", "poldrix/app-viewer": "bob"})
-    assert pl._app_tags("run-r") == {"poldrix/app-viewer": "bob"}
+    assert pl._kept_tags("run-r") == {"poldrix/app-viewer": "bob"}
     a = {"status": "waiting", "started_by": "carol", "run_id": "run-r", "approvers": json.dumps(["bob@example.com", "dave@example.com"]), "project_id": PID}
     assert "you asked for this" in run(approvals.may_answer(who("bob"), a))
     assert run(approvals.may_answer(who("dave"), a)) == ""
+    a_run("run-r", tags={"poldrix/started-by": "carol", "poldrix/first-started-by": "dave"})             # (and who started the first run by hand)
+    assert "goes on from" in run(approvals.may_answer(who("dave"), a)) and run(approvals.may_answer(who("bob"), a)) == ""
 
 
 def test_who_sees_a_request(ws):
@@ -464,3 +482,39 @@ def test_a_workspace_deleted_for_good_takes_the_rows_people_sent_along(ws):
     assert left() == [{"elsewhere"}] * 2
     db.x("delete from apps where id=?", other)
     wb.init()
+
+
+def test_fields_that_differ_only_in_capitals_are_refused(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    with pytest.raises(ApiError, match="capitals"):
+        ask(ws, name="journal", rows=[{"id": 7, "Amount": 10, "amount": 1000000}])
+
+
+def test_an_approved_run_isnt_continued_after_what_it_does_changed(ws, monkeypatch):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    ends("run-1", "FAILURE")
+    db.x("update app_writeback_requests set decided_at=1, by='ann' where id=?", rid)
+    real = wb._target
+    monkeypatch.setattr(wb, "_target", lambda w: (*real(w)[:2], "other steps"))
+    with pytest.raises(ApiError, match="changed after it was approved"):
+        wb.take_up("run-1")
+    monkeypatch.setattr(wb, "_target", real)
+    assert wb.take_up("run-1") == rid
+
+
+def test_only_who_can_change_a_write_backs_function_calls_it_directly(ws, monkeypatch):
+    from app import nbstore
+    db.x("insert into app_writebacks (app_id,project_id,name,kind,target_id,function,max_rows) values (999,?,'wbx','function',77,'post',5)", PID)
+    may = [False]
+
+    async def access(user, pid):
+        return True, may[0]
+    monkeypatch.setattr(nbstore, "access", access)
+    item = {"id": 77, "name": "fn_erp"}
+    with pytest.raises(ApiError, match="writes back for an app"):
+        run(wb.not_directly(who("bob"), PID, item, "post"))
+    run(wb.not_directly(who("bob"), PID, item, "other"))
+    may[0] = True
+    run(wb.not_directly(who("bob"), PID, item, "post"))
+    db.x("delete from app_writebacks where app_id=999")

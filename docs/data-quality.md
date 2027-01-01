@@ -86,7 +86,8 @@ or failing run changes neither.
 
 The result everyone reads says how many values, not which: those are kept with the run for the workspace's writers. When
 they're fine, a writer chooses **These values are fine** (over MCP: `act_on_quality_incident` with `accept_values`): they
-are expected from then on, and the table is checked again.
+are expected from then on, and the table is checked again. A list you wrote stays as you wrote it; the accepted values are
+kept beside it, for writers only.
 
 Comparing with a connection's database reads at most 100,000 rows of each side; for bigger tables compare totals per
 group (`aggregate`).

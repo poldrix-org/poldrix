@@ -244,4 +244,6 @@ def test_accepting_values_makes_them_expected(qenv, monkeypatch, expected):
             run(quality.accept_values(U, pid, cid))
         assert "Paused" not in json.dumps(run(quality.failing_rows(U, pid, cid)))
     assert run(quality.accept_values(U, pid, cid))["state"] == "ok"
+    now = quality.find(pid, "lh", "gold", "deals")["checks"]
+    assert "Paused" not in json.dumps([quality.portable(c) for c in now]) and "Paused" not in quality.describe(now[0])     # (what everyone reads)
     assert run(quality.run(pid, t["id"], U))["state"] == "ok"

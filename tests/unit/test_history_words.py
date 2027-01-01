@@ -159,6 +159,9 @@ def test_history_opens_at_once_in_a_browser_and_asks_for_the_rest(web):  # noqa:
     url = f"/w/{SALES}/history"
     first = web.get(url + "?q=orders", headers={"sec-fetch-dest": "document"}).text
     assert "Loading…" in first and f'hx-get="{url}?q=orders"' in first and 'id="commits"' not in first and "whole=1" in first
+    script = first[first.index('getElementById("later")'):]
+    assert "x22" not in web.get(url + "?z=\\x22\\x3e", headers={"sec-fetch-dest": "document"}).text.split('getElementById("later")')[1]
+    assert "whole=1" not in script                                              # (an address is never part of a script)
     assert "Loading…" not in web.get(url, headers={"hx-request": "true"}).text and 'id="content"' in web.get(url, headers={"hx-request": "true"}).text
     assert 'hx-select="#content"' not in web.get(url + "?whole=1", headers={"sec-fetch-dest": "document"}).text
 

@@ -5,10 +5,12 @@
 {% block content %}
 <div class="page-head"><div><h1>{{ heading }}</h1></div></div>
 <div id="later" hx-get="{{ url }}" hx-trigger="load" hx-target="#content" hx-select="#content" hx-swap="outerHTML" role="status"><p class="muted">Loading…</p></div>
+<p class="notice error" id="later-failed" hidden>This didn't load. <a href="{{ again }}">Try again</a></p>
 <script>
 document.getElementById("later").addEventListener("htmx:afterRequest", (e) => {
   if (e.detail.successful && !e.detail.xhr.getResponseHeader("HX-Reswap")) return;
-  e.currentTarget.innerHTML = '<p class="notice error">This didn\'t load. <a href="{{ again }}">Try again</a></p>';
+  e.currentTarget.hidden = true;
+  document.getElementById("later-failed").hidden = false;
 });
 </script>
 {% endblock %}

@@ -10,7 +10,7 @@ Kept per check for the run it explained, so opening the check again shows it wit
 import re
 import time
 
-from . import db, lakefiles, openlineage, quality, qualityrules as qr, services as svc
+from . import db, lakefiles, nbstore, openlineage, quality, qualityrules as qr, services as svc
 from .services import ApiError
 
 CANDIDATES = 12            # columns looked at
@@ -54,8 +54,9 @@ async def explain(user, pid: str, cid: int) -> dict:
                                 f"({qr.fmt_pct(s['pct'])} correct there).")
         elif not any(x.startswith("Couldn't") for x in out["lines"]):
             out["lines"].append("The failures are spread evenly: no value of the table's grouping columns stands out.")
-    mine = {w["project-id"] for w in await svc.my_workspaces(user)}
-    out["upstream"] = _upstream(names, mine)
+    wss = await svc.my_workspaces(user)
+    mine = {w["project-id"] for w in wss}
+    out["upstream"] = _upstream(names, mine, set(nbstore.folder_names(wss).values()))
     out["downstream"] = await _downstream(user, names, mine)
     last = db.q("select id from quality_results where check_id=? order by id desc limit 1", cid)
     if last:
@@ -134,12 +135,16 @@ def _seen(catalog: str, mine: set[str]) -> bool:
     return lakefiles.project_of(catalog) in mine
 
 
-def _upstream(names: tuple[str, str, str], mine: set[str]) -> list[str]:
-    """What wrote the table. What's in a workspace the person isn't in has no name here."""
+def _upstream(names: tuple[str, str, str], mine: set[str], folders: set[str]) -> list[str]:
+    """What wrote the table. What's in a workspace the person isn't in has no name here (folders: their workspaces' in shared/)."""
     out = []
     for w in openlineage.into(*names)[:8]:
-        if w["src_kind"] == "table" and not _seen(w["src"].split(".")[0], mine):
-            out.append(f"Written from a table of a workspace you're not in, last {_ago(w['last_seen'])}.")
+        if w["via_kind"] == "notebook" and w["via"].startswith("shared/") and w["via"].split("/")[1] not in folders:
+            w = {**w, "via": "of a workspace you're not in"}
+        if w["src_kind"] in ("table", "files") and not _seen(lh := re.split(r"[./]", w["src"])[0], mine):
+            what = "a table" if w["src_kind"] == "table" else "files"
+            where = "a workspace you're not in" if lakefiles.project_of(lh) else "a lakehouse that's gone"
+            out.append(f"Written by {w['via_kind']} {w['via'][:60]} from {what} of {where}, last {_ago(w['last_seen'])}.")
             continue
         src = f" from {w['src']}" if w["src_kind"] == "table" else (f" from {w['src_kind']} {w['src'][:60]}" if w["src"] else "")
         line = f"Written by {w['via_kind']} {w['via'][:60]}{src}, last {_ago(w['last_seen'])}"

@@ -622,15 +622,16 @@ def evaluate_drift(c: dict, counts: list[tuple[str, int]], prior: dict | None = 
         raise ApiError(f"{name} has more than {mv} distinct values: picklist drift is for categorical columns (raise max_values or filter with where).")
     prior = prior or {}
     known, base = prior.get("known"), prior.get("base") or {}
+    accepted = {"accepted": prior["accepted"]} if prior.get("accepted") else {}        # (beside the list somebody wrote, which everyone reads)
     total = sum(n for _, n in counts)
     if total == 0:
-        return {"ok": True, "in_scope": 0, "passed": 0, "pct": None, "value": 0.0, "text": "no non-null values", "extra": {"known": known, "base": base}}
+        return {"ok": True, "in_scope": 0, "passed": 0, "pct": None, "value": 0.0, "text": "no non-null values", "extra": {"known": known, "base": base, **accepted}}
     cur = dict(counts)
     shares = {v: round(100.0 * n / total, 2) for v, n in counts}
     if known is None and not p.get("expected"):
         return {"ok": True, "in_scope": total, "passed": total, "pct": 100.0, "value": 0.0,
                 "text": f"{len(cur)} distinct value{'s' if len(cur) != 1 else ''} recorded as baseline", "extra": {"known": sorted(cur), "base": shares}}
-    unseen = sorted(set(cur) - set(p.get("expected") or known))
+    unseen = sorted(set(cur) - set([*p["expected"], *(prior.get("accepted") or [])] if p.get("expected") else known))
     unseen_rows = sum(cur[v] for v in unseen)
     passed = total - unseen_rows
     pct_val = round(100.0 * passed / total, 4)
@@ -644,7 +645,7 @@ def evaluate_drift(c: dict, counts: list[tuple[str, int]], prior: dict | None = 
         parts.append(f"{len(dropped)} value{'s' if len(dropped) != 1 else ''} with a much smaller share than before")
     text = "; ".join(parts) or f"{len(cur)} expected value{'s' if len(cur) != 1 else ''}, no drift ({total:,} rows)"
     out = {"ok": ok, "in_scope": total, "passed": passed, "pct": pct_val, "value": float(len(unseen) + len(dropped)), "text": text,
-           "extra": {"known": sorted({*(known or []), *cur}), "base": shares} if ok else {"known": known, "base": base}}
+           "extra": {"known": sorted({*(known or []), *cur}), "base": shares, **accepted} if ok else {"known": known, "base": base, **accepted}}
     if not ok:
         out["sample"] = {"columns": [name, "What", "Rows", "% before", "% now"],
                          "rows": [[v, "not seen before", str(cur[v]), "", f"{shares[v]:g}"] for v in unseen[:50]] +
@@ -665,15 +666,16 @@ async def accept_values(user, pid: str, cid: int) -> dict:
     total = sum(counts.values())
     if not total:
         raise ApiError("The column has no values now.")
-    if c["params"].get("expected"):
-        if c.get("template_id"):
-            raise ApiError("This check's list comes from a template: add the values there.")
-        params = {**c["params"], "expected": list(dict.fromkeys([*c["params"]["expected"], *counts]))}
-        db.x("update quality_checks set params=? where id=?", json.dumps(qr.clean({"kind": "drift", "columns": c["columns"], **params})["params"]), cid)
+    listed = c["params"].get("expected")
+    if listed and c.get("template_id"):
+        raise ApiError("This check's list comes from a template: add the values there.")
     last = db.q("select id, extra from quality_results where check_id=? and extra is not null order by id desc limit 1", cid)
     if last:
-        known = json.loads(last[0]["extra"]).get("known") or []
-        db.x("update quality_results set extra=? where id=?", json.dumps({"known": sorted({*known, *counts}), "base": {v: round(100.0 * n / total, 2) for v, n in counts.items()}}), last[0]["id"])
+        was = json.loads(last[0]["extra"])
+        known = was.get("known") or []
+        # (not into the list, which everyone reads: the column may be masked for them, and it was read as the workspace)
+        more = {"accepted": sorted({*(was.get("accepted") or []), *counts} - set(listed))} if listed else {}
+        db.x("update quality_results set extra=? where id=?", json.dumps({"known": sorted({*known, *counts}), "base": {v: round(100.0 * n / total, 2) for v, n in counts.items()}, **more}), last[0]["id"])
     from . import audit
     audit.record(user.username, user.sub, "studio", "Accepted a picklist check's values", pid=pid, target=".".join(names), detail={"check": cid, "values": len(counts)})
     return await run(pid, c["table_id"], user, who=user.username)
@@ -920,6 +922,10 @@ async def failing_rows(user, pid: str, cid: int, result_id: int | None = None, l
     ref = _q(*names)
     out = {"check": describe(c), "at": r["at"] if r else None, "found": r["text"] if r else "", "pct": r["pct"] if r else None,
            "columns": [], "rows": [], "as_of": "now", "query": ""}
+    if writer and c["kind"] == "drift" and c["params"].get("expected"):        # (values accepted beside its list don't fail)
+        x = db.q("select extra from quality_results where check_id=? and extra is not null order by id desc limit 1", c["id"])
+        more = json.loads(x[0]["extra"]).get("accepted") if x else None
+        c = {**c, "params": {**c["params"], "expected": [*c["params"]["expected"], *(more or [])]}}
     if r and r["sample"] and writer:
         s = json.loads(r["sample"])
         if leaving and not await _may_leave(out, leaving, qr.failures(c, ref, types, limit) or

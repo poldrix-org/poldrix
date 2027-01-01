@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get("E2E_STATE") or Path.home() / ".local/state/poldrix-e2e")
 LOCAL_CA = ROOT / ".poldrix-local-ca/local-ca.crt"
+MSSQL, MSSQL_ACCEPTED = ("sql_server", "mssql_cdc"), Path.home() / ".poldrix-mssql-licence-accepted"     # (made by hand: docs/development.md)
 SLOWER, SLOWER_MS = 1.5, 150            # a page is slower when it takes half as long again, and 150 ms more
 
 
@@ -129,6 +130,11 @@ def send(env: dict, subject: str, text: str) -> str:
     return "sent"
 
 
+def merged(now: dict, more: dict) -> dict:
+    """A run with the sections of a second one in it."""
+    return {**now, "sections": {**now["sections"], **more["sections"]}, "minutes": round(now["minutes"] + more["minutes"], 1)}
+
+
 def wait_for_quiet(minutes: int = 30) -> None:
     """Not during a backup."""
     end = time.time() + minutes * 60
@@ -178,7 +184,21 @@ def main() -> int:
         which = a.only.split(",") if a.only else ["--all"]
         subprocess.run(["python3", "-u", "scripts/e2e-parallel.py", *which, "-j", str(a.j), "--retry", "--log-dir", str(d), "--json", str(d / "results.json")],
                        cwd=ROOT, env=run_env, timeout=4 * 3600)
-        now = {**json.loads((d / "results.json").read_text()), "same_studio": same_studio()}
+        now = json.loads((d / "results.json").read_text())
+        if not a.only and MSSQL_ACCEPTED.exists():               # (last and alone: it takes up to 2 GB)
+            if cdc:
+                sh("scripts/test-cdc.sh", "stop", cwd=ROOT, env=run_env)
+                cdc = False
+            try:
+                r = sh("scripts/test-mssql.sh", "start", cwd=ROOT, env=run_env, timeout=900)
+                print("sample SQL Server:", (r.stdout + r.stderr).strip()[-200:])
+                more = d / "mssql.json"
+                subprocess.run(["python3", "-u", "scripts/e2e-parallel.py", *MSSQL, "-j", "1", "--retry", "--log-dir", str(d), "--json", str(more)],
+                               cwd=ROOT, env=run_env, timeout=3600)
+                now = merged(now, json.loads(more.read_text()))
+            finally:
+                sh("scripts/test-mssql.sh", "stop", cwd=ROOT, env=run_env)
+        now["same_studio"] = same_studio()
         (d / "results.json").write_text(json.dumps(now, indent=1, ensure_ascii=False))
         diff = compare(now, before)
         subject, text = report(now, diff, host)

@@ -49,3 +49,10 @@ def test_only_a_full_pass_of_this_very_commit_may_be_released():
     assert p({**good, "sections": {"x": r("failed")}}, "a" * 40, {"x"})
     late = {**good, "sections": {"x": r("untested")}}
     assert p(late, "a" * 40, set()) and not p(late, "a" * 40, {"x"})
+
+
+def test_a_second_run_s_sections_replace_the_first_s():
+    """SQL Server's sections run last, on their own: "can't be tested" in the first part gives way to their result."""
+    now = load("nightly-e2e").merged({"commit": "f", "complete": True, "minutes": 50, "sections": {"a": r("passed"), "sql_server": r("untested")}},
+                                     {"complete": False, "minutes": 3.5, "sections": {"sql_server": r("passed")}})
+    assert now["complete"] and now["minutes"] == 53.5 and [x["result"] for x in now["sections"].values()] == ["passed", "passed"]

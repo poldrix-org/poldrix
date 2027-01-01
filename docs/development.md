@@ -91,7 +91,9 @@ uv run tests/mcp_client.py tools|catalog|call <tool> '<json>'   # a small MCP cl
 A section ends as **passed**, **failed**, **untested** (this server lacks what it needs, such as a sample database: exit
 77, with the reason after `∅`) or, with `--retry`, **flaky** (it passed the second time). A section never returns quietly when
 something is missing: it raises `CantTest("what's missing")`. The sample databases are `scripts/test-fixtures.sh` and
-`scripts/test-cdc.sh start`; SQL Server (`scripts/test-mssql.sh start`) asks you to accept Microsoft's licence.
+`scripts/test-cdc.sh start`; SQL Server (`scripts/test-mssql.sh start`) asks you to accept Microsoft's licence:
+once you have, `touch ~/.poldrix-mssql-licence-accepted` on the test site's server lets the nightly run start it for its sections and stop it
+afterwards.
 
 The section **`pages`** opens every kind of page a platform admin, a workspace admin and a viewer reach by its links, presses
 the buttons that only a page's script answers, and times the main pages. It fails on a server or script error, a broken

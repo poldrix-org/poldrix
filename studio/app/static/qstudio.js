@@ -446,7 +446,7 @@
     }
     okSpec() { const at = this.info && this.info.error_at; return at ? {...this.spec, steps: this.spec.steps.slice(0, at - 1)} : this.spec; }
     async preview(at, limit) {
-      if (!this.spec.source || !this.spec.source.kind) return;
+      if (!this.spec.source || !this.spec.source.kind) { toast("Choose a table to start from first."); return; }
       const ok = this.info && this.info.error_at ? this.info.error_at - 1 : this.spec.steps.length;
       at = Math.max(0, Math.min(at, ok));
       this.sel = at; this.shownAt = at; this.draw();

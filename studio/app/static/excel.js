@@ -18,6 +18,8 @@
     const out = root.querySelector(".xl-url");
     out.value = asked.length ? `${base}measures/${seg(asked)}/` + (by.length ? `by/${seg(by)}/` : "") : "";
     out.placeholder = "Tick a measure";
+    const copy = root.querySelector("[data-xl-copy]");
+    if (copy) copy.disabled = !out.value;
     const open = root.querySelector(".xl-open-q");
     if (open) {
       const path = out.value ? out.value.slice(base.length) : "";

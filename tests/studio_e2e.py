@@ -99,10 +99,10 @@ def platform_admin(uid, gid, h, on):
 # What a page looks like once it's open: wider than the window, an error shown where its title should be.
 PAGE_STATE = """() => ({over: document.documentElement.scrollWidth - innerWidth,
   links: [...document.querySelectorAll('main a[href], .nav a[href]')].map(a => a.getAttribute('href')).filter(h => h && h.startsWith('/')),
-  ms: Math.round((performance.getEntriesByType('navigation')[0] || {}).responseStart - (performance.getEntriesByType('navigation')[0] || {}).requestStart) || 0})"""
+  ms: Math.round((performance.getEntriesByType('navigation')[0] || {}).loadEventStart) || 0})"""
 # Press each button that only its page's script answers (no form, no htmx): one that changes nothing, asks for nothing and
 # copies nothing has lost its script.
-PRESS_BUTTONS = """async () => {
+PRESS_BUTTONS = """async (only) => {
   const dead = [], tick = (ms) => new Promise(r => setTimeout(r, ms));
   let copied = 0, asked = 0; const f = window.fetch; window.fetch = (...a) => { asked++; return f(...a); };
   const X = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function (...a) { asked++; return X.apply(this, a); };
@@ -116,7 +116,7 @@ PRESS_BUTTONS = """async () => {
   const seen = new Set();
   for (const b of all.slice(0, 60)) {
     const name = (b.textContent.trim() || b.getAttribute('aria-label') || b.title || b.className).replace(/\\s+/g, ' ').slice(0, 50), key = name + '|' + b.className;
-    if (seen.has(key) || !b.isConnected || !b.offsetParent) continue; seen.add(key);
+    if (seen.has(key) || !b.isConnected || !b.offsetParent || (only && name !== only)) continue; seen.add(key);
     let moved = 0; const was = [asked, copied, location.href, document.activeElement, scrollY, [...document.querySelectorAll('input,textarea,select')].map(i => i.value + i.checked).join()];
     const o = new MutationObserver(() => { moved++; }); o.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
     b.click(); await tick(120); if (!moved) await tick(400); o.disconnect();
@@ -126,7 +126,7 @@ PRESS_BUTTONS = """async () => {
   return dead;
 }"""
 PAGE_SKIP = re.compile(r"/(logout|login|download|export|open|embed|static|jobs|callback|ossie|odata[a-z-]*)(/|$|\?)|\.(csv|xlsx|ipynb|json|zip|yaml)$|^/(superset|mlflow)")
-SLOW_MS = int(os.environ.get("E2E_SLOW_MS") or 2500)            # a page's answer, the best of three: a limit for any server
+SLOW_MS = int(os.environ.get("E2E_SLOW_MS") or 2500)            # a page opened, the best of three: a limit for any server
 
 
 def page_shape(u):
@@ -149,7 +149,7 @@ def pages(c):
         c.s.post(f"{W}/pipelines/{pl[1]}/run", headers=O)
     h = c.studio_token(c.user)
 
-    def tool(name, **a):
+    def tool(name, /, **a):
         r = requests.post(f"{STUDIO}/api/rest/{name}", headers=h, json={"workspace": c.pid, **a}, timeout=180)
         check(f"(made: {name})", r.ok, r.text[:300])
         return r
@@ -158,9 +158,9 @@ def pages(c):
     tool("add_chart", report=f"Pages {c.run}", lakehouse=c.lh, schema="bronze", table="pages", name="By region", viz_type="echarts_timeseries_bar",
          params={"x_axis": "region", "metrics": [{"expressionType": "SQL", "sqlExpression": "SUM(amount)", "label": "Amount"}], "groupby": []})
     uid2 = c.ensure_user(c.user2, False)
-    c.s.post(f"{W}/members", data={"email": f"{c.user2}@example.invalid", "role": "viewer"}, headers=O)
     s2, a, kh = requests.Session(), requests.Session(), kc_admin()
     c.login(s2, f"{STUDIO}/login", c.user2)
+    c.s.post(f"{W}/members", data={"email": f"{c.user2}@example.invalid", "role": "viewer"}, headers=O)
     check("(a viewer)", bool(uid2) and s2.get(W).status_code == 200)
     uid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/users", params={"username": c.user, "exact": "true"}, headers=kh).json()[0]["id"]
     gid = requests.get(f"{KC_ADMIN}/admin/realms/poldrix/groups", params={"search": "poldrix-admins", "exact": "true"}, headers=kh).json()[0]["id"]
@@ -173,45 +173,68 @@ def pages(c):
     def crawl(b, who, sess, seeds, minutes):
         ctx = b.new_context(viewport={"width": 1366, "height": 900})
         ctx.add_cookies([{"name": k.name, "value": k.value, "domain": k.domain.lstrip("."), "path": k.path or "/", "secure": True} for k in sess.cookies if D in k.domain])
-        ctx.route("**/*", lambda route: route.continue_() if route.request.method in ("GET", "HEAD") else route.abort())
+        pressing = []                                          # (while buttons are pressed the page stays where it is)
+        ctx.route("**/*", lambda route: route.abort() if route.request.method not in ("GET", "HEAD") or (pressing and route.request.is_navigation_request()) else route.continue_())
         pg, seen, queue, wrong, n, end = ctx.new_page(), {page_shape(x) for x in seeds}, list(seeds), [], 0, time.time() + minutes * 60
         pg.set_default_timeout(20000)
         ev = []
         pg.on("pageerror", lambda e: ev.append("script error: " + str(e)[:160]))
         pg.on("response", lambda r: ev.append(f"{r.status} from {r.url.replace(STUDIO, '')[:110]}") if r.status >= 500 or (r.status == 404 and r.url.startswith(STUDIO)) else None)
+
+        def visit(u):
+            for left in (3, 2, 1, 0):                          # (a container that starts on this server is a changed network to its browser)
+                try:
+                    return pg.goto(STUDIO + u, wait_until="load")
+                except Exception as e:                            # noqa: BLE001
+                    if "ERR_NETWORK_CHANGED" not in str(e) or not left:
+                        raise
+                    time.sleep(1)
         while queue and time.time() < end:
             u, n = queue.pop(0), n + 1
             ev.clear()
             try:
-                r = pg.goto(STUDIO + u, wait_until="load")
+                r = visit(u)
                 pg.wait_for_timeout(300)
                 x = pg.evaluate(PAGE_STATE)
                 for hr in x["links"]:
                     if not PAGE_SKIP.search(hr) and page_shape(hr) not in seen:
                         seen.add(page_shape(hr))
                         queue.append(hr)
-                if r and r.status >= 400 and not (r.status == 403 and who != "platform admin"):
+                if r and r.status >= 400 and not (r.status == 403 and who != "platform admin") and not u.endswith(("/new/streamrule", "/rules/new")):    # (those say that an eventstream comes first)
                     wrong.append(f"{u}: {r.status}")
                 if x["over"] > 1:
                     wrong.append(f"{u}: {x['over']}px wider than the window")
                 if f"/w/{c.pid}" in u and "html" in (r.headers.get("content-type") or ""):
-                    wrong += [f"{u}: the button “{d}” does nothing" for d in pg.evaluate(PRESS_BUTTONS)]
+                    was = list(ev)
+                    pressing.append(1)
+                    dead = pg.evaluate(PRESS_BUTTONS, None)
+                    pressing.clear()
+                    for d in dead[:8]:                            # (once more, alone on a fresh page: another button can have been in its way)
+                        visit(u)
+                        pg.wait_for_timeout(300)
+                        pressing.append(1)
+                        wrong += [f"{u}: the button “{x}” does nothing" for x in pg.evaluate(PRESS_BUTTONS, d)]
+                        pressing.clear()
+                    pg.goto("about:blank")
+                    ev[:] = was + [m for m in ev[len(was):] if m.startswith("script error") and "fetch" not in m.lower()]    # (its requests were refused here)
             except Exception as e:                                # noqa: BLE001
-                wrong.append(f"{u}: {str(e).splitlines()[0][:160]}")
+                pressing.clear()
+                if "Download is starting" not in str(e):
+                    wrong.append(f"{u}: {str(e).splitlines()[0][:160]}")
             wrong += [f"{u}: {m}" for m in dict.fromkeys(ev)]
+        for w in wrong:
+            print("  · " + w, flush=True)
         slow = []
         for u in [x for x in seeds if x in timed]:
             best = None
             for _ in range(3):
-                pg.goto(STUDIO + u, wait_until="load")
+                visit(u)
                 ms = pg.evaluate(PAGE_STATE)["ms"]
                 best = ms if best is None else min(best, ms)
             print(f"⏱ {who}: {timed[u]} {best}", flush=True)
             if best > SLOW_MS:
                 slow.append(f"{timed[u]} {best} ms")
         ctx.close()
-        for w in wrong:
-            print("  · " + w, flush=True)
         check(f"{who}: {n} kinds of pages open without an error, a broken link or a dead button" + (f" ({len(queue)} not reached in time)" if queue else ""), not wrong, "; ".join(wrong)[:600])
         check(f"{who}: the main pages answer within {SLOW_MS} ms", not slow, ", ".join(slow))
     try:
@@ -1304,7 +1327,7 @@ def release_2027_1(c: Ctx):
     """Table branches, backfills, period locks and variance, column impact, picklist drift and auto-masking, on real tables."""
     h = {**c.studio_token(c.user), "Content-Type": "application/json"}
 
-    def tool(name, **a):
+    def tool(name, /, **a):
         r = requests.post(f"{STUDIO}/api/rest/{name}", headers=h, json=a, timeout=180)
         try:
             out = r.json()

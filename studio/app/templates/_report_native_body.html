@@ -63,48 +63,60 @@
 
         <div class="nr-drawer-chrome">
           <div class="nr-viz-strip" id="nr-viz-grid" role="radiogroup" aria-label="Chart type">
-            <button type="button" class="nr-viz-ico" data-viz="big_number_total" title="KPI / Big number" aria-label="KPI">
+            <div class="nr-viz-fam" role="presentation" style="--n:2"><small aria-hidden="true">Number</small><div>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="big_number_total" title="KPI / Big number" aria-label="KPI">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 4v12M13 4v12M4 8h12M4 12h12"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="bar" title="Bar chart" aria-label="Bar">
-              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="10" width="3.5" height="7" rx="1"/><rect x="8.25" y="4" width="3.5" height="13" rx="1"/><rect x="13.5" y="7" width="3.5" height="10" rx="1"/></svg>
-            </button>
-            <button type="button" class="nr-viz-ico" data-viz="line" title="Line chart" aria-label="Line">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14l4.5-5 4 3L17 5"/></svg>
-            </button>
-            <button type="button" class="nr-viz-ico" data-viz="area" title="Area chart" aria-label="Area">
-              <svg viewBox="0 0 20 20" fill="none"><path d="M3 16v-3l4.5-5 4 3L17 5v11H3z" fill="currentColor" fill-opacity=".22"/><path d="M3 13l4.5-5 4 3L17 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <button type="button" class="nr-viz-ico" data-viz="combo" title="Combo (Bar + Line dual-axis)" aria-label="Combo">
-              <svg viewBox="0 0 20 20" fill="none"><rect x="3" y="11" width="3.2" height="6" rx=".8" fill="currentColor" opacity=".55"/><rect x="8.4" y="8" width="3.2" height="9" rx=".8" fill="currentColor" opacity=".55"/><rect x="13.8" y="10" width="3.2" height="7" rx=".8" fill="currentColor" opacity=".55"/><path d="M3.5 8.5L10 4.5l6.5 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <button type="button" class="nr-viz-ico" data-viz="pie" title="Pie / Donut chart" aria-label="Pie">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5V10l5.2 3.8"/></svg>
-            </button>
-            <button type="button" class="nr-viz-ico" data-viz="funnel" title="Funnel (conversion stages)" aria-label="Funnel">
-              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="2.5" y="3.5" width="15" height="3" rx="1"/><rect x="4.5" y="8.5" width="11" height="3" rx="1" opacity=".78"/><rect x="7" y="13.5" width="6" height="3" rx="1" opacity=".56"/></svg>
-            </button>
-            <button type="button" class="nr-viz-ico" data-viz="gauge" title="Gauge / Target meter" aria-label="Gauge">
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="gauge" title="Gauge / Target meter" aria-label="Gauge">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 14a6.5 6.5 0 1 1 13 0"/><path d="M10 13.5l3.5-4.5"/><circle cx="10" cy="13.5" r="1.2" fill="currentColor"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="treemap" title="Treemap (hierarchy)" aria-label="Treemap">
-              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="3.5" width="8" height="13" rx="1.2" opacity=".88"/><rect x="12.2" y="3.5" width="4.8" height="6.5" rx="1.2" opacity=".6"/><rect x="12.2" y="11.2" width="4.8" height="5.3" rx="1.2" opacity=".38"/></svg>
+            </div></div>
+            <div class="nr-viz-fam" role="presentation" style="--n:3"><small aria-hidden="true">Trend</small><div>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="line" title="Line chart" aria-label="Line">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14l4.5-5 4 3L17 5"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="scatter" title="Scatter / Bubble plot" aria-label="Scatter">
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="area" title="Area chart" aria-label="Area">
+              <svg viewBox="0 0 20 20" fill="none"><path d="M3 16v-3l4.5-5 4 3L17 5v11H3z" fill="currentColor" fill-opacity=".22"/><path d="M3 13l4.5-5 4 3L17 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="combo" title="Combo (Bar + Line dual-axis)" aria-label="Combo">
+              <svg viewBox="0 0 20 20" fill="none"><rect x="3" y="11" width="3.2" height="6" rx=".8" fill="currentColor" opacity=".55"/><rect x="8.4" y="8" width="3.2" height="9" rx=".8" fill="currentColor" opacity=".55"/><rect x="13.8" y="10" width="3.2" height="7" rx=".8" fill="currentColor" opacity=".55"/><path d="M3.5 8.5L10 4.5l6.5 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            </div></div>
+            <div class="nr-viz-fam" role="presentation" style="--n:2"><small aria-hidden="true">Compare</small><div>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="bar" title="Bar chart" aria-label="Bar">
+              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="10" width="3.5" height="7" rx="1"/><rect x="8.25" y="4" width="3.5" height="13" rx="1"/><rect x="13.5" y="7" width="3.5" height="10" rx="1"/></svg>
+            </button>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="scatter" title="Scatter / Bubble plot" aria-label="Scatter">
               <svg viewBox="0 0 20 20" fill="currentColor"><circle cx="6" cy="13.5" r="1.8"/><circle cx="9.8" cy="9" r="2.3"/><circle cx="14.5" cy="5.8" r="1.8"/><circle cx="13.8" cy="12.5" r="1.5" opacity=".75"/><circle cx="6.8" cy="6.5" r="1.3" opacity=".55"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="heatmap_v2" title="Heatmap" aria-label="Heatmap">
+            </div></div>
+            <div class="nr-viz-fam" role="presentation" style="--n:3"><small aria-hidden="true">Part</small><div>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="pie" title="Pie / Donut chart" aria-label="Pie">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5V10l5.2 3.8"/></svg>
+            </button>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="funnel" title="Funnel (conversion stages)" aria-label="Funnel">
+              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="2.5" y="3.5" width="15" height="3" rx="1"/><rect x="4.5" y="8.5" width="11" height="3" rx="1" opacity=".78"/><rect x="7" y="13.5" width="6" height="3" rx="1" opacity=".56"/></svg>
+            </button>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="treemap" title="Treemap (hierarchy)" aria-label="Treemap">
+              <svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="3.5" width="8" height="13" rx="1.2" opacity=".88"/><rect x="12.2" y="3.5" width="4.8" height="6.5" rx="1.2" opacity=".6"/><rect x="12.2" y="11.2" width="4.8" height="5.3" rx="1.2" opacity=".38"/></svg>
+            </button>
+            </div></div>
+            <div class="nr-viz-fam" role="presentation" style="--n:3"><small aria-hidden="true">Matrix</small><div>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="heatmap_v2" title="Heatmap" aria-label="Heatmap">
               <svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="3" width="4" height="4" rx=".8" opacity=".3"/><rect x="8" y="3" width="4" height="4" rx=".8" opacity=".65"/><rect x="13" y="3" width="4" height="4" rx=".8"/><rect x="3" y="8" width="4" height="4" rx=".8" opacity=".75"/><rect x="8" y="8" width="4" height="4" rx=".8" opacity=".4"/><rect x="13" y="8" width="4" height="4" rx=".8" opacity=".8"/><rect x="3" y="13" width="4" height="4" rx=".8" opacity=".2"/><rect x="8" y="13" width="4" height="4" rx=".8" opacity=".9"/><rect x="13" y="13" width="4" height="4" rx=".8" opacity=".45"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="table" title="Table" aria-label="Table">
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="table" title="Table" aria-label="Table">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 8.5h14M8.5 8.5V16"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="pivot_table_v2" title="Pivot matrix (Rows × Columns)" aria-label="Pivot">
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="pivot_table_v2" title="Pivot matrix (Rows × Columns)" aria-label="Pivot">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3.5" width="14" height="13" rx="1.5"/><path d="M3 8h14M8 3.5V16.5"/><rect x="9.5" y="9.5" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none"/><rect x="13" y="9.5" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none" opacity=".55"/><rect x="9.5" y="12.8" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none" opacity=".55"/><rect x="13" y="12.8" width="2.4" height="2" rx=".4" fill="currentColor" stroke="none"/></svg>
             </button>
-            <button type="button" class="nr-viz-ico" data-viz="markdown" title="Note / Section header" aria-label="Note">
+            </div></div>
+            <div class="nr-viz-fam" role="presentation" style="--n:1"><small aria-hidden="true">Text</small><div>
+            <button role="radio" aria-checked="false" type="button" class="nr-viz-ico" data-viz="markdown" title="Note / Section header" aria-label="Note">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3.5" y="3.5" width="13" height="13" rx="2"/><path d="M6.5 8h7M6.5 11h7M6.5 14h4"/></svg>
             </button>
+            </div></div>
           </div>
 
           <div class="nr-tabs" id="nr-tabs" role="tablist" aria-label="Inspector sections">

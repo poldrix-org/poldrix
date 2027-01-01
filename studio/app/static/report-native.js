@@ -4830,7 +4830,10 @@
     const isScatterXY = v === "scatter" && smode === "xy";
     const isXY = v === "bar" || v === "line" || v === "area" || v === "combo" || v === "scatter";
 
-    document.querySelectorAll(".nr-viz-ico").forEach((b) => b.classList.toggle("active", b.dataset.viz === v));
+    document.querySelectorAll(".nr-viz-ico").forEach((b) => {
+      const on = b.dataset.viz === v;
+      b.classList.toggle("active", on); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1;
+    });
     document.getElementById("nr-tabs").hidden = isMd;
     document.getElementById("nr-sec-markdown").hidden = !isMd;
     const pBanner = document.getElementById("nr-pivot-banner");
@@ -5888,6 +5891,15 @@
       b.addEventListener("click", () => setActiveTab(b.dataset.tab));
     });
 
+    document.getElementById("nr-viz-grid").addEventListener("keydown", (e) => {      // (a radio group: arrows choose, Tab leaves)
+      const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key];
+      if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
+      const all = [...document.querySelectorAll(".nr-viz-ico")], at = all.indexOf(e.target.closest(".nr-viz-ico"));
+      if (at < 0) return;
+      e.preventDefault();
+      const next = all[(at + step + all.length) % all.length];
+      next.click(); next.focus();
+    });
     document.querySelectorAll(".nr-viz-ico").forEach((b) => {
       b.addEventListener("click", () => {
         const nextViz = b.dataset.viz;

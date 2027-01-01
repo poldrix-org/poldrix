@@ -19,6 +19,7 @@ _LIB = re.compile(r"(?:\b(\w+)\s*=\s*[\w.]*)?\bgetLibrary\(\s*(?:name\s*=\s*)?" 
 _REF = re.compile(r"\$\(/\*\*/([^/\s]+)/([^/)\s]+)\)")
 _FN = re.compile(r"\bgetFunctions\(\s*(?:name\s*=\s*)?" + _S + _AT)
 _ENV = re.compile(r"\bpoldrix\.environment\(([^)\n]{0,500})\)")
+_USE = re.compile(r"(?<![\w.])(\w+)\.(?:getVariable\(\s*[\"'](\w+)[\"']|(?!getVariable\b)(\w+))")
 _notebooks: dict[tuple[str, str], tuple[str, dict]] = {}
 
 
@@ -33,8 +34,12 @@ def refs(code: str) -> dict:
             bound.setdefault(var, set()).add((ws, name))
         else:
             libs.add((ws, name, ""))
+    used: dict[str, set] = {}
+    for var, a, b in _USE.findall(code) if bound else []:       # (once for all of them: a notebook may have thousands)
+        if var in bound:
+            used.setdefault(var, set()).add(a or b)
     for var, whose in bound.items():
-        got = {a or b for a, b in re.findall(rf"(?<![\w.]){re.escape(var)}\.(?:getVariable\(\s*[\"'](\w+)[\"']|(?!getVariable\b)(\w+))", code)}
+        got = used.get(var)
         libs |= {(ws, name, v) for ws, name in whose for v in got or {""}}
     libs |= {("", lib, v) for lib, v in _REF.findall(code)}
     envs = set()

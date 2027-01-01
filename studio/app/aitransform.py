@@ -120,7 +120,7 @@ def _text_of(data: bytes, name: str) -> str:
     t = data.decode("utf-8", errors="replace")
     if name.lower().endswith((".html", ".htm", ".xml")):
         t = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", t)
-        t = re.sub(r"<[^>]+>", " ", t)
+        t = re.sub(r"<[^<>]+>", " ", t)
         import html
         t = html.unescape(t)
     return " ".join(t.split()) if name.lower().endswith((".html", ".htm", ".xml")) else t.strip()

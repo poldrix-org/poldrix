@@ -796,13 +796,13 @@ _EXPR_HINT = "Subqueries and references to other tables aren't allowed in chart 
 
 
 # what a text is made of up to the next string, name in quotes or comment, as Trino reads it
-_QUOTED = re.compile(r"""(?P<e>(?<!\w)[eE]')|'(?:[^']|'')*'|"(?:[^"]|"")*"|(?P<block>/\*.*?\*/)|(?P<line>--[^\n]*)|(?P<dollar>\$\w*\$)""", re.S)
+_QUOTED = re.compile(r"""(?P<e>(?<!\w)[eE]')|'(?:[^']|'')*'|"(?:[^"]|"")*"|(?P<block>/\*.*?(?:\*/|\Z))|(?P<line>--[^\n]*)|(?P<dollar>\$\w*\$)""", re.S)
 
 
 def _reads_two_ways(s: str) -> bool:
     """Whether the eventhouse could read it as something else than Trino (and the check below) does: comments within
-    comments, E'…' and $$…$$ strings, a line that ends with a bare carriage return."""
-    return any(m["e"] or m["dollar"] or (m["block"] and "/*" in m["block"][2:]) or (m["line"] and "\r" in m["line"].rstrip("\r")) for m in _QUOTED.finditer(s))
+    comments or never closed, E'…' and $$…$$ strings, a line that ends with a bare carriage return."""
+    return any(m["e"] or m["dollar"] or (m["block"] and ("/*" in m["block"][2:] or not m["block"][2:].endswith("*/"))) or (m["line"] and "\r" in m["line"].rstrip("\r")) for m in _QUOTED.finditer(s))
 
 
 def _assert_safe_expr(expr: str, kind: str = "expression"):

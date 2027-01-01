@@ -188,7 +188,7 @@ def forget_workspace(pid: str):
 
 
 # ── queries: as the caller, on this workspace's lakehouses ────────────────
-_QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/", re.S)
+_QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
 
 
 def lakehouses(pid: str) -> list[str]:
@@ -361,7 +361,7 @@ def _kind(col: list) -> str:
 def placeholders(sql: str) -> str:
     """A function's ?s (outside quotes and comments) as the database drivers' %s; a % of its own doubled."""
     out = []
-    for m in re.finditer(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/|\?|[^'\"?/-]+|.", sql, re.S):
+    for m in re.finditer(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?(?:\*/|\Z)|\?|[^'\"?/-]+|.", sql, re.S):
         t = m[0].replace("%", "%%")
         out.append("%s" if t == "?" else t)
     return "".join(out)

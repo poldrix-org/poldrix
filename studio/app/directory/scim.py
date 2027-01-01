@@ -312,7 +312,7 @@ def _unquote(v: str) -> str:
 def parse_filter(f: str) -> list[tuple[str, str]]:
     """[(attribute, value)] of a filter of eq clauses joined by `and`; members[value eq "x"] as ("members", x)."""
     out = []
-    for part in re.split(r"\s+and\s+", (f or "").strip(), flags=re.I):
+    for part in re.split(r"(?<!\s)\s+and\s+", (f or "").strip(), flags=re.I):
         m = CLAUSE.fullmatch(part)
         if not m:
             raise ScimError(400, f'Filters Studio understands: userName, externalId, displayName or id eq "...", joined by and; '

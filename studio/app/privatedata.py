@@ -13,7 +13,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from . import db, maintenance, nbstore, quality, schedules, services as svc
-from .services import Forbidden, _q
+from .services import ApiError, Forbidden, _q
 
 log = logging.getLogger("studio.privatedata")
 KINDS = {"email": "email addresses", "phone": "phone numbers", "iban": "bank accounts (IBAN)", "card": "card numbers",
@@ -238,13 +238,13 @@ async def scan_new_columns(user, pid: str, catalog: str, schema: str, table: str
     """Scan a table now (incl. JSON payloads) and say what it holds, what's in columns that came since the last scan, and what
     no mask hides yet. auto_mask (a workspace admin): give each of those the mask the Security tab suggests, next to the rules
     the table has; not the columns somebody said aren't private."""
-    from . import quality, tablesecurity
+    from . import tablesecurity
     schema, table = schema.strip().lower(), table.strip().lower()
     types = {c["name"]: c["type"] for c in await svc.describe(user, catalog, schema, table)}       # (who may not read it stops here)
     if auto_mask:
         await svc.require(user, pid, "read_grants", "set row and column security")
     prev_row = db.q("select columns_json from private_schema_seen where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
-    await scan(await quality._reader(pid, user), catalog, schema, table)     # (not as a person who sees masks: nothing would be found, and what was known forgotten)
+    await scan(await _whole(user, pid, catalog, schema, table), catalog, schema, table)     # (not as a person who sees masks: nothing would be found, and what was known forgotten)
     new_cols = sorted(set(types) - set(json.loads(prev_row[0]["columns_json"]))) if prev_row else sorted(types)
     findings = [{"column": c["column_name"], "kind": c["kind"], "share": c["share"], "json_paths": c["json_paths"]} for c in columns_of(catalog, schema, table)]
     rules = (tablesecurity.get(pid, catalog, schema, table) or {}).get("definition") or {}
@@ -322,11 +322,20 @@ async def dismiss(user, pid: str, catalog: str, schema: str, table: str, column:
     db.x("update private_columns set dismissed_by=? where catalog=? and schema_name=? and table_name=? and column_name=?", user.username if yes else "", catalog, schema, table, column)
 
 
+async def _whole(user, pid: str, catalog: str, schema: str, table: str):
+    """Who a scan reads as: the workspace identity, which sees the values. Without one the person, unless columns are hidden
+    from people: a scan of masks would find nothing and forget what's known."""
+    from . import pipelines as pl, quality, tablesecurity
+    if pl.identity(pid) is None and ((tablesecurity.get(pid, catalog, schema, table) or {}).get("definition") or {}).get("columns"):
+        raise ApiError("This table hides columns, so a scan needs the workspace identity: a workspace admin turns it on in the workspace's settings.")
+    return await quality._reader(pid, user)
+
+
 async def now(user, pid: str, catalog: str, schema: str, table: str) -> list[dict]:
     """Look at a table now, by hand."""
     if not (await nbstore.access(user, pid))[1]:
         raise Forbidden("You're a viewer in this workspace; ask an admin or contributor.")
-    return await scan(await quality._reader(pid, user), catalog, schema, table)
+    return await scan(await _whole(user, pid, catalog, schema, table), catalog, schema, table)
 
 
 async def nightly(t: dt.datetime | None = None):

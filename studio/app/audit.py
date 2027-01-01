@@ -685,7 +685,7 @@ def tables_in(sql: str) -> tuple[str, ...]:
             return tuple(sorted({".".join(p for p in (t.catalog, t.db, t.name) if p) for t in tree.find_all(exp.Table) if t.db}))
         except Exception:                                 # noqa: BLE001 — (sqlglot can't read it: by its words)
             pass
-    plain = re.sub(r"'(?:[^']|'')*'?|--[^\n]*|/\*.*?\*/|(?i:\bdistinct\s+from\b)", " ", sql, flags=re.S)
+    plain = re.sub(r"'(?:[^']|'')*'?|--[^\n]*|/\*.*?(?:\*/|\Z)|(?i:\bdistinct\s+from\b)", " ", sql, flags=re.S)
     return tuple(sorted({m.replace('"', "") for m in re.findall(r'(?i)\b(?:from|join)\s+((?:"?\w+"?\.){2}"?\w+"?)(?![\w."])', plain)}))
 
 

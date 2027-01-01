@@ -54,7 +54,7 @@ def _text(e) -> str:
 
 def _code(sql: str) -> str:
     """The statement without comments and string literals (their words don't count)."""
-    sql = re.sub(r"--[^\n]*|/\*.*?\*/", " ", sql or "", flags=re.S)
+    sql = re.sub(r"--[^\n]*|/\*.*?(?:\*/|\Z)", " ", sql or "", flags=re.S)
     return re.sub(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"", "''", sql)
 
 

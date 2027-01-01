@@ -13,13 +13,29 @@ from app import dlp, insights, services, usedby
 
 SEEDS = (" ", "\n", "/**/", "-- \n", "--", "a", "a ", "a.", "a,", "0", "'", '"', "(", ")", "[", "{", "{{", "\\", "`", "= ", "'a'", '"a"', " \n", "/* */ ")
 
+USES = {"match", "fullmatch", "search", "findall", "finditer", "sub", "subn", "split"}
+LONG = ("/* ", "-- ", " ", "\n", "a", "a.", "0", "'", '"', "(", "[", "{", "{{", "<", "https://", "a=", "a b ", "a,")
+# slow on a long text, which never comes: what it reads is short, or Studio's own
+SHORT = ("bestpractice.py",                              # its own docs
+         "ossie.py", "modeling.py", "aifunctions.py", "dataflows.py", "observatory.py",       # a model's answer, as long as its limit
+         "needs.py")                                     # cut at 500
+
 
 def patterns():
-    for top in ("studio/app", "images/pipelines"):
+    """(where, the pattern, how it's used: the method of re.x(…), or those called on the name a compiled one has)"""
+    for top in ("studio/app", "images/pipelines", "images/functions"):
         for path in sorted(repo_path(top).rglob("*.py")):
-            for n in ast.walk(ast.parse(path.read_text())):
-                if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "re" and n.args):
+            code = path.read_text()
+            tree = ast.parse(code)
+            named = {id(c): n.targets[0].id for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) for c in ast.walk(n.value)}
+            for n in ast.walk(tree):
+                if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
+                        and n.func.value.id in ("re", "_re") and n.args):
                     continue
+                how = {n.func.attr}
+                if "compile" in how:
+                    how = set(re.findall(rf"\b{named[id(n)]}\.(\w+)\(", code)) & USES if id(n) in named else set()
+                    how = how or {"search"}
                 parts = [n.args[0]]
                 while any(isinstance(p, ast.BinOp) for p in parts):                      # (a + b + c, in order)
                     parts = [x for p in parts for x in ((p.left, p.right) if isinstance(p, ast.BinOp) else (p,))]
@@ -36,9 +52,10 @@ def patterns():
                 try:
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
-                        yield f"{path.name}:{n.lineno}", re.compile(text, flags)
+                        rx = re.compile(text, flags)
                 except re.error:                                                     # (put together at run time)
                     continue
+                yield f"{path.name}:{n.lineno}", rx, {h if h in ("match", "fullmatch") else "search" for h in how}
 
 
 class TooLong(Exception):
@@ -53,7 +70,7 @@ def test_no_pattern_runs_away_on_a_short_text():
     bad, seen = [], 0
     was = signal.signal(signal.SIGALRM, _stop)
     try:
-        for where, rx in patterns():
+        for where, rx, _ in patterns():
             seen += 1
             for seed in SEEDS:
                 for text in (seed * 60, "a" + seed * 60 + "\x00!"):
@@ -70,6 +87,30 @@ def test_no_pattern_runs_away_on_a_short_text():
     finally:
         signal.signal(signal.SIGALRM, was)
     assert seen > 500 and not bad, "(?>…)*+ doesn't try again: " + "; ".join(bad)
+
+
+def test_no_pattern_is_slow_on_a_long_text():
+    """20 KB in half a second of computing: one that starts over at every character takes an hour for 2 MB."""
+    bad = []
+    was = signal.signal(signal.SIGVTALRM, _stop)
+    try:
+        for where, rx, how in patterns():
+            if where.split(":")[0] in SHORT or rx.pattern.startswith('["`]?(.+?)["`]?(?:\\s+(asc|desc))'):      # (an ORDER BY, cut at 500)
+                continue
+            for seed in LONG:
+                text = seed * (20_000 // len(seed))
+                signal.setitimer(signal.ITIMER_VIRTUAL, 0.5)
+                try:
+                    for h in how:
+                        getattr(rx, h)(text)
+                except TooLong:
+                    bad.append(f"{where} on {seed!r}")
+                    break
+                finally:
+                    signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+    finally:
+        signal.signal(signal.SIGVTALRM, was)
+    assert not bad, "starts over at every character: " + "; ".join(bad)
 
 
 @pytest.mark.parametrize("lead", [" " * 9000, "/**/" * 2000, "-- x\n" * 1500])

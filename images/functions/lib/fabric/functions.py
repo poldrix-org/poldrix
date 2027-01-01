@@ -61,7 +61,7 @@ def _literal(v) -> str:
 def bind(query: str, params) -> str:
     """The query with its ?s (outside quotes and comments) replaced by values."""
     vals, out = list(params or []), []
-    for m in _re.finditer(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/|\?|[^'\"?/-]+|.", query, _re.S):
+    for m in _re.finditer(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?(?:\*/|\Z)|\?|[^'\"?/-]+|.", query, _re.S):
         if m[0] == "?" and params is not None:
             if not vals:
                 raise ValueError("the query has more ? than values")

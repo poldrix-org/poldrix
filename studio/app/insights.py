@@ -85,7 +85,7 @@ _CHECK_SQL = re.compile(                # what ran before they had their own sou
 _FROM = re.compile(r'\bFROM "([^"]+)"\."([^"]+)"\."([^"]+)"')
 _PART = r'(?:"(?:[^"]|"")+"|\w+)'
 # (*+ and (?>…): never tried again another way. Without, 40 spaces before a SELECT keep Studio busy for days)
-_WRITES = re.compile(r"(?is)^(?>\s+|--[^\n]*\n|/\*.*?\*/)*+"
+_WRITES = re.compile(r"(?is)^(?>\s+|--[^\n]*\n|/\*.*?(?:\*/|\Z))*+"
                      r"(create\s+(?:or\s+replace\s+)?(?:materialized\s+view|table|view)(?:\s+if\s+not\s+exists)?|refresh\s+materialized\s+view"
                      r"|insert\s+into|merge\s+into|update|delete\s+from|truncate\s+table)"
                      rf"\s+({_PART}(?:\s*\.\s*{_PART}){{0,2}})")
@@ -144,7 +144,7 @@ def seconds(v) -> float:
 
 def shape(sql: str) -> str:
     """The same query with other values is the same query."""
-    s = re.sub(r"--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S)
+    s = re.sub(r"--[^\n]*|/\*.*?(?:\*/|\Z)", " ", sql, flags=re.S)
     s = re.sub(r"'(?:[^']|'')*'", "?", s)
     s = re.sub(r"\b\d+(?:\.\d+)?\b", "?", s)
     s = re.sub(r"(?<!\s)\s*,\s*", ",", s)

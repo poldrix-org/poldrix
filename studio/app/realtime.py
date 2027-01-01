@@ -714,7 +714,7 @@ async def sql(pid, can_write: bool, query: str, limit: int = 500):
     return res or ([], [])
 
 
-_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.S)
+_COMMENT = re.compile(r"--[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
 
 
 def uses_secret(query: str) -> bool:

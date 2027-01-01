@@ -75,6 +75,13 @@ def table(pii_env, monkeypatch, tmp_path):
     for n, f in (("describe", describe), ("run_sql", sql), ("roles", roles), ("_ops", ops), ("require", require), ("known_users", nothing), ("workspaces", nothing)):
         monkeypatch.setattr(svc, n, f)
     monkeypatch.setattr(tablesecurity, "_wait_opa", nothing)
+    from app import pipelines, quality
+    state["identity"] = {"client_id": "ws"}
+    monkeypatch.setattr(pipelines, "identity", lambda pid: state["identity"])
+
+    async def reader(pid, user):
+        return user
+    monkeypatch.setattr(quality, "_reader", reader)
     monkeypatch.setattr(lakefiles, "project_of", lambda c: "w-hr" if c == "hr" else None)
     monkeypatch.setattr(config, "OPA_DATA_FILE", str(tmp_path / "poldrix" / "data.json"))
     db.x("delete from table_security")
@@ -112,6 +119,15 @@ def test_only_an_admin_auto_masks_and_nothing_is_scanned_before(table):
     with pytest.raises(ApiError, match="only this workspace's admins"):
         run(pd.scan_new_columns(U, "w-hr", "hr", "bronze", "events", auto_mask=True))
     assert not db.q("select 1 from private_scans") and _rules() == ([], {})
+
+
+def test_without_an_identity_a_table_with_masks_isnt_scanned_and_nothing_is_forgotten(table):
+    run(pd.scan_new_columns(U, "w-hr", "hr", "bronze", "events", auto_mask=True))
+    known = db.q("select column_name from private_columns")
+    table["identity"] = None
+    with pytest.raises(ApiError, match="workspace identity"):
+        run(pd.scan_new_columns(U, "w-hr", "hr", "bronze", "events"))
+    assert known and db.q("select column_name from private_columns") == known
 
 
 def test_a_column_somebody_said_isnt_private_stays_unmasked(table):

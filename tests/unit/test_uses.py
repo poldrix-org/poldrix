@@ -224,3 +224,11 @@ def test_every_items_page_can_ask(books, monkeypatch):
         assert "Not used" in c.get(f"/w/w1/used-by/function?ref={fn}").text and "Not used" in c.get(f"/w/w1/used-by/semantic?ref={sm}").text
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_a_notebook_with_thousands_of_libraries_is_read_in_a_moment():
+    import time
+    from app import usedby
+    t = time.perf_counter()
+    got = usedby.refs("\n".join(f"a{i}=poldrix.getLibrary('x{i}')\nprint(a{i}.region)" for i in range(8000)))["library"]
+    assert ("", "x7999", "region") in got and len(got) == 8000 and time.perf_counter() - t < 3

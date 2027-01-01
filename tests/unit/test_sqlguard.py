@@ -1,4 +1,5 @@
 """SQL made to keep Studio busy: refused after a moment, wherever sqlglot reads or writes it (app/sqlguard.py)."""
+import asyncio
 import time
 
 import pytest
@@ -22,7 +23,8 @@ def test_nested_sql_is_refused_in_time(opens, closes):
         sqlglot.parse_one(sql, read="trino")
     assert isinstance(e.value, ApiError) and "nested too deeply" in str(e.value)
     audit.tables_in(sql[:299])
-    sqltools.format_sql(sql)
+    with pytest.raises(ApiError):
+        sqltools.format_sql(sql)
     assert time.perf_counter() - t < 6
     assert sqlglot.parse_one("select 1", read="trino").sql() == "SELECT 1"                # (the next one has its own time)
 
@@ -31,6 +33,29 @@ def test_a_translation_that_repeats_its_argument_is_refused():
     tree = sqlglot.parse_one("select " + "greatest(" * 26 + "a" + ",1)" * 26, read="trino")
     with pytest.raises(ApiError):
         tree.sql(dialect="duckdb")
+
+
+def test_many_texts_of_one_request_share_their_time(monkeypatch):
+    monkeypatch.setattr(sqlguard, "BUDGET", 0.5)
+    bad = "select " + "array[" * 40 + "1" + "]" * 40
+
+    async def request():
+        t = time.thread_time()
+        for i in range(20):
+            with pytest.raises(ApiError):
+                sqlglot.parse_one(f"{bad} -- {i}", read="trino")
+        assert sqlglot.parse_one("select a, count(*) from lh.gold.t where b > 1 group by a", read="trino")      # (ordinary SQL still goes)
+        return time.thread_time() - t
+    assert asyncio.run(request()) < 2.5
+    with pytest.raises(ApiError):
+        sqltools.format_sql(";".join([bad] * 50))                                   # (stops at the first)
+
+
+def test_what_is_written_has_a_limit(monkeypatch):
+    monkeypatch.setattr(sqlguard, "MAX_CPU", 2)
+    tree = sqlglot.parse_one("select " + "xor(" * 16 + "a" * 2000 + ",1)" * 16, read="trino")
+    with pytest.raises(ApiError):
+        tree.sql(dialect="trino")
 
 
 def test_ordinary_sql_goes():

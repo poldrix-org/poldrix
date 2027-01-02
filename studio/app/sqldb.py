@@ -382,44 +382,39 @@ def _bad_login(e: Exception) -> bool:
 async def run(user, pid: str, ref, sql: str, limit: int = MAX_ROWS) -> tuple[list[str], list[tuple]]:
     """One statement as the person: on their own editor login for their level (no superuser, no login shared with anybody),
     with a time limit; read-only for viewers (the login's own default, and the transaction)."""
-    import psycopg
     from . import services as svc
     d = get(pid, ref)
     level = await _level(user, pid)
     if not level:
         raise ApiError("Readers don't read SQL databases.")
-    parts = svc.split_sql(sql or "")
+    parts = svc.split_sql(svc.short(sql or ""))
     if len(parts) != 1:
         raise ApiError("One statement at a time.")
     vacuum = bool(re.match(r"(?is)^\s*vacuum\b", parts[0]))
 
-    def go(login, pw):
-        with _connect(d["dbname"], autocommit=vacuum, user=login, password=pw) as c:
-            try:
-                c.execute(f"SET statement_timeout = '{QUERY_SECONDS}s'")
-                if level != "owner" and not vacuum:
-                    c.execute("SET TRANSACTION READ ONLY")
-                cur = c.execute(parts[0])
-                cols = [x.name for x in cur.description] if cur.description else []
-                rows = cur.fetchmany(limit) if cur.description else []
-                if not vacuum:
-                    c.commit()
-                if not cols:
-                    return ["result"], [(cur.statusmessage or "done",)]
-                return cols, [tuple(r) for r in rows]
-            except psycopg.Error as e:
-                if not vacuum:
-                    c.rollback()
-                raise ApiError(str(e).strip().split("\n")[0][:500]) from None
+    from . import dbapart
+    only_reads = level != "owner" and not vacuum
 
-    login, pw = await _editor(d, user.sub, level)
+    async def go(login, pw):
+        cols, rows, done = await dbapart.run(user.sub, {
+            "connect": {"host": HOST, "port": PORT, "user": login, "password": pw, "dbname": d["dbname"], "autocommit": vacuum, "connect_timeout": 10},
+            "before": [f"SET statement_timeout = '{QUERY_SECONDS}s'"] + (["SET TRANSACTION READ ONLY"] if only_reads else []),
+            "sql": parts[0], "limit": limit, "most": svc.MAX_RESULT, "commit": not vacuum, "cut": only_reads}, QUERY_SECONDS * 2 + 15)
+        return (cols, rows) if cols else (["result"], [(done or "done",)])
+
     try:
-        return await asyncio.to_thread(go, login, pw)
-    except psycopg.OperationalError as e:
-        if not _bad_login(e):
-            raise
-    login, pw = await _editor(d, user.sub, level, fresh=True)
-    return await asyncio.to_thread(go, login, pw)
+        login, pw = await _editor(d, user.sub, level)
+        try:
+            return await go(login, pw)
+        except dbapart.BadLogin as e:
+            if not _bad_login(e):
+                raise
+        login, pw = await _editor(d, user.sub, level, fresh=True)
+        return await go(login, pw)
+    except dbapart.Failed as e:
+        raise ApiError(str(e).strip().split("\n")[0][:500]) from None
+    except dbapart.BadLogin as e:
+        raise ApiError(f"The database can't be reached: {str(e).strip().split(chr(10))[0][:300]}") from None
 
 
 async def tables(pid: str, ref) -> list[dict]:

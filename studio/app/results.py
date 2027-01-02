@@ -32,7 +32,7 @@ def init():
 
 def reads(sql: str) -> bool:
     """One statement that only reads."""
-    parts = svc.split_sql(sql)
+    parts = svc.split_sql(svc.short(sql))
     return len(parts) == 1 and bool(nbai.READ_SQL.match(parts[0])) and not nbai.EXECUTES.match(parts[0])
 
 

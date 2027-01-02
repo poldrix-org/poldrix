@@ -97,6 +97,8 @@ def check_code(code: str) -> str:
         compile(code, "app.py", "exec")
     except SyntaxError as e:
         raise ApiError(f"app.py, line {e.lineno}: {e.msg}.") from None
+    except (RecursionError, MemoryError, ValueError):
+        raise ApiError("app.py can't be read: an expression in it is too long or nested too deep.") from None
     return code
 
 

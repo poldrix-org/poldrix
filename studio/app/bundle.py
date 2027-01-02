@@ -15,7 +15,7 @@ import re
 import time
 import zipfile
 
-from . import connections as cn, db, folders, nbstore, pipelines as pl, realtime as rt, services as svc
+from . import connections as cn, db, folders, limits, nbstore, pipelines as pl, realtime as rt, services as svc
 from .auth import User
 from .services import ApiError
 
@@ -207,7 +207,9 @@ async def import_(user: User, pid: str, ws_name: str, data: bytes, renames_suffi
         if len(infos) > 2000 or sum(i.file_size for i in infos) > 500 * 1024 * 1024 \
                 or any(i.file_size > 200 * 1024 * 1024 for i in infos):
             raise ApiError("Bundle too large once unpacked (max 2000 files, 500 MB).")
-        m = json.loads(z.read("manifest.json"))
+        if z.getinfo("manifest.json").file_size > 50 * 1024 * 1024:
+            raise ApiError("Its manifest.json is too large (max 50 MB).")
+        m = json.loads(limits.light(z.read("manifest.json"), 1_000_000))
     except (zipfile.BadZipFile, KeyError, ValueError):
         raise ApiError("Not a workspace bundle (zip with manifest.json).")
     if m.get("format") != FORMAT:

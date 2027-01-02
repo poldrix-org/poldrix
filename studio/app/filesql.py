@@ -236,8 +236,8 @@ async def _arrow(user, pid: str, catalog: str, sql: str, limit: int, max_bytes: 
     scope = await dataroles.files_scope(user, pid, catalog)
     if scope is not None and "Files/" not in scope:
         raise Forbidden("SQL on Files reads all of a lakehouse's Files: readers need a data access role with all of Files.")
-    parts = svc.split_sql(sql)
-    if len(parts) != 1 or len(sql) > MAX_SQL:
+    parts = svc.split_sql(sql) if len(sql) <= MAX_SQL else []
+    if len(parts) != 1:
         raise ApiError("Files are queried one statement at a time (a SELECT).")
     query, allowed = await _prepared(user, pid, catalog, parts[0])
     if _busy.get(user.sub, 0) >= 2:
@@ -314,11 +314,48 @@ def _value(v):
     return v
 
 
+def _heavy(t, most: int = 400_000_000) -> bool:
+    """Would a result take more than `most` bytes as Python values? (in Arrow's form a boolean is a bit, and a text that comes back
+    often is there once)"""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.types as pt
+    size = 0
+    todo = [c for col in t.columns for c in col.chunks]
+    while todo and size <= most:
+        a = todo.pop()
+        size += 40 * len(a)
+        if isinstance(a, pa.ExtensionArray):
+            todo.append(a.storage)
+        elif pt.is_dictionary(a.type):
+            d = a.dictionary
+            size += len(a) * (max((len(str(x)) for x in d.to_pylist()), default=0) if d.nbytes < 50_000_000 else most)
+        elif pt.is_run_end_encoded(a.type):
+            size += len(a) * (a.values.nbytes + 40)
+        elif pt.is_struct(a.type):
+            todo += a.flatten()
+        elif pt.is_union(a.type):
+            todo += [a.field(i) for i in range(a.type.num_fields)]
+        elif pt.is_nested(a.type):
+            n = len(a) * a.type.list_size if pt.is_fixed_size_list(a.type) else \
+                len(a.keys) if pt.is_map(a.type) else pc.sum(pc.list_value_length(a)).as_py() or 0
+            size += 40 * n
+            if size <= most:
+                todo += [a.keys, a.items] if pt.is_map(a.type) else [a.flatten()]
+        else:
+            size += a.nbytes
+            if "view" in str(a.type):
+                size += pc.sum(pc.binary_length(a.cast(pa.large_binary()))).as_py() or 0
+    return size > most
+
+
 async def run(user, pid: str, catalog: str, sql: str, limit: int = 500):
     """(columns, rows) of a query over this lakehouse's Files, as the person."""
     t = await _arrow(user, pid, catalog, sql, limit, svc.MAX_RESULT)
 
     def rows():
+        if _heavy(t):
+            raise ValueError("it holds too much (select fewer rows, or parts of its lists)")
         return list(zip(*([_value(v) for v in c.to_pylist()] for c in t.columns))) if t.num_columns else []
     try:
         return list(t.column_names), await asyncio.to_thread(rows)

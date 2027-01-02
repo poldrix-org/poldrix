@@ -125,35 +125,10 @@ def test_login_names_are_per_person_and_never_collide():
     assert a != b and len(a) <= 63 and a.startswith("db_abc123_orders_u")
 
 
-class _Conn:
-    """A stand-in for psycopg's connection: records who connected and what ran."""
-    def __init__(self, log, user, password):
-        self.log, self.user, self.password = log, user, password
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def execute(self, sql, *a):
-        self.log.append((self.user, sql))
-
-        class Cur:
-            description, statusmessage = None, "DONE"
-        return Cur()
-
-    def commit(self):
-        pass
-
-    def rollback(self):
-        pass
-
-
 @pytest.fixture
 def editor(pg, monkeypatch):
     """_connect stood in for: the passwords Studio set (from _admin's statements) are the ones that work."""
-    import psycopg
+    from app import dbapart
     pws, log = {}, []
 
     async def admin(stmts, dbname="sqldb"):
@@ -165,11 +140,13 @@ def editor(pg, monkeypatch):
                 pws[who] = t.split("PASSWORD '")[1].split("'")[0]
     monkeypatch.setattr(sqldb, "_admin", admin)
 
-    def connect(dbname="sqldb", autocommit=True, user="", password=""):
-        if pws.get(user) != password:
-            raise psycopg.OperationalError(f'connection failed: FATAL:  password authentication failed for user "{user}"')
-        return _Conn(log, user, password)
-    monkeypatch.setattr(sqldb, "_connect", connect)
+    async def apart(who, job, seconds):
+        x = job["connect"]
+        if pws.get(x["user"]) != x["password"]:
+            raise dbapart.BadLogin(f'connection failed: FATAL:  password authentication failed for user "{x["user"]}"')
+        log.extend((x["user"], t) for t in (*job["before"], job["sql"]))
+        return [], [], "DONE"
+    monkeypatch.setattr(dbapart, "run", apart)
     return {"pws": pws, "log": log}
 
 

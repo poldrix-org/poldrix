@@ -10,7 +10,7 @@ from html import escape
 from urllib.parse import quote
 from .. import aiconfig, dataroles, nbcomplete, shortcuts, config, db, lakefiles, nbstore, pipelines as pl, services as svc
 from ..auth import User, current_user
-from .. import apart
+from .. import apart, limits
 from ..services import ApiError, Forbidden
 from .common import _file_new, _workspace, _writer, page, tpl
 
@@ -508,7 +508,7 @@ async def account_inline_ai(on: str = Form(""), user: User = Depends(current_use
 def _nb_sources(raw: bytes) -> list[str]:
     """A notebook as text lines for a diff: each cell's source under a "# ── cell n (kind)" marker."""
     try:
-        nb = json.loads(raw)
+        nb = json.loads(limits.light(raw))
     except ValueError:
         return raw.decode(errors="replace").splitlines()
     out = []

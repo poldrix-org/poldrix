@@ -610,3 +610,30 @@ def test_one_products_long_rules_dont_stop_anothers(env, monkeypatch):
     monkeypatch.setattr(pd, "restate", restate)
     pd.sync_rules()
     assert "'filter': 'false'" in str(_view_rules("big__v1_0", "product_first")) and "south" in str(_view_rules("orders__v1_0", "product_second"))
+
+
+def test_a_product_rule_too_deep_to_read_closes_its_own_view_only(env, monkeypatch):
+    first = _product("First")
+    _product("Second")
+    rules("orders", columns=[{"column": "email", "mask": "redact", "except": []}], rows=[{"people": ["*"], "filter": "region = 'north'"}])
+    deep = "(" * 900 + "region = 'north'" + ")" * 900
+    assert pd.filter_columns(deep) is None and pd.filter_columns("region = 'x'") == {"region"}
+    real = pd._model_parts
+    monkeypatch.setattr(pd, "_model_parts", lambda p: {"*": {"rows": [{"people": ["*"], "filter": deep, "rule": "r"}], "columns": []}}
+                        if p["id"] == (first["id"] if isinstance(first, dict) else first) else real(p))
+    pd.sync_rules()
+    assert "false" in str(_view_rules("orders__v1_0", "product_first")) and "north" in str(_view_rules("orders__v1_0", "product_second"))
+    keep = pd._sync
+
+    def _sync(r, p, by, changed):
+        if p["name"] == "First":
+            raise MemoryError("whatever")
+        return keep(r, p, by, changed)
+    monkeypatch.setattr(pd, "_sync", _sync)
+    rules("orders", rows=[{"people": ["*"], "filter": "region = 'south'"}])
+    pd.sync_rules()
+    assert "can't be worked out" in str(_view_rules("orders__v1_0", "product_first")) and "south" in str(_view_rules("orders__v1_0", "product_second"))
+    monkeypatch.setattr(pd, "_sync", keep)
+    monkeypatch.setattr(pd, "_model_parts", real)
+    pd.sync_rules()                                        # (worked out again: open again)
+    assert "south" in str(_view_rules("orders__v1_0", "product_first")) and "false" not in str(_view_rules("orders__v1_0", "product_first"))

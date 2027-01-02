@@ -32,7 +32,7 @@ import urllib.parse
 
 import httpx
 
-from . import agents, bundle, connections as cn, db, linediff, nbstore, ossie, pipelines as pl, realtime as rt, reportdefs, reports as rpt, scorecards, semantic, services as svc, udf, variables
+from . import agents, bundle, connections as cn, db, limits, linediff, nbstore, ossie, pipelines as pl, realtime as rt, reportdefs, reports as rpt, scorecards, semantic, services as svc, udf, variables
 from .services import ApiError, Forbidden
 
 MAX_DIFF, MAX_DIFF_LINES = 300_000, 5_000
@@ -96,7 +96,7 @@ def split(path: str) -> tuple[str, str]:
 def notebook_text(data: bytes) -> bytes:
     """A notebook without what running it leaves behind."""
     try:
-        nb = json.loads(data)
+        nb = json.loads(limits.light(data))
         for c in nb.get("cells", []):
             if c.get("cell_type") == "code":
                 c["outputs"], c["execution_count"] = [], None

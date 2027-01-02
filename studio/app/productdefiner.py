@@ -387,7 +387,7 @@ def _filter_tree(f: str):
     text = PLACE.sub(lambda m: f"'__poldrix_{m[1]}__'", f or "")
     try:
         return text, sqlglot.parse_one(text, read="trino")
-    except sqlglot.errors.SqlglotError:
+    except (sqlglot.errors.SqlglotError, RecursionError):  # (too deep to read: it can't be told)
         return text, None
 
 
@@ -900,9 +900,26 @@ def sync_rules() -> set[str]:
             p = pr.get(r["product_id"])
         except ApiError:
             continue
-        with sqlguard.account(shares, p["project_id"]):              # (a workspace's rules can't close another's products)
-            _sync(r, p, by_product, changed)
+        try:
+            with sqlguard.account(shares, p["project_id"]):          # (a workspace's rules can't close another's products)
+                _sync(r, p, by_product, changed)
+        except Exception as e:                                       # noqa: BLE001 — whatever it is: this view is closed, the others go on
+            log.warning("the rules of %s.%s.%s: %r", r["catalog"], r["schema_name"], r["view_name"], e)
+            _shut(r, p)
+            changed.add(p["project_id"])
     return changed
+
+
+def _shut(r: dict, p: dict) -> None:
+    """A view whose rules can't be worked out: no rows for anyone, until the next sync that can."""
+    db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition, types, changed_by, changed) values (?,?,?,?,?,?,?,?) "
+         "on conflict(catalog, schema_name, table_name) do update set definition=excluded.definition, resolved=''",
+         p["project_id"], r["catalog"], r["schema_name"], r["view_name"],
+         json.dumps({"rows": [], "columns": [], "restated": [{"from": "Studio (its rules can't be worked out)",
+                                                              "rows": [{"people": ["*"], "filter": "false"}], "columns": []}]}),
+         r["types"] or "{}", "studio", time.time())
+    db.x("update product_definer set problem=? where catalog=? and schema_name=? and view_name=?",
+         "Closed (no rows for anyone the rules limit): Its rules can't be worked out.", r["catalog"], r["schema_name"], r["view_name"])
 
 
 def _sync(r: dict, p: dict, by_product: dict, changed: set) -> None:

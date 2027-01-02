@@ -79,18 +79,8 @@ def _rw_exec(user, password, database, statements, fetch_last=False, limit=500):
         res = None
         for sql in statements:
             cur.execute(sql)
-        if fetch_last and cur.description:
-            from .services import MAX_RESULT, TOO_LARGE, weight
-            rows, size = [], 0
-            while len(rows) < limit:
-                part = cur.fetchmany(min(500, limit - len(rows)))
-                if not part:
-                    break
-                rows += part
-                size += weight(part)
-                if size > MAX_RESULT:
-                    raise ApiError(TOO_LARGE)
-            res = ([d.name for d in cur.description], rows)
+        if fetch_last and cur.description:                 # (Studio's own queries; people's: people())
+            res = ([d.name for d in cur.description], cur.fetchmany(limit))
         return res
 
 
@@ -99,6 +89,19 @@ async def rw(user, password, database, statements, fetch_last=False, limit=500):
         return await asyncio.to_thread(_rw_exec, user, password, database, statements, fetch_last, limit)
     except psycopg.Error as e:
         raise ApiError(rw_error(str(e)) or repr(e))
+
+
+async def people(who: str, user, password, database, query: str, limit: int = 500):
+    """(columns, rows) of somebody's SQL, or None when it gives none (dbapart.py)."""
+    from . import dbapart
+    from .services import MAX_RESULT
+    try:
+        cols, rows, _ = await dbapart.run(who, {
+            "connect": {**RW, "user": user, "password": password, "dbname": database, "autocommit": True, "connect_timeout": 10},
+            "before": [], "sql": query, "limit": limit, "most": MAX_RESULT, "commit": False, "cut": False}, 3600)
+    except (dbapart.Failed, dbapart.BadLogin) as e:
+        raise ApiError(rw_error(str(e)) or repr(e)) from None
+    return (cols, rows) if cols else None
 
 
 def rw_error(text: str) -> str:
@@ -713,7 +716,7 @@ async def sql(pid, can_write: bool, query: str, limit: int = 500):
                        "rules), one over an eventstream with ingest_eventstream.")
     r = info(pid)
     u, pw = (r["rw_user"], r["rw_password"]) if can_write else (r["ro_user"], r["ro_password"])
-    res = await rw(u, pw, r["database"], [query], fetch_last=True, limit=limit)
+    res = await people(pid, u, pw, r["database"], query, limit)
     if can_write:
         await _grant_readers(r)
     return res or ([], [])

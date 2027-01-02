@@ -1,0 +1,104 @@
+"""The process dbapart.py keeps for people's SQL on the eventhouse and SQL databases: run as a program, with a limit on its memory and
+nothing of Studio's in its environment. It reads a result row by row and keeps only as much as is asked for."""
+import os
+import pickle
+import re
+import struct
+import sys
+
+MEMORY = 600 * 1024 * 1024            # bytes of address space
+PLAIN = re.compile(r"(?is)\s*(select|show|describe|explain|values|table)\b[^;]*;?\s*\Z")
+
+
+def weight(row) -> int:
+    """(as services.weight)"""
+    return 64 + sum(len(v) if isinstance(v, (str, bytes)) else 32 + (len(str(v)) if isinstance(v, (list, dict, tuple)) else 0) for v in row)
+
+
+def answer(job: dict) -> dict:
+    """job: {connect, before: [statements first], sql, limit, most (bytes), commit, cut (may a long result be cut short by hanging up?)}
+    -> {cols, rows} of the first statement with an answer, {problem}, {large} or {login}."""
+    import psycopg
+    from psycopg import pq
+    from psycopg.adapt import Transformer
+    try:
+        c = psycopg.connect(**job["connect"])
+    except psycopg.Error as e:
+        return {"login": str(e)}
+    try:
+        for s in job["before"]:
+            c.execute(s)
+        pg, cols, rows, size, first, done = c.pgconn, None, [], 0, True, ""
+        tx = Transformer(c)
+        cut = job["cut"] or bool(PLAIN.match(job["sql"]))
+        if b"\0" in (sql := job["sql"].encode()):
+            return {"problem": "SQL can't hold a NUL character."}
+        pg.send_query(sql)
+        pg.set_single_row_mode()                           # (the whole text's statements)
+        bad = None
+        while (res := pg.get_result()) is not None:
+            if res.status in (pq.ExecStatus.SINGLE_TUPLE, pq.ExecStatus.TUPLES_OK):
+                if cols is None and first:
+                    cols = [(res.fname(i) or b"").decode("utf-8", "replace") for i in range(res.nfields)]
+                    tx.set_pgresult(res)
+                elif first and res.ntuples:
+                    tx.set_pgresult(res, set_loaders=False)
+                if first and res.ntuples and len(rows) < job["limit"]:
+                    row = tx.load_row(0, tuple)
+                    size += weight(row)
+                    if size > job["most"]:
+                        return {"large": True}
+                    rows.append(row)
+                if res.status == pq.ExecStatus.TUPLES_OK:
+                    first, done = False, done or (res.command_status or b"").decode()
+                elif cut and len(rows) >= job["limit"]:
+                    return {"cols": cols, "rows": rows}    # (closing ends it)
+            elif res.status in (pq.ExecStatus.COMMAND_OK, pq.ExecStatus.EMPTY_QUERY):
+                first, done = False, done or (res.command_status or b"").decode()
+            elif res.status in (pq.ExecStatus.COPY_IN, pq.ExecStatus.COPY_OUT, pq.ExecStatus.COPY_BOTH):
+                return {"problem": "COPY from or to the client isn't possible here."}
+            else:
+                bad = bad or psycopg.errors.error_from_result(res)
+        if bad:
+            if not bad.sqlstate and "memory" in str(bad):
+                return {"large": True}
+            return {"problem": str(bad), "code": bad.sqlstate}
+        if job["commit"]:
+            c.commit()
+        return {"cols": cols or [], "rows": rows, "done": done}
+    except psycopg.Error as e:
+        if not e.sqlstate and ("out of memory" in str(e) or "allocate memory" in str(e)):    # (this process's)
+            return {"large": True}
+        return {"problem": str(e), "code": e.sqlstate}
+    finally:
+        c.close()
+
+
+def _serve():
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    try:                                                   # (if the container's memory runs out: this one, not Studio)
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("1000")
+    except OSError:
+        pass
+    came, out = sys.stdin.buffer, os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    import psycopg                                         # noqa: F401 — (before the first query waits for it)
+    out.write(b"here")
+    out.flush()
+    while len(head := came.read(8)) == 8:
+        try:
+            said = pickle.dumps(answer(pickle.loads(came.read(struct.unpack(">Q", head)[0]))))      # noqa: S301 — (from Studio)
+        except MemoryError:                                # (what it holds goes with it)
+            return
+        except Exception as e:                             # noqa: BLE001
+            said = pickle.dumps({"problem": f"{type(e).__name__}: {str(e)[:300]}"})
+        out.write(struct.pack(">Q", len(said)) + said)
+        out.flush()
+        del said
+
+
+if __name__ == "__main__":
+    _serve()

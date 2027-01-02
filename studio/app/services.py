@@ -792,6 +792,16 @@ def split_sql(text: str) -> list[str]:
     return [q.strip() for q in out if code_only(q)]
 
 
+MAX_SQL = 2_000_000             # characters of SQL for the query engine (which takes a million in one statement)
+
+
+def short(sql: str) -> str:
+    """The SQL, refused when it's too long to look at."""
+    if len(sql or "") > MAX_SQL:
+        raise ApiError(f"SQL is at most {MAX_SQL:,} characters: load data from a file instead.")
+    return sql
+
+
 DEFAULT_SCHEMA = "dbo"          # a table's name without a schema, as on Fabric's SQL endpoint
 
 
@@ -809,7 +819,7 @@ async def query_columns(user, query: str, catalog: str) -> list[tuple[str, str]]
 async def run_sql(user, query, catalog=None, schema=None, limit=500, _healed=False, _rules_held=False):
     from . import lakeviews
     schema = schema or (DEFAULT_SCHEMA if catalog else None)
-    parts = split_sql(query)
+    parts = split_sql(short(query))
     if len(parts) == 1:                    # "SELECT 1;" is fine: Trino just doesn't take the semicolon
         query = parts[0]
     from . import procedures

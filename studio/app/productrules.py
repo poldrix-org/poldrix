@@ -160,6 +160,9 @@ def clean(p: dict, d, model: dict, groups: dict[str, str], types: dict[str, dict
         if not f:
             raise ApiError(f"Rule {n}: a filter on {on}'s columns.")
         semantic.check_expression(ts.PLACE.sub("''", f), f"Rule {n}")
+        from . import productdefiner
+        if productdefiner.filter_columns(f) is None:          # (its views would be closed)
+            raise ApiError(f"Rule {n}: this filter can't be read: write it simpler (fewer brackets).")
         who = _people(r.get("people"), groups, workspaces)
         if not who:
             raise ApiError(f"Rule {n}: whom it's for (groups, or * for everyone).")

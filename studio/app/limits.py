@@ -33,6 +33,16 @@ def limit_for(path: str) -> int:
     return DEFAULT
 
 
+PARTS = 1_000_000                     # lists and objects ([ and {) in a request that isn't a file
+
+
+def light(data: bytes, most: int = 4_000_000) -> bytes:
+    """JSON as it came, refused when it holds more lists and objects than `most`: 32 MB of [[],[],… take a gigabyte once read."""
+    if (data.count(b"[") + data.count(b"{") if isinstance(data, (bytes, bytearray)) else data.count("[") + data.count("{")) > most:
+        raise ValueError("it holds too many lists and objects")
+    return data
+
+
 class TooLarge(Exception):
     pass
 
@@ -51,15 +61,19 @@ class BodyLimit:
         length = dict(scope.get("headers") or []).get(b"content-length")
         if length is not None and (not length.isdigit() or int(length) > limit):
             return await _reply_413(send, limit)
-        seen = 0
+        seen = parts = 0
         started = False
+        kind = dict(scope.get("headers") or []).get(b"content-type", b"")
+        counts = limit == DEFAULT and not kind.startswith(b"multipart/")
 
         async def counted():
-            nonlocal seen
+            nonlocal seen, parts
             message = await receive()
             if message["type"] == "http.request":
                 seen += len(message.get("body", b""))
-                if seen > limit:
+                if counts:
+                    parts += message.get("body", b"").count(b"[") + message.get("body", b"").count(b"{")
+                if seen > limit or parts > PARTS:
                     raise TooLarge()
             return message
 

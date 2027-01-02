@@ -9,6 +9,7 @@ Load to table reads a CSV / Parquet / JSON file and writes an Iceberg table *as 
 import asyncio
 import io
 import re
+import zipfile
 
 
 from . import config, db, objstore
@@ -273,13 +274,16 @@ def excel_table(source, max_rows: int = 2_000_000):
             seen[h] = seen.get(h, 0) + 1
             names.append(h if seen[h] == 1 else f"{h}_{seen[h]}")
         cols = [[] for _ in names]
-        n = 0
+        n = size = 0
         for r in rows:
             if not r or not any(v is not None and str(v).strip() != "" for v in r):
                 continue
             n += 1
             if n > max_rows:
                 raise ValueError(f"more than {max_rows:,} rows: use a CSV or Parquet file")
+            size += sum(len(v) for v in r if isinstance(v, str))
+            if size > 1_000_000_000:
+                raise ValueError("more than 1 GB of text: use a CSV or Parquet file")
             for i in range(len(names)):
                 cols[i].append(r[i] if i < len(r) else None)
     finally:
@@ -310,19 +314,50 @@ def excel_table(source, max_rows: int = 2_000_000):
     return pa.table(arrays, names=names)
 
 
+UNPACKED = 1_000_000_000              # bytes a file may take once it's read
+TOO_MUCH = "it takes over 1 GB once it's unpacked: load it with a notebook (Spark) or a pipeline's Copy step"
+
+
+def _parquet(data: bytes):
+    """A Parquet file as an arrow table. A small one can hold a great many of the same value: measured before it's unpacked."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+    md = pq.read_metadata(io.BytesIO(data))
+    chunks = [md.row_group(g).column(c) for g in range(md.num_row_groups) for c in range(md.num_columns)]
+    if sum(x.total_uncompressed_size for x in chunks) > UNPACKED or sum(x.num_values for x in chunks) * 4 > UNPACKED:
+        raise ApiError(f"This file can't be loaded: {TOO_MUCH}.")
+    schema = pq.read_schema(io.BytesIO(data))
+    texts = [f.name for f in schema if pa.types.is_string(f.type) or pa.types.is_binary(f.type) or pa.types.is_large_string(f.type)
+             or pa.types.is_large_binary(f.type)]
+    t, size = pq.read_table(io.BytesIO(data), read_dictionary=texts), 0
+    cols = []
+    for f, col in zip(t.schema, t.columns):
+        if pa.types.is_dictionary(f.type) and f.name in texts:
+            for c in col.chunks:
+                size += pc.sum(pc.take(pc.binary_length(c.dictionary), c.indices)).as_py() or 0
+            if size > UNPACKED:
+                raise ApiError(f"This file can't be loaded: {TOO_MUCH}.")
+            col = col.cast(f.type.value_type)
+        cols.append(col)
+    return pa.table(cols, names=t.column_names)
+
+
 def _to_arrow(data: bytes, name: str, text=()):
     import pyarrow as pa
     import pyarrow.json as pjson
-    import pyarrow.parquet as pq
     low = name.lower()
     if low.endswith(".parquet"):
-        t = pq.read_table(io.BytesIO(data))
+        t = _parquet(data)
     elif low.endswith((".json", ".jsonl", ".ndjson")):
         t = pjson.read_json(io.BytesIO(data))
     elif low.endswith(CSV):
         t = _read_csv(data, name, text)
     elif low.endswith(".xlsx"):
         try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                if sum(i.file_size for i in z.infolist()) > UNPACKED or any(i.file_size > UNPACKED // 4 for i in z.infolist() if "sharedStrings" in i.filename):
+                    raise ValueError(TOO_MUCH)
             t = excel_table(io.BytesIO(data))
         except Exception as e:                             # noqa: BLE001 — not a workbook it can read
             raise ApiError(f"{name.rsplit('/', 1)[-1]} can't be read as an Excel workbook: {e}") from e

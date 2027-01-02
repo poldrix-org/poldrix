@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as _dt
+import contextvars
 import decimal
 import json
 import math
@@ -805,6 +806,15 @@ def _reads_two_ways(s: str) -> bool:
     return any(m["e"] or m["dollar"] or (m["block"] and ("/*" in m["block"][2:] or not m["block"][2:].endswith("*/"))) or (m["line"] and "\r" in m["line"].rstrip("\r")) for m in _QUOTED.finditer(s))
 
 
+MAX_EXPRESSIONS, MAX_VALUES = 100_000, 20_000                # characters of a chart's expressions; values its filters compare with
+_sofar: contextvars.ContextVar = contextvars.ContextVar("nativereports_sofar", default=None)
+
+
+def _values(filters: list | None, key: str) -> int:
+    got = [f.get(key) for f in filters or [] if isinstance(f, dict)]
+    return sum(len(v) if isinstance(v, list) else v.count(",") + 1 if isinstance(v, str) else 1 for v in got)
+
+
 def _assert_safe_expr(expr: str, kind: str = "expression"):
     """M1: Validate SQL metric/dim/WHERE expressions via sqlglot AST so subqueries, (TABLE x),
     comment-injected FROM clauses, and multi-statements cannot bypass lineage/table scope."""
@@ -812,6 +822,10 @@ def _assert_safe_expr(expr: str, kind: str = "expression"):
     s = str(expr or "").strip()
     if not s:
         raise ApiError(f"Empty SQL {kind}.")
+    if (sofar := _sofar.get()) is not None:
+        sofar[0] += len(s)
+    if max(len(s), sofar[0] if sofar else 0) > MAX_EXPRESSIONS:
+        raise ApiError(f"A chart's SQL expressions are at most {MAX_EXPRESSIONS:,} characters together: put the work in a view.")
     if rpt.subquery_in({"sqlExpression": s}):
         raise ApiError(_EXPR_HINT)
     if _reads_two_ways(s):
@@ -1258,6 +1272,15 @@ MAX_PARTS = 1_000                     # columns, measures or filters of a chart
 def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
                       extra_filters: list | None = None,
                       known_cols: set[str] | dict[str, str] | None = None) -> dict:
+    """_compile_chart_sql, with its expressions' lengths added up."""
+    token = _sofar.set([0])
+    try:
+        return _compile_chart_sql(table_ref, viz_type, params, extra_filters, known_cols)
+    finally:
+        _sofar.reset(token)
+
+
+def _compile_chart_sql(table_ref: str, viz_type: str, params: dict, extra_filters: list | None, known_cols) -> dict:
     """Compile a chart definition into executable Trino or RisingWave SQL.
 
     Returns:
@@ -1281,6 +1304,8 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
             raise ApiError(f"A chart has at most {MAX_PARTS:,} {k}.")
     if len(extra_filters or []) > MAX_PARTS:
         raise ApiError(f"A chart takes at most {MAX_PARTS:,} filters.")
+    if _values(params.get("adhoc_filters"), "comparator") + _values(extra_filters, "value") > MAX_VALUES:
+        raise ApiError(f"A chart's filters compare with at most {MAX_VALUES:,} values together.")
     where_sql, skipped_filters = _compile_where(params.get("adhoc_filters"), extra_filters, table_ref, known_cols)
     raw_lim = params.get("row_limit")
     if raw_lim in (None, ""):

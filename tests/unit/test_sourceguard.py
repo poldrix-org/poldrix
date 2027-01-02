@@ -270,6 +270,6 @@ def test_every_statement_of_a_run_goes_out_labelled_and_limited():
     s = (repo_path("images/pipelines/poldrix_pipelines") / "__init__.py").read_text()
     body = lambda n: re.search(rf"^def {n}\(.*?(?=^def )", s, re.S | re.M).group(0)      # noqa: E731
     assert "with _turn(conn)" in body("_db_batches") and 'limits["rows"]' in body("_db_batches")
-    assert "sql = _tagged(conn, sql)" in body("_db_read") and "_pg_limits(conn)" in body("_db_read") and "_mysql_limits(conn, cur)" in body("_db_read")
+    assert "sql = _tagged(conn, sql)" in body("_db_read") and "_pg_limits(conn)" in body("_db_read") and "_mysql_clock(conn, c, used)" in body("_db_read")
     assert "with _turn(conn)" in body("_run_sql_on_db") and "tag=lambda" in body("_run_sql_on_db")
     assert "_db_read(" not in s.replace(body("_db_batches"), "").replace(body("_db_read"), "")

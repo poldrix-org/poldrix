@@ -59,18 +59,21 @@ def _results(cur, cap: int):
         elif isinstance(cur.rowcount, int) and cur.rowcount > 0:
             changed += cur.rowcount
         try:
-            more = cur.nextset()
-        except Exception:                                  # noqa: BLE001 — (a driver without more results to give)
-            more = None
+            more = cur.nextset()                           # (a batch's later statements tell of their errors here)
+        except Exception as e:                             # noqa: BLE001
+            if not isinstance(e, (AttributeError, NotImplementedError)) and type(e).__name__ != "NotSupportedError":
+                raise
+            more = None                                    # (a driver without more results to give)
         if not more:
             return last, changed
 
 
 def run(kind: str, connect, statements: list[str], procedure: str = "", params: dict | None = None,
-        log=lambda msg: None, error_text=str, cap: int = MAX_ROWS, passthrough: tuple = (), tag=lambda q: q) -> dict:
+        log=lambda msg: None, error_text=str, cap: int = MAX_ROWS, passthrough: tuple = (), tag=lambda q: q, stopped=None) -> dict:
     """Run the statements, then the procedure, on a new connection (connect()), in one transaction.
     Returns rows (the last result with columns, as dicts), row, value, count, columns, changed, statements, more.
-    tag: what each statement is sent as (a comment saying who asks). passthrough: exceptions that go up as they are (the step's time limit), not as a statement's error."""
+    tag: what each statement is sent as (a comment saying who asks). passthrough: exceptions that go up as they are (the step's time limit), not as a statement's error.
+    stopped(connection, error): what to say of a statement that ran into the connection's limit (None: another error)."""
     calls = [(s, None) for s in statements]
     if procedure:
         calls.append(procedure_call(kind, procedure, params or {}))
@@ -93,7 +96,8 @@ def run(kind: str, connect, statements: list[str], procedure: str = "", params: 
             except passthrough:
                 raise
             except Exception as e:                         # noqa: BLE001 — named, then the whole step rolls back
-                raise ScriptError((f"statement {k} of {len(calls)}: " if len(calls) > 1 else "") + error_text(e)) from e
+                raise ScriptError((f"statement {k} of {len(calls)}: " if len(calls) > 1 else "")
+                                  + ((stopped and stopped(c, e)) or error_text(e))) from e
             changed += n
             if got is not None:
                 last = got

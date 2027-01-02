@@ -356,6 +356,7 @@ async def delete_subscription(pid: str, dash_id: int, pipeline_id: int, user: Us
 async def report_columns(pid: str, dash_id: int, table: str, user: User = Depends(current_user)):
     """<option>s for the Add chart form: the chosen table's columns."""
     await _workspace(user, pid)
+    await _no_reader(user, pid)
     parts = table.split(".")
     if len(parts) != 3:
         return HTMLResponse("")

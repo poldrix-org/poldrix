@@ -1460,6 +1460,18 @@ def _default_lakehouse_env(notebook: bytes) -> dict:
     return env
 
 
+def _place(path: str, mode: str = "wb"):
+    """A new file of this process's in a folder user code writes in too: whatever is there by that name goes, and a link
+    planted there is never written through (it could lead to this process's own code)."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+    os.fchmod(fd, 0o640)                       # (its group: the folder's, setgid)
+    return os.fdopen(fd, mode)
+
+
 def _sandbox(work: str, extra: dict | None = None) -> str:
     """Prepare `work` for user code running as `runner`: group-accessible, plus the environment
     it gets (this run's, minus database credentials and other secrets; POLDRIX_TOKEN, the
@@ -1475,9 +1487,8 @@ def _sandbox(work: str, extra: dict | None = None) -> str:
     if _STEP_ENV[1] or _WS_ENV:                # the step's named environment, or the workspace's: for user code only
         env["PYTHONPATH"] = (_STEP_ENV[1] or _WS_ENV) + os.pathsep + env.get("PYTHONPATH", "")
     path = os.path.join(work, "sandbox-env.json")
-    with open(path, "w") as f:
+    with _place(path, "w") as f:
         json.dump(env, f)
-    os.chmod(path, 0o640)
     return path
 
 
@@ -1795,8 +1806,62 @@ def _db_connect(conn, multi=False):
     if conn["kind"] == "mssql":
         return _mssql(conn)
     from pymysql.constants import CLIENT
-    return dbtls.mysql_connect(conn, host=conn["host"], port=conn["port"], database=conn["database"], user=conn["username"],
-                               password=conn["password"], connect_timeout=15, client_flag=CLIENT.MULTI_STATEMENTS if multi else 0)
+    # (MySQL's own limit is for SELECT only: for the rest we stop waiting a little later, and _mysql_stop ends it there)
+    c = dbtls.mysql_connect(conn, host=conn["host"], port=conn["port"], database=conn["database"], user=conn["username"],
+                            password=conn["password"], connect_timeout=15, client_flag=CLIENT.MULTI_STATEMENTS if multi else 0,
+                            **({"read_timeout": _seconds(conn) + 5} if _seconds(conn) else {}))
+    with c.cursor() as cur:
+        _mysql_limits(conn, cur)
+    return c
+
+
+def _mysql_stop(conn, c, e) -> str | None:
+    """A statement we stopped waiting for still runs on the server: it's ended there, from a second connection. What to say
+    instead of the driver's "Lost connection"; None: another error."""
+    if not _seconds(conn) or not e.args or e.args[0] != 2013 or "timed out" not in str(e):
+        return None
+    said = f"it took longer than {_seconds(conn):,} seconds, the limit of this connection"
+    left = _mysql_kill(conn, c)
+    return f"{said}; it couldn't be stopped on the server and may still be running there ({left})" if left else said
+
+
+def _mysql_kill(conn, c) -> str:
+    """Ends a connection's statement on the server, from a second connection. Returns why it couldn't ("": done)."""
+    try:
+        k = _db_connect(conn)
+        try:
+            with k.cursor() as cur:
+                cur.execute(f"KILL {int(c.thread_id())}")
+        finally:
+            k.close()
+    except Exception as e:                                 # noqa: BLE001
+        return type(e).__name__
+    return ""
+
+
+@contextlib.contextmanager
+def _mysql_clock(conn, c, used: dict):
+    """Around each wait for rows of a copy: MySQL's own limit would go on counting while we write what was read, so we count the
+    waiting ourselves and end the query on the server once it's over the connection's seconds. used: {"seconds", "over"}."""
+    import threading
+
+    def end():
+        used["over"] = True
+        _mysql_kill(conn, c)
+    began = time.monotonic()
+    t = threading.Timer(max(0.01, _seconds(conn) - used["seconds"]), end)
+    t.daemon = True
+    t.start()
+    try:
+        yield
+    except Exception:
+        if not used["over"]:
+            raise
+    finally:
+        t.cancel()
+        used["seconds"] += time.monotonic() - began
+    if used["over"]:
+        raise Failure(f"reading took longer than {_seconds(conn):,} seconds, the limit of this connection: copy only what's new, or ask its workspace's admins")
 
 
 def _run_sql_on_db(context, token, step, label):
@@ -1813,7 +1878,8 @@ def _run_sql_on_db(context, token, step, label):
         with _turn(conn):
             out = dbscript.run(conn["kind"], lambda: _db_connect(conn, multi=step.mode == "batch"), statements,
                            step.target, params, tag=lambda q: _tagged(conn, q), log=lambda m: context.log.info(f"{label}: on {step.connection}: {_redact(m)}"),
-                           error_text=_mssql_error if conn["kind"] == "mssql" else (lambda e: str(e).strip()[:1000] or type(e).__name__), passthrough=(StepTimeout,))
+                           error_text=_mssql_error if conn["kind"] == "mssql" else (lambda e: str(e).strip()[:1000] or type(e).__name__), passthrough=(StepTimeout,),
+                           stopped=(lambda c, e: _mysql_stop(conn, c, e)) if conn["kind"] == "mysql" else None)
     except dbscript.ScriptError as e:
         raise Failure(f"{label}: {_redact(str(e))[:1000]} (nothing of this step was committed)") from None
     context.log.info(f"{label}: committed: {out['count']} row(s) returned" + (" (only the first 1,000 kept)" if out.pop("more") else "")
@@ -1882,10 +1948,9 @@ def _environment(context, config, token):
     work = tempfile.mkdtemp(prefix="wsenv-")
     target = os.path.join(work, "site")
     req = os.path.join(work, "requirements.txt")
-    open(req, "wb").write(r.content)
     envfile = _sandbox(work)
-    os.chmod(req, 0o640)
-    os.chown(req, -1, SANDBOX_GID)
+    with _place(req) as f:
+        f.write(r.content)
     context.log.info("installing the workspace environment (requirements.txt)")
     p = subprocess.run(["sudo", "-n", "-u", "runner", "/opt/poldrix/sandbox-run", envfile, sys.executable, "-m", "pip",
                         "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir",
@@ -1928,10 +1993,9 @@ def _kept_environment(context, token, requirements, work, envfile, target) -> bo
     with _to_studio("GET", url, headers=headers, timeout=600, stream=True) as r:
         if r.status_code != 200:
             return False
-        with open(copy, "wb") as f:
+        with _place(copy) as f:
             for part in r.iter_content(1 << 20):
                 f.write(part)
-    os.chmod(copy, 0o640)
     p = _sandboxed(envfile, "sh", "-c", 'mkdir -p "$2" && tar -xzf "$1" -C "$2"', "sh", copy, target)
     os.unlink(copy)
     return p.returncode == 0
@@ -2022,10 +2086,9 @@ def _named_environment(context, config, token, name: str) -> str:
         with _to_studio("GET", stored(envs.key(lock)), headers=keyed, timeout=600, stream=True) as r:
             if r.status_code == 200:
                 copy = os.path.join(work, "copy.tar.gz")
-                with open(copy, "wb") as f:
+                with _place(copy) as f:
                     for part in r.iter_content(1 << 20):
                         f.write(part)
-                os.chmod(copy, 0o640)
                 p = run("sh", "-c", 'mkdir -p "$2" && tar -xzf "$1" -C "$2"', "sh", copy, target)
                 os.unlink(copy)
                 if p.returncode == 0:
@@ -2036,9 +2099,8 @@ def _named_environment(context, config, token, name: str) -> str:
                 target = os.path.join(work, "site2")
     context.log.info(f"environment {name}: installing " + ("its locked versions" if had else "and locking the versions"))
     file = os.path.join(work, "requirements.txt")
-    with open(file, "w") as f:
+    with _place(file, "w") as f:
         f.write(lock if had else req)
-    os.chmod(file, 0o640)
     p = run(*envs.pip_install(sys.executable, target, file, had))
     if p.returncode != 0:
         raise Failure(f"environment {name} couldn't be installed:\n" + (p.stderr or p.stdout)[-3000:])
@@ -2278,7 +2340,7 @@ def _run_streaming(context, config, token, step, label, d, path, job):
         if status and time.time() - reported >= STREAM_REPORT:
             if _stream_report(context, {**status, "error": _redact(str(status.get("error") or ""))[:1000]}) and stop_asked is None:
                 context.log.info(f"{label}: Studio says stop: stopping the queries")
-                open(os.path.join(d, "stop"), "w").close()
+                _place(os.path.join(d, "stop")).close()
                 stop_asked = time.time()
             reported = time.time()
         if time.time() - renewed >= STREAM_RENEW:
@@ -2358,15 +2420,21 @@ def _db_columns(conn, sql) -> list[str]:
 
 def _db_batches(conn, sql, batch_rows=100_000, params=None, columns=False):
     """_db_read within the connection's limits: when it's its turn, and no more rows or seconds than allowed (then it fails:
-    a copy is never cut short without saying so)."""
-    limits, n, began = conn.get("limits") or {}, 0, time.monotonic()
-    with _turn(conn):
-        for t in _db_read(conn, sql, batch_rows, params, columns):
+    a copy is never cut short without saying so). The seconds are the ones spent reading: not waiting for its turn, nor writing
+    what was read."""
+    limits, n, spent = conn.get("limits") or {}, 0, 0.0
+    with _turn(conn), contextlib.closing(_db_read(conn, sql, batch_rows, params, columns)) as batches:
+        while True:
+            began = time.monotonic()
+            t = next(batches, None)
+            spent += time.monotonic() - began
+            if t is None:
+                return
             if not columns:
                 n += t.num_rows
                 if limits.get("rows") and n > limits["rows"]:
                     raise Failure(f"the query reads more than {limits['rows']:,} rows, the limit of this connection: copy only what's new, or ask its workspace's admins")
-                if _seconds(conn) and time.monotonic() - began > _seconds(conn):
+                if _seconds(conn) and spent > _seconds(conn):
                     raise Failure(f"reading took longer than {_seconds(conn):,} seconds, the limit of this connection: copy only what's new, or ask its workspace's admins")
             yield t
 
@@ -2397,15 +2465,19 @@ def _db_read(conn, sql, batch_rows=100_000, params=None, columns=False):
         import pymysql.cursors
         c = dbtls.mysql_connect(conn, host=conn["host"], port=conn["port"], database=conn["database"],
                                 user=conn["username"], password=conn["password"], connect_timeout=15,
-                                cursorclass=pymysql.cursors.SSCursor)
+                                cursorclass=pymysql.cursors.SSCursor, **({"read_timeout": _seconds(conn) + 30} if _seconds(conn) else {}))
         cur = c.cursor()
-        _mysql_limits(conn, cur)
+        cur.execute("SET SESSION net_write_timeout = 3600")     # (how long it waits for us while we write: 60 seconds otherwise)
     sql = _tagged(conn, sql)
+    used = {"seconds": 0.0, "over": False}
+    clock = (lambda: _mysql_clock(conn, c, used)) if conn["kind"] == "mysql" and _seconds(conn) else contextlib.nullcontext
     try:
-        cur.execute(sql, params) if params else cur.execute(sql)
+        with clock():
+            cur.execute(sql, params) if params else cur.execute(sql)
         cols = None
         while True:
-            rows = cur.fetchmany(batch_rows)
+            with clock():
+                rows = cur.fetchmany(batch_rows)
             if cols is None:
                 cols = [d[0] for d in cur.description]
                 if columns:

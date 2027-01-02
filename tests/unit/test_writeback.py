@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from app import apps, appactions, audit, db, groups, mailer, mcp_server as m, pipelines as pl, services as svc, udf, writeback as wb
+from app import approvals, apps, appactions, audit, db, groups, mailer, mcp_server as m, pipelines as pl, runs as rq, services as svc, udf, writeback as wb
 from app.auth import User
 from app.services import ApiError, Forbidden
 from support import repo_path
@@ -49,10 +49,12 @@ def who(name):
 @pytest.fixture
 def ws(monkeypatch):
     db.init()
-    for x in (audit, apps, pl, udf, groups):
+    for x in (audit, apps, pl, udf, groups, rq, approvals):
         x.init()
     for t in ("app_writebacks", "app_writeback_requests", "people_groups", "people_group_members"):
         db.x(f"delete from {t}")
+    db.x("delete from approvals where project_id=?", PID)
+    db.x("delete from runs where workspace_id=?", PID)
     for t in ("apps", "udfs", "pipelines"):
         db.x(f"delete from {t} where project_id=?", PID)
     now = 1.0
@@ -75,7 +77,7 @@ def ws(monkeypatch):
 
     async def launch(p, user, values=None, trigger="", by="", **kw):
         ns.runs.append((p["name"], values, kw["tags"]))
-        return "run-1"
+        return a_run(f"run-{len(ns.runs)}", tags=kw["tags"])
 
     async def accounts(pid):
         return {f"{n}@example.com": (f"sub-{n}", r) for n, r in ROLE.items()}
@@ -89,6 +91,16 @@ def ws(monkeypatch):
     monkeypatch.setattr(mailer, "enabled", lambda: False)
     monkeypatch.setattr(apps, "_role", role)
     return ns
+
+
+def a_run(rid, status="STARTED", tags=None):
+    db.x("insert or replace into runs (id, pipeline_id, workspace_id, status, tags, created) values (?,1,?,?,?,?)", rid, PID, status, json.dumps(tags or {}), time.time())
+    return rid
+
+
+def ends(rid, status, error=""):
+    db.x("update runs set status=?, error=? where id=?", status, error or None, rid)
+    wb.run_ended(rid)
 
 
 def define(ws, name="approve", kind="function", target="erp.approve", by="alice", **k):
@@ -264,6 +276,125 @@ def test_a_pipeline_gets_the_rows_as_text_and_counts_as_started_by_who_asked(ws)
     assert json.loads(values["rows"]) == ROWS and set(values) == {"rows", "idempotency_key"} and tags["poldrix/app-viewer"] == "bob"
 
 
+def test_a_pipelines_request_is_done_when_its_run_is(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    r = ask(ws, name="journal")
+    db.x("update app_writeback_requests set started_at=? where id=?", time.time() - 10 * wb.STALE, r["request_id"])
+    again = ask(ws, name="journal")                                          # (however long the run takes)
+    assert r["status"] == again["status"] == "running" and len(ws.runs) == 1
+    ends("run-1", "FAILURE", "ERP is down")
+    bad = wb.get(PID, r["request_id"])
+    assert bad["status"] == "failed" and "ERP is down" in bad["error"]
+    assert ask(ws, name="journal")["result"]["run_id"] == "run-2"             # (a failed one can be sent again with its key)
+    ends("run-1", "SUCCESS")                                                  # (the earlier run says nothing about it any more)
+    assert wb.get(PID, r["request_id"])["status"] == "running"
+    db.x("update runs set status='SUCCESS' where id='run-2'")                 # (Studio missed its end: whoever looks sees it)
+    assert ask(ws, name="journal")["status"] == "done" and len(ws.runs) == 2
+    said = [x["ok"] for x in db.q("select ok from audit where action='Wrote back from an app' and project_id=? order by id desc limit 2", PID)]
+    assert said == [1, 0]
+
+
+def test_a_run_that_pauses_or_is_rerun_takes_its_request_along(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    db.x("delete from approvals")
+    db.x("insert into approvals (run_id, project_id, pipeline_id, status, paused, paused_run) values ('run-1',?,1,'waiting',1,'run-1')", PID)
+    ends("run-1", "FAILURE", "paused")
+    assert wb.get(PID, rid)["status"] == "running"
+    db.x("update approvals set continued=?", a_run("run-b"))
+    assert wb.get(PID, rid)["run_id"] == "run-b"
+    ends("run-b", "FAILURE", "late")
+    assert wb.get(PID, rid)["status"] == "failed"
+    wb.goes_on(rid, a_run("run-x"))                                           # (not taken up: nothing changes)
+    assert wb.get(PID, rid)["status"] == "failed"
+    db.x("update runs set tags=? where id='run-b'", json.dumps({"poldrix/writeback": str(rid)}))
+    assert wb.take_up("run-b") == rid                                         # (rerun from the failed step)
+    assert ask(ws, name="journal")["status"] == "running" and len(ws.runs) == 1     # (not sent again meanwhile)
+    wb.put_back(rid, "run-b", "no memory")
+    assert wb.get(PID, rid)["status"] == "failed" and wb.take_up("run-b") == rid
+    wb.goes_on(rid, a_run("run-c"))
+    assert ask(ws, name="journal")["status"] == "running" and len(ws.runs) == 1
+    ends("run-c", "SUCCESS")
+    assert wb.get(PID, rid)["status"] == "done" and wb._answer(wb.get(PID, rid))["result"]["run_id"] == "run-c"
+    db.x("update app_writeback_requests set status='running', run_id='gone' where id=?", rid)
+    assert wb.get(PID, rid)["status"] == "unclear"
+
+
+def test_an_old_run_isnt_rerun_once_its_rows_were_sent_again(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    ends("run-1", "FAILURE")
+    ask(ws, name="journal")
+    for end in (None, "SUCCESS"):
+        if end:
+            ends("run-2", end)
+        with pytest.raises(ApiError, match="write the same rows twice"):
+            wb.take_up("run-1")
+    assert wb.take_up(a_run("other")) == 0
+    db.x("update app_writeback_requests set run_id=null where id=?", rid)        # (asked up to 2027.01.0: nothing known about its run)
+    assert wb.take_up("run-1") == 0
+
+
+def test_a_rerun_that_did_nothing_leaves_the_run_before_it_to_rerun(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    ends("run-1", "FAILURE")
+    assert wb.take_up("run-1") == rid
+    wb.goes_on(rid, a_run("run-b", tags={"poldrix/writeback": str(rid), "poldrix/continues": "run-1"}))
+    ends("run-b", "CANCELED")
+    db.x("update runs set started=5 where id='run-b'")                          # (it ran a while: it may have written)
+    with pytest.raises(ApiError, match="write the same rows twice"):
+        wb.take_up("run-1")
+    db.x("update runs set started=null where id='run-b'")
+    assert wb.get(PID, rid)["status"] == "failed" and wb.take_up("run-1") == rid
+    wb.goes_on(rid, a_run("run-c", tags={"poldrix/writeback": str(rid), "poldrix/continues": "run-1"}))
+    pl.save_record("run-c", {"write": {"state": "failed"}})
+    ends("run-c", "FAILURE")
+    with pytest.raises(ApiError, match="write the same rows twice"):            # (that one did something: it's the one to rerun)
+        wb.take_up("run-1")
+    db.x("delete from run_records where run_id='run-c'")
+
+
+def test_a_run_that_was_queued_is_never_called_failed(ws, monkeypatch):
+    define(ws, "journal", "pipeline", "post_journal")
+    note, said = wb._note, []
+
+    def busy(*a):
+        if not said:
+            said.append(1)
+            raise RuntimeError("database is locked")
+        note(*a)
+    monkeypatch.setattr(wb, "_note", busy)
+    r = ask(ws, name="journal")
+    assert r["status"] == "running" and wb.get(PID, r["request_id"])["run_id"] == "run-1" and len(ws.runs) == 1
+
+
+def test_a_run_that_went_on_after_a_failed_step_is_unclear(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    pl.save_record("run-1", {"write": {"state": "failed"}, "mail": {"state": "success"}})
+    ends("run-1", "SUCCESS")
+    assert wb.get(PID, rid)["status"] == "unclear" and "1 of its steps failed" in wb.get(PID, rid)["error"]
+    db.x("delete from run_records where run_id='run-1'")
+
+
+def test_who_asked_reads_no_more_of_the_runs_error_than_on_its_page(ws):
+    define(ws, "journal", "pipeline", "post_journal", who="viewer")
+    rid = ask(ws, by="erin", name="journal")["request_id"]
+    ends("run-1", "FAILURE", "the container stopped\nsalary of Ann: 9000")
+    assert "stopped" in wb.get(PID, rid)["error"] and "9000" not in wb.get(PID, rid)["error"]
+
+
+def test_who_asked_in_an_app_doesnt_approve_whoever_reran_it(ws):
+    a_run("run-r", tags={"poldrix/started-by": "carol", "poldrix/app-viewer": "bob"})
+    assert pl._kept_tags("run-r") == {"poldrix/app-viewer": "bob"}
+    a = {"status": "waiting", "started_by": "carol", "run_id": "run-r", "approvers": json.dumps(["bob@example.com", "dave@example.com"]), "project_id": PID}
+    assert "you asked for this" in run(approvals.may_answer(who("bob"), a))
+    assert run(approvals.may_answer(who("dave"), a)) == ""
+    a_run("run-r", tags={"poldrix/started-by": "carol", "poldrix/first-started-by": "dave"})             # (and who started the first run by hand)
+    assert "goes on from" in run(approvals.may_answer(who("dave"), a)) and run(approvals.may_answer(who("bob"), a)) == ""
+
+
 def test_who_sees_a_request(ws):
     define(ws, approvers=["carol@example.com"])
     ask(ws)
@@ -337,3 +468,57 @@ def test_who_asked_confirms_only_while_the_rules_and_their_role_still_allow_it(w
     assert ws.calls == [] and say("dave", first)["status"] == "done"
     define(ws, approval=False)
     assert say("bob", second)["status"] == "done"
+
+
+def test_a_workspace_deleted_for_good_takes_the_rows_people_sent_along(ws):
+    def add(pid, app_id):
+        db.x("insert into app_writebacks (app_id, project_id, name, kind, target_id, max_rows) values (?,?,?,?,?,?)", app_id, pid, "w", "function", 1, 10)
+        db.x("insert into app_writeback_requests (writeback_id, app_id, project_id, action, idempotency_key, sha256, rows, row_count, status, fingerprint, asked_by, "
+             "asked_sub, asked_at) values (1,?,?,'w','k','s','[{\"name\": \"A Customer\"}]',1,'done','f','ann','a',1.0)", app_id, pid)
+    other = db.x("insert into apps (project_id, name, code, updated_by, updated_at) values ('elsewhere','x','x','ann',1.0)")
+    add(PID, ws.app)
+    add("elsewhere", other)
+    add("purged earlier", 987654)
+    left = lambda: [{r["project_id"] for r in db.q(f"select project_id from {t}")} for t in ("app_writebacks", "app_writeback_requests")]  # noqa: E731
+    wb.init()                                          # (an upgrade: what an earlier version left behind goes)
+    assert left() == [{PID, "elsewhere"}] * 2
+    asyncio.run(apps.forget_workspace(PID))
+    assert left() == [{"elsewhere"}] * 2
+    db.x("delete from apps where id=?", other)
+    wb.init()
+
+
+def test_fields_that_differ_only_in_capitals_are_refused(ws):
+    define(ws, "journal", "pipeline", "post_journal")
+    with pytest.raises(ApiError, match="capitals"):
+        ask(ws, name="journal", rows=[{"id": 7, "Amount": 10, "amount": 1000000}])
+
+
+def test_an_approved_run_isnt_continued_after_what_it_does_changed(ws, monkeypatch):
+    define(ws, "journal", "pipeline", "post_journal")
+    rid = ask(ws, name="journal")["request_id"]
+    ends("run-1", "FAILURE")
+    db.x("update app_writeback_requests set decided_at=1, by='ann' where id=?", rid)
+    real = wb._target
+    monkeypatch.setattr(wb, "_target", lambda w: (*real(w)[:2], "other steps"))
+    with pytest.raises(ApiError, match="changed after it was approved"):
+        wb.take_up("run-1")
+    monkeypatch.setattr(wb, "_target", real)
+    assert wb.take_up("run-1") == rid
+
+
+def test_only_who_can_change_a_write_backs_function_calls_it_directly(ws, monkeypatch):
+    from app import nbstore
+    db.x("insert into app_writebacks (app_id,project_id,name,kind,target_id,function,max_rows) values (999,?,'wbx','function',77,'post',5)", PID)
+    may = [False]
+
+    async def access(user, pid):
+        return True, may[0]
+    monkeypatch.setattr(nbstore, "access", access)
+    item = {"id": 77, "name": "fn_erp"}
+    with pytest.raises(ApiError, match="writes back for an app"):
+        run(wb.not_directly(who("bob"), PID, item, "post"))
+    run(wb.not_directly(who("bob"), PID, item, "other"))
+    may[0] = True
+    run(wb.not_directly(who("bob"), PID, item, "post"))
+    db.x("delete from app_writebacks where app_id=999")

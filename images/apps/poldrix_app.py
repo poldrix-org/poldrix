@@ -101,7 +101,8 @@ def writeback(action: str, rows: list[dict], idempotency_key: str, note: str = "
     """Hand rows to a write-back a workspace admin defined on this app (define_app_writeback): a function or a pipeline that
     changes a source system. Call it from a button. `idempotency_key` names this change (say "close-2026-12-" and the row's
     id): the same key and rows again don't write twice. Returns {"status", "request_id", "url", "result", "error", …};
-    status "waiting": somebody approves it in Studio first (the url); "done"; "failed" (error says why). In a try-out the
+    status "waiting": somebody approves it in Studio first (the url); "running": a pipeline was
+    started and is still at it (the same key and rows again say how it went); "done"; "failed" (error says why). In a try-out the
     rows are checked and nothing is written."""
     return _ask({"cap": _capability(), "writeback": {"action": str(action), "rows": list(rows), "idempotency_key": str(idempotency_key),
                                                      "note": str(note or "")}})

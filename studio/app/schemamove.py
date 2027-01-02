@@ -205,7 +205,7 @@ async def _remake_view(user, lh: str, s: str, t: str, keys: dict[tuple, tuple], 
 def handover_rows(old: tuple) -> bool:
     """Whether Studio still keeps records under a table's old name (a move that stopped before they followed)."""
     from . import handover
-    for t in handover.KEYED + handover.KEYED_PID:
+    for t in handover.KEYED + handover.KEYED_PID + handover.KEYED_RENAMED:
         try:
             if db.q(f"select 1 from {t} where catalog=? and schema_name=? and table_name=? limit 1", *old):
                 return True
@@ -477,7 +477,7 @@ async def apply(user, lakehouse: str, moves: list[dict], plan_id: str = "") -> d
             continue                                                 # (its records stay with the old name, which stays)
         if k == "moved" and not handover_rows(old):
             continue                                                 # (its records followed already)
-        handover._rekey(old, new, pid)
+        handover._rekey(old, new, pid, renamed=k in ("table", "moved"))
         _rekey_shares(old, new)
         for r in db.q("select catalog, path, source from shortcuts where kind='table'"):          # (shortcuts elsewhere that read it)
             src_ = json.loads(r["source"] or "{}")

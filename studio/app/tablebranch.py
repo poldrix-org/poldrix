@@ -134,20 +134,45 @@ def get_branch(catalog: str, schema: str, table: str, branch: str) -> dict | Non
     return {**r[0], "base_schema": json.loads(r[0].get("base_schema") or "[]")} if r else None
 
 
+async def _refs(user, catalog: str, schema: str, table: str, branch: str) -> dict[str, int]:
+    """{name: snapshot} of main and the branch, as the table has them now."""
+    _, refs = await svc.run_sql(user, f"SELECT name, snapshot_id, type FROM {_q(catalog, schema, f'{table}$refs')} WHERE name IN ('main', '{branch.replace(chr(39), chr(39) * 2)}')",
+                                catalog=catalog, limit=10)
+    if any(str(r[0]) == branch and str(r[2]).upper() != "BRANCH" for r in refs):       # (a month lock is a tag: unlock_period takes it off, with a reason)
+        raise ApiError(f"{branch!r} is a tag of {catalog}.{schema}.{table} (such as a period lock), not a branch.")
+    return {str(r[0]): int(r[1]) for r in refs if r[1] is not None}
+
+
+def forget_table(catalog: str, schema: str, table: str):
+    db.x("delete from iceberg_branches where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
+
+
+def forget_lakehouse(catalog: str):
+    """A lakehouse is gone for good: another of its name starts without its branches and backfills."""
+    db.x("delete from iceberg_branches where catalog=?", catalog)
+    db.x("delete from backfill_runs where substr(table_ref, 1, ?)=?", len(catalog) + 1, catalog + ".")
+
+
+def forget_workspace(pid: str):
+    db.x("delete from backfill_runs where project_id=?", pid)
+
+
 async def create_branch(user, catalog: str, schema: str, table: str, branch: str, note: str = "") -> dict:
     """Create a zero-copy Iceberg branch at the table's current main snapshot."""
     branch = validate_branch(branch)
-    if get_branch(catalog, schema, table, branch):
+    refs = await _refs(user, catalog, schema, table, branch)
+    if branch in refs:
         raise ApiError(f"Branch {branch!r} already exists on {catalog}.{schema}.{table}.")
-    _, cur = await svc.run_sql(user, f"SELECT snapshot_id FROM {_q(catalog, schema, f'{table}$refs')} WHERE name = 'main'", catalog=catalog, limit=1)
-    if not cur or cur[0][0] is None:
+    if "main" not in refs:
         raise ApiError("Table has no current snapshot to branch from.")
-    sid = int(cur[0][0])
+    sid = refs["main"]
     try:
         cols = [{"name": c["name"], "type": c["type"]} for c in await svc.describe(user, catalog, schema, table)]
     except Exception:                                     # noqa: BLE001
         cols = []
     await asyncio.to_thread(_create_iceberg_branch, getattr(user, "token", ""), catalog, schema, table, sid, branch)
+    # (a note of one the table no longer has: it expired, or the table was dropped and made again)
+    db.x("delete from iceberg_branches where catalog=? and schema_name=? and table_name=? and branch_name=?", catalog, schema, table, branch)
     db.x("insert into iceberg_branches (catalog, schema_name, table_name, branch_name, base_snapshot_id, base_schema, note, created_by, created_at) "
          "values (?,?,?,?,?,?,?,?,?)",
          catalog, schema, table, branch, str(sid), json.dumps(cols), str(note or "").strip()[:300], user.username, time.time())
@@ -164,9 +189,7 @@ async def diff_branch(user, catalog: str, schema: str, table: str, branch: str) 
     rec = get_branch(catalog, schema, table, branch)
     if not rec:
         raise ApiError(f"Branch {branch!r} not found on {catalog}.{schema}.{table}.")
-    _, refs = await svc.run_sql(user, f"SELECT name, snapshot_id FROM {_q(catalog, schema, f'{table}$refs')} WHERE name IN ('main', '{branch.replace(chr(39), chr(39) * 2)}')",
-                                catalog=catalog, limit=10)
-    ref_map = {str(r[0]): int(r[1]) for r in refs if r[1] is not None}
+    ref_map = await _refs(user, catalog, schema, table, branch)
     if "main" not in ref_map or branch not in ref_map:
         raise ApiError(f"{catalog}.{schema}.{table} has no branch {branch!r} any more (it expired, or was removed outside Studio).")
     main_sid, br_sid = ref_map["main"], ref_map[branch]
@@ -219,10 +242,13 @@ async def merge_branch(user, catalog: str, schema: str, table: str, branch: str,
 async def drop_branch(user, catalog: str, schema: str, table: str, branch: str) -> dict:
     branch = validate_branch(branch)
     rec = get_branch(catalog, schema, table, branch)
-    if not rec:
+    there = branch in await _refs(user, catalog, schema, table, branch)
+    if not there and not rec:
         raise ApiError(f"Branch {branch!r} not found on {catalog}.{schema}.{table}.")
-    await asyncio.to_thread(_drop_iceberg_branch, getattr(user, "token", ""), catalog, schema, table, branch)
-    db.x("delete from iceberg_branches where id=?", rec["id"])
+    if there:                                             # (else only its note is left; one made outside Studio has none)
+        await asyncio.to_thread(_drop_iceberg_branch, getattr(user, "token", ""), catalog, schema, table, branch)
+    if rec:
+        db.x("delete from iceberg_branches where id=?", rec["id"])
     return {"dropped": branch, "table": f"{catalog}.{schema}.{table}"}
 
 
@@ -410,6 +436,11 @@ async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sq
     if not idem["idempotent"] and (idem["never"] or not force):
         raise ApiError(idem["reason"])
     script = [(w, svc.split_sql(_render(sql_template, w["start"], w["end"], w["partition"]))) for w in windows]
+    from . import contracts
+    if contracts.CONFIRM not in str(sql_template).lower():         # (as the SQL editor: a promised column isn't dropped without a word)
+        for _, stmts in script:
+            for q in stmts:
+                contracts.check_sql(q, catalog, svc.DEFAULT_SCHEMA)
     values = (pid, table_ref, start_date, end_date, step, len(windows), user.username, time.time())
     cols = "project_id, table_ref, start_date, end_date, step, partitions_total, created_by, created_at"
 
@@ -462,7 +493,7 @@ async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sq
             noted(rid, status, done, len(on))
             ended.set()
         if status == "failed":
-            raise ApiError(f"Stopped at {results[-1]['partition']} ({done} of {len(windows)} windows done): {results[-1]['error']}")
+            raise ApiError(f"Stopped at {results[-1]['partition']} ({done} of {len(windows)} windows done): list_backfill_runs says why")     # (everyone reads a job)
         return f"{done} of {len(windows)} windows"
     try:
         job = jobs.start(pid, "backfill", f"Backfill {table_ref} ({start_date} to {end_date})"[:200], "", user.username, work)

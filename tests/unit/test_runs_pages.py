@@ -433,3 +433,13 @@ def test_a_reason_is_in_plain_words_with_the_whole_message_at_hand(web):
     assert "expected: 7" in top and "<b>x" not in top
     db.x("update jobs set message='no room'")
     assert mon.failing_now(W)[0]["full"] == "" and 'class="as-link still-full"' not in web.get("/monitor").text
+
+
+def test_a_viewer_reads_the_summary_of_a_failed_run_not_its_whole_error(monkeypatch):
+    row = {"kind": "pipeline", "pid": "w1", "run_id": "r1", "name": "pl", "message": ""}
+    monkeypatch.setattr(mon, "still_failing", lambda w, d: {"failing": [dict(row)]})
+    monkeypatch.setattr(mon, "_named", lambda sql, **k: [{"id": "r1", "error": "failed: write\nValueError: bad value 'Ann, 54000'"}])
+    monkeypatch.setattr(mon.pl, "error_summary", lambda rid: "failed: write")
+    [r] = mon.failing_now(W, writable=set())
+    assert r["why"] == "failed: write" and r["full"] == ""
+    assert "54000" in mon.failing_now(W, writable={"w1"})[0]["full"]

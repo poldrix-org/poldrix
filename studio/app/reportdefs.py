@@ -111,7 +111,8 @@ def text_of(d: dict) -> dict:
         if (t := tables[ds["id"]]) is not None:
             used = set(_strings([c for c in charts.values() if c["table"] == t] + [f for f in filters if any(isinstance(x, dict) and x.get("table") == t for x in f.get("targets") or [])]))
             cols[t] = {n: typ for n, typ in (ds.get("columns") or {}).items() if n in used}
-    return {"charts": charts, "layout": layout, "settings": settings, "columns": {t: c for t, c in cols.items() if c}}
+    out = {"charts": charts, "layout": layout, "settings": settings, "columns": {t: c for t, c in cols.items() if c}}
+    return out if from_superset(out) or not charts else {**out, "engine": "superset"}      # (nothing in it tells: said, or it reads as a native one)
 
 
 def _strings(x):
@@ -172,15 +173,42 @@ def check(d: dict):
             raise ApiError(f"chart {n}: a table as lakehouse.schema.table")
 
 
+def from_superset(d: dict) -> bool:
+    """Whether a definition was read from a Superset dashboard (text_of), not from a native report."""
+    filters = (d.get("settings") or {}).get("filters") or []
+    return d.get("engine") == "superset" or bool(d.get("columns")) or any("query" in c for c in d["charts"].values()) or any(isinstance(f, dict) and ("targets" in f or "filterType" in f) for f in filters)
+
+
+def from_native(d: dict) -> bool:
+    """Whether a definition was read from a native report (nativereports.export_definition): it always has "columns", empty."""
+    if d.get("engine") == "native":
+        return True
+    if not d["charts"]:                             # (nothing tells an older text without charts)
+        return False
+    return not from_superset(d) and (
+        "columns" in d or bool((d.get("settings") or {}).get("pages")) or any(c["type"] in ("combo", "note") for c in d["charts"].values()))
+
+
 async def apply(user, pid: str, title: str, d: dict) -> str:
     from . import nativereports as nr
     check(d)
     have = [r for r in rpt.linked(pid) if r["title"] == title]
     if len(have) > 1:
         raise ApiError("there are two of that name here: rename one first")
-    if (have and nr.is_native(have[0]["dashboard_id"])) or (not have and nr.use_native()):
-        nr.apply_definition(user, pid, title, d)
-        return "updated" if have else "added"
+    native = bool(have) and nr.is_native(have[0]["dashboard_id"])
+    if have and not native and from_native(d):      # (Superset would take it without its slicers and pages, and draw other charts)
+        raise ApiError(f"{title} is a Superset report here, and what's sent is a native report. Convert the one here first "
+                       "(its ⋯ menu, Convert to Native Report (in place)), then try again")
+    if native or (not have and (nr.use_native() or from_native(d))):
+        try:
+            if from_superset(d):                    # (native charts can't do everything Superset's can: never other numbers without a word)
+                d = {**d, "settings": {**(d.get("settings") or {}), "filters": nr._validate_convertible(d)}}
+            nr.apply_definition(user, pid, title, d)
+            return "updated" if native else "added"
+        except nr.NotConvertible:
+            if native:
+                raise
+            # (a report that isn't here yet stays what it was: a Superset report)
     if have:
         old = (await _read([have[0]["dashboard_id"]])).get(have[0]["dashboard_id"])
         if old is None:

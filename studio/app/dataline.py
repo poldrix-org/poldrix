@@ -68,7 +68,7 @@ def behind(ref: str) -> tuple[str, dict | None]:
 def _published(c: dict, via: dict) -> dict:
     """A check as somebody who may not open the table hears of it: by the columns the product publishes, else only that a rule is broken."""
     ok = c["columns"] and all(str(x).lower() in via["columns"] for x in c["columns"])
-    return {**c, "name": ""} if ok else {**c, "name": "", "columns": [], "kind": "rule"}
+    return {**c, "name": ""} if ok else {**c, "name": "", "columns": [], "kind": "rule", "params": {}}
 
 
 def of(pid: str, tables, visible: set[str]) -> dict | None:

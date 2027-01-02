@@ -532,6 +532,8 @@ async def purge_lakehouse(user, project, warehouse_id, catalog: str):
         privatedata.forget_lakehouse(row[0]["catalog"])
         from . import history
         history.forget_lakehouse(row[0]["catalog"])
+        from . import tablebranch
+        tablebranch.forget_lakehouse(row[0]["catalog"])
         from . import tablesecurity
         tablesecurity.forget_lakehouse(row[0]["catalog"])
         from . import sharing

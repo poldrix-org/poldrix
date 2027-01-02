@@ -251,3 +251,120 @@ def test_preview_quality_check_withholds_its_failing_rows(tools, monkeypatch):
     r = run(m.preview_quality_check("lh", "crm", "people", check))
     assert r["failing_rows"]["rows"] == [] and "private data policy" in r["failing_rows"]["withheld"] and r["pct"] == 90.0 and ran == []
     assert run(quality.preview(U, "p", "lh", "crm", "people", check))["failing_rows"]["rows"]      # (on screen, in Studio)
+
+
+def test_the_values_a_check_is_sliced_by_follow_the_policy(tools, monkeypatch):
+    from app import qualityexplain
+
+    async def validate(user, pid, catalog, schema, table, checks):
+        return {"id": "integer", "email": "varchar"}
+
+    async def measure(*a):
+        return {"ok": True, "pct": 100.0, "text": "all", "slices": [{"slice": "a@b.example.net", "in_scope": 1, "pct": 100.0}]}
+
+    async def segments(user, c, types):
+        return [{"column": "email", "value": "a@b.example.net", "share_bad": 90.0, "share_all": 1.0, "pct": 5.0}]
+    monkeypatch.setattr(quality, "validate", validate)
+    monkeypatch.setattr(quality, "measure_one", measure)
+    check = {"kind": "not_null", "columns": ["id"], "slice": "email"}
+    assert run(m.preview_quality_check("lh", "crm", "people", check))["slices"]
+    t = db.x("insert into quality_tables (project_id, catalog, schema_name, table_name) values (?,?,?,?)", "p", "lh", "crm", "people")
+    cid = db.x("insert into quality_checks (table_id, kind, columns, params, severity) values (?,?,?,?,?)", t, "not_null", json.dumps(["id"]), "{}", "warn")
+    monkeypatch.setattr(qualityexplain, "segments", segments)
+
+    async def none(*a):
+        return []
+    monkeypatch.setattr(svc, "my_workspaces", none)
+    monkeypatch.setattr(qualityexplain, "_downstream", none)
+    try:
+        assert "a@b" in json.dumps(run(m.explain_quality_failure("lh", cid)), default=str)
+        dlp.set_level("platform", "block", "x")
+        r = run(m.preview_quality_check("lh", "crm", "people", check))
+        assert r["slices"] == [] and "private data policy" in r["slices_withheld"] and r["found"] == "all"
+        ratio = {"kind": "ratio", "sql": "SELECT email AS slice, count(*) AS total, count(id) AS passed FROM lh.crm.people GROUP BY email"}
+        assert run(m.preview_quality_check("lh", "crm", "people", ratio))["slices"] == []
+        r = run(m.explain_quality_failure("lh", cid))
+        assert r["segments"] == [] and "a@b" not in json.dumps(r, default=str) and "private data policy" in str(r["lines"])
+    finally:
+        db.x("delete from quality_checks where id=?", cid); db.x("delete from quality_tables where id=?", t)
+
+
+def test_dataflow_previews_and_anomalies_follow_the_policy(tools, monkeypatch):
+    from app import anomalies, dataflows
+
+    async def writer(ref):
+        return {"project-id": "p"}
+
+    async def source(*a):
+        return [("id", "integer"), ("email", "varchar")], "SELECT id, email FROM lh.crm.people", "trino", None
+
+    async def compile(*a):
+        return "SELECT id, email FROM lh.crm.people", [("id", "integer"), ("email", "varchar")]
+
+    async def look(*a):
+        ran.append("look")
+        return {"bad": [], "moments": 0}
+    ran, seen = tools
+    monkeypatch.setattr(m, "_writer", writer)
+    monkeypatch.setattr(dataflows, "source_columns", source)
+    monkeypatch.setattr(dataflows, "_compile", compile)
+    monkeypatch.setattr(dataflows.df, "validate", lambda spec: None)
+    monkeypatch.setattr(anomalies, "clean", lambda d, cols: {**d, "type": "date", "gaps": True})
+    monkeypatch.setattr(anomalies, "look", look)
+    spec = {"source": {"kind": "table", "lakehouse": "lh", "table": "crm.people"}, "steps": []}
+    odd = lambda: run(m.find_anomalies("lh", "crm.people", time="day", group="email"))     # noqa: E731
+    assert "rows" in run(m.preview_dataflow("Sales", spec)) and "unusual" in odd()
+    dlp.set_level("platform", "block", "x")
+    ran.clear()
+    for f in (lambda: run(m.preview_dataflow("Sales", spec)), odd):
+        with pytest.raises(Exception, match="private data policy"):
+            f()
+    assert ran == []
+    dlp.set_level("platform", "warn", "x")
+    assert "aren't masked" in run(m.preview_dataflow("Sales", spec))["warning"] and "aren't masked" in odd()["warning"]
+    assert seen[-1] == "Read unmasked private data"
+
+
+def test_a_charts_first_rows_and_a_period_comparison_follow_the_policy(tools, monkeypatch):
+    from app import history
+    ran, seen = tools
+    sql = "SELECT email FROM lh.crm.people"
+    fresh = lambda: {"rows": 1, "sample": [{"email": "a@b.example.net"}], "error": None, "query": sql}     # noqa: E731
+
+    async def diff(*a, **k):
+        ran.append("diff")
+        return {"examples": []}
+    monkeypatch.setattr(history, "variance_diff", diff)
+    move = lambda: run(m.compare_period_variance("lh", "crm", "people", "q1", ["email"], "id"))             # noqa: E731
+    assert move() == {"examples": []}
+    dlp.set_level("platform", "block", "x")
+    for query in (sql, None):                                       # (None: the whole table counts)
+        c = {**fresh(), "query": query}
+        run(m._sample_leaves("p", c, "lh.crm.people", False))
+        assert c["sample"] == [] and c["rows"] == 1 and "private data policy" in c["sample_withheld"] and "query" not in c
+    c = fresh()
+    run(m._sample_leaves("p", c, "~eventhouse.public.x", True))
+    assert c["sample"] and "query" not in c
+    ran.clear()
+    with pytest.raises(Exception, match="private data policy"):
+        move()
+    assert ran == []
+    dlp.set_level("platform", "warn", "x")
+    c = fresh()
+    run(m._sample_leaves("p", c, "lh.crm.people", False))
+    assert c["sample"] and "aren't masked" in c["warning"] and "aren't masked" in move()["warning"]
+
+
+def test_why_a_chart_failed_follows_the_policy(tools):
+    check = lambda: {"error": "Cannot cast 'a@b.example.net' to DOUBLE", "query": "SELECT sum(cast(email AS double)) FROM lh.crm.people"}   # noqa: E731
+    assert "a@b" in run(m._why_not("p", check(), "lh.crm.people", False))
+    dlp.set_level("platform", "block", "x")
+    assert "private data policy" in run(m._why_not("p", check(), "lh.crm.people", False))
+    assert "a@b" not in run(m._why_not("p", {**check(), "query": None}, "lh.crm.people", False))
+    assert "nope" in run(m._why_not("p", {"error": "Column 'nope' cannot be resolved", "query": "SELECT id FROM lh.crm.people"}, "lh.crm.people", False))
+
+
+def test_a_value_is_left_out_whatever_letters_come_before():
+    from app.quality import without_values
+    assert "value-x" not in without_values("İ" * 30 + " Cannot cast 'sec' to value-x' to INT").split(" to INT")[0]
+    assert without_values("line 1: cannot cast 'a@b' to DOUBLE (x)") == "line 1: Cannot cast a value to DOUBLE (x)"

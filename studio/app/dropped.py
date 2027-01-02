@@ -135,6 +135,8 @@ async def purge(user, pid: str, tid: str) -> str:
     from . import datagov                       # (gone for good: its governance information too, datagov.dropped)
     if not db.q("select 1 from table_columns where catalog=? and schema_name=? and table_name=?", t["lakehouse"], t["schema"], t["name"]):
         datagov.forget(pid, datagov.table_ref(t["lakehouse"], t["schema"], t["name"]))
+        from . import tablebranch
+        tablebranch.forget_table(t["lakehouse"], t["schema"], t["name"])
     return f"{t['lakehouse']}.{t['schema']}.{t['name']}"
 
 

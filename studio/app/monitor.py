@@ -283,9 +283,10 @@ def maintained(r: dict) -> str:
     return (m[1] or m[2]) if m else ""
 
 
-def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
+def failing_now(wss: dict[str, str], days: int = 7, writable: set[str] | None = None) -> list[dict]:
     """What still fails (still_failing), each with why in a line, in plain words where Studio knows it (plainwhy), and `full`: the whole
-    message, when the line isn't all of it. What a viewer may read of it too."""
+    message, when the line isn't all of it. writable: the workspaces whose runs' whole errors the person may read (they may quote
+    rows: pl.sees_outputs); of a pipeline run elsewhere they get the summary. None: all of them."""
     out = still_failing(wss, days)["failing"]
     ids = [r["run_id"] for r in out if r["kind"] == "pipeline"]
     errors = {r["id"]: r["error"] for r in _named("select id, error from runs where id in (select value from json_each(:ids))", ids=json.dumps(ids))} if ids else {}
@@ -294,6 +295,9 @@ def failing_now(wss: dict[str, str], days: int = 7) -> list[dict]:
         line = plainwhy.step(text) if r["kind"] == "pipeline" else next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
         r["maintain"] = maintained(r)
         r["why"] = plainwhy.cut(plainwhy.plain(line), 299)
+        if r["kind"] == "pipeline" and writable is not None and r["pid"] not in writable:
+            r["why"], r["full"] = pl.error_summary(r["run_id"]), ""
+            continue
         r["full"] = text.strip() if r["why"] != text.strip() or len(r["why"]) > LINE else ""
     return out
 

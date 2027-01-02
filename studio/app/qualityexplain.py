@@ -10,34 +10,48 @@ Kept per check for the run it explained, so opening the check again shows it wit
 import re
 import time
 
-from . import db, openlineage, quality, qualityrules as qr, services as svc
+from . import db, lakefiles, nbstore, openlineage, quality, qualityrules as qr, services as svc
 from .services import ApiError
 
 CANDIDATES = 12            # columns looked at
 MAX_DISTINCT = 40          # values a column may have to count as a segment
-_cache: dict[int, tuple[int, dict]] = {}
+KEPT = 500                 # explanations kept
+# (check, who asked) -> (the result it explains, the access rules it was read under, the explanation): it names values of the
+# table, so it's only ever shown again to who asked, and not once the rules changed
+_cache: dict[tuple[int, str], tuple[int, str, dict]] = {}
 SEGMENT_TYPES = re.compile(r"^(varchar|char|boolean|tinyint|smallint|integer|date)\b", re.I)
 
 
-def cached(cid: int) -> dict | None:
-    hit = _cache.get(cid)
+def _rules() -> str:
+    """The row and column rules and who they're for, as last given to OPA."""
+    return svc.OPA_PUBLISHED["sha"]
+
+
+def cached(user, cid: int) -> dict | None:
+    hit = _cache.get((cid, user.sub))
     last = db.q("select id from quality_results where check_id=? order by id desc limit 1", cid)
-    if hit and last and hit[0] == last[0]["id"]:
-        return hit[1]
+    if hit and last and hit[:2] == (last[0]["id"], _rules()):
+        return hit[2]
     return None
 
 
-async def explain(user, pid: str, cid: int) -> dict:
+async def explain(user, pid: str, cid: int, leaving=None) -> dict:
     c = quality.check(cid)
     if not c or c["project_id"] != pid:
         raise ApiError("That check isn't there any more.")
-    names = (c["catalog"], c["schema_name"], c["table_name"])
+    names, rules = (c["catalog"], c["schema_name"], c["table_name"]), _rules()       # (before reading: a change meanwhile counts)
     types = {x["name"]: x["type"] for x in await svc.describe(user, *names)}
     out = {"lines": [], "segments": [], "upstream": [], "downstream": []}
     out["lines"] += _when(cid)
     if c["kind"] in qr.ROW_KINDS:
         try:
             out["segments"] = await segments(user, c, types)
+            if out["segments"] and leaving:                # (values leaving the platform: the private data policy, as quality.preview)
+                held: dict = {}
+                cols = ", ".join(quality._q(x) for x in dict.fromkeys(s["column"] for s in out["segments"]))
+                if not await quality._may_leave(held, leaving, f"SELECT {cols} FROM {quality._q(c['catalog'], c['schema_name'], c['table_name'])}", c["catalog"]):
+                    out["segments"] = []
+                    out["lines"].append("Couldn't say where the failures are: " + held["rows_withheld"].replace(" The failing rows are left out; what the check found is above.", ""))
         except ApiError as e:
             out["lines"].append(f"Couldn't look for where the failures are: {str(e)[:200]}")
         if out["segments"]:
@@ -46,11 +60,15 @@ async def explain(user, pid: str, cid: int) -> dict:
                                 f"({qr.fmt_pct(s['pct'])} correct there).")
         elif not any(x.startswith("Couldn't") for x in out["lines"]):
             out["lines"].append("The failures are spread evenly: no value of the table's grouping columns stands out.")
-    out["upstream"] = _upstream(names)
-    out["downstream"] = _downstream(names)
+    wss = await svc.my_workspaces(user)
+    mine = {w["project-id"] for w in wss}
+    out["upstream"] = _upstream(names, mine, set(nbstore.folder_names(wss).values()))
+    out["downstream"] = await _downstream(user, names, mine)
     last = db.q("select id from quality_results where check_id=? order by id desc limit 1", cid)
     if last:
-        _cache[cid] = (last[0]["id"], out)
+        if len(_cache) >= KEPT:
+            _cache.clear()
+        _cache[(cid, user.sub)] = (last[0]["id"], rules, out)
     return out
 
 
@@ -119,9 +137,25 @@ def _ago(at: float) -> str:
     return f"{h:.0f} h ago" if h < 48 else f"{h / 24:.0f} days ago"
 
 
-def _upstream(names: tuple[str, str, str]) -> list[str]:
+def _seen(catalog: str, mine: set[str]) -> bool:
+    return lakefiles.project_of(catalog) in mine
+
+
+def _upstream(names: tuple[str, str, str], mine: set[str], folders: set[str]) -> list[str]:
+    """What wrote the table. What's in a workspace the person isn't in has no name here (folders: their workspaces' in shared/)."""
     out = []
     for w in openlineage.into(*names)[:8]:
+        if w["via_kind"] == "notebook" and w["via"].startswith("shared/") and w["via"].split("/")[1] not in folders:
+            w = {**w, "via": "of a workspace you're not in"}
+        elif w["via_kind"] == "pipeline":
+            p = db.q("select project_id from pipelines where id=?", int(i)) if (i := w["via"].partition(":")[0]).isdigit() else []
+            if p and p[0]["project_id"] not in mine:
+                w = {**w, "via": "of a workspace you're not in"}
+        if w["src_kind"] in ("table", "files") and not _seen(lh := re.split(r"[./]", w["src"])[0], mine):
+            what = "a table" if w["src_kind"] == "table" else "files"
+            where = "a workspace you're not in" if lakefiles.project_of(lh) else "a lakehouse that's gone"
+            out.append(f"Written by {w['via_kind']} {w['via'][:60]} from {what} of {where}, last {_ago(w['last_seen'])}.")
+            continue
         src = f" from {w['src']}" if w["src_kind"] == "table" else (f" from {w['src_kind']} {w['src'][:60]}" if w["src"] else "")
         line = f"Written by {w['via_kind']} {w['via'][:60]}{src}, last {_ago(w['last_seen'])}"
         if w["src_kind"] == "table" and w["src"].count(".") == 2:
@@ -133,10 +167,15 @@ def _upstream(names: tuple[str, str, str]) -> list[str]:
     return out
 
 
-def _downstream(names: tuple[str, str, str]) -> list[str]:
-    out = [f"table {w['out_catalog']}.{w['out_schema']}.{w['out_table']}" for w in openlineage.out_of(*names)[:10]]
+async def _downstream(user, names: tuple[str, str, str], mine: set[str]) -> list[str]:
     from . import products
+    made = openlineage.out_of(*names)
+    seen = [w for w in made if _seen(w["out_catalog"], mine)]
+    out = list(dict.fromkeys(f"table {w['out_catalog']}.{w['out_schema']}.{w['out_table']}" for w in seen))[:10]
+    if n := len({(w["out_catalog"], w["out_schema"], w["out_table"]) for w in made if w not in seen}):
+        out.append(f"{n} table{'' if n == 1 else 's'} in workspaces you're not in")
     for p in products.all_products():
-        if p["catalog"] == names[0] and any(t["schema"] == names[1] and t["table"] == names[2] for t in p["tables"]):
+        if p["catalog"] == names[0] and any(t["schema"] == names[1] and t["table"] == names[2] for t in p["tables"]) \
+                and (await products.powers(user, p))["see"]:
             out.append(f"data product {p['name']}")
     return out

@@ -884,3 +884,122 @@ def test_raw_table_adhoc_sql_column():
     )
     assert '"customer_name", concat_ws(\', \', address_line_1, city) AS "delivery_address"' in compiled["sql"]
     assert compiled["dimensions"] == ["customer_name", "delivery_address"]
+
+
+def _superset_def(params, **chart):
+    return {"charts": {"Orders": {"type": "table", "table": "lh.dbo.orders", "params": {"groupby": ["region"], "metrics": ["count"], **params}, "query": [{}], **chart}},
+            "layout": {}, "settings": {}, "columns": {"lh.dbo.orders": {"region": "varchar"}}}
+
+
+def test_a_superset_report_never_loses_a_filter_on_its_way_in(fresh_db, monkeypatch):
+    """Deployed, restored or copied to where it isn't yet: native when that shows the same, else a Superset report as before"""
+    u, went = _user(), []
+
+    class S:
+        def __init__(self, user):
+            went.append("superset")
+            raise ApiError("stop here")
+    monkeypatch.setattr(rpt, "Superset", S)
+    monkeypatch.setattr(reportdefs.lakefiles, "project_of", lambda c: "ws-1")
+    last30 = {"adhoc_filters": [{"expressionType": "SIMPLE", "subject": "day", "operator": "TEMPORAL_RANGE", "comparator": "Last 30 days", "clause": "WHERE"}]}
+    having = {"adhoc_filters": [{"expressionType": "SQL", "sqlExpression": "sum(x) > 100", "clause": "HAVING"}]}
+    for p in (last30, having, {"time_range": "Last week"}):
+        with pytest.raises(ApiError, match="stop here"):
+            asyncio.run(reportdefs.apply(u, "ws-1", "Orders", _superset_def(p)))
+        assert went.pop() == "superset" and not rpt.linked("ws-1")
+    plain = _superset_def({"adhoc_filters": [{**last30["adhoc_filters"][0], "comparator": "No filter"}]})
+    plain["settings"] = {"filters": [{"filterType": "filter_select", "name": "Region", "targets": [{"table": "lh.dbo.orders", "column": {"name": "region"}}]}]}
+    assert asyncio.run(reportdefs.apply(u, "ws-1", "Orders", plain)) == "added" and not went
+    did = rpt.linked("ws-1")[0]["dashboard_id"]
+    assert nr.is_native(did) and nr.get_report(did)["settings"]["filters"][0]["column"] == "region"          # (and its dashboard filter works)
+    with pytest.raises(ApiError, match="Cannot convert"):                                                     # (over a native one: refused, not half of it)
+        asyncio.run(reportdefs.apply(u, "ws-1", "Orders", _superset_def(having)))
+    back = nr.export_definition(did)
+    assert not reportdefs.from_superset(back) and asyncio.run(reportdefs.apply(u, "ws-1", "Orders", back)) == "updated"
+
+
+def test_a_filter_the_engine_cant_apply_is_an_error():
+    for f, msg in (({"clause": "HAVING", "expressionType": "SQL", "sqlExpression": "sum(x) > 1"}, "HAVING"),
+                   ({"expressionType": "SIMPLE", "subject": "d", "operator": "TEMPORAL_RANGE", "comparator": "Last week"}, "time range")):
+        with pytest.raises(ApiError, match=msg):
+            nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [f]})
+    assert "WHERE" not in nr.compile_chart_sql("lh.dbo.t", "table", {"groupby": ["a"], "adhoc_filters": [
+        {"expressionType": "SIMPLE", "subject": "d", "operator": "TEMPORAL_RANGE", "comparator": "No filter"}]})["sql"]
+
+
+def test_a_native_definition_never_goes_through_superset(fresh_db, monkeypatch):
+    from app import recycle
+    recycle.init()
+    u, went = _user(), []
+
+    class S:
+        def __init__(self, user):
+            went.append("superset")
+            raise ApiError("stop here")
+    monkeypatch.setattr(rpt, "Superset", S)
+    did = nr.create_report("ws-a", "Orders", u)
+    db.x("insert into native_charts (dashboard_id, name, viz_type, table_ref, params_json, created_at, updated_at) values (?,?,?,?,?,1,1)",
+         did, "Rows", "table", "lh.dbo.orders", '{"groupby": ["region"]}')
+    d = nr.export_definition(did)
+    monkeypatch.setattr(config, "REPORTS_ENGINE", "superset")
+    assert asyncio.run(reportdefs.apply(u, "ws-b", "Orders", d)) == "added" and not went          # (native there too)
+    assert nr.is_native(rpt.linked("ws-b")[0]["dashboard_id"])
+    rpt.link("ws-c", 7, "Orders", u)                                                                # (a Superset report)
+    with pytest.raises(ApiError, match="Convert the one here first"):
+        asyncio.run(reportdefs.apply(u, "ws-c", "Orders", d))
+    assert not went
+    with pytest.raises(ApiError, match="Convert the one here first"):                                # (also without charts yet)
+        asyncio.run(reportdefs.apply(u, "ws-c", "Orders", nr.export_definition(nr.create_report("ws-a", "Empty", u))))
+    plain = reportdefs.text_of({"css": "", "position": "{}", "metadata": "{}", "datasets": [
+        {"id": 3, "name": "lh.dbo.orders", "sql": 'SELECT * FROM "lh"."dbo"."orders"', "database": "Lakehouses", "columns": {"region": "varchar"}}],
+        "charts": [{"id": 1, "name": "All", "type": "big_number_total", "dataset": 3, "params": '{"metric": "count"}', "query_context": None}]})
+    assert plain["columns"] == {} and reportdefs.from_superset(plain) and not reportdefs.from_native(plain)
+    old = {"charts": {}, "layout": {"M": {"type": "MARKDOWN"}}, "settings": {}, "columns": {}}        # (a text from before this was said)
+    assert not reportdefs.from_native(old)
+    by_hand = {"charts": {"Rows": {"type": "table", "table": "lh.dbo.orders", "params": {"groupby": ["region"]}}}}
+    assert not reportdefs.from_native(by_hand)
+
+
+def test_readers_get_no_report_definitions_from_the_tools(fresh_db, monkeypatch):
+    from app import appguides, dataroles, mcp_server as m
+    appguides.init()
+    u = _user()
+    did = nr.create_report("ws-r", "Orders", u)
+    role = ["reader"]
+
+    async def ws(ref):
+        return {"project-id": "ws-r"}
+
+    async def role_of(user, pid):
+        return role[0]
+    monkeypatch.setattr(m, "_ws", ws)
+    monkeypatch.setattr(m, "me", lambda: u)
+    monkeypatch.setattr(dataroles, "role_of", role_of)
+    for call in (lambda: m.list_reports("w"), lambda: m.get_report("w", did), lambda: m.report_embed_code("w", did)):
+        with pytest.raises(m.ToolError, match="viewer role"):
+            asyncio.run(call())
+    async def access(user, pid):
+        return True, False
+
+    async def read(*a, **k):
+        return b"{}"
+
+    async def diff(*a, **k):
+        return []
+    monkeypatch.setattr(m.nbstore, "access", access)
+    monkeypatch.setattr(m.localgit, "read", read)
+    monkeypatch.setattr(m.localgit, "diff", diff)
+    with pytest.raises(m.ToolError, match="viewer role"):                                            # (nor as it was)
+        asyncio.run(m.history_commit("w", "abc", "reports/Orders.json"))
+    assert asyncio.run(m.history_commit("w", "abc", "queries/q.sql"))["text"] == "{}"
+    role[0] = "viewer"
+    assert asyncio.run(m.list_reports("w"))["reports"] and asyncio.run(m.get_report("w", did))
+
+
+def test_an_expression_the_eventhouse_reads_otherwise_is_refused():
+    from app import nativereports as nr
+    for bad in ("/* /* */ 1 -- */ (SELECT max(x) FROM t)\n + 0", r"E'a\'' || (SELECT 1) || '", "$$ ' $$ || (SELECT 1) || $$ ' $$", "1 -- \r + (SELECT 1)"):
+        with pytest.raises(nr.ApiError):
+            nr._assert_safe_expr(bad, "metric")
+    for good in ("sum(x) /* net */", "sum(case when a = '/* /* $$ -- ' then 1 end)", 'max("E")', "count(*) -- rows\n + 0"):
+        nr._assert_safe_expr(good, "metric")

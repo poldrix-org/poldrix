@@ -1,6 +1,7 @@
 """Data quality incidents that can't pile up: one per table, failing checks join it, it closes itself after two passing
 runs, can be accepted until a date (and comes back when worse), joins an upstream table's incident, reopens within a week;
 and "why it fails": where failures concentrate, since when."""
+import asyncio
 import datetime as dt
 import json
 import time
@@ -120,6 +121,10 @@ def test_where_the_failures_are(inc, monkeypatch):
     async def describe(user, *a):
         return [{"name": "amount", "type": "decimal(10,2)"}, {"name": "status", "type": "varchar"}, {"name": "region", "type": "varchar"}]
     monkeypatch.setattr(svc, "describe", describe)
+
+    async def no_workspaces(user):
+        return []
+    monkeypatch.setattr(svc, "my_workspaces", no_workspaces)
     inc["answers"]["approx_distinct"] = [[3, 3]]
     db.x("insert into quality_results (table_id, check_id, run, at, ok, value, text, pct) values (?,?,?,?,?,?,?,?)", t["id"], cid, "r", time.time() - 7200, 1, 0, "", 100)
     db.x("insert into quality_results (table_id, check_id, run, at, ok, value, text, pct) values (?,?,?,?,?,?,?,?)", t["id"], cid, "r", time.time(), 0, 10, "", 90)
@@ -128,7 +133,7 @@ def test_where_the_failures_are(inc, monkeypatch):
     assert (s["column"], s["value"], round(s["share_bad"]), round(s["share_all"])) == ("region", "south", 80, 20)
     assert any("80% of the failures are where region = south" in x for x in got["lines"])
     assert any("fails since the run of" in x and "1 run in a row" in x for x in got["lines"])
-    assert qe.cached(cid) == got
+    assert qe.cached(U, cid) == got
 
 
 def test_quarantine_moves_the_failing_rows_of_row_checks_aside(inc):
@@ -143,3 +148,56 @@ def test_quarantine_moves_the_failing_rows_of_row_checks_aside(inc):
     assert any('CREATE TABLE IF NOT EXISTS "lh"."s"."orders_quarantine"' in s and "WITH NO DATA" in s for s in sql)
     assert any(s.startswith('DELETE FROM "lh"."s"."orders" WHERE (TRUE) AND NOT coalesce(("customer_id" IS NOT NULL)') for s in sql)
 
+
+
+def test_an_explanation_is_shown_again_only_to_who_asked_under_the_same_rules(monkeypatch):
+    from types import SimpleNamespace
+    from app import quality, services as svc
+    db.init()
+    quality.init()
+    ann, bob = SimpleNamespace(sub="ann"), SimpleNamespace(sub="bob")
+    cid = 987654
+    db.x("delete from quality_results where check_id=?", cid)
+    first = db.x("insert into quality_results (check_id, at, ok) values (?,1,1)", cid)
+    monkeypatch.setattr(quality, "check", lambda c: {"project_id": "w", "catalog": "lh", "schema_name": "s", "table_name": "t", "kind": "sql", "columns": []})
+    async def nothing(*a):
+        return []
+    monkeypatch.setattr(qe.svc, "my_workspaces", nothing)
+    monkeypatch.setattr(qe, "_upstream", lambda *a: [])
+    monkeypatch.setattr(qe, "_downstream", nothing)
+    monkeypatch.setitem(svc.OPA_PUBLISHED, "sha", "rules-1")
+
+    async def describe(*a):
+        return []
+    monkeypatch.setattr(svc, "describe", describe)
+    got = asyncio.run(qe.explain(ann, "w", cid))
+    assert qe.cached(ann, cid) is got and qe.cached(bob, cid) is None
+    svc.OPA_PUBLISHED["sha"] = "rules-2"                                       # (a column taken away from somebody)
+    assert qe.cached(ann, cid) is None
+    asyncio.run(qe.explain(ann, "w", cid))
+    assert qe.cached(ann, cid)
+    assert db.x("insert into quality_results (check_id, at, ok) values (?,2,1)", cid) != first and qe.cached(ann, cid) is None
+
+
+def test_an_explanation_names_nothing_of_workspaces_the_person_isnt_in(monkeypatch):
+    import asyncio
+    from app import products
+    monkeypatch.setattr(qe.lakefiles, "project_of", lambda c: {"sales": "w1", "gone": None}.get(c, "w2"))
+    row = {"src_kind": "table", "via_kind": "notebook", "via": "shared/Sales/nb.ipynb", "last_seen": time.time(), "out_schema": "gold", "out_table": "t"}
+    monkeypatch.setattr(openlineage, "into", lambda *n: [{**row, "src": "sales.silver.a"}, {**row, "src": "secret.silver.b", "via": "shared/HR secret/nb.ipynb"},
+                                                   {**row, "src_kind": "files", "src": "secret/Files/layoffs.csv"}, {**row, "src": "gone.a.b"}])
+    monkeypatch.setattr(openlineage, "out_of", lambda *n: [{**row, "out_catalog": "sales"}, {**row, "out_catalog": "secret"}])
+    monkeypatch.setattr(products, "all_products", lambda: [{"name": n, "catalog": "sales", "tables": [{"schema": "gold", "table": "x"}]} for n in ("Seen", "Draft")])
+
+    async def powers(user, p):
+        return {"see": p["name"] == "Seen"}
+    monkeypatch.setattr(products, "powers", powers)
+    up = qe._upstream(("sales", "gold", "x"), {"w1"}, {"Sales"})
+    theirs = db.x("insert into pipelines (project_id, name, steps) values ('w2', 'pl_secret', '[]')")
+    with monkeypatch.context() as m:
+        m.setattr(openlineage, "into", lambda *n: [{**row, "src": "sales.silver.a", "via_kind": "pipeline", "via": f"{theirs}:nb_secret.ipynb"}])
+        assert "nb_secret" not in qe._upstream(("sales", "gold", "x"), {"w1"}, set())[0]
+    db.x("delete from pipelines where id=?", theirs)
+    down = asyncio.run(qe._downstream(None, ("sales", "gold", "x"), {"w1"}))
+    assert "sales.silver.a" in up[0] and "nb.ipynb" in up[0] and "secret" not in " ".join(up) and "layoffs" not in " ".join(up) and "that's gone" in up[3]
+    assert down == ["table sales.gold.t", "1 table in workspaces you're not in", "data product Seen"]

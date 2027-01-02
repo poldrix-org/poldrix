@@ -83,6 +83,9 @@ async def history_commit(request: Request, pid: str, sha: str, user: User = Depe
 @router.get("/w/{pid}/history/{sha}/diff", response_class=HTMLResponse)
 async def history_diff(request: Request, pid: str, sha: str, path: str, to: str = "before", user: User = Depends(current_user)):
     await _workspace(user, pid)
+    if path.startswith("reports/"):
+        from .report_page import _no_reader
+        await _no_reader(user, pid)
     if to == "now":
         await _writer(user, pid)
     hide = not (await nbstore.access(user, pid))[1]               # (viewers and readers: no step headers or webhooks)

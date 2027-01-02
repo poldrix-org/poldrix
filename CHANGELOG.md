@@ -3,6 +3,43 @@
 Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
 ([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
 
+## 2027.01.1 (2027-01-02): Use in Excel, wrong results and data access fixes
+
+Only fixes: no new features, and no new limits on what people run.
+
+**Fixed**
+
+- **Use in Excel / Power BI**: the Copy button works, and a semantic model's feed address (URL) is built as you tick measures and
+  fields (#15). The feed's `in` filter takes all its values.
+- **Connections**: an `INSERT` or `CREATE` on a Postgres connection no longer reports an error after it was done. MySQL copies keep to
+  the connection's time limit.
+- **Scripts and pipelines**: a failing statement in a batch is no longer hidden. A pipeline that hid one turns red.
+- **Reports**: a native chart no longer leaves out a filter or column without saying so; it shows an error instead.
+- **Tables and workspaces**: moving tables, deleting workspaces for good and backfills leave nothing behind, mix nothing up, and follow
+  the tables' contracts. Deleting a workspace ends its data product subscriptions.
+- **Write-backs**: never done twice, and never "done" while their pipeline still runs or after it failed.
+- The Status page's figures and the backup made before an upgrade.
+
+**Access to data: what you may notice**
+
+- **Write-backs**: whoever asked can't approve it. When its function or pipeline changed after the request, ask again. Viewers and readers
+  can't call a write-back's function themselves. Rows with fields that differ only in capitals are refused. Waiting requests of apps and
+  workspaces that are gone are removed.
+- **History**: only contributors and up can `git clone` a workspace's history. Readers don't get report definitions they can't open.
+- **Deployments** are refused for items that hold more than you may read in the source workspace.
+- **Runs**: viewers and readers see a summary of a failed run, without its details.
+- **Row rules and masks**: a rule that can't be worked out closes its own table only. A mask that no longer fits a column's type hides
+  the column.
+- **Private data policy**: also holds for AI tools' samples, previews and error messages, and for quality explanations.
+- **Linked Git repositories**: a file in `tables/` makes the table or view it's named after, and nothing else.
+- **Eventhouse**: statements that show or stop other workspaces' work are refused (such as `SHOW PROCESSLIST`, `SHOW JOBS`, `KILL`).
+
+## 2027.01.0 (2026-12-31): Native Reports
+
+Reports are made in Studio itself (existing Superset reports keep working), with governed write-backs, column lineage, drift monitors,
+verified restores and more. All of it, and what to do before you upgrade: the
+[release notes](https://github.com/poldrix-org/poldrix/releases/tag/2027.01.0).
+
 ## 2026.12.5 (2026-12-22): Evaluation certificate renewal ordering fix
 
 - **Evaluation certificate renewal (`./poldrix setup --try`)**: When renewing an expiring local evaluation certificate on a running installation, restart running services *before* running `deploy.py` so Traefik serves the renewed certificate before `tls-gate` verifies it (caught during live VM 151 renewal testing).

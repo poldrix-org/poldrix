@@ -257,8 +257,8 @@ def _sqlite(query: str, columns: list, rows: list, limit: int) -> tuple[list, li
     return [d[0] for d in cur.description], cur.fetchall()
 
 
-async def preview(user, pid: str, spec: dict, upto: int | None = None, df_id: int | None = None) -> dict:
-    """The rows after step `upto` (all: None), the columns, and the query."""
+async def preview(user, pid: str, spec: dict, upto: int | None = None, df_id: int | None = None, leaving=None) -> dict:
+    """The rows after step `upto` (all: None), the columns, and the query. leaving (async (sql)): before rows that leave the platform are read."""
     from . import filesql
     df.validate(spec)
     src_cols, src_sql, engine, sample = await source_columns(user, pid, spec, df_id)
@@ -271,6 +271,8 @@ async def preview(user, pid: str, spec: dict, upto: int | None = None, df_id: in
                            "(it stages it); the steps before it preview now.")
     query, cols = await _compile(user, spec, src_cols, src_sql, upto, pid, df_id)
     if engine == "trino":
+        if leaving:
+            await leaving(query)
         names, rows = await svc.run_sql(user, f"SELECT * FROM ({query}) AS p LIMIT {PREVIEW_ROWS}", limit=PREVIEW_ROWS)
     elif engine == "duckdb":
         lh = spec["source"]["lakehouse"]

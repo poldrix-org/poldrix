@@ -173,9 +173,25 @@ def _unmapped(data: bytes, lh_a, lh_b, m) -> list[str]:
     return [x for x in lh_a if x not in m and x not in lh_b and re.search(rf"(?<!\w){re.escape(x)}(?!\w)", text)]
 
 
+async def _may_take(user, source: dict, files: dict[str, bytes]):
+    """Deploying copies an item to where the person reads all of it: refused for what the source doesn't show them."""
+    if (await nbstore.access(user, source["pid"]))[1]:
+        return
+    from . import dataroles
+    reader = await dataroles.role_of(user, source["pid"]) == "reader"
+    for p, data in files.items():
+        if (reader and p.startswith("reports/")) or df.for_viewer(p, data) != df.for_viewer(p, data, hide=False):
+            raise Forbidden(f"{p} holds more than you may read in {source['name']}: somebody with contributor access there deploys it.")
+
+
 async def diff(user, did: int, i: int, path: str) -> list:
     c = await compare(user, did, i)
     hide = False
+    if path.startswith("reports/"):
+        from . import dataroles
+        for s in (c["source"], c["target"]):
+            if await dataroles.role_of(user, s["pid"]) == "reader":
+                raise Forbidden("Readers don't open a workspace's reports: ask an admin for the viewer role.")
     for s in (c["source"], c["target"]):                  # (a viewer or reader of either: no step headers or webhooks)
         hide = hide or not (await nbstore.access(user, s["pid"]))[1]
 
@@ -197,6 +213,7 @@ async def deploy(user, did: int, i: int, paths: list[str], remove: list[str] = (
     drop = [p for p in remove if p in rows and rows[p]["change"] == "removed"]
     if not take and not drop:
         raise ApiError("Pick at least one item that differs.")
+    await _may_take(user, c["source"], {p: c["new"][p] for p in take})
     lost = sorted({x for p in take for x in rows[p].get("unmapped") or []})
     if lost:
         raise ApiError(f"Say first which lakehouse of {b['name']} stands for {', '.join(lost)}.")

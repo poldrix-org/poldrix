@@ -206,3 +206,16 @@ def test_checks_on_the_view_itself_come_first(product):
     product("p2", "other.gold.margins", ("range", ["margin_pct"], {"min": 0, "max": 60}, 0, ROWS))
     product("p1", VIEW, (*EMPTY, 1, {}))
     assert dataline.of("p1", [VIEW], {"p1", "p2"})["bad"] == []
+
+
+NO_COUNT = {"in_scope": None, "passed": None, "text": "3 rows"}
+
+
+@pytest.mark.parametrize("kind,cols,params", [("sql", [], {"sql": "select secret_cost"}), ("rule", ["secret_cost"], {"condition": "secret_cost > 5"}),
+                                              ("drift", ["secret_cost"], {"share": 5})])
+def test_a_products_reader_gets_the_page_when_a_check_without_row_counts_fails(product, kind, cols, params):
+    """It was described as a rule with its own params: KeyError, and a server error on the report."""
+    product("p2", "other.gold.margins", (kind, cols, params, 0, NO_COUNT))
+    got = dataline.of("p1", [VIEW], {"p1"})
+    assert got["fail"] == 1 and got["lines"] == ["a rule is broken"] and got["plain"] == ["A rule the data should keep to is broken (Sales & orders)"]
+    assert "secret" not in json.dumps({k: v for k, v in got.items() if k != "problems"}).lower()

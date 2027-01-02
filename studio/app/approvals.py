@@ -117,6 +117,12 @@ async def may_answer(user, a: dict) -> str:
     if a.get("started_by") and user.username == a["started_by"]:
         return ("Somebody else answers: you started this run." if a.get("started_by") != a.get("editor") else
                 "Somebody else answers: you set this pipeline up last, so a run its schedule, trigger or another workspace starts counts as yours.")
+    from . import runs
+    tags = (runs.get(a["run_id"]) or {}).get("tags") or {}    # (whoever reran it since)
+    if user.username == tags.get("poldrix/app-viewer"):
+        return "Somebody else answers: you asked for this in an app."
+    if user.username == tags.get("poldrix/first-started-by"):
+        return "Somebody else answers: you started the run this one goes on from."
     approvers = json.loads(a["approvers"] or "[]") if a["approvers"] else []
     if approvers:
         mine = str((user.claims or {}).get("email") or "").strip().lower()

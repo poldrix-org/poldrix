@@ -694,7 +694,8 @@ def export_definition(dash_id: int) -> dict:
             settings["pages"] = pages_out
     if r["css"].strip():
         settings["css"] = r["css"].strip()
-    return {"charts": charts_out, "layout": layout, "settings": settings, "columns": {}}
+    # (without charts nothing in it tells that it's a native one: said)
+    return {"charts": charts_out, "layout": layout, "settings": settings, "columns": {}, **({} if charts_out else {"engine": "native"})}
 
 
 def apply_definition(user: User, pid: str, title: str, d: dict) -> int:
@@ -789,6 +790,16 @@ def _q(ident: str) -> str:
 _EXPR_HINT = "Subqueries and references to other tables aren't allowed in chart expressions; use a view or table instead."
 
 
+# what a text is made of up to the next string, name in quotes or comment, as Trino reads it
+_QUOTED = re.compile(r"""(?P<e>(?<!\w)[eE]')|'(?:[^']|'')*'|"(?:[^"]|"")*"|(?P<block>/\*.*?(?:\*/|\Z))|(?P<line>--[^\n]*)|(?P<dollar>\$\w*\$)""", re.S)
+
+
+def _reads_two_ways(s: str) -> bool:
+    """Whether the eventhouse could read it as something else than Trino (and the check below) does: comments within
+    comments or never closed, E'…' and $$…$$ strings, a line that ends with a bare carriage return."""
+    return any(m["e"] or m["dollar"] or (m["block"] and ("/*" in m["block"][2:] or not m["block"][2:].endswith("*/"))) or (m["line"] and "\r" in m["line"].rstrip("\r")) for m in _QUOTED.finditer(s))
+
+
 def _assert_safe_expr(expr: str, kind: str = "expression"):
     """M1: Validate SQL metric/dim/WHERE expressions via sqlglot AST so subqueries, (TABLE x),
     comment-injected FROM clauses, and multi-statements cannot bypass lineage/table scope."""
@@ -798,6 +809,8 @@ def _assert_safe_expr(expr: str, kind: str = "expression"):
         raise ApiError(f"Empty SQL {kind}.")
     if rpt.subquery_in({"sqlExpression": s}):
         raise ApiError(_EXPR_HINT)
+    if _reads_two_ways(s):
+        raise ApiError(f"This SQL {kind} has a comment within a comment, an E'…' or a $$…$$ string: write it without.")
     wrapper = f"SELECT 1 FROM __poldrix_t WHERE ({s})" if kind == "filter" else f"SELECT ({s}) FROM __poldrix_t"
     try:
         parsed = sqlglot.parse(wrapper, read="trino")
@@ -1102,7 +1115,7 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
         if not isinstance(f, dict):
             continue
         if (f.get("clause") or "WHERE").upper() != "WHERE":
-            continue
+            raise ApiError(f"a {str(f['clause']).upper()} filter isn't supported in a native chart: filter on a column, or chart a view that has the filter in it.")
         etype = (f.get("expressionType") or "").upper()
         if etype == "SQL" or (f.get("sqlExpression") and etype != "SIMPLE"):
             expr = str(f.get("sqlExpression") or "").strip()
@@ -1114,6 +1127,9 @@ def _compile_where(adhoc_filters: list | None, extra_filters: list | None, table
             subj = str(f.get("subject") or "").strip()
             op = str(f.get("operator") or "==").upper()
             comp = f.get("comparator")
+            if op == "TEMPORAL_RANGE" and str(comp or "").strip().lower() not in ("", "no filter"):
+                raise ApiError(f"the time range {comp!r} on {subj or 'a column'} isn't supported in a native chart: use a WHERE filter, such as "
+                               "order_date >= current_date - interval '30' day.")
             if not subj or op == "TEMPORAL_RANGE":
                 continue
             if op not in SIMPLE_OPS:
@@ -1668,7 +1684,7 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
         warn = await dlp.check_download_now(pid, res["sql"], lh, schema, sub=user.sub)
         if warn:
             from . import audit
-            audit.record(user, "download.warn", f"report:{dash_id}:chart:{chart_id}", warn)
+            audit.record(user.username, getattr(user, "sub", ""), "studio", "Downloaded unmasked private data", pid=pid, target=f"report {dash_id}", detail={"chart": chart_id, "why": warn})
     col_cfg = (chart.get("params") or {}).get("column_config") or {}
     keep_idxs = [i for i, col in enumerate(res["columns"]) if (col_cfg.get(col) or {}).get("visible") is not False]
     headers = [str((col_cfg.get(res["columns"][i]) or {}).get("label") or res["columns"][i]) for i in keep_idxs]
@@ -1739,6 +1755,10 @@ def _is_active_param(k: str, v: Any, params: dict | None = None) -> bool:
     if k == "time_compare" and isinstance(v, list) and all(str(x).strip().lower() in ("", "no comparison") for x in v):
         return False
     return True
+
+
+class NotConvertible(ApiError):
+    """A Superset report that would lose something, or show other numbers, as a native one."""
 
 
 def _validate_convertible(defn: dict) -> list[dict]:
@@ -1825,7 +1845,7 @@ def _validate_convertible(defn: dict) -> list[dict]:
             issues.append(f'dashboard filter "{nf.get("name") or ftype or "unknown"}" cannot be converted automatically')
 
     if issues:
-        raise ApiError("Cannot convert cleanly without losing fidelity: " + "; ".join(issues[:5]) + (" …" if len(issues) > 5 else ""))
+        raise NotConvertible("Cannot convert cleanly without losing fidelity: " + "; ".join(issues[:5]) + (" …" if len(issues) > 5 else ""))
     return converted_filters
 
 
@@ -1930,7 +1950,7 @@ async def validate_chart_query(user: User, pid: str, table_ref: str, viz_type: s
     dummy = {"viz_type": viz_type, "table_ref": table_ref, "params": params}
     res = await run_chart_query(user, pid, dummy)
     if res.get("error"):
-        return {"rows": 0, "sample": [], "error": res["error"]}
+        return {"rows": 0, "sample": [], "error": res["error"], "query": res.get("sql")}
     cols = res["columns"]
     sample = [dict(zip(cols, row)) for row in res["rows"][:5]]
-    return {"rows": res["rowcount"], "sample": sample, "error": None}
+    return {"rows": res["rowcount"], "sample": sample, "error": None, "query": res.get("sql")}

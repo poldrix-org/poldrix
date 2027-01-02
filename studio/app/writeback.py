@@ -13,7 +13,9 @@ somebody else approves first.
   There's no tool to approve.
 - **What was asked is what runs.** A request keeps a fingerprint of its action and target (the function's file, the
   pipeline's steps). Changed since: it can't be approved any more, only rejected and sent again.
-- A Studio that stops halfway leaves a request `running`; after STALE seconds it shows as `unclear`: it may have happened,
+- **A pipeline is done when its run is.** The request stays `running` while the run goes, also while it waits at an Approval
+  step and goes on as a new run; then it's `done`, or `failed`. A failed run rerun from where it stopped takes the request along.
+- A Studio that stops halfway leaves a function's request `running`; after STALE seconds it shows as `unclear`: it may have happened,
   so nothing repeats it by itself. Its approvers look at the source, then run it again or close it.
 """
 import hashlib
@@ -34,7 +36,7 @@ create table if not exists app_writeback_requests (id integer primary key autoin
   project_id text not null, action text not null, idempotency_key text not null, sha256 text not null, rows text not null,
   row_count integer not null, status text not null, fingerprint text not null, needs_other integer not null default 0, via text not null default 'app',
   note text not null default '', asked_by text not null, asked_sub text not null, asked_at real not null, by text, comment text, decided_at real,
-  started_at real, done_at real, result text, error text, unique (app_id, action, idempotency_key));
+  started_at real, done_at real, result text, error text, run_id text, unique (app_id, action, idempotency_key));
 create index if not exists app_writeback_requests_ws on app_writeback_requests (project_id, status);
 """
 KINDS = ("function", "pipeline")
@@ -52,6 +54,12 @@ STATUSES = ("waiting", "running", "done", "failed", "rejected", "unclear")
 def init():
     with db.conn() as c:
         c.executescript(SCHEMA)
+        if "run_id" not in {r[1] for r in c.execute("pragma table_info(app_writeback_requests)")}:       # (a table from before it)
+            c.execute("alter table app_writeback_requests add column run_id text")
+        c.execute("create index if not exists app_writeback_requests_run on app_writeback_requests (run_id)")
+        if c.execute("select 1 from sqlite_master where name='apps'").fetchone():
+            for t in ("app_writebacks", "app_writeback_requests"):       # (up to 2027.01.0, deleting a workspace for good left these)
+                c.execute(f"delete from {t} where app_id not in (select id from apps)")
 
 
 # ── the actions an app has ────────────────────────────────────────────────────────────────────────────────────────────
@@ -65,6 +73,15 @@ def _target(w: dict) -> tuple[dict, str, str]:
         return x, f"{x['name']}.{w['function']}", x["source"]
     p = pl.get(w["project_id"], w["target_id"])
     return p, p["name"], json.dumps([p["steps"], p.get("settings") or {}], sort_keys=True, default=str)
+
+
+async def not_directly(user, pid: str, item: dict, function: str):
+    """A function that an app's write-back calls: whoever can't change the workspace asks through the app, where their role,
+    the number of rows and the approval are checked. (Contributors can change the function itself: for them it stays callable.)"""
+    from . import nbstore
+    if db.q("select 1 from app_writebacks where project_id=? and kind='function' and target_id=? and function=?", pid, item["id"], function) \
+            and not (await nbstore.access(user, pid))[1]:
+        raise ApiError(f"{item['name']}.{function} writes back for an app: ask for it in the app, not by calling it.")
 
 
 def _takes(kind: str, target: dict, function: str) -> set[str]:
@@ -192,6 +209,12 @@ def forget_app(app_id: int):
     db.x("delete from app_writeback_requests where app_id=?", app_id)
 
 
+def forget_workspace(pid: str):
+    """Deleted for good: the requests hold rows people sent, and who sent them."""
+    db.x("delete from app_writebacks where project_id=?", pid)
+    db.x("delete from app_writeback_requests where project_id=?", pid)
+
+
 def forget_target(kind: str, target_id: int):
     for w in db.q("select id from app_writebacks where kind=? and target_id=?", kind, target_id):
         db.x("delete from app_writebacks where id=?", w["id"])
@@ -207,6 +230,8 @@ def _rows(rows, w: dict) -> str:
     for i, r in enumerate(rows, 1):
         if not isinstance(r, dict):
             raise ApiError(f"Row {i} isn't an object of field names and values.")
+        if len({str(k).strip().casefold() for k in r}) != len(r):
+            raise ApiError(f"Row {i} has two fields whose names differ only in capitals or spaces: whoever approves it couldn't tell them apart.")
         for f in json.loads(w["fields"]):
             if r.get(f) is None or (isinstance(r[f], str) and not r[f].strip()):
                 raise ApiError(f"Row {i} has no {f}.")
@@ -220,11 +245,127 @@ def _rows(rows, w: dict) -> str:
 
 
 def _fresh(r: dict) -> dict:
+    if r["status"] == "running" and not r["run_id"]:
+        r = _adopt(r)
+    if r["status"] == "running" and r["run_id"]:
+        return _follow(r)
     if r["status"] == "running" and time.time() - (r["started_at"] or 0) > STALE:
         why = "Studio stopped while this ran: it may or may not have happened. Look at the source system first."
         db.claim("update app_writeback_requests set status='unclear', error=? where id=? and status='running' and started_at=?", why, r["id"], r["started_at"])
         return db.q("select * from app_writeback_requests where id=?", r["id"])[0]
     return r
+
+
+def _adopt(r: dict) -> dict:
+    """A request whose run was queued but not noted with it (the database was busy, Studio stopped): found by its tag."""
+    got = db.q("select id from runs where workspace_id=? and created>=? and json_extract(tags, '$.\"poldrix/writeback\"')=? order by created desc limit 1",
+               r["project_id"], r["started_at"], str(r["id"])) if r["started_at"] else []
+    if got:
+        _note(r["id"], got[0]["id"])
+        return db.q("select * from app_writeback_requests where id=?", r["id"])[0]
+    return r
+
+
+def _note(rid: int, run_id: str, target: str = ""):
+    """The run a request waits for now."""
+    was = db.q("select result from app_writeback_requests where id=?", rid)
+    result = {**json.loads((was[0]["result"] if was else None) or "{}"), **({"target": target} if target else {}), "run_id": run_id}
+    db.x("update app_writeback_requests set run_id=?, result=?, error=null, done_at=null where id=? and status='running'", run_id, json.dumps(result), rid)
+
+
+def _follow(r: dict) -> dict:
+    """A pipeline's request, as its run is now: running until the run ended (not when it paused for an answer), then done or
+    failed; unclear when steps failed and the run went on (the one that writes may be among them)."""
+    from . import approvals, audit, pipelines as pl, runs
+    rid, run_id = r["id"], r["run_id"]
+    for _ in range(50):                                        # (a run may pause, and go on as a new one, more than once)
+        run = runs.get(run_id)
+        paused = approvals.paused_runs([run_id]).get(run_id) if run and run["status"] in runs.ENDED else None
+        if paused != "CONTINUED" or not (new := approvals.went_on(run_id)):
+            break
+        run_id = new
+    if run_id != r["run_id"]:
+        _note(rid, run_id)
+    if (run and run["status"] not in runs.ENDED) or paused in ("WAITING", "CONTINUED"):
+        return db.q("select * from app_writeback_requests where id=?", rid)[0]
+    if run is None:
+        status, why = "unclear", "Studio no longer knows the pipeline's run: it may or may not have happened. Look at the source system first."
+    elif run["status"] == "SUCCESS" and (n := pl.handled([run_id]).get(run_id)):
+        status, why = "unclear", (f"The pipeline went on after {n} of its steps failed: it may or may not have been written back. "
+                                  "Look at the run and the source system first.")
+    elif run["status"] == "SUCCESS":
+        status, why = "done", None
+    else:
+        status = "failed"
+        why = "The pipeline's run was canceled." if "CANCELED" in (run["status"], paused) else \
+            f"The pipeline's run failed: {pl.error_summary(run_id) or 'see the run'}"      # (who asked may be a viewer: no more than they read there)
+    if db.claim("update app_writeback_requests set status=?, error=?, done_at=? where id=? and status='running' and run_id=?",
+                status, why, time.time(), rid, run_id) and status != "unclear":
+        app = db.q("select name from apps where id=?", r["app_id"])
+        audit.record(r["asked_by"], r["asked_sub"], "app", "Wrote back from an app", r["project_id"], app[0]["name"] if app else "", ok=status == "done",
+                     detail={"action": r["action"], "request": rid, "rows": r["row_count"], "asked_by": r["asked_by"], "key": r["idempotency_key"],
+                             "run": run_id, **({"error": why[:200]} if why else {})})
+    return db.q("select * from app_writeback_requests where id=?", rid)[0]
+
+
+def _did_nothing_since(last: str, run_id: str) -> bool:
+    """Whether the request's last run is a rerun of this one that never started (canceled in the queue): it can't be rerun
+    itself, so this one may be once more. One that started may have written, also when it says nothing of it."""
+    from . import runs
+    for _ in range(50):
+        if last == run_id:
+            return True
+        run = runs.get(last)
+        if not run or run["status"] not in runs.ENDED or run["started"] or db.q("select 1 from run_records where run_id=?", last):
+            return False
+        last = run["tags"].get("poldrix/continues") or ""
+    return False
+
+
+def take_up(run_id: str) -> int:
+    """Before a failed run is run again from where it broke: its request (0: it has none) goes along, and can't be sent
+    again meanwhile. Refused when the request went on without this run: the rows would be written twice."""
+    from . import runs
+    run = runs.get(run_id)
+    tag = str((run["tags"] if run else {}).get("poldrix/writeback") or "")
+    got = db.q("select * from app_writeback_requests where id=?", int(tag)) if tag.isdigit() else []
+    if not got:
+        return 0
+    r = _fresh(got[0])
+    if r["status"] == "done" and not r["run_id"]:              # (asked up to 2027.01.0: done meant started)
+        return 0
+    if r["decided_at"]:                                       # (somebody said yes to what it did then)
+        w = db.q("select * from app_writebacks where id=?", r["writeback_id"])
+        if not w or _fingerprint(w[0], _target(w[0])[2]) != r["fingerprint"]:
+            raise ApiError("What this write-back does was changed after it was approved: ask for it again in the app, so that somebody looks at it again.")
+    if r["status"] == "failed" and r["run_id"] and _did_nothing_since(r["run_id"], run_id):
+        db.claim("update app_writeback_requests set run_id=? where id=? and status='failed' and run_id=?", run_id, r["id"], r["run_id"])
+        r = get(r["project_id"], r["id"])
+    if r["run_id"] == run_id and db.claim("update app_writeback_requests set status='running', run_id=null, started_at=?, error=null, done_at=null "
+                                          "where id=? and status='failed' and run_id=?", time.time(), r["id"], run_id):
+        return r["id"]
+    raise ApiError(f"This run was for a write-back of an app that went on without it (request {r['id']}: {get(r['project_id'], r['id'])['status']}): "
+                   "running it again could write the same rows twice. See the app's write-backs.")
+
+
+def put_back(rid: int, run_id: str, why: str):
+    """The run that would go on wasn't started: the request is as it was."""
+    db.x("update app_writeback_requests set status='failed', run_id=?, error=?, done_at=? where id=? and status='running' and run_id is null",
+         run_id, why[:500], time.time(), rid)
+
+
+def goes_on(rid: int, new: str):
+    """The request goes along with the new run. The run is queued: nothing here may look as if it wasn't (_adopt finds it)."""
+    try:
+        _note(rid, new)
+    except Exception as e:                                     # noqa: BLE001
+        print(f"studio: write-back {rid}: run {new} not noted yet: {e!r}", flush=True)
+
+
+def run_ended(run_id: str):
+    """A run ended (runs.py): the request it was for says how."""
+    for r in db.q("select * from app_writeback_requests where run_id=? and status='running'", run_id):
+        _follow(r)
 
 
 def _answer(r: dict) -> dict:
@@ -268,7 +409,7 @@ async def submit(user, role: str, pid: str, app_id: int, action: str, rows, idem
     values = (w["id"], status, print_, w["approval"], via, str(note or "").strip()[:500], user.username, user.sub, now, started)
     if before:                                                 # (it failed: the same change once more, asked again when it needs a yes)
         if not db.claim("update app_writeback_requests set writeback_id=?, status=?, fingerprint=?, needs_other=?, via=?, note=?, asked_by=?, asked_sub=?, "
-                        "asked_at=?, started_at=?, by=null, comment=null, decided_at=null, done_at=null, result=null, error=null where id=? and status='failed'",
+                        "asked_at=?, started_at=?, by=null, comment=null, decided_at=null, done_at=null, result=null, error=null, run_id=null where id=? and status='failed'",
                         *values, before[0]["id"]):
             return {**_answer(get(pid, before[0]["id"])), "repeated": True}
         rid = before[0]["id"]
@@ -326,7 +467,6 @@ async def _run(user, w: dict, r: dict) -> dict:
         else:
             run = await pl.launch(t, None, give, trigger="app", by=f"{r['asked_by']} in {app['name']}"[:200],
                                   tags={"poldrix/from-app": str(app["id"]), "poldrix/app-viewer": r["asked_by"], "poldrix/writeback": str(r["id"])})
-            result = {"target": target, "run_id": run}
     except Exception as e:                                     # noqa: BLE001  (whatever it was, the request says so)
         why = str(e)[:500] or type(e).__name__
         db.x("update app_writeback_requests set status='failed', error=?, done_at=? where id=? and status='running'", why, time.time(), r["id"])
@@ -335,13 +475,20 @@ async def _run(user, w: dict, r: dict) -> dict:
         if isinstance(e, ApiError):
             return _answer(get(r["project_id"], r["id"]))
         raise
+    if w["kind"] == "pipeline":                                # (queued, not done: the run says how it ended, _follow)
+        try:
+            _note(r["id"], run, target)
+        except Exception as e:                                 # noqa: BLE001 — (it runs: never "failed"; _adopt finds it)
+            print(f"studio: write-back {r['id']}: run {run} not noted yet: {e!r}", flush=True)
+        audit.record(user.username, user.sub, "app", "Started a pipeline to write back from an app", r["project_id"], app["name"],
+                     detail={"action": w["name"], "request": r["id"], "rows": r["row_count"], "asked_by": r["asked_by"], "key": r["idempotency_key"], "run": run})
+        return _answer(get(r["project_id"], r["id"]))
     text = json.dumps(result, default=str)
     if len(text) > MAX_RESULT:
         text = json.dumps({"target": target, "note": "The answer is too long to keep."})
     db.x("update app_writeback_requests set status='done', result=?, error=null, done_at=? where id=?", text, time.time(), r["id"])
     audit.record(user.username, user.sub, "app", "Wrote back from an app", r["project_id"], app["name"],
-                 detail={"action": w["name"], "request": r["id"], "rows": r["row_count"], "asked_by": r["asked_by"], "key": r["idempotency_key"],
-                         **({"run": result["run_id"]} if "run_id" in result else {})})
+                 detail={"action": w["name"], "request": r["id"], "rows": r["row_count"], "asked_by": r["asked_by"], "key": r["idempotency_key"]})
     return _answer(get(r["project_id"], r["id"]))
 
 
@@ -397,7 +544,7 @@ async def answer(user, role: str, pid: str, rid: int, yes: bool, comment: str = 
         raise ApiError("This write-back was removed: it can only be rejected.")
     if _fingerprint(w, _target(w)[2]) != r["fingerprint"]:
         raise ApiError("What this write-back does was changed after it was asked: reject it, and let it be asked again.")
-    if not db.claim("update app_writeback_requests set status='running', by=?, comment=?, decided_at=?, started_at=?, error=null where id=? and status=?",
+    if not db.claim("update app_writeback_requests set status='running', by=?, comment=?, decided_at=?, started_at=?, error=null, result=null, run_id=null where id=? and status=?",
                     user.username, comment, now, now, r["id"], was):
         raise ApiError("Somebody else just answered it.")
     audit.record(user.username, user.sub, "studio", "Approved a write-back", pid=pid, target=apps.get(pid, r["app_id"])["name"],

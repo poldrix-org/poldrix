@@ -221,7 +221,7 @@ class Superset:
         r = await self.call("GET", f"/api/v1/chart/{chart_id}/data/", params={"format": "json", "type": "full"})
         res = (r or {}).get("result") or [{}]
         return {"rows": res[0].get("rowcount"), "sample": (res[0].get("data") or [])[:5],
-                "error": res[0].get("error")}
+                "error": res[0].get("error"), "query": res[0].get("query")}
 
     async def delete(self, kind: str, obj_id: int):
         await self.call("DELETE", f"/api/v1/{kind}/{obj_id}")

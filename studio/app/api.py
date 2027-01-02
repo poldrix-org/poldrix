@@ -142,10 +142,11 @@ async def workspace_functions(pid: str, user: User = Depends(bearer_user)):
 @router.post("/workspaces/{pid}/functions/{name}/{function}")
 async def call_function(pid: str, name: str, function: str, body: dict, user: User = Depends(bearer_user)):
     """A call of a user data function, as the caller: {"result", "log", "ms"} or {"error", …}."""
-    from . import audit, udf
+    from . import audit, udf, writeback
     await _workspace(user, pid)
     try:
-        out = await udf.run(user, pid, udf.find(pid, name), function, body.get("parameters"), "pipeline" if body.get("via") == "pipeline" else "notebook")
+        await writeback.not_directly(user, pid, x := udf.find(pid, name), function)
+        out = await udf.run(user, pid, x, function, body.get("parameters"), "pipeline" if body.get("via") == "pipeline" else "notebook")
     except ApiError as e:
         raise HTTPException(400, str(e))
     if "error" in out:
@@ -296,11 +297,12 @@ async def connection_request(pid: str, name: str, body: dict, user: User = Depen
 async def call_function_at_address(pid: str, item: str, function: str, body: dict | None = None, user: User = Depends(bearer_user)):
     """A user data function's own address (Fabric: a function's public URL): its arguments as a JSON object, an access token;
     as the caller, who must see the workspace (readers too: what it reads is checked as them)."""
-    from . import udf
+    from . import udf, writeback
     if not (await nbstore.access(user, pid))[0]:
         raise HTTPException(404, "no such workspace")
     try:
         x = udf.find(pid, item)
+        await writeback.not_directly(user, pid, x, function)
         out = await udf.run(user, pid, x, function, body if body is not None else {}, "api")
     except ApiError as e:
         raise HTTPException(400, str(e))

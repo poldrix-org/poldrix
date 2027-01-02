@@ -41,7 +41,9 @@ create table if not exists handovers (id integer primary key autoincrement, at r
 BY = "hand-over"
 # Studio's records keyed by a table's (catalog, schema_name, table_name); those with a project_id move workspace too
 KEYED = ("table_contracts", "table_columns", "private_scans", "private_columns", "table_maintenance", "storage_tables", "schema_changes",
-         "table_restores")
+         "table_restores", "private_json_paths", "private_schema_seen")
+# … and those of its snapshots (month locks are tags, branches are branches of the Iceberg table): only a renamed table keeps them
+KEYED_RENAMED = ("period_locks", "iceberg_branches")
 KEYED_PID = ("table_security", "quality_tables")
 # … and by ref 'table:<catalog>.<schema>.<table>' with a project_id
 REFS = ("asset_info", "column_info", "cert_requests", "item_marks", "doc_drafts")
@@ -379,9 +381,9 @@ def shown(p: dict) -> dict:
     return {k: v for k, v in p.items() if not k.startswith("_")}
 
 
-def _rekey(old: tuple[str, str, str], new: tuple[str, str, str], dst_pid: str):
-    """Studio's records of a table, to its new name (and workspace)."""
-    for t in KEYED + KEYED_PID:
+def _rekey(old: tuple[str, str, str], new: tuple[str, str, str], dst_pid: str, renamed: bool = False):
+    """Studio's records of a table, to its new name (and workspace). renamed: it's the same Iceberg table, not a copy."""
+    for t in KEYED + KEYED_PID + (KEYED_RENAMED if renamed else ()):
         try:
             if db.q(f"select 1 from {t} where catalog=? and schema_name=? and table_name=? limit 1", *old):
                 db.x(f"delete from {t} where catalog=? and schema_name=? and table_name=?", *new)   # (made with the new table: the moved record wins)

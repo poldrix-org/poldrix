@@ -218,10 +218,10 @@ def named(sql: str, mine: list[str]) -> set[str]:
         if len(n) == 3 and n[0] not in mine:
             out.add(n[0])
     every = {r["catalog"] for r in db.q("select catalog from lakehouses")} | {"system", "jmx"}
-    for m in re.finditer(rf"{_ID}(?:\s*\.\s*{_ID}){{2,}}", code):
-        n = _names(m[0])[0]
-        if n in every and n not in mine:
-            out.add(n)
+    for m in re.finditer(rf"{_ID}(?:\s*\.\s*{_ID})*", code):     # (every name, short ones too: so a quote that opens is never taken for one that closes)
+        n = _names(m[0])
+        if len(n) > 2 and n[0] in every and n[0] not in mine:
+            out.add(n[0])
     return out
 
 

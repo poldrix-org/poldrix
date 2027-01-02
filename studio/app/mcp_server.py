@@ -2569,10 +2569,13 @@ async def run_table_backfill(lakehouse: str, schema: str, table: str, sql_templa
 
 @tool("reads")
 async def list_backfill_runs(workspace: str, limit: int = 20) -> dict:
-    """List recent partition-aware table backfill runs for a workspace."""
+    """List recent partition-aware table backfill runs for a workspace (detail, the SQL and errors per window: contributors)."""
     from . import tablebranch
     w = await _ws(workspace)
-    return {"runs": tablebranch.list_backfills(w["project-id"], limit)}
+    runs_ = tablebranch.list_backfills(w["project-id"], limit)
+    if not (await nbstore.access(me(), w["project-id"]))[1]:
+        runs_ = [{k: v for k, v in r.items() if k != "detail"} for r in runs_]
+    return {"runs": runs_}
 
 
 @tool("reads")
@@ -2603,9 +2606,12 @@ async def unlock_period_snapshot(lakehouse: str, schema: str, table: str, tag: s
 async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: str, key_columns: list[str], measure_column: str, group_by: str = "", compare_to: str = "", limit: int = 10) -> dict:
     """'Why Did History Move?' variance diff: compare a Period Lock tag against current main (or another tag/snapshot), decomposing movement into added/backdated rows, deleted rows, attribute/territory remaps, value restatements, and schema changes. key_columns must name one row each. Counts and totals are of every difference; limit: how many examples of each kind."""
     from . import history
-    await _lh(lakehouse)
-    return await history.variance_diff(me(), lakehouse, schema, table, tag, key_columns, measure_column,
-                                       group_by=group_by, compare_to=compare_to or None, limit=limit)
+    pid = await _lh(lakehouse)
+    shown = ", ".join(history._col_ident(c) for c in dict.fromkeys([*key_columns, measure_column, *([group_by] if group_by else [])]))
+    warned = await _leaves(pid, f"SELECT {shown} FROM {'.'.join(history._col_ident(x) for x in (lakehouse, schema, table))}", lakehouse)      # (the examples' values)
+    out = await history.variance_diff(me(), lakehouse, schema, table, tag, key_columns, measure_column,
+                                      group_by=group_by, compare_to=compare_to or None, limit=limit)
+    return {**out, **({"warning": warned} if warned else {})}
 
 
 @tool("reads")
@@ -2846,10 +2852,12 @@ async def explain_quality_failure(lakehouse: str, check_id: int) -> dict:
     """Why a quality check fails: since which run, where the failures concentrate (values of the table's grouping columns,
     read as you), what writes the table (lineage) and how its sources' checks do, and what's downstream (tables, data
     products)."""
-    from . import qualityexplain
+    from . import dlp, qualityexplain
     pid = await _lh(lakehouse)
     try:
-        return await qualityexplain.explain(me(), pid, check_id)
+        async def leaving(sql, catalog):                  # (values leaving the platform: the private data policy)
+            return await dlp.check_download_now(pid, sql, catalog, svc.DEFAULT_SCHEMA, sub=me().sub)
+        return await qualityexplain.explain(me(), pid, check_id, leaving=leaving)
     except ApiError as e:
         raise ToolError(str(e)) from None
 
@@ -5210,6 +5218,8 @@ async def history_commit(workspace: str, commit: str, path: str = "") -> dict:
     w = await _ws(workspace)
     if not path:
         return {"changed": await localgit.changed(w["project-id"], commit)}
+    if path.startswith("reports/"):
+        await _no_reader(w["project-id"])
     hide = not (await nbstore.access(me(), w["project-id"]))[1]          # (viewers and readers: no step headers or webhooks)
     d = await localgit.read(w["project-id"], commit, path, hide=hide)
     return {"path": path, "diff": "\n".join(f"{k}{t}" for k, t in await localgit.diff(w["project-id"], commit, path, hide=hide)),
@@ -5231,19 +5241,52 @@ async def restore_from_history(workspace: str, commit: str, paths: list[str]) ->
     return {"log": await localgit.restore(me(), w["project-id"], w["project-name"], commit, paths)}
 
 
+KEPT_BACK = "its message may hold private values, which the private data policy keeps on the platform: try it in Studio"
+
+
+async def _why_not(pid: str, check: dict, table_ref: str, live: bool) -> str:
+    """Why a chart's query failed. An engine's message can quote values of the data (a cast that failed, fail(…)): the policy is asked as for rows."""
+    probe = {"sample": [1], "query": check.get("query")}
+    await _sample_leaves(pid, probe, table_ref, live)
+    return rpt.chart_error(str(check["error"])) if probe["sample"] else KEPT_BACK
+
+
+async def _sample_leaves(pid: str, check: dict, table_ref: str, live: bool):
+    """A chart's first rows, in the answer only when the private data policy lets them leave the platform (the chart is kept either way)."""
+    query = check.pop("query", None)
+    if live or not check.get("sample"):
+        return
+    catalog = table_ref.split(".")[0].strip('"')
+    try:
+        if warned := await _leaves(pid, query or "SELECT * FROM " + ".".join(f'"{x}"' for x in table_ref.replace('"', "").split(".")), catalog):
+            check["warning"] = warned
+    except ApiError as e:
+        check["sample"], check["sample_withheld"] = [], str(e)
+
+
+async def _leaves(pid: str, sql: str, catalog: str) -> str:
+    """Values leaving the platform: the private data policy's warning, in the audit log too; ApiError when it refuses."""
+    from . import dlp
+    warned = await dlp.check_download_now(pid, sql, catalog, svc.DEFAULT_SCHEMA, sub=me().sub)
+    if warned:
+        audit.record(me().username, me().sub, "mcp", "Read unmasked private data", pid=pid, detail={"why": warned[:500]})
+    return warned
+
+
 @tool("reads")
 async def find_anomalies(lakehouse: str, table: str, time: str = "", grain: str = "day", agg: str = "count", measure: str = "", group: str = "", sense: str = "normal", season: str = "") -> dict:
     """Moments of a table (schema.table) far from how it was before: agg (count, sum, avg, min, max) of measure per grain (hour, day, week, month) of a time column, for each
     value of group when given. sense: low, normal, high. season: week (same day of the week, grain day) or day (same hour, grain hour). Also the SQL; create_alert takes alert_sql."""
     from . import anomalies
     schema, _, t = table.partition(".")
-    await _lh(lakehouse)
+    pid = await _lh(lakehouse)
     try:
         d = anomalies.clean({"time": time, "grain": grain, "agg": agg, "measure": measure, "group": group, "sense": sense, "season": season}, await svc.describe(me(), lakehouse, schema, t))
+        warned = await _leaves(pid, anomalies.sql(lakehouse, schema, t, d, "bad"), lakehouse)
         r = await anomalies.look(me(), lakehouse, schema, t, d)
     except ApiError as e:
         raise ToolError(str(e)) from None
-    return {"unusual": r["bad"][:100], "moments": r["moments"], "sql": anomalies.sql(lakehouse, schema, t, d, "bad"), "alert_sql": anomalies.sql(lakehouse, schema, t, d, "last")}
+    return {**({"warning": warned} if warned else {}), "unusual": r["bad"][:100], "moments": r["moments"], "sql": anomalies.sql(lakehouse, schema, t, d, "bad"), "alert_sql": anomalies.sql(lakehouse, schema, t, d, "last")}
 
 
 @tool("adds")
@@ -5635,7 +5678,7 @@ async def submit_app_writeback(workspace: str, app: str, name: str, rows: list[d
 @tool("reads")
 async def list_app_writeback_requests(workspace: str, app: str = "", status: str = "") -> dict:
     """Write-backs asked for in a workspace, newest first: your own, those you may answer (in Studio), all for an admin.
-    status: waiting, running, done, failed, rejected or unclear (Studio stopped halfway: look at the source system)."""
+    status: waiting, running (a pipeline: until its run ends), done, failed, rejected or unclear (Studio stopped halfway, or the pipeline went on after a failed step: look at the source system)."""
     from . import apps, writeback
     w = await _ws(workspace)
     pid = w["project-id"]
@@ -5856,7 +5899,9 @@ async def save_functions(workspace: str, name: str, source: str) -> dict:
 async def run_function(workspace: str, name: str, function: str, parameters: dict | None = None) -> dict:
     """Call a user data function as you: {"result" or "error", "log", "ms"}."""
     w = await _ws(workspace)
-    return await udf.run(me(), w["project-id"], udf.find(w["project-id"], name), function, parameters, "mcp")
+    from . import writeback
+    await writeback.not_directly(me(), w["project-id"], x := udf.find(w["project-id"], name), function)
+    return await udf.run(me(), w["project-id"], x, function, parameters, "mcp")
 
 
 @tool("destroys")
@@ -5966,7 +6011,15 @@ Filters: "adhoc_filters": [{"expressionType": "SIMPLE", "subject": "<col>", "ope
 Cross-filter opt-out: "ignore_cross_filters": true, "ignore_slicers": true. No subqueries in filters or metrics."""
 
 
+async def _no_reader(pid: str):
+    """Readers don't open the workspace's reports, here as in Studio (web/report_page.py)."""
+    from . import dataroles
+    if await dataroles.role_of(me(), pid) == "reader":
+        raise ToolError("readers don't open the workspace's reports: ask an admin for the viewer role")
+
+
 async def _report(pid: str, report: str | int) -> dict:
+    await _no_reader(pid)
     linked = rpt.linked(pid)
     for r in linked:
         if str(r["dashboard_id"]) == str(report) or r["title"].lower() == str(report).strip().lower():
@@ -5979,6 +6032,7 @@ async def list_reports(workspace: str) -> dict:
     """Reports of a workspace, with their charts."""
     from . import nativereports as nr
     w = await _ws(workspace)
+    await _no_reader(w["project-id"])
     linked = rpt.linked(w["project-id"])
     has_superset = any(not nr.is_native(r["dashboard_id"]) for r in linked)
     out = []
@@ -6090,7 +6144,8 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
         if not is_md:
             check = await nr.validate_chart_query(me(), w["project-id"], table_ref, viz_type, params)
             if check.get("error"):
-                raise ToolError(f"not added: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+                raise ToolError(f"not added: the chart's query failed: {await _why_not(w['project-id'], check, table_ref, live)}")
+            await _sample_leaves(w["project-id"], check, table_ref, live)
         else:
             check = {"rows": 0, "sample": [], "error": None}
         chart_id = nr.create_chart(r["dashboard_id"], name, viz_type, table_ref, params)
@@ -6115,7 +6170,8 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
             raise
         if check.get("error"):         # (a chart that can't run isn't left on the report: not added, and why)
             await sc.delete("chart", chart_id)
-            raise ToolError(f"not added: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+            raise ToolError(f"not added: the chart's query failed: {await _why_not(w['project-id'], check, f'{lakehouse}.{schema}.{table}', live)}")
+        await _sample_leaves(w["project-id"], check, f"{lakehouse}.{schema}.{table}", live)
         try:                           # next to the other charts, not a row of its own
             await sc.place_charts(r["dashboard_id"])
         except ApiError:
@@ -6143,7 +6199,9 @@ async def update_chart(workspace: str, report: str | int, chart_id: int, name: s
     if new_viz not in ("markdown", "note") and cur["table_ref"]:
         check = await nr.validate_chart_query(me(), w["project-id"], cur["table_ref"], new_viz, new_params)
         if check.get("error"):
-            raise ToolError(f"not updated: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+            raise ToolError("not updated: the chart's query failed: "
+                            + await _why_not(w["project-id"], check, cur["table_ref"], cur["table_ref"].startswith(f"{rpt.LIVE}.")))
+        await _sample_leaves(w["project-id"], check, cur["table_ref"], cur["table_ref"].startswith(f"{rpt.LIVE}."))
     else:
         check = {"rows": 0, "sample": [], "error": None}
     updated = nr.update_chart(r["dashboard_id"], chart_id, name=name.strip() or None, viz_type=new_viz, params=new_params)
@@ -6656,10 +6714,14 @@ async def preview_dataflow(workspace: str, spec: dict, upto: int = -1, id: int =
     if not (spec.get("destination") or {}).get("table"):
         spec = {**spec, "destination": {**(spec.get("destination") or {}), "table": "dataflow_preview.x"}}
     try:
-        out = await dataflows.preview(me(), w["project-id"], spec, None if upto < 0 else upto, id or None)
+        lh, warned = (spec.get("source") or {}).get("lakehouse") or "", []
+
+        async def leaving(sql):                           # (rows leaving the platform: the private data policy)
+            warned.append(await _leaves(w["project-id"], sql, lh))
+        out = await dataflows.preview(me(), w["project-id"], spec, None if upto < 0 else upto, id or None, leaving=leaving)
     except ApiError as e:
         raise ToolError(str(e)) from None
-    return {**out, "rows": out["rows"][:50]}
+    return {**out, "rows": out["rows"][:50], **({"warning": warned[0]} if any(warned) else {})}
 
 
 @tool("destroys")

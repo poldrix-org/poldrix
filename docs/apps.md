@@ -44,14 +44,19 @@ database itself: that stays in a function or pipeline of the team that owns the 
   refused. A failed one can be sent again. A function can take `idempotency_key` too, and should skip a key it already handled: one
   that fails halfway may have written some rows.
 - **Changed since**: when the function's file, the pipeline's steps or the write-back changed after somebody asked, it can only be rejected.
+  A failed run of something approved can't be continued after such a change either: ask again.
+- **Only through the app**: viewers and readers can't call a write-back's function themselves (`run_function`, its address). Contributors
+  can, as they can change it: the approval is a check on who uses the app, not on the team that builds the function.
 - **AI assistants** can ask (`submit_app_writeback`), never approve. What they ask always waits for a person in Studio, also where the
   app's button works at once; then the person whose token it was may confirm it.
-- **Unclear**: Studio stopped while it ran. Look at the source system, then run it again or close it.
+- **Running**: a pipeline's write-back is `running` until its run ends (also while the run waits at an Approval step), then `done` or
+  `failed`. A function's answer comes at once.
+- **Unclear**: Studio stopped while it ran, or the pipeline went on after a step failed. Look at the source system, then run it again or close it.
 
 ```python
 if st.button("Approve selected"):
     r = poldrix_app.writeback("approve_invoices", rows, f"invoices-{batch_id}", note="Checked against the PO")
-    st.info({"waiting": "Sent for approval.", "done": "Written back."}.get(r["status"], r.get("error")))
+    st.info({"waiting": "Sent for approval.", "running": "The pipeline is writing it back.", "done": "Written back."}.get(r["status"], r.get("error")))
 ```
 
 ## Building an app

@@ -39,8 +39,9 @@ def test_zero_copy_branch_lifecycle_diff_and_breaking_merge_guard(tb_env, monkey
     async def fake_describe(user, c, s, t):
         return cur_schema[0]
     async def fake_sql(user, sql, catalog=None, limit=None, **kw):
-        if "$refs" in sql and "IN (" in sql:
-            return ["name", "snapshot_id"], [("main", 1001), ("feat/pricing-v2", 2002)]
+        if "$refs" in sql:
+            made = len(tb_env["created"]) > len(tb_env["dropped"])
+            return ["name", "snapshot_id"], [("main", 1001, "BRANCH"), *([("feat/pricing-v2", 2002, "BRANCH")] if made else [])]
         if "$refs" in sql:
             return ["snapshot_id"], [(1001,)]
         if "FOR VERSION AS OF 1001" in sql:
@@ -198,6 +199,10 @@ def test_backfill_pauses_and_restores_schedules_and_mcp_tools(tb_env, monkeypatc
         return {"project-id": "w-de", "project-name": name}
     monkeypatch.setattr(ms, "_lh", _lh)
     monkeypatch.setattr(ms, "_ws", _ws)
+
+    async def access(user, pid):
+        return True, True
+    monkeypatch.setattr(ms.nbstore, "access", access)
     assert len(run(ms.list_backfill_runs("DE"))["runs"]) == 3
     assert run(ms.list_table_branches("lh")) == {"branches": []}
 
@@ -314,3 +319,74 @@ def test_merge_is_refused_when_main_is_written_during_it_or_since_the_comparison
     with pytest.raises(ApiError, match="changed since"):
         tb._fast_forward(cat.load_table("s.t"), "feat", *heads)
     assert _ids(cat) == [1, 2, 9]
+
+
+def test_what_the_table_has_counts_not_the_note_of_a_branch(tb_env, monkeypatch):
+    refs = {"main": 7}
+
+    async def sql(user, q, catalog=None, limit=None, **kw):
+        return [], [(n, s, "TAG" if n.endswith("CLOSE") else "BRANCH") for n, s in refs.items()]
+
+    async def describe(*a):
+        return []
+    monkeypatch.setattr(svc, "run_sql", sql)
+    monkeypatch.setattr(svc, "describe", describe)
+    run(tb.create_branch(U, "lh", "gold", "orders", "x"))
+    run(tb.create_branch(U, "lh", "gold", "orders", "x", note="the table was made again"))
+    assert [b["note"] for b in tb.list_branches("lh")] == ["the table was made again"]
+    run(tb.drop_branch(U, "lh", "gold", "orders", "x"))                        # (expired: only the note goes)
+    assert tb.list_branches("lh") == [] and tb_env["dropped"] == []
+    refs["y"] = 8
+    with pytest.raises(ApiError, match="already exists"):                     # (made outside Studio: not moved)
+        run(tb.create_branch(U, "lh", "gold", "orders", "y"))
+    run(tb.drop_branch(U, "lh", "gold", "orders", "y"))                        # (but it can be removed)
+    assert tb_env["dropped"] == [("lh", "gold", "orders", "y")]
+    with pytest.raises(ApiError, match="not found"):
+        run(tb.drop_branch(U, "lh", "gold", "orders", "z"))
+    refs["2026-Q3-CLOSE"] = 9                                                   # (a period lock isn't dropped as a branch)
+    for go in (tb.drop_branch, tb.create_branch):
+        with pytest.raises(ApiError, match="period lock"):
+            run(go(U, "lh", "gold", "orders", "2026-Q3-CLOSE"))
+    assert len(tb_env["dropped"]) == 1
+
+
+def test_what_is_deleted_for_good_leaves_no_branches_or_backfills(tb_env):
+    for cat in ("lh", "lh2"):
+        db.x("insert into iceberg_branches (catalog, schema_name, table_name, branch_name) values (?,'s','t','b')", cat)
+        db.x("insert into backfill_runs (project_id, table_ref, status) values (?,?,'ok')", "w-" + cat, cat + ".s.t")
+    tb.forget_lakehouse("lh")
+    assert [b["catalog"] for b in tb.list_branches("lh") + tb.list_branches("lh2")] == ["lh2"]
+    assert tb.list_backfills("w-lh") == [] and len(tb.list_backfills("w-lh2")) == 1
+    tb.forget_table("lh2", "s", "t")
+    tb.forget_workspace("w-lh2")
+    assert tb.list_branches("lh2") == [] and tb.list_backfills("w-lh2") == []
+
+
+def test_a_backfill_keeps_a_tables_contract(tb_env, monkeypatch):
+    from app import contracts
+    monkeypatch.setattr(contracts, "contract", lambda c, s, t: {"columns": [("id", "bigint")]} if (c, s, t) == ("lh", "gold", "orders") else None)
+    monkeypatch.setattr(contracts, "readers", lambda *a: [])
+    sql = "CREATE OR REPLACE TABLE lh.gold.orders AS SELECT * FROM lh.silver.o WHERE d >= DATE '{{start}}' AND d < DATE '{{end}}'"
+    go = lambda q: run(tb.run_backfill(U, "w-de", "lh", "gold", "orders", q, "2026-01-01", "2026-01-01", dry_run=True, force=True))      # noqa: E731
+    with pytest.raises(ApiError, match="breaks the contract"):
+        go(sql)
+    assert tb.list_backfills("w-de") == []
+    assert go(contracts.CONFIRM + "\n" + sql)["status"] == "dry_run"
+
+
+def test_the_sql_of_backfills_is_for_who_can_write(tb_env, monkeypatch):
+    from app import mcp_server as m
+    db.x("insert into backfill_runs (project_id, table_ref, status, detail) values ('w-de','lh.gold.orders','dry_run','[{\"statements\": [\"secret\"]}]')")
+    may = [False]
+
+    async def ws(ref):
+        return {"project-id": "w-de"}
+
+    async def access(user, pid):
+        return True, may[0]
+    monkeypatch.setattr(m, "_ws", ws)
+    monkeypatch.setattr(m, "me", lambda: U)
+    monkeypatch.setattr(m.nbstore, "access", access)
+    assert "secret" not in json.dumps(run(m.list_backfill_runs("w")))
+    may[0] = True
+    assert "secret" in json.dumps(run(m.list_backfill_runs("w")))

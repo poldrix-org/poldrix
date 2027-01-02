@@ -411,8 +411,9 @@ def why_broken(text: str) -> str:
 
 def finding(c: dict, last: dict) -> str:
     """What a check found wrong, as one plain line (alerts, the line above a report): no SQL, no codes."""
+    untold = c["kind"] == "rule" and not c["params"].get("condition")     # (somebody else's rule: dataline._published)
     if last.get("broken"):
-        return f"{title(c)} can't run: {why_broken(last['text'])}"
+        return "A check can't run" if untold else f"{title(c)} can't run: {why_broken(last['text'])}"
     p, kind, cols = c["params"], c["kind"], c["params"].get("expression") or ", ".join(c["columns"])
     if kind == "fresh" and not c.get("name"):
         if last.get("value") is None:
@@ -426,7 +427,7 @@ def finding(c: dict, last: dict) -> str:
              "reference": f"{cols} isn't found in {p.get('table')}", "rule": "a rule is broken", "group_rule": f"a rule per {cols} is broken"}.get(kind)
     if words and not c.get("name") and n is not None and m is not None and n > m:
         return f"{words} {'in' if kind == 'group_rule' else 'on'} {int(n) - int(m):,} of {int(n):,} {'groups' if kind == 'group_rule' else 'rows'}"
-    return f"{title(c)}: {last['text']}"
+    return "a rule is broken" if untold else f"{title(c)}: {last['text']}"
 
 
 # ── what the columns allow ────────────────────────────────────────────────

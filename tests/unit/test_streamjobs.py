@@ -385,7 +385,7 @@ def test_read_eventstream_uses_the_jobs_key(monkeypatch):
 def test_the_run_process_passes_status_renews_and_stops(monkeypatch, tmp_path):
     import subprocess
     src = (PIPES / "__init__.py").read_text()
-    names = ("_write_token", "_stream_kafka", "_stream_report", "_run_streaming")
+    names = ("_place", "_write_token", "_stream_kafka", "_stream_report", "_run_streaming")
     tree = ast.parse(src)
     fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
     consts = [n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("STREAM_RENEW", "STREAM_REPORT", "STREAM_LOG")]

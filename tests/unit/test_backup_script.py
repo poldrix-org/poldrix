@@ -59,7 +59,7 @@ def test_pre_upgrade_snapshots_are_tagged_and_never_pruned(tmp_path):
     assert p2.returncode == 0, p2.stderr
     assert p2.stdout.strip() == "d261daae"
     assert any(ln.startswith("restic tag") and "--add pre-upgrade 57a8763f" in ln for ln in log2)
-    assert any(ln.startswith("restic snapshots") and "--tag pre-upgrade" in ln for ln in log2)
+    assert any(ln.startswith("restic snapshots") and "--tag poldrix,pre-upgrade" in ln for ln in log2)
 
     poldrix_cli = (SCRIPT.parents[2] / "poldrix").read_text()
     fetch_idx = poldrix_cli.index("./poldrix backups fetch $snap /var/tmp/poldrix-restore")

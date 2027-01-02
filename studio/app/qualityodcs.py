@@ -126,12 +126,32 @@ def _from_item(item: dict, column: str | None) -> dict:
     raise ApiError(f"a {item.get('type') or 'text'} rule" + (f" for {item.get('engine')}" if item.get("engine") else ""))
 
 
+MOST = 5_000_000                                         # characters of a contract, written out
+
+
+def _written_out(x, known: dict, above: frozenset = frozenset()) -> int:
+    """How long it is with its references (&a … *a) written out, without doing so: a list of itself twice, thirty times over, is gigabytes."""
+    if not isinstance(x, (dict, list, tuple, set)):
+        return len(x) if isinstance(x, (str, bytes)) else 8
+    if id(x) in above:
+        raise ApiError("The contract's YAML refers to itself.")
+    if id(x) not in known:
+        up = above | {id(x)}
+        known[id(x)] = 2 + sum(_written_out(y, known, up) for y in ([*x, *x.values()] if isinstance(x, dict) else x))
+    return known[id(x)]
+
+
 def parse(text: str, catalog: str, schema: str, table: str) -> tuple[list[dict], list[str]]:
     """(checks, skipped) from an ODCS document's quality, for this table (the schema object named like it, or the only one)."""
     try:
         doc = yaml.safe_load(text)
+        size = _written_out(doc, {})
+    except RecursionError:
+        raise ApiError("The contract's YAML is nested too deeply.") from None
     except yaml.YAMLError as e:
         raise ApiError(f"Not YAML: {str(e)[:200]}") from None
+    if size > MOST:
+        raise ApiError("The contract's YAML is too long with its references written out.")
     if not isinstance(doc, dict) or not isinstance(doc.get("schema"), list):
         raise ApiError("Not an ODCS contract: it has no schema list.")
     objs = [o for o in doc["schema"] if isinstance(o, dict)]

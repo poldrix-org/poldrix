@@ -173,3 +173,26 @@ def test_eventhouse_sql_refuses_outbound_for_writers_and_readers(monkeypatch):
                                  "SELECT '/*'; CREATE /**/ CONNECTION c"])
 def test_comments_hide_nothing_that_goes_outside(sql):
     assert rwguard.outbound(sql)
+
+
+@pytest.mark.parametrize("what", ["connection c with (type = 'kafka')", "function f() returns int language /*x*/ python as 'x'",
+                                  "function f() returns int using /*x*/ link 'http://studio:8000'", "table t (a int) engine /*x*/ = iceberg", "secret s"])
+@pytest.mark.parametrize("before", ["-- /*\ncreate /* /* */ */ ", "select '--', $$ /* $$; create /* /* */ */ ", "select e'\\'' /*'; create /**/ ",
+                                    "select e'\\' /*'; create /* /* */ */ ", "select $a$ ' /* $a$; create/* ' */ ", 'select 1 as "/*"; create -- */\n ', "/* -- */ create /* ' */ "])
+def test_no_mix_of_comments_and_texts_hides_anything(before, what):
+    assert rwguard.outbound(before + what)
+    assert rwguard.blocked(before + "view v as select * from rw_catalog /* /* */ */ . /*x*/ rw_new_in_4")
+
+
+def test_ordinary_words_go():
+    for sql in ("select language from t", "select engine = 'x' from t", "select count(*) /* by language */ from t -- engine = 1",
+                "create function f(x int) returns int language sql as 'select 1'"):
+        assert rwguard.outbound(sql) is None
+
+
+def test_reading_long_texts_is_quick():
+    import time
+    t = time.process_time()
+    for sql in ("/*" * 50_000, "$a$" * 50_000 + "/*", "$" * 100_000 + "--", "e'" * 50_000 + "/*", "'" * 99_999 + "--", '"' * 99_999 + "--", "a " * 50_000 + "--"):
+        rwguard.outbound(sql)
+    assert time.process_time() - t < 8

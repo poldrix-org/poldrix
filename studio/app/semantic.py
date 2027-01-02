@@ -942,9 +942,13 @@ def base_view(x: dict, fact: str, cols: dict[str, dict[str, str]]) -> tuple[str,
     return f"SELECT {', '.join(sel)} {m._from(fact, set(reach))}", names
 
 
-def metric(x: dict, name: str, cols, names: dict[tuple[str, str], str]) -> str | None:
+def metric(x: dict, name: str, cols, names: dict[tuple[str, str], str], m: Model | None = None) -> str | None:
     """A measure on its base view's columns (None: it needs another table than the view has)."""
-    m = model(x)
+    m = m or model(x)
+    return m._once(("metric", name), lambda: _metric(x, name, cols, names, m))
+
+
+def _metric(x: dict, name: str, cols, names, m: Model) -> str | None:
     e = m.measures[name]["expression"]
     if any(t for _, t in timed_refs(e)):                  # (over time: only a question says which dates)
         return None
@@ -953,7 +957,7 @@ def metric(x: dict, name: str, cols, names: dict[tuple[str, str], str]) -> str |
         parts = []
         for k in TOKEN.findall(e):
             if k.startswith("["):
-                inner = metric(x, k[1:-1].strip().lower(), cols, names)
+                inner = metric(x, k[1:-1].strip().lower(), cols, names, m)
                 if inner is None:
                     return None
                 parts.append(f"({inner})")
@@ -1023,7 +1027,7 @@ async def publish(user, pid: str, mid: int, lakehouse: str, schema: str) -> dict
 def _metrics(x: dict, view: str, cols, names) -> list[dict]:
     fact, m = view[len(x["name"]) + 1:], model(x)          # (a measure of a related table would count its rows once per row here)
     return [{"name": k, "expression": e, "label": v["description"] or k.replace("_", " "), "format": v.get("format") or ""}
-            for k, v in m.measures.items() if {m.measures[b]["table"] for b in m._base(k)} == {fact} and (e := metric(x, k, cols, names)) is not None]
+            for k, v in m.measures.items() if {m.measures[b]["table"] for b in m._base(k)} == {fact} and (e := metric(x, k, cols, names, m)) is not None]
 
 
 async def give(user, dataset: int, catalog: str, schema: str, view: str):

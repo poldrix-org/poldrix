@@ -82,3 +82,33 @@ def test_one_workspaces_sql_doesnt_use_up_anothers_share(monkeypatch):
             assert pd.filter_columns("region = 'EU'") == {"region"} and not sqlguard.tired()
         assert sqlglot.parse_one("select 1", read="trino")
     asyncio.run(loop())
+
+
+def test_publishing_measures_of_measures():
+    twice = lambda n: f"[{n}] + [{n}]"                                                # noqa: E731
+    d = {"tables": [{"name": "orders", "table": "lh.gold.orders"}], "dimensions": [], "measures": [
+        {"name": "a", "table": "orders", "expression": "1"}, *({"name": f"b{i}", "expression": twice("a" if i == 1 else f"b{i - 1}")} for i in range(1, 9)),
+        *({"name": f"c{i}", "expression": "[b8]"} for i in range(190))]}
+    d["measures"] = [{"description": "", "format": "", **m} for m in d["measures"]]
+    x = {"name": "m", "definition": d, "types": {}}
+    assert len(sm._metrics(x, "m_orders", {"orders": {"id": "bigint"}}, {("orders", "id"): "id"})) == 199
+
+
+def test_a_wide_products_view():
+    def read(n, levels=20):
+        sql = "with a0 as (select * from lh.gold.t)" + "".join(f", a{i} as (select * from a{i - 1})" for i in range(1, levels)) + f" select * from a{levels - 1}"
+        return pd.lineage(sql, {"lh.gold.t": [[f"c{i}", "bigint"] for i in range(n)]}, [f"c{i}" for i in range(n)])
+    got = read(600)
+    assert got["unknown"] is None and got["occ"][0]["pass"]["c599"] == ["c599"]
+    assert "too many columns" in read(2000)["unknown"]
+
+
+def test_a_contract_that_unfolds():                                               # (references as such go: our own exports have them)
+    from app import qualityodcs
+    text = "x0: &x0 [a, a]\n" + "".join(f"x{i}: &x{i} [*x{i - 1}, *x{i - 1}]\n" for i in range(1, 30)) + "schema: [{name: t, quality: [{metric: nope, name: *x29}]}]\n"
+    with pytest.raises(ApiError, match="too long"):
+        qualityodcs.parse(text, "lh", "gold", "t")
+    with pytest.raises(ApiError, match="itself"):
+        qualityodcs.parse("schema: &a [*a]", "lh", "gold", "t")
+    with pytest.raises(ApiError, match="deeply"):
+        qualityodcs.parse("schema: " + "[" * 5000 + "]" * 5000, "lh", "gold", "t")

@@ -110,6 +110,7 @@ def _rules_row(catalog: str, schema: str, table: str) -> dict | None:
 
 # ── one query: the product's table, with the lakehouse's views it reads put in ─────────────────────────────────────
 LONGEST = 300_000
+WIDEST = 15_000                                                      # columns it reads × SELECTs in it (lineage: each column on each level)
 
 
 def inline(p: dict, sql: str, dcat: str, dsch: str, rels: dict, depth: int = 0, via_sub: bool = False, what: str = "") -> str:
@@ -219,7 +220,10 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
         c, s, t = fq.split(".")
         schema.setdefault(c, {}).setdefault(s, {})[t] = {str(x[0]).lower(): (str(x[1]) if len(x) > 1 and x[1] else "varchar") for x in cs}
     try:
-        tree = qualify(_parse(sql, "the view").copy(), schema=schema, dialect="trino", validate_qualify_columns=True)
+        read = _parse(sql, "the view")
+        if sum(len(c) for c in cols.values()) * sum(1 for _ in read.find_all(exp.Select)) > WIDEST:
+            raise ValueError("it has too many columns on too many levels")
+        tree = qualify(read.copy(), schema=schema, dialect="trino", validate_qualify_columns=True)
         root = build_scope(tree)
         if root is None:
             raise ValueError("no query")
@@ -239,11 +243,21 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
     done: set[int] = set()
     been: set[tuple] = set()                                         # (each column of each scope once: CTEs read twice by the next would double the work)
 
+    named: dict[int, dict] = {}                                      # (per scope, once: its columns by name, and which are its own)
+    own: dict[int, set[int]] = {}
+
     def proj(sc, name):
         sel = sc.expression
         if not isinstance(sel, exp.Select):
             return None
-        return next((e for e in sel.selects if e.alias_or_name.lower() == name.lower()), None)
+        if id(sc) not in named:
+            named[id(sc)] = {e.alias_or_name.lower(): e for e in reversed(sel.selects)}
+        return named[id(sc)].get(name.lower())
+
+    def mine_of(sc):
+        if id(sc) not in own:
+            own[id(sc)] = {id(c) for c in sc.columns}
+        return own[id(sc)]
 
     def branches(sc):
         return [x for x in scopes if x.parent is sc and x.is_set_operation]
@@ -292,7 +306,7 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
         been.add(k)
         x = e.unalias()
         d = distinct or bool(sc.expression.args.get("distinct"))
-        mine = {id(c) for c in sc.columns}
+        mine = mine_of(sc)
         if out is not None and isinstance(x, exp.Column) and id(x) in mine:
             done.add(id(x))
             resolve(sc, x, out, d, where)
@@ -307,13 +321,13 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
     for sc in scopes:
         sel = sc.expression
         skip: set[int] = set()
+        shown = {id(y) for e in sel.selects for y in e.find_all(exp.Column)} if isinstance(sel, exp.Select) and sel.args.get("distinct") else set()
         if isinstance(sel, exp.Select) and (sc.is_root or sc.is_derived_table or sc.is_cte or sc.is_set_operation) and not sel.args.get("distinct"):
             skip = {id(c) for e in sel.selects for c in e.find_all(exp.Column)}       # (they count where they're read from above)
         for c in sc.columns:
             if id(c) in done or id(c) in skip:
                 continue
-            resolve(sc, c, None, False, "in DISTINCT" if isinstance(sel, exp.Select) and sel.args.get("distinct") and
-                    any(c is y for e in sel.selects for y in e.find_all(exp.Column)) else _clause(c, sel) if isinstance(sel, exp.Select) else "in a UNION")
+            resolve(sc, c, None, False, "in DISTINCT" if id(c) in shown else _clause(c, sel) if isinstance(sel, exp.Select) else "in a UNION")
 
     users: dict[int, list] = {}
     for sc in scopes:

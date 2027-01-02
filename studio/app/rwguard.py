@@ -82,11 +82,12 @@ _OUT = [
     (re.compile(r"\b(create|alter|drop)\s+(or\s+replace\s+)?(connection|secret)s?\b"), "connections and secrets"),
     (re.compile(r"\bformat\s+[a-z_]+\s+encode\b"), "FORMAT … ENCODE options"),
     (re.compile(r"\busing\s+link\b"), "external functions (USING LINK)"),
-    (re.compile(r"\blanguage\s+(?!sql\b)[a-z_]"), "functions in languages other than SQL"),
+    (re.compile(r"\blanguage\s+(?!sql\b|'sql')['a-z_]"), "functions in languages other than SQL"),
     (re.compile(r"\bengine\s*="), "table engines"),
 ]
 
 
+_MAKING = ("functions in languages other than SQL", "table engines")
 _COMMENT = re.compile(r"--[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
 _TEXT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|" + _COMMENT.pattern, re.S)
 
@@ -105,12 +106,43 @@ def _nested(s: str) -> str:
     return " ".join([*out, *([] if depth else [s[at:]])])
 
 
+_PIECE = re.compile(r"""(?P<word>[a-z_0-9\u0080-\U0010ffff][\w$]*)|(?P<text>'(?:[^']|'')*')|(?P<name>"(?:[^"]|"")*")|(?P<line>--[^\n]*)|(?P<open>/\*)|(?P<dollar>\$(?:[a-z_]\w*)?\$)""")
+_ESCAPED = re.compile(r"'(?:[^'\\]|\\.|'')*'", re.S)
+_EDGE = re.compile(r"/\*|\*/")
+
+
+def _scan(s: str, dollars: bool, escapes: bool, nested: bool = True) -> str:
+    """The text without its comments, read from left to right as an engine does: a comment in a string isn't one, nor is a string in a
+    comment. Where engines differ ($…$ texts, E'…\\'…', comments in comments) the caller asks both ways."""
+    out, at, i = [], 0, 0
+    while (m := _PIECE.search(s, i)):
+        i, kind = m.end(), m.lastgroup
+        if kind == "word" and escapes and m[0] == "e" and (t := _ESCAPED.match(s, i)):
+            i = t.end()
+        elif kind == "dollar":
+            if dollars:
+                end = s.find(m[0], i)
+                i = len(s) if end < 0 else end + len(m[0])
+            else:
+                i = m.start() + 1
+        elif kind in ("line", "open"):
+            out.append(s[at:m.start()])
+            if kind == "open":
+                depth = 1
+                while depth and (e := _EDGE.search(s, i)):
+                    i, depth = e.end(), depth - 1 if e[0] == "*/" else depth + 1 if nested else depth
+                if depth:
+                    i = len(s)
+            at = i
+    return " ".join([*out, s[at:]])
+
+
 def readings(sql: str) -> list[str]:
     """People's SQL (lower case, names without their quotes) as a guard has to read it: as written, without comments (create/**/connection;
     nested ones), and without strings and comments (a '/*' or '--' in a string hides nothing)."""
     s = (sql or "").lower()
     return [x.replace('"', "") for x in dict.fromkeys(
-        (s, _COMMENT.sub(" ", s), _nested(s), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", s)))]
+        (s, *((_scan(s, d, e, n) for d in (True, False) for e in (True, False) for n in (True, False)) if "--" in s or "/*" in s else ()), _COMMENT.sub(" ", s), _nested(s), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", s)))]
 
 
 def outbound(sql: str) -> str | None:
@@ -119,7 +151,8 @@ def outbound(sql: str) -> str | None:
     if re.search(r"\bu&['\"]", s):
         return "U& escapes"
     reads = readings(s)
-    return next((what for rx, what in _OUT if any(rx.search(x) for x in reads)), None)
+    makes = re.search(r"\b(create|alter)\b", s)            # (LANGUAGE and ENGINE = are ordinary words in a question)
+    return next((what for rx, what in _OUT if (makes or what not in _MAKING) and any(rx.search(x) for x in reads)), None)
 
 
 def message(name: str) -> str:

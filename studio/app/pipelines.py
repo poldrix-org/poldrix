@@ -342,7 +342,7 @@ def get(pid, pipeline_id):
 
 # ── parameters and templates ({{ … }} in step fields, filled in by the run before each step) ───
 # pipeline_templates.py (the same file as the run's poldrix_pipelines/templates.py) does the work.
-from . import pipeline_templates as T
+from . import pipeline_templates as T, templatebox
 
 BUILTINS = T.BUILTINS
 STEP_INTS = {"retries": (0, 5, 0), "retry_wait": (0, 3600, 30), "timeout": (0, 1440, 0)}
@@ -574,7 +574,7 @@ def check_templates(pid, steps, settings: dict, values: dict | None = None) -> l
     params = run_values(settings, values)
     allowed = set(params) | set(BUILTINS) | set(T.RUNTIME) - {"item", "index"}
     from . import variables
-    ctx = {**T.check_context(params), "library": variables.resolved(pid)}
+    ctx = {"library": variables.resolved(pid)}
     return _check_list(pid, steps, params, allowed, ctx, set(), "Step {}")
 
 
@@ -597,7 +597,7 @@ def _check_list(pid, steps, params, allowed, ctx, earlier, label_fmt) -> list[di
                     fields[f"parameter {k}"] = v
         for k, text in fields.items():
             try:
-                unknown = T.names(text) - (allowed_here if k == "condition" else allowed)
+                unknown = templatebox.names(text) - (allowed_here if k == "condition" else allowed)
                 used = T.secrets_used(text)
             except T.TemplateProblem as e:
                 raise ApiError(f"{label}, {k}: {e}")
@@ -620,7 +620,7 @@ def _check_list(pid, steps, params, allowed, ctx, earlier, label_fmt) -> list[di
                     if c["kind"] != "secret":
                         raise ApiError(f"{label}: {name} isn't a secret connection.")
         try:
-            r = T.render_step(s, ctx, label, seconds=2)
+            r = templatebox.check_step(s, params, ctx["library"], label)
         except T.TemplateProblem as e:
             raise ApiError(str(e))
         if s.get("kind") == "copy" and s.get("source_url", "").lstrip().startswith("{{"):

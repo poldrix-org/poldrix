@@ -23,6 +23,7 @@ MAX_CPU, PER_KB, CEILING = 2.0, 0.07, 6.0
 WRITING = 2.5                                             # times MAX_CPU, as a tree's size isn't known beforehand
 BUDGET, WINDOW = 5.0, 60                                  # per task (a request; one that goes on and on: a minute of it)
 REFUSALS = 20
+SHARE = 1.5                                               # seconds of one workspace in a loop over all of them
 LONGEST, LONG, LONG_TOTAL = 500_000, 50_000, 3_000_000
 MAX_OUT = 50_000_000                                     # (ordinary SQL of 500 KB: 3 million)
 
@@ -69,7 +70,7 @@ _own: contextvars.ContextVar = contextvars.ContextVar("sqlguard_account", defaul
 def account(accounts: dict, whose: str):
     """For a loop over many workspaces: each gets a share of its own (kept in `accounts` while the loop runs), so SQL of one
     can't make another's unreadable."""
-    token = _own.set(accounts.setdefault(whose, [time.monotonic(), 0.0, 0, 0, 0]))
+    token = _own.set(accounts.setdefault(whose, [time.monotonic(), max(0.0, BUDGET - SHARE), 0, 0, 0]))
     try:
         yield
     finally:
@@ -79,7 +80,7 @@ def account(accounts: dict, whose: str):
 def tired() -> bool:
     """Is this request's share used up? Then that a text couldn't be read says nothing about the text: don't keep it."""
     acc = _account()
-    return bool(acc) and (acc[1] >= BUDGET or acc[2] >= REFUSALS)
+    return bool(acc) and (acc[1] >= BUDGET or acc[2] >= REFUSALS or acc[4] > LONG_TOTAL)
 
 
 def _account() -> list | None:

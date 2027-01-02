@@ -19,7 +19,7 @@ import weakref
 
 MEMORY = 512 * 1024 * 1024            # bytes of address space (Python with Jinja takes some 60 MB)
 SECONDS, GRACE = 2.0, 1.5             # for one template or step; and then it's ended
-IN_ALL, WINDOW = 10.0, 60             # seconds one request may keep Studio waiting in a minute
+IN_ALL, WINDOW = 3.0, 60              # seconds one workspace's templates may keep Studio waiting in a minute (ordinary ones: a thousandth each)
 MOST = 32_000_000                     # bytes of an answer
 
 
@@ -63,79 +63,99 @@ class _Box:
                 raise TimeoutError
             view = view[os.write(self.p.stdin.fileno(), view[:65536]):]
 
-    def ask(self, job: bytes, seconds: float) -> dict:
+    def ask(self, job: bytes, seconds: float) -> tuple[dict, float]:
+        """(its answer, the seconds that took)"""
         with self.lock:
             if self.p is None or self.p.poll() is not None:
                 self.stop()
-                self._start()
-            try:
-                end = time.monotonic() + seconds + GRACE
-                self._write(struct.pack(">Q", len(job)) + job, end)
-                n = struct.unpack(">Q", self._read(8, end))[0]
-                if n > MOST:
-                    raise EOFError
-                return json.loads(self._read(n, end))
-            except TimeoutError:
-                self.stop()
-                return {"problem": f"filling it in took longer than {seconds:g} s"}
-            except (EOFError, OSError, ValueError):       # (out of memory: it's gone)
-                self.stop()
-                return {"problem": "filling it in takes too much memory"}
+                try:
+                    self._start()
+                except (TimeoutError, EOFError, OSError):
+                    self.stop()
+                    return {"problem": "it can't be filled in now: try again"}, 0.0
+            t = time.monotonic()
+            return self._ask(job, seconds), time.monotonic() - t
+
+    def _ask(self, job: bytes, seconds: float) -> dict:
+        try:
+            end = time.monotonic() + seconds + GRACE
+            self._write(struct.pack(">Q", len(job)) + job, end)
+            n = struct.unpack(">Q", self._read(8, end))[0]
+            if n > MOST:
+                raise EOFError
+            return json.loads(self._read(n, end))
+        except TimeoutError:
+            self.stop()
+            return {"problem": f"filling it in took longer than {seconds:g} s"}
+        except (EOFError, OSError, ValueError):       # (out of memory: it's gone)
+            self.stop()
+            return {"problem": "filling it in takes too much memory"}
 
 
 _box = _Box()
 _waited: "weakref.WeakKeyDictionary[asyncio.Task, list]" = weakref.WeakKeyDictionary()
+_of: dict[str, list] = {}                                 # {workspace: [since, seconds]}: one's slow templates are nobody else's wait
 
 
-def _ask(job: dict, where: str):
+def _account(whose: str) -> list | None:
+    """Whose time it is: the workspace's (also over requests, and in the scheduler's one loop over all of them), else the request's."""
+    now = time.monotonic()
+    if whose:
+        if len(_of) > 1000:
+            for k in [k for k, v in list(_of.items()) if now - v[0] > WINDOW]:
+                _of.pop(k, None)
+        key, kept = whose, _of
+    else:
+        try:
+            key, kept = asyncio.current_task(), _waited
+        except RuntimeError:
+            key = None
+        if key is None:
+            return None
+    acc = kept.get(key)
+    if acc is None or now - acc[0] > WINDOW:
+        acc = kept[key] = [now, 0.0]
+    return acc
+
+
+def _ask(job: dict, where: str, whose: str = ""):
     from . import pipeline_templates as T
-    try:
-        task = asyncio.current_task()
-    except RuntimeError:
-        task = None
-    acc = None
-    if task is not None:
-        acc = _waited.get(task)
-        if acc is None or time.monotonic() - acc[0] > WINDOW:
-            acc = _waited[task] = [time.monotonic(), 0.0]
-        if acc[1] >= IN_ALL:
-            raise T.TemplateProblem(f"{where + ': ' if where else ''}these templates take too long to fill in")
+    acc = _account(whose)
+    if acc is not None and acc[1] >= IN_ALL:
+        raise T.TemplateProblem(f"{where + ': ' if where else ''}this workspace's templates take too long to fill in (try again in a minute)")
     job = {**job, "where": where, "seconds": SECONDS}
     try:
         data = pickle.dumps(job)
     except Exception:                                     # noqa: BLE001 — (a value that can't be handed over: as text)
         data = pickle.dumps(json.loads(json.dumps(job, default=str)))
-    t = time.monotonic()
-    try:
-        got = _box.ask(data, SECONDS)
-    finally:
-        if acc is not None:
-            acc[1] += time.monotonic() - t
+    got, took = _box.ask(data, SECONDS)
+    if acc is not None:
+        acc[1] += took
     if "problem" in got:
         p = str(got["problem"])
         raise T.TemplateProblem(p if not where or p.startswith(where) else f"{where}: {p}")
     return got["answer"]
 
 
-def names(text: str, where: str = "") -> set[str]:
+def names(text: str, where: str = "", pid: str = "") -> set[str]:
     """The top-level names a template uses (finding them works out its constant parts too)."""
-    return set(_ask({"do": "names", "text": text}, where))
+    return set(_ask({"do": "names", "text": text}, where, pid))
 
 
-def check_step(step: dict, params: dict, library: dict, label: str) -> dict:
+def check_step(step: dict, params: dict, library: dict, label: str, pid: str = "") -> dict:
     """A step with its templates filled in with stand-ins (pipeline_templates.check_context)."""
     from . import pipeline_templates as T
     if not any(T.has_template(step.get(k)) for k in T.TEMPLATED) and "{" not in str(step.get("parameters") or ""):
         return T.render_step(step, {}, label)
-    return _ask({"do": "step", "step": step, "params": params, "library": library}, label)
+    return _ask({"do": "step", "step": step, "params": params, "library": library}, label, pid)
 
 
-def render(text, ctx: dict | None, where: str = "") -> str:
+def render(text, ctx: dict | None, where: str = "", pid: str = "") -> str:
     """A text filled in with ctx; None: with stand-ins for an alert's names."""
     from . import pipeline_templates as T
     if not T.has_template(text):
         return text
-    return _ask({"do": "text", "text": text, "ctx": ctx}, where)
+    return _ask({"do": "text", "text": text, "ctx": ctx}, where, pid)
 
 
 # ── the process itself ────────────────────────────────────────────────────
@@ -154,7 +174,14 @@ def _serve():
         head = came.read(8)
         if len(head) < 8:
             return
-        job = pickle.loads(came.read(struct.unpack(">Q", head)[0]))         # noqa: S301 — (from Studio)
+        data = came.read(struct.unpack(">Q", head)[0])
+        try:
+            job = pickle.loads(data)                                       # noqa: S301 — (from Studio)
+        except (ImportError, AttributeError):                              # (a value of a kind only Studio has)
+            answer = json.dumps({"problem": "it has a value a template can't use"}).encode()
+            out.write(struct.pack(">Q", len(answer)) + answer)
+            out.flush()
+            continue
         where, seconds = job["where"], job["seconds"]
         try:
             if job["do"] == "names":

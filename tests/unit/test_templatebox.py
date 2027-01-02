@@ -66,3 +66,27 @@ def test_it_knows_nothing_of_studios(monkeypatch):
     box.render("{{ 1 }}", {})
     with open(f"/proc/{box._box.p.pid}/environ", "rb") as f:
         assert b"STUDIO_SECRET" not in f.read()
+
+
+def test_one_workspaces_slow_templates_are_nobody_elses_wait(monkeypatch):
+    """The scheduler fills in every workspace's templates in one task."""
+    monkeypatch.setattr(box, "SECONDS", 0.5)
+    monkeypatch.setattr(box, "IN_ALL", 0.9)
+    loop = "{% for a in range(99999) %}{% for b in range(99999) %}{% endfor %}{% endfor %}"
+
+    async def tick():
+        for _ in range(5):
+            with pytest.raises(T.TemplateProblem):
+                box.render(loop, {}, "x", "ws-slow")
+        assert box.render("{{ count }}", {"count": 3}, "x", "ws-other") == "3"
+        with pytest.raises(T.TemplateProblem, match="this workspace's templates"):
+            box.render("{{ count }}", {"count": 3}, "x", "ws-slow")
+    asyncio.run(tick())
+    with pytest.raises(T.TemplateProblem, match="this workspace's templates"):            # (nor does a new request start afresh)
+        box.render("{{ 1 }}", {}, "x", "ws-slow")
+
+
+def test_when_it_cant_start(monkeypatch):
+    b = box._Box()
+    monkeypatch.setattr(b, "_start", lambda: (_ for _ in ()).throw(TimeoutError()))
+    assert "try again" in b.ask(b"", 1)[0]["problem"]

@@ -597,7 +597,7 @@ def _check_list(pid, steps, params, allowed, ctx, earlier, label_fmt) -> list[di
                     fields[f"parameter {k}"] = v
         for k, text in fields.items():
             try:
-                unknown = templatebox.names(text) - (allowed_here if k == "condition" else allowed)
+                unknown = templatebox.names(text, pid=pid) - (allowed_here if k == "condition" else allowed)
                 used = T.secrets_used(text)
             except T.TemplateProblem as e:
                 raise ApiError(f"{label}, {k}: {e}")
@@ -620,7 +620,7 @@ def _check_list(pid, steps, params, allowed, ctx, earlier, label_fmt) -> list[di
                     if c["kind"] != "secret":
                         raise ApiError(f"{label}: {name} isn't a secret connection.")
         try:
-            r = templatebox.check_step(s, params, ctx["library"], label)
+            r = templatebox.check_step(s, params, ctx["library"], label, pid)
         except T.TemplateProblem as e:
             raise ApiError(str(e))
         if s.get("kind") == "copy" and s.get("source_url", "").lstrip().startswith("{{"):
@@ -922,9 +922,10 @@ def validate(pid, steps, schedule, settings: dict | None = None):
             raise ApiError(f"Two steps are called {n} (inner steps count too).")
         names.add(n)
     from . import procedures
+    room = procedures.Room()
     for i, s in enumerate(steps, start=1):                    # EXEC of a saved query (procedures.py): it's there, with the right values
         try:
-            procedures.in_steps(pid, [s])
+            procedures.in_steps(pid, [s], room)
         except ApiError as e:
             raise _of_step(i, e) from None
     rendered = check_templates(pid, steps, settings or {"parameters": []})

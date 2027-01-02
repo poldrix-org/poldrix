@@ -142,8 +142,10 @@ def calc_sql(formula: str, types: dict[str, str], old_type: str) -> str:
         raise ApiError("Type a formula, like quantity * unit_price.")
     try:
         e = sqlglot.parse_one(text[:2000], read="trino")
-    except sqlglot.errors.SqlglotError:
+    except (sqlglot.errors.SqlglotError, RecursionError):
         raise ApiError("That formula doesn't read: columns, numbers, + - * / and round(), like round(amount * 1.21, 2).") from None
+    if sum(1 for _ in e.find_all(exp.Div)) > 30:                       # (each is worked on with all that's under it)
+        raise ApiError("At most 30 divisions in one formula.")
     for n in e.walk():
         if not isinstance(n, _CALC) or (isinstance(n, exp.Literal) and n.is_string):
             raise ApiError("Calculate takes columns, numbers, + - * / and round(). For anything else, use Advanced.")

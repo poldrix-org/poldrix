@@ -126,6 +126,7 @@ def _from_item(item: dict, column: str | None) -> dict:
     raise ApiError(f"a {item.get('type') or 'text'} rule" + (f" for {item.get('engine')}" if item.get("engine") else ""))
 
 
+LONGEST = 300_000                                        # characters of a contract as it comes (reading it takes 12 s per MB)
 MOST = 5_000_000                                         # characters of a contract, written out
 
 
@@ -143,6 +144,8 @@ def _written_out(x, known: dict, above: frozenset = frozenset()) -> int:
 
 def parse(text: str, catalog: str, schema: str, table: str) -> tuple[list[dict], list[str]]:
     """(checks, skipped) from an ODCS document's quality, for this table (the schema object named like it, or the only one)."""
+    if len(text or "") > LONGEST:
+        raise ApiError(f"The contract is too long: {LONGEST:,} characters at most.")
     try:
         doc = yaml.safe_load(text)
         size = _written_out(doc, {})

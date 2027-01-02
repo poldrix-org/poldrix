@@ -196,3 +196,32 @@ def test_reading_long_texts_is_quick():
     for sql in ("/*" * 50_000, "$a$" * 50_000 + "/*", "$" * 100_000 + "--", "e'" * 50_000 + "/*", "'" * 99_999 + "--", '"' * 99_999 + "--", "a " * 50_000 + "--"):
         rwguard.outbound(sql)
     assert time.process_time() - t < 8
+
+
+@pytest.mark.parametrize("sql", ["SHOW PROCESSLIST", "show jobs", "SHOW DATABASES", "show cluster", "show all", "show parameters", "KILL '1:2'", "select 1; /* x */ kill 1",
+                                 "CANCEL JOBS 12", "-- a\ncancel job 1", "$$a$$; show jobs", "recover", "alter system set x = 1", 'show "processlist"'])
+def test_statements_about_the_whole_cluster(sql):
+    assert rwguard.blocked(sql) == rwguard.CLUSTER and "other workspaces" in rwguard.message(rwguard.CLUSTER)
+
+
+@pytest.mark.parametrize("sql", ["SHOW TABLES", "show materialized views", "SHOW CREATE SINK a", "select '; kill 1'", "(select 1)", "-- x\nselect 1;", "", "select show, kill from t",
+                                 "create function f() returns int language sql as $$ select 1; select 2 $$", "insert into t values (1, 'a;b')", "explain select 1", "flush"])
+def test_statements_about_ones_own_database(sql):
+    assert rwguard.blocked(sql) is None and rwguard.outbound(sql) is None
+
+
+@pytest.mark.parametrize("sql", ["CREATE TEMP CONNECTION c WITH (type='schema_registry')", "create temporary secret s with (backend='meta') as 'x'", "create or replace temp connection c",
+                                 'create function f(x int) returns int language"javascript" as $$ 1 $$', 'create"connection"c with (a=1)'])
+def test_nothing_between_the_words_hides_them(sql):
+    assert rwguard.outbound(sql)
+
+
+def test_a_secret_right_before_its_quotes():
+    from app import realtime
+    assert realtime.uses_secret('create table t (a int) with (x = secret"workspace_identity")')
+
+
+def test_supersets_copy_refuses_the_same_statements():
+    ns = _superset_namespace()
+    for sql in ("show processlist", "select 1; kill 1", "/* x */ cancel jobs 1", "select '; kill 1'", "select 1", "show tables"):
+        assert bool(ns["blocked"](sql)) == bool(rwguard.blocked(sql)), sql

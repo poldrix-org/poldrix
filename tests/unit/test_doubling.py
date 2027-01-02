@@ -112,3 +112,42 @@ def test_a_contract_that_unfolds():                                             
         qualityodcs.parse("schema: &a [*a]", "lh", "gold", "t")
     with pytest.raises(ApiError, match="deeply"):
         qualityodcs.parse("schema: " + "[" * 5000 + "]" * 5000, "lh", "gold", "t")
+
+
+def test_procedures_with_long_values_or_many_execs(monkeypatch):
+    from app import procedures as pr
+    q = {"name": "p", "sql": "select " + "||".join(["{{ a }}"] * 40_000), "params": "[]", "target": "lakehouse:lh"}
+    with pytest.raises(ApiError, match="Too long"):
+        pr.render(q, {"a": "x" * 400_000})
+    assert pr.render({**q, "sql": "select {{ a }}"}, {"a": "it's"}) == "select 'it''s'"
+    monkeypatch.setattr(pr, "find", lambda pid, name: {**q, "sql": "select '" + "x" * 100_000 + "'"})
+    with pytest.raises(ApiError, match="Too long"):
+        pr.expand("w", "exec p;\n" * 400, "lh")
+    with pytest.raises(ApiError, match="Too long"):                                   # (a pipeline's steps together)
+        pr.in_steps("w", [{"kind": "sql", "lakehouse": "lh", "sql": "exec p;"}] * 30)
+    monkeypatch.setattr(pr, "find", lambda pid, name: {**q, "sql": "select 1"})
+    with pytest.raises(ApiError, match="EXECs"):
+        pr.expand("w", "exec p;\n" * 5000, "lh")
+    assert pr.expand("w", "exec p;\nexec p", "lh") == "select 1;\nselect 1"
+
+
+def test_long_yaml_isnt_read():
+    from app import ossie, qualityodcs
+    with pytest.raises(ApiError, match="too long"):
+        qualityodcs.parse("a: 1\n" * 100_000, "lh", "gold", "t")
+    with pytest.raises(ApiError, match="at most"):
+        ossie.loads("a: 1\n" * 200_000)
+
+
+def test_a_products_view_of_very_many_levels():
+    sql = "with a0 as (select * from lh.gold.t)" + "".join(f", a{i} as (select * from a{i - 1})" for i in range(1, 990)) + " select * from a989"
+    assert "too many levels" in pd.lineage(sql, {"lh.gold.t": [["id", "bigint"]]}, ["id"])["unknown"]
+
+
+def test_a_formula_of_many_divisions():
+    from app import madefrom
+    with pytest.raises(ApiError, match="30 divisions"):
+        madefrom.calc_sql("a" + "/a" * 900, {"a": "double"}, "double")
+    with pytest.raises(ApiError):
+        madefrom.calc_sql("(" * 990 + "a" + ")" * 990, {"a": "double"}, "double")
+    assert madefrom.calc_sql("a / 2", {"a": "double"}, "double")

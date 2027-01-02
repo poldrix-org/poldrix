@@ -224,7 +224,7 @@ async def act(pid: str, name: str, actions: list[dict], rows: list[dict], count:
     """Do an alert's actions (and call a streaming rule's webhook); what came of each."""
     from . import pipelines as pl
     ctx = {"alert": name, "count": count, "row": {**(extra or {}), **rows[0]} if rows else dict(extra or {}), "rows": rows}
-    fill = lambda prm: {k: templatebox.render(v, ctx, f"parameter {k}") if isinstance(v, str) else v for k, v in prm.items()}   # noqa: E731
+    fill = lambda prm: {k: templatebox.render(v, ctx, f"parameter {k}", pid) if isinstance(v, str) else v for k, v in prm.items()}   # noqa: E731
     tags = {**tags, "poldrix/chain": str(chain + 1)}
     table = "\n".join(", ".join(f"{k}: {v}" for k, v in r.items())[:500] for r in rows)
     results = []

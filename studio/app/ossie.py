@@ -27,7 +27,7 @@ VERSION = "0.1.1"
 READS = ("0.1.0", "0.1.1", "0.2.0.dev0", "0.2.0-dev", "0.2.0", "0.3.0.dev0")
 VENDOR, KEY, FORMAT = "COMMON", "poldrix", 1
 SQL = ("TRINO", "ANSI_SQL", "OSSIE_SQL_2026", "DATABRICKS", "SNOWFLAKE", "BIGQUERY")     # read as SQL, the first there is
-MAX_TEXT, MAX_AI = 2_000_000, 30
+MAX_TEXT, MAX_AI = 500_000, 30
 IDENT = re.compile(r'^\s*(?:(?:[A-Za-z_][\w$]*|"[^"]+")\s*\.\s*)?(?:([A-Za-z_][\w$]*)|"([^"]+)")\s*$')
 PBI_FORMATS = {"#,0": ",.0f", "#,##0": ",.0f", "0": ",.0f", "#,0.00": ",.2f", "#,##0.00": ",.2f", "0.00": ",.2f", "$#,0": "$,.0f", "\\$#,0": "$,.0f",
                "$#,0.00": "$,.2f", "\\$#,0.00": "$,.2f", "$#,##0": "$,.0f", "$#,##0.00": "$,.2f", "0%": ".0%", "0.0%": ".1%", "0.00%": ".2%"}
@@ -67,7 +67,7 @@ def loads(text: str) -> dict:
     if not isinstance(text, str) or not text.strip():
         raise ApiError("Ossie YAML: a text, please.")
     if len(text) > MAX_TEXT:
-        raise ApiError("Ossie YAML: 2 MB at most.")
+        raise ApiError("Ossie YAML: 500,000 characters at most.")
     try:
         doc = yaml.load(text, Loader=_Loader)            # noqa: S506 — a SafeLoader without aliases
     except yaml.YAMLError as e:

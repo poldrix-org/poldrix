@@ -221,7 +221,10 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
         schema.setdefault(c, {}).setdefault(s, {})[t] = {str(x[0]).lower(): (str(x[1]) if len(x) > 1 and x[1] else "varchar") for x in cs}
     try:
         read = _parse(sql, "the view")
-        if sum(len(c) for c in cols.values()) * sum(1 for _ in read.find_all(exp.Select)) > WIDEST:
+        levels = sum(1 for _ in read.find_all(exp.Select))
+        if levels > 300:
+            raise ValueError("it has too many levels")
+        if sum(len(c) for c in cols.values()) * levels > WIDEST:
             raise ValueError("it has too many columns on too many levels")
         tree = qualify(read.copy(), schema=schema, dialect="trino", validate_qualify_columns=True)
         root = build_scope(tree)

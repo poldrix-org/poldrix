@@ -24,6 +24,13 @@ MOST = 32_000_000                     # bytes of an answer
 
 
 # ── in Studio ─────────────────────────────────────────────────────────────
+def _ready(f, what: int, seconds: float) -> bool:
+    """(poll: select can't wait for a file whose number is over 1,023)"""
+    p = select.poll()
+    p.register(f, what)
+    return bool(p.poll(max(0, seconds) * 1000))
+
+
 class _Box:
     program = os.path.abspath(__file__)
 
@@ -49,7 +56,7 @@ class _Box:
         out = bytearray()
         while len(out) < n:
             left = end - time.monotonic()
-            if left <= 0 or not select.select([self.p.stdout], [], [], left)[0]:
+            if left <= 0 or not _ready(self.p.stdout, select.POLLIN, left):
                 raise TimeoutError
             got = os.read(self.p.stdout.fileno(), min(1 << 20, n - len(out)))
             if not got:
@@ -61,7 +68,7 @@ class _Box:
         view = memoryview(data)
         while view:
             left = end - time.monotonic()
-            if left <= 0 or not select.select([], [self.p.stdin], [], left)[1]:
+            if left <= 0 or not _ready(self.p.stdin, select.POLLOUT, left):
                 raise TimeoutError
             view = view[os.write(self.p.stdin.fileno(), view[:65536]):]
 
@@ -76,7 +83,11 @@ class _Box:
                     self.stop()
                     return {"problem": "it can't be filled in now: try again"}, 0.0
             t = time.monotonic()
-            return self._ask(job, seconds), time.monotonic() - t
+            try:
+                return self._ask(job, seconds), time.monotonic() - t
+            except BaseException:                          # (whatever it was: an answer left behind would be the next one's)
+                self.stop()
+                raise
 
     def _ask(self, job: bytes, seconds: float) -> dict:
         try:

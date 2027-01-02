@@ -127,6 +127,13 @@ def _expr_sql(sql: str, qualifier: str) -> str:
 
 
 def rewrite(sql: str, moves: Moves, dialect: str = "trino") -> dict:
+    try:
+        return _rewrite(sql, moves, dialect)
+    except sqlglot.errors.ParseError as e:                 # (too deep to go through)
+        return _by_text(sql, moves, {"sql": sql, "changed": False, "problems": [f"{e} Change it by hand."], "notes": []})
+
+
+def _rewrite(sql: str, moves: Moves, dialect: str = "trino") -> dict:
     """{"sql", "changed", "problems": [what stops it], "notes": [worth a look]} for one piece of SQL (one or more statements)."""
     out = {"sql": sql, "changed": False, "problems": [], "notes": []}
     if not sql or not moves.mentioned(sql):

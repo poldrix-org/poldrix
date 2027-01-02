@@ -225,6 +225,9 @@ async def notebook_preview(pid: str, name: str, user: User = Depends(current_use
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})
 
 
+MOST_PARAMETERS = 50_000             # characters of the parameters cell
+
+
 def notebook_parameters(nb: dict) -> list[dict]:
     """The notebook's parameters (papermill): plain `name = <literal>` lines of the code cell tagged
     "parameters", with their defaults and kind (str, int, float, bool, list, none)."""
@@ -233,9 +236,11 @@ def notebook_parameters(nb: dict) -> list[dict]:
         if cell.get("cell_type") != "code" or "parameters" not in ((cell.get("metadata") or {}).get("tags") or []):
             continue
         src = "".join(cell["source"]) if isinstance(cell.get("source"), list) else cell.get("source", "")
+        if len(src) > MOST_PARAMETERS:                     # (reading Python takes some 9 µs per character, and everybody waits)
+            return []
         try:
             tree = ast.parse(src)
-        except SyntaxError:
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             return []
         out = []
         for node in tree.body:
@@ -245,7 +250,7 @@ def notebook_parameters(nb: dict) -> list[dict]:
                     continue
                 try:
                     v = ast.literal_eval(node.value)
-                except ValueError:
+                except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError):
                     continue
                 kind = ("bool" if isinstance(v, bool) else "int" if isinstance(v, int) else "float" if isinstance(v, float)
                         else "str" if isinstance(v, str) else "list" if isinstance(v, list) else "none" if v is None else "")

@@ -19,6 +19,7 @@ tables of theirs outside the scope.
 import asyncio
 import io
 import json
+import itertools
 import logging
 import re
 import time
@@ -96,8 +97,9 @@ def _normal(x: exp.Expression, where) -> tuple[str, str, set[str]] | None:
             if a.sql(dialect="trino") > b.sql(dialect="trino"):
                 return n.__class__(this=b, expression=a)
         return n
-    for _ in range(3):                                    # (nested sums: a few rounds put them in order)
-        y = y.transform(order)
+    if sum(1 for _ in itertools.islice(y.walk(), 500)) < 500:     # (writing out each level takes its length squared; nobody has such a figure twice)
+        for _ in range(3):                                # (nested sums: a few rounds put them in order)
+            y = y.transform(order)
     key = y.sql(dialect="trino").lower()
     text = key
     for s in set(at):
@@ -106,6 +108,14 @@ def _normal(x: exp.Expression, where) -> tuple[str, str, set[str]] | None:
 
 
 def analyse(sql: str, resolve, known=lambda fqn: set(), dialect: str = "trino") -> dict:
+    """_analyse(); of SQL that's too deep to go through, the tables it names."""
+    try:
+        return _analyse(sql, resolve, known, dialect)
+    except (sqlglot.errors.ParseError, RecursionError):
+        return _by_names(sql, resolve, empty())
+
+
+def _analyse(sql: str, resolve, known, dialect: str) -> dict:
     """What one piece of SQL (one or more statements) reads of the source tables. resolve(parts) gives the source table
     (lakehouse.schema.table) a table reference stands for, or None; known(fqn) the source table's columns (for columns
     named without their table)."""
@@ -158,8 +168,8 @@ def analyse(sql: str, resolve, known=lambda fqn: set(), dialect: str = "trino") 
             # joins: equalities between two tables' columns, in ON and in WHERE (this select's own, not its subqueries')
             conds = [j.args.get("on") for j in sel.args.get("joins") or []] + [sel.args.get("where")]
             for cond in (c for c in conds if c is not None):
-                for eq in cond.find_all(exp.EQ):
-                    if eq.find_ancestor(exp.Select) is not sel or not (isinstance(eq.this, exp.Column) and isinstance(eq.expression, exp.Column)):
+                for eq in cond.walk(prune=lambda n: isinstance(n, exp.Select)):
+                    if not isinstance(eq, exp.EQ) or not (isinstance(eq.this, exp.Column) and isinstance(eq.expression, exp.Column)):
                         continue
                     a, b = where(eq.this), where(eq.expression)
                     if a and b and a != b:
@@ -656,6 +666,7 @@ async def _walk(m: Map, ws: str, names: Names, skipped: list[str]):
     from . import agents, apps, lakeviews, nbstore, pipelines, semantic
     known = lambda f: set(m.sources.get(f, {}).get("columns") or [])      # noqa: E731
     for q in db.q("select id, name, target, sql from queries where project_id=?", ws):
+        await asyncio.sleep(0)                              # (others' requests in between)
         if str(q["target"] or "").startswith("lakehouse:"):
             m.add(ws, analyse(q["sql"] or "", names.resolver(q["target"].split(":", 1)[1]), known), "query", q["name"])
     try:
@@ -664,6 +675,7 @@ async def _walk(m: Map, ws: str, names: Names, skipped: list[str]):
         files = []
         skipped.append(f"notebooks of a workspace weren't read ({e.__class__.__name__})")
     for f in files:
+        await asyncio.sleep(0)
         try:
             data, _ = await nbstore.read(ws, f["name"])
             nb = json.loads(data.decode("utf-8", "replace"))
@@ -677,6 +689,7 @@ async def _walk(m: Map, ws: str, names: Names, skipped: list[str]):
             merge(acc, analyse_cell(s, names.resolver(lh), known))
         m.add(ws, acc, "notebook", f["name"].removesuffix(".ipynb"))
     for pl in pipelines.list_for(ws):
+        await asyncio.sleep(0)
         acc = empty()
         for st in pipelines.all_steps(pl["steps"]):
             res = names.resolver(st.get("lakehouse") or None)
@@ -693,9 +706,11 @@ async def _walk(m: Map, ws: str, names: Names, skipped: list[str]):
         m.add(ws, acc, "pipeline", pl["name"])
     for r in _lakehouses([ws]):
         for v in lakeviews.list_for(r["catalog"]):
+            await asyncio.sleep(0)
             text = v.get("select_sql") or v.get("source") or ""
             m.add(ws, analyse(text, names.resolver(r["catalog"]), known, v.get("dialect") or "trino"), "lake view", f"{v['schema']}.{v['name']}")
     for sm in semantic.list_for(ws):
+        await asyncio.sleep(0)
         if sm.get("product_sub_id"):
             continue                                      # (a product's own copy of its model)
         d = sm["definition"] or {}
@@ -730,6 +745,7 @@ async def _walk(m: Map, ws: str, names: Names, skipped: list[str]):
         acc["tables"] |= {f for t in a["tables"] if (f := res(tuple(str(t).lower().split("."))))}
         m.add(ws, acc, "data agent", a["name"])
     for row in apps.list_for(ws):
+        await asyncio.sleep(0)
         x = apps.get(ws, row["id"])
         m.add(ws, analyse_python(x.get("code") or "", names.resolver(None), known, "trino"), "app", row["name"])
     await _reports(m, ws, names, skipped)

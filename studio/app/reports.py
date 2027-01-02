@@ -716,13 +716,14 @@ def layout_with(pos: dict, charts: dict[int, str], title: str, kpis: set[int] | 
         changed = True
     placed = {v["meta"]["chartId"]: k for k, v in pos.items()
               if isinstance(v, dict) and v.get("type") == "CHART" and "chartId" in (v.get("meta") or {})}
-    for cid, key in placed.items():            # charts deleted since: out of the layout
-        if cid not in charts:
-            for v in pos.values():
-                if isinstance(v, dict) and key in (v.get("children") or []):
-                    v["children"] = [c for c in v["children"] if c != key]
+    gone = {key for cid, key in placed.items() if cid not in charts}      # charts deleted since: out of the layout
+    if gone:
+        for v in pos.values():
+            if isinstance(v, dict) and any(c in gone for c in v.get("children") or []):
+                v["children"] = [c for c in v["children"] if c not in gone]
+        for key in gone:
             del pos[key]
-            changed = True
+        changed = True
     for key in [k for k in pos["GRID_ID"]["children"] if pos.get(k, {}).get("type") == "ROW" and not pos[k]["children"]]:
         pos["GRID_ID"]["children"].remove(key)   # rows left empty
         del pos[key]

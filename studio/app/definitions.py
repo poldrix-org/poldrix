@@ -634,17 +634,27 @@ def _json(path: str, data: bytes) -> dict:
     return d
 
 
+_DOTTED = re.compile(r"(?<![\w.])\w+(?:\.\w+)*")
+
+
 def tables_in_order(entries: list[tuple[str, str, bytes]]) -> list[tuple[str, str, bytes]]:
     """Table files (path, name "lakehouse.schema.table", data) with what each reads first: a lake view after the tables and
     lake views of the bundle that its SQL names (in full, or as schema.table in its own lakehouse). Cycles keep their order."""
     names = {e[1].lower(): e for e in entries}
+    plain = {n for n in names if _DOTTED.fullmatch(n)}
+    odd, deep = [n for n in names if n not in plain], max((n.count(".") + 1 for n in names), default=0)
     reads: dict[str, set[str]] = {}
     for _, name, data in entries:
         text = data.decode("utf-8", "replace").lower()
         lh = name.lower().split(".")[0]
         own = name.lower()
-        reads[own] = {n for n in names if n != own and (re.search(rf"(?<![\w.]){re.escape(n)}(?!\w)", text)
-                      or (n.split(".")[0] == lh and re.search(rf"(?<![\w.]){re.escape(n.split('.', 1)[1])}(?!\w)", text)))}
+        said = set()                                       # (every dotted name of the text and its beginnings: looked up, not each table searched for)
+        for m in _DOTTED.finditer(text):
+            parts = m[0].split(".", deep)[:deep]
+            said.update(".".join(parts[:k]) for k in range(1, len(parts) + 1))
+        reads[own] = {n for x in said for n in (x, f"{lh}.{x}") if n in plain and n != own}
+        reads[own] |= {n for n in odd if n != own and any(x in text and re.search(rf"(?<![\w.]){re.escape(x)}(?!\w)", text)
+                                                          for x in (n, *([n.split(".", 1)[1]] if n.startswith(lh + ".") else [])))}
     out, done, busy = [], set(), set()
 
     def visit(n):

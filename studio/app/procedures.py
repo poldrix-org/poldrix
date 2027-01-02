@@ -248,9 +248,17 @@ def expand_one(pid: str, statement: str, catalog: str, templates: bool = False, 
     return split_sql(render(q, values, templates, room))
 
 
+def together(steps: list[dict]):
+    """(each is split into statements)"""
+    from .services import MAX_SCRIPT
+    if sum(len(str(s.get("sql") or "")) + len(str(s.get("inner") or "")) for s in steps) > MAX_SCRIPT:
+        raise ApiError(f"The SQL of a pipeline's steps is at most {MAX_SCRIPT:,} characters together.")
+
+
 def in_steps(pid: str, steps: list[dict], room: Room | None = None) -> list[dict]:
     """A pipeline's steps with EXEC in SQL steps made the procedures' statements (as a run gets them; inner steps too)."""
     room = room or Room()
+    together(steps)
 
     def one(s):
         if s.get("kind") in ("sql", "lookup") and s.get("lakehouse") and is_exec_in(s.get("sql") or ""):

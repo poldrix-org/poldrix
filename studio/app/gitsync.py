@@ -287,7 +287,7 @@ async def commit(user, pid: str, paths: list[str], message: str) -> dict:
                 raise ApiError("Pick at least one item that changed here.")
             full = lambda p: f"{x['folder']}/{p}" if x["folder"] else p      # noqa: E731
             for p in take:
-                if p in local and (hit := localgit.secret_in(local[p])) and not localgit.allowed(pid, p, shas[p]):
+                if p in local and (hit := await asyncio.to_thread(localgit.secret_in, local[p])) and not localgit.allowed(pid, p, shas[p]):
                     raise ApiError(f"{df.split(p)[1]} looks like it holds {hit[0]} (line {hit[1]}): what's pushed can't be taken back. Take it out (a connection or a secret variable keeps it), or leave the item out of the commit. If it isn't one, say so on the History page.")
             put = {full(p): local[p] for p in take if p in local}
             if shas["workspace.json"] != remote.get("workspace.json"):

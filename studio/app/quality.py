@@ -730,7 +730,9 @@ def _hours(h: float) -> str:
 
 def without_values(text: str) -> str:
     """The engine's message about a check, without the value it stumbled over: everybody in the workspace reads it."""
-    text = re.sub(r"(?is)\bcannot cast '.*' to\b", "Cannot cast a value to", text)
+    if (i := text.lower().find("cannot cast '")) >= 0:
+        j = text.lower().rfind("' to ", i)
+        text = text[:i] + "Cannot cast a value" + (text[j + 1:] if j >= 0 else ".")
     return re.sub(r"(?is)\b(value cannot be cast to \w+|invalid format|cannot be parsed(?: as \w+)?|invalid (?:json|date|timestamp|time)[^:]{0,40}):.*", r"\1", text)
 
 
@@ -781,8 +783,11 @@ async def preview(user, pid: str, catalog: str, schema: str, table: str, raw: di
     t = {"id": 0, "project_id": pid, "catalog": catalog, "schema_name": schema, "table_name": table}
     try:
         got = await measure_one(user, pid, t, c, types)
-    except ApiError as e:
-        raise ApiError(without_values(str(e)) if leaving else str(e)) from None
+    except ApiError:
+        if leaving and not await _may_leave({}, leaving, c["params"].get("sql") or f"SELECT * FROM {_q(catalog, schema, table)}", catalog):
+            raise ApiError("The check couldn't run. The engine's message may hold private values, which the private data policy keeps on the "
+                           "platform: try it in Studio.") from None
+        raise
     rows = {"columns": [], "rows": []}
     q = qr.failures(c, _q(catalog, schema, table), types, 20)
     held: dict = {}

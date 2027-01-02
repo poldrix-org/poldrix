@@ -307,16 +307,18 @@ def _put(path: str, data: bytes):
 
 
 async def _load_apart(user, *what):
+    """(with the place load_to_table took for it)"""
     global _reading
     import shutil
     import tempfile
-    _reading += 1
-    folder = tempfile.mkdtemp(prefix="poldrix-load-")
+    folder = ""
     try:
+        folder = tempfile.mkdtemp(prefix="poldrix-load-")
         return await _load_files(user, *what[:3], folder, *what[3:])
     finally:
         _reading -= 1
-        await asyncio.to_thread(shutil.rmtree, folder, True)
+        if folder:
+            await asyncio.to_thread(shutil.rmtree, folder, True)
 
 
 async def _load_files(user, rpid, rcat, paths, folder, catalog, schema, table, mode, leading_zeros):
@@ -352,6 +354,7 @@ async def load_to_table(user: User, pid, catalog, path, schema, table, mode="app
     files really are (a Files shortcut), default the same lakehouse. leading_zeros (CSV): "text" keeps a
     column whose values are written with leading zeros (01234: codes) as text; "number" reads it as the
     number it holds (zero-padded numbers, as Spark and Fabric read them). A table that exists keeps its types."""
+    global _reading
     rpid, rcat, path = src or (pid, catalog, path)
     if not IDENT.match(schema) or not IDENT.match(table):
         raise ApiError("Schema and table names: lowercase letters, digits and _.")
@@ -363,6 +366,8 @@ async def load_to_table(user: User, pid, catalog, path, schema, table, mode="app
     files = [e for e in await listing(rpid, rcat, path) if not e["dir"] and e["name"].lower().endswith(exts)]
     if len({f["name"].rsplit(".", 1)[1].lower() for f in files}) > 1:
         raise ApiError("The folder mixes file types: load one type at a time.")
+    if not files and await size_of(rpid, rcat, path) > MAX_UPLOAD:
+        raise ApiError("file too large to load at once (max 500 MB): use a pipeline Copy step")
     if sum(f["size"] for f in files) > MAX_UPLOAD:
         raise ApiError("folder too large to load at once (max 500 MB): use a pipeline Copy step")
     # a folder (Fabric: Load to Tables on a folder): every file in it, one table
@@ -373,6 +378,7 @@ async def load_to_table(user: User, pid, catalog, path, schema, table, mode="app
         await asyncio.sleep(0.5)
     else:
         raise ApiError("Other files are being loaded: try again in a few minutes.")
+    _reading += 1                                          # (here, where nothing comes between: the job starts later)
     job = asyncio.ensure_future(_load_apart(user, rpid, rcat, paths, catalog, schema, table, mode, leading_zeros))
     job.add_done_callback(lambda j: j.cancelled() or j.exception())
     arrow = await asyncio.shield(job)                      # (when nobody waits any more it ends by itself, with its place and its folder)

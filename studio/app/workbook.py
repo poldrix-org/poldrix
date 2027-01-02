@@ -273,5 +273,5 @@ def build(queries: list[Query], title: str = "") -> bytes:
 
 def _abs(ref: str) -> str:
     a, b = ref.split(":")
-    sp = lambda c: re.sub(r"([A-Z]+)(\d+)", r"$\1$\2", c)          # noqa: E731
+    sp = lambda c: re.sub(r"(?<![A-Z])([A-Z]+)(\d+)", r"$\1$\2", c)          # noqa: E731
     return f"{sp(a)}:{sp(b)}"

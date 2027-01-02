@@ -116,10 +116,26 @@ def _policy(pid: str, catalog: str, schema: str, table: str, spid: str, scat: st
 
 
 # ── the files ──────────────────────────────────────────────────────────────
+def _without_code(t: str) -> str:
+    """A page without its scripts and styles (one that isn't closed stays), read through once."""
+    out, at, no_end = [], 0, set()
+    for m in re.finditer(r"(?i)<(script|style)\b", t):
+        tag = m[1].lower()
+        if m.start() < at or tag in no_end:
+            continue
+        end = re.compile(f"(?i)</{tag}>").search(t, m.end())
+        if not end:
+            no_end.add(tag)
+            continue
+        out += [t[at:m.start()], " "]
+        at = end.end()
+    return "".join([*out, t[at:]])
+
+
 def _text_of(data: bytes, name: str) -> str:
     t = data.decode("utf-8", errors="replace")
     if name.lower().endswith((".html", ".htm", ".xml")):
-        t = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", t)
+        t = _without_code(t)
         t = re.sub(r"<[^<>]+>", " ", t)
         import html
         t = html.unescape(t)
@@ -224,7 +240,7 @@ async def run(user, pid: str, catalog: str, source: str, target: str, function: 
                 items, left_out = await asyncio.to_thread(_rows_of, data, f, column, keep)
                 out["skipped_rows"] += left_out
             else:
-                items = [(_text_of(data, f), [])]
+                items = [(await asyncio.to_thread(_text_of, data, f), [])]
         except Exception as e:                            # noqa: BLE001 — (the file can't be read: a row says why)
             items, rows = [], [{"file": f, "row": 0, "ai_error": f"can't be read: {str(e)[:250]}", "processed_at": now}]
         answers: dict[str, dict] = {}

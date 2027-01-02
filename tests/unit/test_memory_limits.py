@@ -252,3 +252,83 @@ def test_long_scripts_are_refused_before_theyre_split():
         with pytest.raises(ApiError, match="20,000"):
             copyjobs._what("a.b", {k: "a;" * 12_000_000}, [], [])
     assert time.process_time() - t < 1
+
+
+def test_git_is_stopped_at_its_limit(monkeypatch, tmp_path):
+    import asyncio
+    import subprocess
+
+    from app import gitcmd as gc
+    repo = str(tmp_path / "r.git")
+
+    def git(*a, data=b""):
+        return subprocess.run(["git", "--git-dir", repo, *a], input=data, capture_output=True, check=True).stdout.decode().strip()
+    subprocess.run(["git", "init", "-q", "--bare", repo], check=True)
+    blob = git("hash-object", "-w", "--stdin", data=b"x")
+    t = git("mktree", data="".join(f"100644 blob {blob}\tf{i}\n" for i in range(100)).encode())
+    small = t
+    for _ in range(4):
+        t = git("mktree", data="".join(f"040000 tree {t}\td{i}\n" for i in range(32)).encode())
+    big = git("-c", "user.name=x", "-c", "user.email=x@x", "commit-tree", t, "-m", "x")
+    monkeypatch.setattr(gc, "MAX_OUT", 2_000_000)
+
+    async def go():
+        assert len(await gc.tree(repo, small)) == 100
+        assert await gc.git(repo, "cat-file", "--batch-check", data=f"{blob}\n".encode() * 20_000)          # (both ways at once)
+        with pytest.raises(gc.GitError, match="too much output"):
+            await gc.tree(repo, big)
+        with pytest.raises(gc.GitError, match="single revision"):
+            await gc.git(repo, "rev-parse", "--verify", "nope^{commit}:nope")
+        with pytest.raises(gc.GitError, match="too long"):
+            await gc.git(repo, "cat-file", "--batch-check", data=f"{blob}\n".encode() * 10_000, timeout=0.0001)
+    asyncio.run(go())
+
+
+def test_only_two_files_are_read_at_once(monkeypatch):
+    import asyncio
+
+    from app import lakefiles, openlineage
+    from app.auth import User
+    now, most, size = [0], [0], [10]
+
+    async def listing(*a):
+        return []
+
+    async def size_of(*a):
+        return size[0]
+
+    async def load(*a):
+        now[0] += 1
+        most[0] = max(most[0], now[0])
+        await asyncio.sleep(0.02)
+        now[0] -= 1
+        import pyarrow as pa
+        return pa.table({"a": [1]})
+    monkeypatch.setattr(lakefiles, "listing", listing)
+    monkeypatch.setattr(lakefiles, "size_of", size_of)
+    monkeypatch.setattr(lakefiles, "_load_files", load)
+    monkeypatch.setattr(openlineage, "record", lambda *a, **k: None)
+    u = User(sid="", sub="u", username="u", name="u", token="t")
+    one = lambda: lakefiles.load_to_table(u, "p", "lh", "a.csv", "dbo", "t")       # noqa: E731
+
+    async def go():
+        await asyncio.gather(*(one() for _ in range(6)))
+    asyncio.run(go())
+    assert most == [2] and lakefiles._reading == 0
+    size[0] = lakefiles.MAX_UPLOAD + 1
+    with pytest.raises(ApiError, match="file too large"):
+        asyncio.run(one())
+
+
+def test_scripts_are_left_out_of_a_page():
+    import re
+    import time
+
+    from app.aitransform import _text_of, _without_code
+    for t in ("a<script>x</script>b<STYLE a>y</style >z</Style>c", "<script>a<style>b</script>c</style>d", "<script><script>a</script>b</script>c",
+              "<scripts>a</script>", "<style>a<script>b</script>c", "x</script><script>y"):
+        assert _without_code(t) == re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", t), t
+    t = time.process_time()
+    _text_of(b"<script" * 700_000, "x.html")
+    _text_of(b"<script></style>" * 300_000, "x.html")
+    assert time.process_time() - t < 4

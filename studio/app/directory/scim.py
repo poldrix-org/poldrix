@@ -384,7 +384,7 @@ def _page(kind: str, clauses: list[tuple[str, str]], start: int, count: int, exc
 
 
 # ── PATCH ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-PATH = re.compile(r'^(?:urn:[^ ]*:)?([A-Za-z]\w*)(?:\[(.+)\])?(?:\.([A-Za-z]\w*))?$')
+PATH = re.compile(r'^(?:urn:[^ ]{0,200}:)?([A-Za-z]\w*)(?:\[(.+)\])?(?:\.([A-Za-z]\w*))?$')
 
 
 def patch(kind: str, res: dict, members: list[str] | None, ops: list) -> tuple[dict, list[str] | None]:

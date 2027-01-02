@@ -928,6 +928,7 @@ def validate(pid, steps, schedule, settings: dict | None = None):
         names.add(n)
     from . import procedures
     room = procedures.Room()
+    procedures.together(steps)
     for i, s in enumerate(steps, start=1):                    # EXEC of a saved query (procedures.py): it's there, with the right values
         try:
             procedures.in_steps(pid, [s], room)
@@ -2354,7 +2355,7 @@ def handled(run_ids) -> dict[str, int]:
 
 
 # What a person reads of a run: the engine's words without its wrapping, nothing twice
-_TRINO = re.compile(r"Trino\w*Error\(type=\w+, name=\w+, message=\"(.*?)\"(?:, query_id=[\w]+)?\)", re.S)
+_TRINO = re.compile(r"Trino\w{0,40}Error\(type=\w{1,60}, name=\w{1,100}, message=\"((?:(?!Trino\w{0,40}Error\(type=).)*?)\"(?:, query_id=[\w]{1,60})?\)", re.S)
 _STEP = re.compile(r"^(?:\s*step \d+/\d+ \([^)]*\):\s*)+")
 WORDS = {"WAITING": "waiting for an answer", "CONTINUED": "paused, went on in a new run", "SUCCESS": "succeeded", "FAILURE": "failed", "STARTED": "running", "STARTING": "starting", "QUEUED": "queued", "NOT_STARTED": "queued",
          "CANCELED": "canceled", "CANCELING": "canceling", "MANAGED": "running",
@@ -2385,9 +2386,14 @@ async def mark_missing(pid: str, p: dict) -> dict:
     return {**p, "steps": [one(s) for s in p["steps"]]}
 
 
+def _brief(text: str, most: int = 20_000) -> str:
+    """A very long message: its beginning and its end."""
+    return text if len(text) <= most else f"{text[:most // 2]} … {text[-most // 2:]}"
+
+
 def readable(msg: str) -> str:
     """A step's error as a person reads it."""
-    t = _STEP.sub("", str(msg or "").removeprefix("error: "))
+    t = _STEP.sub("", _brief(str(msg or "")).removeprefix("error: "))
     t = _TRINO.sub(lambda m: m[1].replace('\\"', '"'), t)
     if m := re.search(r"can't read notebook '([^']+)': 404", t):
         return f"There's no notebook called {m[1].removesuffix('.ipynb')} in this workspace (renamed or deleted?). Edit the step to pick one."
@@ -2623,7 +2629,7 @@ def step_states(steps: list, status: str | None, events: list, outputs: list) ->
     st = (status or "").upper()
     marked = {}                     # "step i/N (kind): state <s>" lines (runs with dependencies)
     for e in events:
-        m = re.search(r"\bstep (\d+)/(\d+) \([^)]*\): state (\w+)", e.get("message", ""))
+        m = re.search(r"\bstep (\d+)/(\d+) \([^)]{0,100}\): state (\w+)", e.get("message", ""))
         if m and int(m.group(2)) == n:
             marked[int(m.group(1))] = m.group(3)
     if marked:
@@ -2661,11 +2667,11 @@ _TRY = re.compile(r"\btry (\d+) of (\d+) failed \((.*)\); trying again in \d+ s$
 def error_parts(state: dict) -> dict | None:
     """A failed step's error in its parts: {type, message, cell, line, code, tries, same} (type "" when it isn't a notebook
     cell's: message has it all). tries: how often it was tried; same: every try ended in this error."""
-    error = state.get("error") or ""
+    error = _brief(state.get("error") or "")
     if not error:
         return None
     m = _CELL.match(error)
-    earlier = [readable(t[3]) for ln in state.get("lines") or [] if (t := _TRY.search(str(ln.get("message") or "")))]
+    earlier = [readable(t[3]) for ln in state.get("lines") or [] if (t := _TRY.search(_brief(str(ln.get("message") or ""))))]
     return {"type": m[1] if m else "", "message": (m[2] or "") if m else error, "cell": m[3] if m else None, "line": m[4] if m else None,
             "code": (m[5] or "") if m else "", "tries": len(earlier) + 1, "same": bool(earlier) and all(x == error for x in earlier)}
 

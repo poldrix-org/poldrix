@@ -61,7 +61,8 @@ with sync_playwright() as p:
     # (no Chromium sandbox: the container has no privileges for one; this process is the sandbox user)
     b = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                                 # the run's network knows the edge by Studio's name; the reports host is the same edge
-                                f"--host-resolver-rules=MAP {host} {os.environ.get('POLDRIX_DOMAIN', host)}"])
+                                # (no other host has an address: a redirect doesn't come past handle(), and goes on with the token)
+                                f"--host-resolver-rules=MAP {host} {os.environ.get('POLDRIX_DOMAIN', host)},MAP * ~NOTFOUND"])
     ctx = b.new_context(viewport={"width": WIDTH, "height": 1600}, color_scheme="light", accept_downloads=False, service_workers="block")
     ctx.route("**/*", handle)
     page = ctx.new_page()

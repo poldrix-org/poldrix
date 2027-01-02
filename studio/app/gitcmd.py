@@ -41,7 +41,7 @@ async def git(repo: str | None, *args: str, data: bytes | None = None, settings=
     p = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE if data is not None else asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                                              env=e, cwd="/", preexec_fn=_limits, start_new_session=True)
     try:
-        out, err = await asyncio.wait_for(p.communicate(data), timeout)
+        out, err = await asyncio.wait_for(_talk(p, data), timeout)
     except asyncio.TimeoutError:
         raise GitError("it took too long") from None
     finally:
@@ -57,9 +57,41 @@ async def git(repo: str | None, *args: str, data: bytes | None = None, settings=
                 if f.startswith("fast_import_crash"):
                     os.unlink(os.path.join(repo, f))
         raise GitError(scrub(err.decode(errors="replace") + ("\n" + out[-2000:].decode(errors="replace") if "push" in args else "")))
-    if len(out) > MAX_OUT:
-        raise GitError("too much output")
     return out
+
+
+async def _talk(p, data: bytes | None) -> tuple[bytes, bytes]:
+    """(its output, the end of what it said about it); GitError as soon as the output is more than MAX_OUT."""
+    async def give():
+        try:
+            p.stdin.write(data)
+            await p.stdin.drain()
+            p.stdin.close()
+        except (BrokenPipeError, ConnectionResetError):      # (it ended before it had read all)
+            pass
+
+    async def said():
+        last = b""
+        while part := await p.stderr.read(65_536):
+            last = (last + part)[-65_536:]
+        return last
+
+    async def took():
+        parts, size = [], 0
+        while part := await p.stdout.read(262_144):
+            size += len(part)
+            if size > MAX_OUT:
+                raise GitError("too much output")
+            parts.append(part)
+        return b"".join(parts)
+    jobs = [asyncio.ensure_future(x) for x in (took(), said(), *([give()] if data is not None else []))]
+    try:
+        out, err = (await asyncio.gather(*jobs))[:2]
+    finally:
+        for j in jobs:
+            j.cancel()
+    await p.wait()
+    return out, err
 
 
 def scrub(text: str) -> str:

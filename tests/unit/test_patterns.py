@@ -113,6 +113,90 @@ def test_no_pattern_is_slow_on_a_long_text():
     assert not bad, "starts over at every character: " + "; ".join(bad)
 
 
+OWN = (r"\{.*\}", "<think>",                          # a model's answer, as long as its limit
+       r"(.+\.product_",                              # a table's name
+       r"/(complete|data-line",                       # a route of Studio's
+       r"\(\s*\n(.*?)\n\)",                          # a table's definition as Trino writes it
+       r"^([A-Za-z_][\w.]*)(?:: (.*?))? \(cell", r"\btry (\d+) of")      # cut at 20,000 (pipelines._brief)
+
+
+def _least(items) -> str:
+    """A short text that these parts of a pattern match (looking around aside)."""
+    from re import _constants as c
+    out = ""
+    for op, v in items:
+        if op is c.LITERAL:
+            out += chr(v)
+        elif op is c.NOT_LITERAL:
+            out += "a" if v != ord("a") else "b"
+        elif op is c.ANY:
+            out += "a"
+        elif op is c.IN:
+            out += _one(v)
+        elif op is c.BRANCH:
+            out += _least(v[1][0])
+        elif op is c.SUBPATTERN:
+            out += _least(v[-1])
+        elif op is c.ATOMIC_GROUP:
+            out += _least(v)
+        elif op in (c.MAX_REPEAT, c.MIN_REPEAT, c.POSSESSIVE_REPEAT):
+            out += _least(v[2]) * min(max(v[0], 1), 40)
+    return out
+
+
+def _one(chars) -> str:
+    import string
+    from re import _compiler
+    from re import _constants as c
+    from re import _parser
+    state = _parser.State()
+    state.str = ""
+    sub = _parser.SubPattern(state, [(c.IN, chars)])
+    rx = _compiler.compile(sub, 0)
+    return next((x for x in "-a0 " + string.printable if rx.match(x)), "a")
+
+
+def beginnings(rx) -> set[str]:
+    """What a pattern starts with, a part longer each time: repeated, each is a place to start from that leads nowhere."""
+    from re import _parser
+    from re import _constants as c
+    out, todo = set(), [list(_parser.parse(rx.pattern, rx.flags & ~re.UNICODE))]
+    while todo:
+        items = todo.pop()
+        for k in range(1, len(items) + 1):
+            out.add(_least(items[:k]))
+        for op, v in items[:3]:                                    # (each of its choices)
+            if op is c.BRANCH:
+                todo += [list(x) for x in v[1]]
+            elif op is c.SUBPATTERN:
+                todo.append(list(v[-1]))
+    return {x for x in out if x and len(x) <= 200}
+
+
+def test_no_pattern_is_slow_on_its_own_beginnings():
+    """100 KB of what it starts with, again and again, in half a second: '<script' for one that looks for the end of a script."""
+    bad = []
+    was = signal.signal(signal.SIGVTALRM, _stop)
+    try:
+        for where, rx, how in patterns():
+            if where.split(":")[0] in SHORT or where.startswith("__init__.py:") or rx.pattern.startswith(OWN):
+                continue
+            for seed in sorted({b + x for b in beginnings(rx) for x in ("", " ", "-", "\n")}):
+                text = seed * (100_000 // len(seed))
+                signal.setitimer(signal.ITIMER_VIRTUAL, 0.5)
+                try:
+                    for h in how:
+                        getattr(rx, h)(text)
+                except TooLong:
+                    bad.append(f"{where} on {seed!r}")
+                    break
+                finally:
+                    signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+    finally:
+        signal.signal(signal.SIGVTALRM, was)
+    assert not bad, "starts over again and again: " + "; ".join(bad)
+
+
 @pytest.mark.parametrize("lead", [" " * 9000, "/**/" * 2000, "-- x\n" * 1500])
 def test_what_comes_before_a_statement_costs_nothing(lead):
     t = time.perf_counter()

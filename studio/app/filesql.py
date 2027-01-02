@@ -300,7 +300,7 @@ def explain(text: str, catalog: str, allowed: list[str]) -> str:
     b = config.S3_BUCKET
     for a in sorted(allowed, key=len, reverse=True):
         text = text.replace(f"s3://{b}/{a}", "Files/").replace(f"{b}/{a}", "Files/")
-    text = re.sub(rf"s3://{re.escape(b)}/[^\s'\"]*\.\.\.", "Files/...", text)     # (a path its message cut off)
+    text = re.sub(rf"s3://{re.escape(b)}/[^\s'\"]{{0,1000}}\.\.\.", "Files/...", text)     # (a path its message cut off)
     text = re.sub(r"https?://(?:(?!https?://)[^\s\"'])+?/Files/", "Files/", text)
     if "file system operations are disabled" in text:
         return "Only this lakehouse's Files can be read here (paths start with 'Files/')."

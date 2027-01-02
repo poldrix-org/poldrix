@@ -752,7 +752,7 @@ def explain(message: str, catalog: str | None = None) -> str:
         return f"{message} (A table's name without a schema is looked for in dbo: write it as schema.table.)"
     if "Too many queued queries" in message:
         return "Too many of your queries are waiting already: six run at once, the others in line. Wait for some to end (Monitor shows them)."
-    if re.search(r"Namespace with name .* is not empty", message):
+    if "Namespace with name " in message and " is not empty" in message:
         return f"{message} Tables dropped from it may still wait in the recycle bin: delete them for good there first."
     return message
 

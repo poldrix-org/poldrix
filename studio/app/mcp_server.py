@@ -5247,6 +5247,16 @@ async def restore_from_history(workspace: str, commit: str, paths: list[str]) ->
     return {"log": await localgit.restore(me(), w["project-id"], w["project-name"], commit, paths)}
 
 
+KEPT_BACK = "its message may hold private values, which the private data policy keeps on the platform: try it in Studio"
+
+
+async def _why_not(pid: str, check: dict, table_ref: str, live: bool) -> str:
+    """Why a chart's query failed. An engine's message can quote values of the data (a cast that failed, fail(…)): the policy is asked as for rows."""
+    probe = {"sample": [1], "query": check.get("query")}
+    await _sample_leaves(pid, probe, table_ref, live)
+    return rpt.chart_error(str(check["error"])) if probe["sample"] else KEPT_BACK
+
+
 async def _sample_leaves(pid: str, check: dict, table_ref: str, live: bool):
     """A chart's first rows, in the answer only when the private data policy lets them leave the platform (the chart is kept either way)."""
     query = check.pop("query", None)
@@ -6146,7 +6156,7 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
         if not is_md:
             check = await nr.validate_chart_query(me(), w["project-id"], table_ref, viz_type, params)
             if check.get("error"):
-                raise ToolError(f"not added: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+                raise ToolError(f"not added: the chart's query failed: {await _why_not(w['project-id'], check, table_ref, live)}")
             await _sample_leaves(w["project-id"], check, table_ref, live)
         else:
             check = {"rows": 0, "sample": [], "error": None}
@@ -6172,7 +6182,7 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
             raise
         if check.get("error"):         # (a chart that can't run isn't left on the report: not added, and why)
             await sc.delete("chart", chart_id)
-            raise ToolError(f"not added: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+            raise ToolError(f"not added: the chart's query failed: {await _why_not(w['project-id'], check, f'{lakehouse}.{schema}.{table}', live)}")
         await _sample_leaves(w["project-id"], check, f"{lakehouse}.{schema}.{table}", live)
         try:                           # next to the other charts, not a row of its own
             await sc.place_charts(r["dashboard_id"])
@@ -6203,7 +6213,8 @@ async def update_chart(workspace: str, report: str | int, chart_id: int, name: s
     if new_viz not in ("markdown", "note") and cur["table_ref"]:
         check = await nr.validate_chart_query(me(), w["project-id"], cur["table_ref"], new_viz, new_params)
         if check.get("error"):
-            raise ToolError(f"not updated: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+            raise ToolError("not updated: the chart's query failed: "
+                            + await _why_not(w["project-id"], check, cur["table_ref"], cur["table_ref"].startswith(f"{rpt.LIVE}.")))
         await _sample_leaves(w["project-id"], check, cur["table_ref"], cur["table_ref"].startswith(f"{rpt.LIVE}."))
     else:
         check = {"rows": 0, "sample": [], "error": None}

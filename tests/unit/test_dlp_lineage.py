@@ -381,3 +381,12 @@ def test_a_charts_first_rows_and_a_period_comparison_follow_the_policy(tools, mo
     c = fresh()
     run(m._sample_leaves("p", c, "lh.crm.people", False))
     assert c["sample"] and "aren't masked" in c["warning"] and "aren't masked" in move()["warning"]
+
+
+def test_why_a_chart_failed_follows_the_policy(tools):
+    check = lambda: {"error": "Cannot cast 'a@b.example.net' to DOUBLE", "query": "SELECT sum(cast(email AS double)) FROM lh.crm.people"}   # noqa: E731
+    assert "a@b" in run(m._why_not("p", check(), "lh.crm.people", False))
+    dlp.set_level("platform", "block", "x")
+    assert "private data policy" in run(m._why_not("p", check(), "lh.crm.people", False))
+    assert "a@b" not in run(m._why_not("p", {**check(), "query": None}, "lh.crm.people", False))
+    assert "nope" in run(m._why_not("p", {"error": "Column 'nope' cannot be resolved", "query": "SELECT id FROM lh.crm.people"}, "lh.crm.people", False))

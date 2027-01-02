@@ -85,3 +85,11 @@ def test_nobodys_sql_runs_on_a_sql_databases_own_connection(monkeypatch):
             run(qualitycompare._source("w1", {"params": {"other": {"connection": "sqldb-db-abc123-orders"}}}, "SELECT 1"))
     finally:
         db.x("delete from connections where project_id='w1'")
+
+
+def test_a_statement_that_writes_is_told_from_one_that_reads():
+    from app.connections import _gives_rows
+    for q in ("SELECT 1", "(select 1)", "-- x\nselect 'insert'", "WITH a AS (SELECT 'update') SELECT * FROM a", "values (1)", "INSERT INTO t VALUES (1); SELECT 1", "TABLE t"):
+        assert _gives_rows(q), q
+    for q in ("INSERT INTO t VALUES (1)", "create table t (a int)", "with a as (select 1) insert into t select * from a", "/* x */ UPDATE t SET a=1", "insert into t values (1) returning a;"):
+        assert not _gives_rows(q), q

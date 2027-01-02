@@ -358,7 +358,7 @@ def _filter_tree(f: str):
     text = PLACE.sub(lambda m: f"'__poldrix_{m[1]}__'", f or "")
     try:
         return text, sqlglot.parse_one(text, read="trino")
-    except sqlglot.errors.SqlglotError:
+    except (sqlglot.errors.SqlglotError, RecursionError):
         return text, None
 
 
@@ -870,48 +870,79 @@ def sync_rules() -> set[str]:
             p = pr.get(r["product_id"])
         except ApiError:
             continue
-        if r["product_id"] not in by_product:
+        try:
+            _sync(r, p, by_product, changed)
+        except Exception as e:                                       # noqa: BLE001 — whatever it is: this view is closed, the others go on
+            log.warning("the rules of %s.%s.%s: %r", r["catalog"], r["schema_name"], r["view_name"], e)
             try:
-                by_product[r["product_id"]] = _model_parts(p)
-            except Exception as e:                                   # noqa: BLE001 — its rules can't be told: closed below
-                log.warning("product rules of %s on its views: %r", p["name"], e)
-                by_product[r["product_id"]] = {"*": {"rows": [{"people": ["*"], "filter": "false", "rule": "can't be worked out"}], "columns": []}}
-        lin = json.loads(r["lineage"] or "{}")
-        types = json.loads(r["types"] or "{}")
-        parts, probs, _ = restate(lin, r["catalog"], types)
-        fq = f"{r['catalog']}.{r['schema_name']}.{r['view_name']}"
-        model = by_product[r["product_id"]].get(fq) or by_product[r["product_id"]].get("*")
-        if model:                                                    # (a product rule on a column this version doesn't show: closed)
-            for x in model.get("rows") or []:
-                need = filter_columns(x.get("filter") or "")
-                if need is None or need - {k.lower() for k in types}:
-                    probs.append(f"The product's rule {x.get('rule')} filters on {', '.join(sorted(need or {'?'}))}, which this version doesn't show.")
-        if probs:
-            parts = [{"from": "Studio (its rules can't be restated: see the product's page)", "rows": [{"people": ["*"], "filter": "false"}], "columns": []}]
-            problem = "Closed (no rows for anyone the rules limit): " + " ".join(dict.fromkeys(probs))
-        else:
-            problem = None
-        cur = r["problem"] or None
-        new = problem or (None if (cur or "").startswith("Closed") else cur)
-        if new != cur:
-            db.x("update product_definer set problem=? where catalog=? and schema_name=? and view_name=?", new, r["catalog"], r["schema_name"], r["view_name"])
-        have = _rules_row(r["catalog"], r["schema_name"], r["view_name"])
-        d = {"rows": (have or {}).get("rows") or [], "columns": (have or {}).get("columns") or [], "restated": parts}
-        if model:
-            d["model"] = model
-        if not (d["rows"] or d["columns"] or d["restated"] or d.get("model")):
-            if have is not None:
-                db.x("delete from table_security where catalog=? and schema_name=? and table_name=?", r["catalog"], r["schema_name"], r["view_name"])
+                _shut(r, p)
                 changed.add(p["project_id"])
-            continue
-        if have is not None and json.dumps(have, sort_keys=True) == json.dumps(d, sort_keys=True):
-            continue
-        db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition, types, changed_by, changed) values (?,?,?,?,?,?,?,?) "
-             "on conflict(catalog, schema_name, table_name) do update set project_id=excluded.project_id, definition=excluded.definition, "
-             "types=excluded.types, resolved=''", p["project_id"], r["catalog"], r["schema_name"], r["view_name"], json.dumps(d),
-             json.dumps(types), "studio", time.time())
-        changed.add(p["project_id"])
+            except Exception as e2:                                  # noqa: BLE001 — (the database itself: its rules stay as they were)
+                log.warning("closing it: %r", e2)
     return changed
+
+
+def _shut(r: dict, p: dict) -> None:
+    """A view whose rules can't be worked out: no rows for anyone, until the next sync that can. The rules people set on it stay."""
+    have = _rules_row(r["catalog"], r["schema_name"], r["view_name"]) or {}
+    db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition, types, changed_by, changed) values (?,?,?,?,?,?,?,?) "
+         "on conflict(catalog, schema_name, table_name) do update set definition=excluded.definition, resolved=''",
+         p["project_id"], r["catalog"], r["schema_name"], r["view_name"],
+         json.dumps({**have, "rows": have.get("rows") or [], "columns": have.get("columns") or [],
+                     "restated": [{"from": "Studio (its rules can't be worked out)",
+                                                              "rows": [{"people": ["*"], "filter": "false"}], "columns": []}]}),
+         r["types"] or "{}", "studio", time.time())
+    db.x("update product_definer set problem=? where catalog=? and schema_name=? and view_name=?",
+         "Closed (no rows for anyone the rules limit): Its rules can't be worked out.", r["catalog"], r["schema_name"], r["view_name"])
+
+
+def _sync(r: dict, p: dict, by_product: dict, changed: set) -> None:
+    """sync_rules for one view."""
+    if r["product_id"] not in by_product:
+        try:
+            by_product[r["product_id"]] = _model_parts(p)
+        except Exception as e:                                   # noqa: BLE001 — its rules can't be told: closed below
+            log.warning("product rules of %s on its views: %r", p["name"], e)
+            by_product[r["product_id"]] = {"*": {"rows": [{"people": ["*"], "filter": "false", "rule": "can't be worked out"}], "columns": []}}
+    lin = json.loads(r["lineage"] or "{}")
+    types = json.loads(r["types"] or "{}")
+    fq = f"{r['catalog']}.{r['schema_name']}.{r['view_name']}"
+    model = by_product[r["product_id"]].get(fq) or by_product[r["product_id"]].get("*")
+    try:
+        parts, probs, _ = restate(lin, r["catalog"], types)
+    except Exception as e:                                       # noqa: BLE001 — this view is closed; the others go on
+        log.warning("the rules of %s can't be restated: %r", fq, e)
+        parts, probs = [], ["Its rules can't be worked out."]
+    if model:                                                    # (a product rule on a column this version doesn't show: closed)
+        for x in model.get("rows") or []:
+            need = filter_columns(x.get("filter") or "")
+            if need is None or need - {k.lower() for k in types}:
+                probs.append(f"The product's rule {x.get('rule')} filters on {', '.join(sorted(need or {'?'}))}, which this version doesn't show.")
+    if probs:
+        parts = [{"from": "Studio (its rules can't be restated: see the product's page)", "rows": [{"people": ["*"], "filter": "false"}], "columns": []}]
+        problem = "Closed (no rows for anyone the rules limit): " + " ".join(dict.fromkeys(probs))
+    else:
+        problem = None
+    cur = r["problem"] or None
+    new = problem or (None if (cur or "").startswith("Closed") else cur)
+    if new != cur:
+        db.x("update product_definer set problem=? where catalog=? and schema_name=? and view_name=?", new, r["catalog"], r["schema_name"], r["view_name"])
+    have = _rules_row(r["catalog"], r["schema_name"], r["view_name"])
+    d = {"rows": (have or {}).get("rows") or [], "columns": (have or {}).get("columns") or [], "restated": parts}
+    if model:
+        d["model"] = model
+    if not (d["rows"] or d["columns"] or d["restated"] or d.get("model")):
+        if have is not None:
+            db.x("delete from table_security where catalog=? and schema_name=? and table_name=?", r["catalog"], r["schema_name"], r["view_name"])
+            changed.add(p["project_id"])
+        return
+    if have is not None and json.dumps(have, sort_keys=True) == json.dumps(d, sort_keys=True):
+        return
+    db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition, types, changed_by, changed) values (?,?,?,?,?,?,?,?) "
+         "on conflict(catalog, schema_name, table_name) do update set project_id=excluded.project_id, definition=excluded.definition, "
+         "types=excluded.types, resolved=''", p["project_id"], r["catalog"], r["schema_name"], r["view_name"], json.dumps(d),
+         json.dumps(types), "studio", time.time())
+    changed.add(p["project_id"])
 
 
 def _private_reaching(catalog: str, schema: str, view: str, depth: int = 0) -> dict[str, tuple[str, str]]:

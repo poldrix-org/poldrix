@@ -394,3 +394,9 @@ def test_older_results_get_their_percent_from_what_they_found(w):
     q.init()
     got = [(r["in_scope"], r["passed"], r["pct"]) for r in db.q("select * from quality_results where check_id=? order by id", cid)]
     assert got == [(3400, 3400, 100.0), (3400, 3388, 99.6471), (10, 8, 80.0), (None, None, None), (None, None, None)]
+
+
+def test_the_engines_message_without_the_value():
+    f = q.without_values
+    assert f("Cannot cast 'it's 5000 euro' to INTEGER") == "Cannot cast a value to INTEGER"
+    assert "1984" not in f("Value cannot be cast to date: 1984-13-45") and f("Column 'x' cannot be resolved") == "Column 'x' cannot be resolved"

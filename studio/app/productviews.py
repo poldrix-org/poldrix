@@ -372,9 +372,8 @@ async def sync_view(catalog: str, schema: str, view: str, ops=None) -> int:
     wh, n = _wh(catalog), 0
     vid = await view_id(ops, catalog, schema, view) if wh else None
     pid = lakefiles.project_of(catalog) or ""
-    want: set[str] = set()
-    for to_pid in {r["to_pid"] for r in db.q("select distinct to_pid from view_shares where catalog=? and schema_name=? and view_name=?", catalog, schema, view)}:
-        want |= await sharing.readers(ops, to_pid)
+    want, sure = await sharing.readers_of(ops, [r["to_pid"] for r in db.q(
+        "select distinct to_pid from view_shares where catalog=? and schema_name=? and view_name=?", catalog, schema, view)])
     for g in db.q("select distinct warehouse_id, view_id from view_grants where catalog=? and schema_name=? and view_name=?", catalog, schema, view):
         if (g["warehouse_id"], g["view_id"]) != (wh, vid):          # (grants on what the view was: dropped or made anew)
             ours = [r["user_id"] for r in db.q("select user_id from view_grants where warehouse_id=? and view_id=?", g["warehouse_id"], g["view_id"])]
@@ -382,7 +381,7 @@ async def sync_view(catalog: str, schema: str, view: str, ops=None) -> int:
             n += len(ours)
     if wh and vid:
         ours = {r["user_id"] for r in db.q("select user_id from view_grants where warehouse_id=? and view_id=?", wh, vid)}
-        drop = ours - want
+        drop = ours - want if sure else set()
         add = want - await _granted(ops, pid, wh, vid) if want - ours else set()
         if drop:
             await _take_back(ops, pid, wh, vid, drop)
@@ -413,6 +412,28 @@ async def unshare(sub: dict, ops=None, keep=()):
             await sync_view(r["catalog"], r["schema_name"], r["view_name"], ops)
         except ApiError as e:
             print(f"studio: taking back the view {r['catalog']}.{r['schema_name']}.{r['view_name']}: {e}", flush=True)
+
+
+async def forget_workspace(pid: str, ops):
+    """A workspace is gone: its subscriptions end, and the views they were granted are taken back."""
+    import sqlite3
+    import time
+    try:
+        db.x("delete from product_shares where to_pid=?", pid)
+        db.x("update product_subs set status='ended', ended_by='studio', ended_at=?, end_reason='The workspace was deleted.' "
+             "where to_pid=? and status in ('requested', 'waiting', 'active')", time.time(), pid)
+    except sqlite3.OperationalError:                      # (not set up: no subscriptions)
+        pass
+    try:
+        rows = db.q("select distinct catalog, schema_name, view_name from view_shares where to_pid=?", pid)
+        db.x("delete from view_shares where to_pid=?", pid)
+    except sqlite3.OperationalError:                      # (not set up: nothing granted)
+        return
+    for r in rows:
+        try:
+            await sync_view(r["catalog"], r["schema_name"], r["view_name"], ops)
+        except Exception as e:                            # noqa: BLE001 — the others go on
+            print(f"studio: granted view {r['catalog']}.{r['schema_name']}.{r['view_name']} (workspace {pid} gone): {e}", flush=True)
 
 
 async def members_changed(pid: str):

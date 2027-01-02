@@ -35,7 +35,7 @@ def cached(user, cid: int) -> dict | None:
     return None
 
 
-async def explain(user, pid: str, cid: int) -> dict:
+async def explain(user, pid: str, cid: int, leaving=None) -> dict:
     c = quality.check(cid)
     if not c or c["project_id"] != pid:
         raise ApiError("That check isn't there any more.")
@@ -46,6 +46,12 @@ async def explain(user, pid: str, cid: int) -> dict:
     if c["kind"] in qr.ROW_KINDS:
         try:
             out["segments"] = await segments(user, c, types)
+            if out["segments"] and leaving:                # (values leaving the platform: the private data policy, as quality.preview)
+                held: dict = {}
+                cols = ", ".join(quality._q(x) for x in dict.fromkeys(s["column"] for s in out["segments"]))
+                if not await quality._may_leave(held, leaving, f"SELECT {cols} FROM {quality._q(c['catalog'], c['schema_name'], c['table_name'])}", c["catalog"]):
+                    out["segments"] = []
+                    out["lines"].append("Couldn't say where the failures are: " + held["rows_withheld"].replace(" The failing rows are left out; what the check found is above.", ""))
         except ApiError as e:
             out["lines"].append(f"Couldn't look for where the failures are: {str(e)[:200]}")
         if out["segments"]:
@@ -141,6 +147,10 @@ def _upstream(names: tuple[str, str, str], mine: set[str], folders: set[str]) ->
     for w in openlineage.into(*names)[:8]:
         if w["via_kind"] == "notebook" and w["via"].startswith("shared/") and w["via"].split("/")[1] not in folders:
             w = {**w, "via": "of a workspace you're not in"}
+        elif w["via_kind"] == "pipeline":
+            p = db.q("select project_id from pipelines where id=?", int(i)) if (i := w["via"].partition(":")[0]).isdigit() else []
+            if p and p[0]["project_id"] not in mine:
+                w = {**w, "via": "of a workspace you're not in"}
         if w["src_kind"] in ("table", "files") and not _seen(lh := re.split(r"[./]", w["src"])[0], mine):
             what = "a table" if w["src_kind"] == "table" else "files"
             where = "a workspace you're not in" if lakefiles.project_of(lh) else "a lakehouse that's gone"

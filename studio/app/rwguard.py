@@ -19,6 +19,7 @@ schema registry or schema.location URL), external or embedded-language functions
 table engines. Studio makes the sources and sinks people need itself, on its own addresses (ingest_topic, derive_stream,
 sink_to_lakehouse, rtlake).
 """
+import functools
 import re
 
 # rw_catalog views filtered to the current database (checked on RisingWave 3.1.1 with two databases)
@@ -61,6 +62,30 @@ def learn(names):
     # (only RisingWave's own names: information_schema's "columns" or "tables" are ordinary words in people's SQL)
 
 
+# What a statement may start with: RisingWave has others that aren't about a database of one's own (KILL and CANCEL JOBS stop any
+# workspace's queries, RECOVER restarts everybody's), and doesn't check whose they are.
+STARTS = frozenset("""select with values table explain describe desc analyze create drop alter insert update delete truncate comment show set
+    reset flush refresh begin start commit rollback abort end grant revoke wait declare fetch close discard vacuum""".split())
+CLUSTERS = frozenset("processlist full jobs job databases cluster clusters parameters compaction".split())      # (SHOW …: everybody's)
+_FIRST = re.compile(r"\s*([a-z_]\w*|\S)?\s*([a-z_]\w*|\S)?")      # (however much space is before or between them)
+CLUSTER = "statements about the whole eventhouse"
+
+
+def started(sql: str) -> str | None:
+    """CLUSTER when a statement of `sql` isn't one of STARTS, or shows what's the whole cluster's."""
+    for d in (True, False):
+        for e in (True, False):
+            for part in _scan(sql or "", d, e, texts=False).lower().split(";"):
+                first, second = _FIRST.match(part).groups()
+                if first is None or not d and first == "$":                   # (nothing; or the rest of a $$ … ; … $$, read as if it weren't one)
+                    continue
+                if first != "(" and first not in STARTS or first == "show" and second and (second in CLUSTERS or second == '"') \
+                        or first in ("describe", "desc", "explain") and second == "fragment" \
+                        or first == "alter" and second in ("system", "fragment", "worker", "compaction", "resource"):
+                    return CLUSTER
+    return None
+
+
 def blocked(sql: str) -> str | None:
     """The first system view `sql` names that it may not, or None."""
     s = (sql or "").lower()
@@ -71,7 +96,9 @@ def blocked(sql: str) -> str | None:
     for w in words:
         if w in BLOCKED or w in _extra:
             return w
-    for m in re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", s):
+    if (bad := started(sql)):
+        return bad
+    for m in (m for x in readings(sql) for m in re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", x)):
         if m.group(1) not in ALLOWED:         # (a newer RisingWave's view: closed until it's checked)
             return m.group(1)
     return None
@@ -79,12 +106,81 @@ def blocked(sql: str) -> str | None:
 
 _OUT = [
     (re.compile(r"\bconnector\b"), "connectors"),
-    (re.compile(r"\b(create|alter)\s+(or\s+replace\s+)?(connection|secret)\b"), "connections and secrets"),
+    (re.compile(r"\b(create|alter|drop)\s+(?:(?:or|replace|temp|temporary|global|local)\s+)*(connection|secret)s?\b"), "connections and secrets"),
     (re.compile(r"\bformat\s+[a-z_]+\s+encode\b"), "FORMAT … ENCODE options"),
     (re.compile(r"\busing\s+link\b"), "external functions (USING LINK)"),
-    (re.compile(r"\blanguage\s+(?!sql\b)[a-z_]"), "functions in languages other than SQL"),
+    (re.compile(r"\blanguage\s+(?!sql\b|'sql')['a-z_]"), "functions in languages other than SQL"),
     (re.compile(r"\bengine\s*="), "table engines"),
 ]
+
+
+_MAKING = ("functions in languages other than SQL", "table engines")
+_COMMENT = re.compile(r"--[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
+_TEXT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|" + _COMMENT.pattern, re.S)
+
+
+def _nested(s: str) -> str:
+    """Without block comments, those within others too."""
+    out, depth, at = [], 0, 0
+    for m in re.finditer(r"/\*|\*/", s):
+        if m[0] == "/*":
+            if not depth:
+                out.append(s[at:m.start()])
+            depth += 1
+        elif depth:
+            depth -= 1
+            at = m.end()
+    return " ".join([*out, *([] if depth else [s[at:]])])
+
+
+_PIECE = re.compile(r"""(?P<word>[a-z_0-9\u0080-\U0010ffff][\w$]*)|(?P<text>'(?:[^']|'')*')|(?P<name>"(?:[^"]|"")*")|(?P<line>--[^\n]*)|(?P<open>/\*)|(?P<dollar>\$(?:[a-z_]\w*)?\$)""", re.I)
+_ESCAPED = re.compile(r"'(?:[^'\\]|\\.|'')*'", re.S)
+_EDGE = re.compile(r"/\*|\*/")
+
+
+def _scan(s: str, dollars: bool, escapes: bool, nested: bool = True, texts: bool = True) -> str:
+    """The text without its comments (texts=False: nor what's in quotes), read from left to right as an engine does: a comment in a string isn't one, nor is a string in a
+    comment. Where engines differ ($…$ texts, E'…\\'…', comments in comments) the caller asks both ways. In the case it's written in: $A$ isn't $a$."""
+    out, at, i = [], 0, 0
+    while (m := _PIECE.search(s, i)):
+        i, kind = m.end(), m.lastgroup
+        if kind == "word" and escapes and m[0] in ("e", "E") and (t := _ESCAPED.match(s, i)):
+            i = t.end()
+            if not texts:
+                out.append(s[at:m.start()] + " ''")
+                at = i
+        elif kind in ("text", "name") and not texts:
+            out.append(s[at:m.start()] + (" ''" if kind == "text" else ' "x"'))
+            at = i
+        elif kind == "dollar":
+            if dollars:
+                before = m.start()
+                end = s.find(m[0], i)
+                i = len(s) if end < 0 else end + len(m[0])
+                if not texts:
+                    out.append(s[at:before] + " ''")
+                    at = i
+            else:
+                i = m.start() + 1
+        elif kind in ("line", "open"):
+            out.append(s[at:m.start()])
+            if kind == "open":
+                depth = 1
+                while depth and (e := _EDGE.search(s, i)):
+                    i, depth = e.end(), depth - 1 if e[0] == "*/" else depth + 1 if nested else depth
+                if depth:
+                    i = len(s)
+            at = i
+    return " ".join([*out, s[at:]])
+
+
+@functools.lru_cache(maxsize=2)                             # (one statement is read for several things)
+def readings(sql: str) -> list[str]:
+    """People's SQL (lower case, names without their quotes) as a guard has to read it: as written, without comments (create/**/connection;
+    nested ones), and without strings and comments (a '/*' or '--' in a string hides nothing)."""
+    s = (sql or "").lower()
+    return [x.replace('"', " ") for x in dict.fromkeys(
+        (s, *((_scan(sql, d, e, n).lower() for d in (True, False) for e in (True, False) for n in (True, False)) if "--" in s or "/*" in s else ()), _COMMENT.sub(" ", s), _nested(s), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", s)))]
 
 
 def outbound(sql: str) -> str | None:
@@ -92,11 +188,9 @@ def outbound(sql: str) -> str | None:
     s = (sql or "").lower()
     if re.search(r"\bu&['\"]", s):
         return "U& escapes"
-    s = s.replace('"', "")
-    for rx, what in _OUT:
-        if rx.search(s):
-            return what
-    return None
+    reads = readings(sql)
+    makes = re.search(r"\b(create|alter)\b", s)            # (LANGUAGE and ENGINE = are ordinary words in a question)
+    return next((what for rx, what in _OUT if (makes or what not in _MAKING) and any(rx.search(x) for x in reads)), None)
 
 
 def message(name: str) -> str:
@@ -104,5 +198,8 @@ def message(name: str) -> str:
         return (f"Not in the eventhouse's SQL: {name} (it reaches other servers). Eventstreams and lakehouse tables come in "
                 "through Studio (ingest_eventstream, read_lakehouse_table_in_eventhouse) and go out through it "
                 "(derive_eventstream, sink_to_lakehouse).")
+    if name == CLUSTER:
+        return ("Not in the eventhouse's SQL: statements about the whole eventhouse, which other workspaces use too (KILL, CANCEL JOBS, SHOW "
+                "PROCESSLIST, SHOW JOBS, SHOW DATABASES, …). SHOW works for this workspace's own tables, views, sources and sinks.")
     return (f"{name} isn't available here: it shows other workspaces' eventhouse data. "
             "This workspace's own tables, views and sinks are in rw_relations, rw_sinks and information_schema.")

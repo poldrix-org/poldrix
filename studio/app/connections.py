@@ -914,6 +914,17 @@ def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
         return _query(c, sourceguard.tagged(sql, c.get("label") or sourceguard.label("", "studio", c.get("project_id"))), params, max_rows, seconds)
 
 
+def _gives_rows(sql: str) -> bool:
+    """False for one statement that writes (INSERT, CREATE, WITH … UPDATE). Several at once are left to stream(), which refuses them."""
+    from .services import split_sql
+    parts = split_sql(sql)
+    if len(parts) != 1:
+        return True
+    bare = re.sub(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/", " ", parts[0], flags=re.S).strip(" (\n\t\r").lower()
+    word = (re.match(r"[a-z]+", bare) or [""])[0]
+    return word in ("select", "table", "values", "show", "explain", "fetch") or word == "with" and not re.search(r"\b(insert|update|delete|merge)\b", bare)
+
+
 def _query(c: dict, sql: str, params, max_rows: int, seconds: int) -> dict:
     addr = check_host(c["host"], c["port"])
     if c["kind"] == "postgres":
@@ -926,7 +937,11 @@ def _query(c: dict, sql: str, params, max_rows: int, seconds: int) -> dict:
         try:
             cur = d.cursor()
             try:                                            # (row by row from the server: a huge result never piles up here)
-                rows, truncated = _capped(cur.stream(sql, params), max_rows)
+                if _gives_rows(sql):
+                    rows, truncated = _capped(cur.stream(sql, params), max_rows)
+                else:                                       # (stream() says a statement without rows failed, after it was done)
+                    cur.execute(sql, params)
+                    rows, truncated = _capped(cur, max_rows) if cur.description else ([], False)
             except psycopg.Error as e:
                 raise ApiError(str(e).strip().split("\n")[0][:500]) from None
             cols = [x.name for x in cur.description] if cur.description else []

@@ -647,3 +647,10 @@ def test_a_change_says_what_changed_and_where():
     row = localgit._ABOUT.match(msg)
     assert (row[1], row[2]) == ("Schema a added", "lakehouse sales")
     assert localgit.message_of({lh: b""}, [], {lh: ("x", 1)}) == "Change lakehouse sales"
+
+
+def test_a_signed_token_after_a_hyphen_is_found():
+    from app.localgit import secret_in
+    t = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0" + "." + "c2lnbmF0dXJlc2lnbmF0dXJl"
+    for before in ("", " ", "x-", "a-b_c-", "-", "=", "'", "/"):
+        assert secret_in(f"{before}{t}".encode()), before

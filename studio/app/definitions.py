@@ -247,7 +247,7 @@ LAKEHOUSE_FORMAT = "poldrix-lakehouse/1"
 
 def _ddl_clean(sql: str) -> str:
     """SHOW CREATE's text without what belongs to this copy (where its files are, their format's version)."""
-    sql = re.sub(r"(?im)^\s*location\s*=\s*'[^']*',?\s*\n", "", sql)
+    sql = re.sub(r"(?im)^\s*(?:data_)?location\s*=\s*'[^']*',?\s*\n", "", sql)
     sql = re.sub(r"(?im)^\s*format_version\s*=\s*\d+,?\s*\n", "", sql)
     sql = re.sub(r",(\s*\))\s*$", r"\1", sql.strip())
     return sql.strip() + "\n"
@@ -377,6 +377,65 @@ def table_differences(want: str, have: str) -> list[str]:
     return out
 
 
+_QUOTED = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*\"""")
+# What a table's file may set (not where its data goes: location, data_location, extra_properties)
+TABLE_PROPERTIES = {"format", "format_version", "partitioning", "sorted_by", "compression_codec", "max_commit_retry", "max_previous_versions",
+                    "delete_after_commit_enabled", "object_store_layout_enabled", "orc_bloom_filter_columns", "orc_bloom_filter_fpp",
+                    "parquet_bloom_filter_columns"}
+_TABLE_HEAD = re.compile(r"(?i)\s*create\s+table\s+(?:if\s+not\s+exists\s+)?")
+
+
+def _table_ddl(sql: str) -> list[str] | None:
+    """The name's parts when `sql` is a CREATE TABLE with its columns, as SHOW CREATE writes it, and nothing else. None: anything
+    else (AS SELECT, LIKE another table, a place for its files, a second statement)."""
+    from . import viewsec
+    m = _TABLE_HEAD.match(sql)
+    i, name = m.end() if m else 0, []
+    while m and len(name) < 3 and (p := viewsec._IDENT.match(sql, i)):
+        name.append(p[0][1:-1].replace('""', '"') if p[0].startswith('"') else p[0].lower())
+        i = p.end()
+        if sql[i:i + 1] != ".":
+            break
+        i += 1
+    bare = _QUOTED.sub(lambda q: q[0][0] * 2, sql[i:])
+    if not m or not name or "--" in bare or "/*" in bare or ";" in bare.strip().removesuffix(";"):
+        return None
+    rest = _QUOTED.sub(lambda q: "''" if q[0][0] == "'" else q[0], sql[i:]).strip().removesuffix(";").strip()       # (names as they are)
+    end = viewsec._parens(rest, 0)
+    if not end or re.search(r"(?i)[(,]\s*like\b", _QUOTED.sub('""', rest[:end])):
+        return None
+    tail = re.sub(r"(?i)^\s*comment\s+(?:u&)?''", "", rest[end:]).strip()
+    if tail:
+        w = re.match(r"(?i)with\s*", tail)
+        if not w or viewsec._parens(tail, w.end()) != len(tail):
+            return None
+        names = [re.split(r"[\s,(]", x.rstrip())[-1] for x in tail.split("=")[:-1]]         # (what's before each =)
+        if any(x.strip('"').lower() not in TABLE_PROPERTIES for x in names):
+            return None
+    return name
+
+
+def _is_its_own(kind: str, body: str, name: str):
+    """A file in tables/ makes the table or view it's named after and does nothing else: whoever brings it in (Git) runs it with their
+    own rights, and didn't write it."""
+    from . import lakeviews, viewsec
+    cat = name.partition(".")[0]
+    if kind == "materialized lake view":
+        d = re.match(r"(?i)^\s*--\s*dialect:\s*(\w+)\s*\n", body)
+        v = lakeviews.parse_create(body[d.end():] if d else body, cat, d[1] if d else "spark")
+        got = [v["catalog"], v["schema"], v["name"]]
+    elif kind == "view":
+        v = viewsec.parse(body)
+        got = v.name if v and v.security == "INVOKER" and len(svc.split_sql(body)) == 1 else None
+    else:
+        got = _table_ddl(body) if kind == "table" else None
+    if not got:
+        raise ApiError("not applied: the file isn't the definition of one table or view as Studio writes it (CREATE TABLE with its columns, without "
+                       "AS, LIKE, a location or other unusual properties; or CREATE VIEW)")
+    if len(got) != 3 or got[0] != cat or safe(".".join(got)).lower() != safe(name).lower():
+        raise ApiError(f"not applied: the file is named {name}, and it makes {'.'.join(got)}")
+
+
 async def _table_in(user, pid: str, name: str, data: bytes, ctx: dict | None = None) -> str:
     """A table, view or lake view made from its DDL if it isn't there. One that is: a view is made again when it differs
     (it holds no data); a table or lake view stays as it is (it has data), and how it differs is reported."""
@@ -390,6 +449,7 @@ async def _table_in(user, pid: str, name: str, data: bytes, ctx: dict | None = N
     body = text.split("\n", 1)[1] if text.startswith("--") else text
     if kind == "view":                           # (as its reader: whoever applies a DEFINER view would become its owner)
         body = viewsec.as_invoker(body)
+    await asyncio.to_thread(_is_its_own, kind, body, name)
     existing = {(s["schema"], t["name"]): t["kind"] for s in await svc.explore(user, cat) for t in s["tables"]}
     if (sch, tbl) in existing:
         if shortcuts.get(cat, "table", f"{sch}.{tbl}"):

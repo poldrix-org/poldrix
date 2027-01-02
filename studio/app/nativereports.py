@@ -791,13 +791,13 @@ _EXPR_HINT = "Subqueries and references to other tables aren't allowed in chart 
 
 
 # what a text is made of up to the next string, name in quotes or comment, as Trino reads it
-_QUOTED = re.compile(r"""(?P<e>(?<!\w)[eE]')|'(?:[^']|'')*'|"(?:[^"]|"")*"|(?P<block>/\*.*?\*/)|(?P<line>--[^\n]*)|(?P<dollar>\$\w*\$)""", re.S)
+_QUOTED = re.compile(r"""(?P<e>(?<!\w)[eE]')|'(?:[^']|'')*'|"(?:[^"]|"")*"|(?P<block>/\*.*?(?:\*/|\Z))|(?P<line>--[^\n]*)|(?P<dollar>\$\w*\$)""", re.S)
 
 
 def _reads_two_ways(s: str) -> bool:
     """Whether the eventhouse could read it as something else than Trino (and the check below) does: comments within
-    comments, E'…' and $$…$$ strings, a line that ends with a bare carriage return."""
-    return any(m["e"] or m["dollar"] or (m["block"] and "/*" in m["block"][2:]) or (m["line"] and "\r" in m["line"].rstrip("\r")) for m in _QUOTED.finditer(s))
+    comments or never closed, E'…' and $$…$$ strings, a line that ends with a bare carriage return."""
+    return any(m["e"] or m["dollar"] or (m["block"] and ("/*" in m["block"][2:] or not m["block"][2:].endswith("*/"))) or (m["line"] and "\r" in m["line"].rstrip("\r")) for m in _QUOTED.finditer(s))
 
 
 def _assert_safe_expr(expr: str, kind: str = "expression"):
@@ -1684,7 +1684,7 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
         warn = await dlp.check_download_now(pid, res["sql"], lh, schema, sub=user.sub)
         if warn:
             from . import audit
-            audit.record(user, "download.warn", f"report:{dash_id}:chart:{chart_id}", warn)
+            audit.record(user.username, getattr(user, "sub", ""), "studio", "Downloaded unmasked private data", pid=pid, target=f"report {dash_id}", detail={"chart": chart_id, "why": warn})
     col_cfg = (chart.get("params") or {}).get("column_config") or {}
     keep_idxs = [i for i, col in enumerate(res["columns"]) if (col_cfg.get(col) or {}).get("visible") is not False]
     headers = [str((col_cfg.get(res["columns"][i]) or {}).get("label") or res["columns"][i]) for i in keep_idxs]
@@ -1950,7 +1950,7 @@ async def validate_chart_query(user: User, pid: str, table_ref: str, viz_type: s
     dummy = {"viz_type": viz_type, "table_ref": table_ref, "params": params}
     res = await run_chart_query(user, pid, dummy)
     if res.get("error"):
-        return {"rows": 0, "sample": [], "error": res["error"]}
+        return {"rows": 0, "sample": [], "error": res["error"], "query": res.get("sql")}
     cols = res["columns"]
     sample = [dict(zip(cols, row)) for row in res["rows"][:5]]
-    return {"rows": res["rowcount"], "sample": sample, "error": None}
+    return {"rows": res["rowcount"], "sample": sample, "error": None, "query": res.get("sql")}

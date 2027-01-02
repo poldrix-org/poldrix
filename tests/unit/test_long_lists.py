@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from app import bundle, dataflow, lakeviews, nativereports as nr, ossie, semantic, triggers, variables
+from app import bundle, lakeviews, ossie, semantic
 from app.services import ApiError
 
 
@@ -12,23 +12,6 @@ def _quick():
     t = time.process_time()
     yield
     assert time.process_time() - t < 5
-
-
-def test_lists_are_refused_before_they_are_looked_through():
-    with pytest.raises(ApiError, match="At most"):
-        variables.clean({"sets": [f"s{i}" for i in range(100_000)]})
-    with pytest.raises(ApiError, match="At most 10"):
-        triggers.clean("p", None, [{"kind": "stream", "stream": f"s{i}"} for i in range(50_000)])
-    many = [f"c{i}" for i in range(50_000)]
-    for p in ({"groupbyRows": many, "groupby": many[::-1]}, {"metrics": many}):
-        with pytest.raises(ApiError, match="at most"):
-            nr.compile_chart_sql("lh.s.t", "pivot_table_v2", p, known_cols={"a": "bigint"})
-    with pytest.raises(ApiError, match="at most"):
-        nr.compile_chart_sql("lh.s.t", "table", {}, extra_filters=[{"column": c, "value": 1} for c in many], known_cols={"a": "bigint"})
-    with pytest.raises(ApiError, match="at most"):
-        dataflow.compile({"steps": [{"op": "sort", "by": [{"column": "b"}] * 50_000}]}, [("a", "bigint"), ("b", "bigint")], "t")
-    with pytest.raises(ApiError, match="at most"):
-        lakeviews.parse_create("create materialized lake view s.v " + "partitioned by () " * 60_000 + "as select 1", "lh")
 
 
 def test_called_pipelines_come_first():
@@ -52,12 +35,6 @@ def test_a_models_names_and_formulas():
     assert semantic.around(["a", " ", ".", "b"]) == [("a", "", "."), (" ", "a", "."), (".", "a", "b"), ("b", ".", "")]
 
 
-def test_a_pipeline_has_a_most_of_steps():
-    from app import pipelines
-    with pytest.raises(ApiError, match="at most 1,000 steps"):
-        pipelines.validate("p", [{"kind": "wait"}] * 1001, "")
-
-
 def test_tables_in_order_are_looked_up():
     from app import definitions
     old = ["lh.s.base", "lh.s.mid", "lh.s.top", "other.s.base", "lh.s.we ird", "lh.s.basement"]
@@ -71,35 +48,11 @@ def test_tables_in_order_are_looked_up():
     assert [n for _, n, _ in definitions.tables_in_order(many[::-1])] == [n for _, n, _ in many]
 
 
-def test_a_parameters_cell_has_a_longest():
-    from app.web.notebooks import notebook_parameters
-    def nb(src):                                                     # noqa: E306
-        return {"cells": [{"cell_type": "code", "metadata": {"tags": ["parameters"]}, "source": src}]}
-    assert [p["name"] for p in notebook_parameters(nb("a = 1\nb = 'x'\nc = -[]\nd = f()"))] == ["a", "b"]
-    assert notebook_parameters(nb("a=1\n" * 500_000)) == [] and notebook_parameters(nb("a\0")) == [] and notebook_parameters(nb("a=" + "(" * 9000)) == []
-
-
 DEEP = "+".join(["a"] * 20_000)
 
 
 async def _as_a_request(f):
     return f()
-
-
-def test_a_deep_sum_in_the_demand_map():
-    import asyncio
-    from app import demand
-    got = asyncio.run(_as_a_request(lambda: demand.analyse(f"select {DEEP} as x from lh.s.t", lambda p: "lh.s.t")))
-    assert got["tables"] == {"lh.s.t"}
-
-
-def test_a_deep_sum_in_a_products_move():
-    import asyncio
-    from app import productmigrate as pm
-    moves = pm.Moves({("lh", "s", "v_1"): {"view": "v_2", "columns": ["a"], "changes": {"a": {"to": "b"}}}})
-    r = asyncio.run(_as_a_request(lambda: pm.rewrite(f"select {DEEP} from lh.s.v_1", moves)))
-    assert r["problems"]
-    assert pm.rewrite("select a + a from lh.s.v_1", moves)["sql"] == "select b + b from lh.s.v_2"
 
 
 def test_charts_gone_from_a_layout():
@@ -127,8 +80,8 @@ def test_what_a_columns_are_made_of_in_time():
     from app import columnlineage as cl
     got = cl.sql_column_edges("select coalesce(" + ", ".join(f"c{i}" for i in range(1000)) + ") as x from lh.s.t", "lh.s.v", "lh")
     assert len(got) == 1000 and {e["kind"] for e in got} == {"derived"} and got[0]["expression"].startswith("COALESCE(")
-    wide = ", ".join(f"x y{i}" for i in range(1500))
-    assert cl._edges("with c as (select coalesce(" + ", ".join(f"c{i}" for i in range(1500)) + f") x from lh.s.t) select {wide} from c", "lh.s.v", "lh") is None
+    wide = ", ".join(f"x y{i}" for i in range(300))
+    assert len(cl._edges("with c as (select coalesce(" + ", ".join(f"c{i}" for i in range(300)) + f") x from lh.s.t) select {wide} from c", "lh.s.v", "lh")) == 90_000
     sql = "select a, (select max(b) from lh.s.u where u.k = t.k) m from lh.s.t where c > 1 order by d"
     edges = {(e["src_table"], e["src_col"], e["dst_col"], e["kind"]) for e in cl.sql_column_edges(sql, "lh.s.v", "lh")}
     assert ("lh.s.t", "a", "a", "direct") in edges and ("lh.s.u", "b", "m", "derived") in edges

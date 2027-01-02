@@ -47,7 +47,6 @@ MAX_ROWS, MAX_FIELDS, MAX_APPROVERS = 1000, 100, 50
 MAX_BYTES = {"function": 900_000, "pipeline": 60_000}      # (a function's arguments: 1 MB; a run's parameters travel with the run)
 MAX_RESULT = 20_000
 PER_PERSON = (60, 600)                                    # requests per person and app in 10 minutes
-MAX_WAITING, MAX_WAITING_BYTES = 200, 20_000_000          # what may wait for an answer at once, per app
 SHOWN_BYTES = 2_000_000                                   # rows shown on one page (the other requests: one at a time)
 LISTED = ("id, writeback_id, app_id, project_id, action, idempotency_key, row_count, status, fingerprint, needs_other, via, note, asked_by, asked_sub, "
           "asked_at, by, comment, decided_at, started_at, done_at, result, error, run_id, length(cast(rows as blob)) as size")       # (not the rows)
@@ -236,8 +235,6 @@ def _rows(rows, w: dict) -> str:
         if not isinstance(r, dict):
             raise ApiError(f"Row {i} isn't an object of field names and values.")
         names.update(map(str, r))
-        if len(names) > MAX_FIELDS:                            # (over all rows: the approver's page shows a column for each)
-            raise ApiError(f"These rows have more than {MAX_FIELDS} different fields: give them all the same ones.")
         if len({str(k).strip().casefold() for k in r}) != len(r):
             raise ApiError(f"Row {i} has two fields whose names differ only in capitals or spaces: whoever approves it couldn't tell them apart.")
         for f in json.loads(w["fields"]):
@@ -414,10 +411,6 @@ async def submit(user, role: str, pid: str, app_id: int, action: str, rows, idem
     print_ = _fingerprint(w, _target(w)[2])
     waits = bool(w["approval"]) or via != "app"
     status, started = ("waiting", None) if waits else ("running", now)
-    if waits:
-        q = db.q("select count(*) as n, coalesce(sum(length(cast(rows as blob))), 0) as b from app_writeback_requests where app_id=? and status='waiting'", app_id)[0]
-        if q["n"] >= MAX_WAITING or q["b"] + len(text.encode()) > MAX_WAITING_BYTES:
-            raise ApiError("Too much of this app waits for an answer already: have those answered first.")
     values = (w["id"], status, print_, w["approval"], via, str(note or "").strip()[:500], user.username, user.sub, now, started)
     if before:                                                 # (it failed: the same change once more, asked again when it needs a yes)
         if not db.claim("update app_writeback_requests set writeback_id=?, status=?, fingerprint=?, needs_other=?, via=?, note=?, asked_by=?, asked_sub=?, "

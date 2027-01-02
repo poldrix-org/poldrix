@@ -22,7 +22,7 @@ from functools import lru_cache
 import sqlglot
 from sqlglot import exp
 
-from . import db, lakefiles, sqlguard
+from . import db, lakefiles
 from .services import ApiError
 
 log = logging.getLogger("studio.columnlineage")
@@ -49,7 +49,6 @@ def _qualify_table(tbl: exp.Table, default_catalog: str, default_schema: str) ->
     return f"{cat}.{sch}.{name}" if cat else f"{sch}.{name}"
 
 
-MOST_PAIRS = 200_000                  # (output, source column) pairs of one statement
 
 
 def _short(e) -> str:
@@ -65,7 +64,7 @@ class _Reader:
 
     def __init__(self, tree, catalog: str, schema: str):
         from sqlglot.optimizer.scope import traverse_scope
-        self.catalog, self.schema, self.tree, self.found = catalog, schema, tree, 0
+        self.catalog, self.schema, self.tree = catalog, schema, tree
         self.scopes = traverse_scope(tree)
         self.of: dict[int, object] = {}                    # column node -> its innermost scope
         for sc in self.scopes:
@@ -78,13 +77,6 @@ class _Reader:
         """The columns a scope names itself (ORDER BY one of its own outputs isn't a table's column)."""
         own = set(scope.expression.named_selects) if isinstance(scope.expression, exp.Query) else set()
         return [c for c in scope.find_all(exp.Column) if not c.is_star and not (not c.table and c.name in own and isinstance(c.find_ancestor(exp.Order, exp.Select), exp.Order))]
-
-    def few(self, pairs: list) -> list:
-        """The pairs; TooComplex when all those found are too many to follow (every output made of every column)."""
-        self.found += len(pairs)
-        if self.found > MOST_PAIRS:
-            raise sqlguard.TooComplex
-        return pairs
 
     def source(self, src, name: str) -> list[tuple[str, str]]:
         """The table columns that make column `name` ("*": all) of a scope's source."""
@@ -130,9 +122,9 @@ class _Reader:
                         out.setdefault("*", []).extend(self.source(src, "*"))
                     else:
                         for k, v in self.outputs(src).items():
-                            out.setdefault(k, []).extend(self.few(v))
+                            out.setdefault(k, []).extend(v)
                 continue
-            out.setdefault(e.alias_or_name or f"col_{i + 1}", []).extend(x for c in inner.find_all(exp.Column) if not c.is_star for x in self.few(self.column(c)))
+            out.setdefault(e.alias_or_name or f"col_{i + 1}", []).extend(x for c in inner.find_all(exp.Column) if not c.is_star for x in self.column(c))
             # (each once: a CTE read twice by the next, and so on, would double the list every time)
         for k, v in out.items():
             out[k] = list(dict.fromkeys(v))
@@ -149,7 +141,7 @@ class _Reader:
             for c in self.inside(sc):
                 if self.of.get(id(c)) is not sc:
                     continue
-                out += self.few([x for x in self.column(c) if id(c) not in in_list or x not in shown])
+                out += [x for x in self.column(c) if id(c) not in in_list or x not in shown]
             for j in (sc.expression.args.get("joins") or []) if isinstance(sc.expression, exp.Select) else []:
                 for u in j.args.get("using") or []:
                     out += [x for _, src in sc.selected_sources.values() for x in self.source(src, u.name)]
@@ -177,10 +169,9 @@ def _edges(sql: str, target_table: str, default_catalog: str = "", default_schem
     for i in tree.find_all(exp.Identifier):
         i.set("this", i.name.lower())                     # (names are found whatever their case, as Trino does)
     try:
-        with sqlguard.climbing():
-            r = _Reader(tree, (default_catalog or "").lower(), (default_schema or "dbo").lower())
-            root = r.scopes[-1]
-            outputs, needed = r.outputs(root), r.needed()
+        r = _Reader(tree, (default_catalog or "").lower(), (default_schema or "dbo").lower())
+        root = r.scopes[-1]
+        outputs, needed = r.outputs(root), r.needed()
     except (sqlglot.errors.SqlglotError, RecursionError) as e:   # (valid for the engine, not understood here)
         log.info("the lineage of %s can't be read: %s", dst, e)
         return None
@@ -213,23 +204,9 @@ def _safe_q(sql: str, *args) -> list[dict]:
         return []
 
 
-class _Later(Exception):
-    pass
-
-
 @lru_cache(maxsize=2000)                                  # (a view's SQL reads the same until it changes; what it gives is only read)
-def _edges_once(*a):
-    got = _edges(*a)
-    if got is None and sqlguard.tired():                  # (not for its own sake: not kept)
-        raise _Later
-    return got
-
-
 def _edges_kept(*a):
-    try:
-        return _edges_once(*a)
-    except _Later:
-        return None
+    return _edges(*a)
 
 
 def _lake_view_edges() -> tuple[list[dict], list[dict]]:

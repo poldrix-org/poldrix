@@ -33,6 +33,7 @@ class ViewStatement:
     security: str                  # INVOKER or DEFINER (after the default)
     defaulted: bool                # Studio wrote SECURITY INVOKER in
     body: str                      # the query after AS
+    mode: tuple[int, int] | None = None      # where SECURITY … is written
 
 
 def _ws(s: str, i: int) -> int:
@@ -114,12 +115,12 @@ def parse(sql: str) -> ViewStatement | None:
         if j is None:
             return None
         i = _ws(sql, j)
-    at, security = i, None                                  # where SECURITY goes (after COMMENT, before WITH)
+    at, security, spot = i, None, None                      # where SECURITY goes (after COMMENT, before WITH)
     if (j := _word(sql, i, "security")) is not None:
         j = _ws(sql, j)
         for mode in ("definer", "invoker"):
             if (k := _word(sql, j, mode)) is not None:
-                security, i = mode.upper(), _ws(sql, k)
+                security, spot, i = mode.upper(), (i, k), _ws(sql, k)
                 break
         else:
             return None
@@ -132,7 +133,7 @@ def parse(sql: str) -> ViewStatement | None:
         return None
     body = sql[_ws(sql, j):]
     if security:
-        return ViewStatement(sql, replace, name, security, False, body)
+        return ViewStatement(sql, replace, name, security, False, body, spot)
     out = sql[:at].rstrip() + " SECURITY INVOKER " + sql[at:]
     return ViewStatement(out, replace, name, "INVOKER", True, body)
 
@@ -144,9 +145,7 @@ def as_invoker(sql: str) -> str:
     v = parse(sql)
     if not v or v.security == "INVOKER":
         return v.sql if v else sql
-    head = sql[:len(sql) - len(v.body)]
-    m = list(re.finditer(r"(?i)\bSECURITY\s+DEFINER\b", head))[-1]          # (the clause comes after any COMMENT '…')
-    return head[:m.start()] + "SECURITY INVOKER" + head[m.end():] + v.body
+    return sql[:v.mode[0]] + "SECURITY INVOKER" + sql[v.mode[1]:]
 
 
 def qualified(v: ViewStatement, catalog: str | None, schema: str | None) -> list[str] | None:

@@ -21,7 +21,7 @@ import hashlib
 import json
 import re
 
-from . import db, limits, products as pr, productsubs, services as svc
+from . import db, products as pr, productsubs, services as svc
 from .services import ApiError, Forbidden
 
 
@@ -112,7 +112,7 @@ def spark_readers(files: dict[str, bytes], shortcuts: list[str]) -> list[dict]:
         if not path.startswith("notebooks/") or not path.endswith(".ipynb"):
             continue
         try:
-            nb = json.loads(limits.light(data))
+            nb = json.loads(data)
         except ValueError:
             continue
         kernel = ((nb.get("metadata") or {}).get("kernelspec") or {}).get("name")

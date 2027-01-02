@@ -65,9 +65,8 @@ def learn(names):
 # What a statement may start with: RisingWave has others that aren't about a database of one's own (KILL and CANCEL JOBS stop any
 # workspace's queries, RECOVER restarts everybody's), and doesn't check whose they are.
 STARTS = frozenset("""select with values table explain describe desc analyze create drop alter insert update delete truncate comment show set
-    reset flush refresh begin start commit rollback abort end grant revoke wait declare fetch close discard""".split())
-SHOWS = frozenset("""tables views materialized internal sources sinks indexes index columns create schemas functions subscriptions
-    connections secrets time timezone search_path server_version transaction cursors subscription function""".split())                # (not: processlist, jobs, databases, cluster, parameters, all, …)
+    reset flush refresh begin start commit rollback abort end grant revoke wait declare fetch close discard vacuum""".split())
+CLUSTERS = frozenset("processlist full jobs job databases cluster clusters parameters compaction".split())      # (SHOW …: everybody's)
 _FIRST = re.compile(r"\s*([a-z_]\w*|\S)?\s*([a-z_]\w*|\S)?")      # (however much space is before or between them)
 CLUSTER = "statements about the whole eventhouse"
 
@@ -80,7 +79,7 @@ def started(sql: str) -> str | None:
                 first, second = _FIRST.match(part).groups()
                 if first is None or not d and first == "$":                   # (nothing; or the rest of a $$ … ; … $$, read as if it weren't one)
                     continue
-                if first != "(" and first not in STARTS or first == "show" and second and second not in SHOWS \
+                if first != "(" and first not in STARTS or first == "show" and second and (second in CLUSTERS or second == '"') \
                         or first in ("describe", "desc", "explain") and second == "fragment" \
                         or first == "alter" and second in ("system", "fragment", "worker", "compaction", "resource"):
                     return CLUSTER

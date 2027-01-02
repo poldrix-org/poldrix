@@ -236,7 +236,7 @@ async def sql_explain(request: Request, pid: str, sql: str = Form(...), target: 
     if not target.startswith("lakehouse:"):
         raise ApiError("Plans are of queries on a lakehouse.")
     cat = target.split(":", 1)[1]
-    parts = svc.split_sql(svc.short(only if only.strip() else sql))
+    parts = svc.split_sql(only if only.strip() else sql)
     if len(parts) != 1:
         raise ApiError("Select one statement to see its plan.")
     _, rows = await svc.run_sql(user, sqltools.explain_sql(parts[0]), catalog=cat, limit=5)

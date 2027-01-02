@@ -10,7 +10,7 @@ from html import escape
 from urllib.parse import quote
 from .. import aiconfig, dataroles, nbcomplete, shortcuts, config, db, lakefiles, nbstore, pipelines as pl, services as svc
 from ..auth import User, current_user
-from .. import apart, limits
+from .. import apart
 from ..services import ApiError, Forbidden
 from .common import _file_new, _workspace, _writer, page, tpl
 
@@ -225,9 +225,6 @@ async def notebook_preview(pid: str, name: str, user: User = Depends(current_use
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})
 
 
-MOST_PARAMETERS = 50_000             # characters of the parameters cell
-
-
 def notebook_parameters(nb: dict) -> list[dict]:
     """The notebook's parameters (papermill): plain `name = <literal>` lines of the code cell tagged
     "parameters", with their defaults and kind (str, int, float, bool, list, none)."""
@@ -236,8 +233,6 @@ def notebook_parameters(nb: dict) -> list[dict]:
         if cell.get("cell_type") != "code" or "parameters" not in ((cell.get("metadata") or {}).get("tags") or []):
             continue
         src = "".join(cell["source"]) if isinstance(cell.get("source"), list) else cell.get("source", "")
-        if len(src) > MOST_PARAMETERS:                     # (reading Python takes some 9 µs per character, and everybody waits)
-            return []
         try:
             tree = ast.parse(src)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -277,7 +272,7 @@ async def notebook_parameters_form(request: Request, pid: str, name: str, user: 
     await _workspace(user, pid)
     _, can_write = await nbstore.access(user, pid)
     try:
-        params = notebook_parameters(json.loads(limits.light((await nbstore.read(pid, name))[0])))
+        params = notebook_parameters(json.loads((await nbstore.read(pid, name))[0]))
     except (ApiError, ValueError):
         params = []
     return tpl.TemplateResponse(request, "_nb_params.html", {"pid": pid, "name": name, "params": params,
@@ -289,7 +284,7 @@ async def notebook_parameters_json(pid: str, name: str, user: User = Depends(cur
     """A notebook's parameters (name, default, kind) for a pipeline's notebook step."""
     await _workspace(user, pid)
     try:
-        return notebook_parameters(json.loads(limits.light((await nbstore.read(pid, name))[0])))
+        return notebook_parameters(json.loads((await nbstore.read(pid, name))[0]))
     except (ApiError, FileNotFoundError, ValueError):
         return []
 
@@ -363,7 +358,7 @@ async def _nb_lakehouses(user, pid: str) -> list[dict]:
 
 async def _nb_meta(pid: str, name: str) -> dict:
     try:
-        return json.loads(limits.light((await nbstore.read(pid, name))[0])).get("metadata") or {}
+        return json.loads((await nbstore.read(pid, name))[0]).get("metadata") or {}
     except (ApiError, ValueError):
         return {}
 
@@ -508,7 +503,7 @@ async def account_inline_ai(on: str = Form(""), user: User = Depends(current_use
 def _nb_sources(raw: bytes) -> list[str]:
     """A notebook as text lines for a diff: each cell's source under a "# ── cell n (kind)" marker."""
     try:
-        nb = json.loads(limits.light(raw))
+        nb = json.loads(raw)
     except ValueError:
         return raw.decode(errors="replace").splitlines()
     out = []
@@ -540,14 +535,12 @@ async def notebook_version_view(pid: str, name: str, vid: int, user: User = Depe
 @router.get("/w/{pid}/nb/{name}/versions/{vid}/diff", response_class=HTMLResponse)
 async def notebook_version_diff(request: Request, pid: str, name: str, vid: int, user: User = Depends(current_user)):
     """What changed from that version to the saved notebook (cell sources, unified diff)."""
-    from .. import linediff, nbversions
+    import difflib
+    from .. import nbversions
     await _workspace(user, pid)
     old = _nb_sources(await nbversions.read(pid, name, vid))
     cur = _nb_sources((await nbstore.read(pid, name))[0])
-    try:
-        lines = await asyncio.to_thread(linediff.unified, old, cur, "that version", "saved now", 2)
-    except linediff.TooLong:
-        raise ApiError("Too much changed since that version to compare it line by line: open it to read it.") from None
+    lines = await asyncio.to_thread(lambda: list(difflib.unified_diff(old, cur, "that version", "saved now", n=2, lineterm="")))
     return tpl.TemplateResponse(request, "_nb_diff.html", {"lines": lines})
 
 

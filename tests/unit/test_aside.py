@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app import apart, aside, definitions, linediff, products, productmigrate, runoutput
+from app import apart, aside, products
 from app.services import ApiError
 
 
@@ -20,40 +20,6 @@ def test_others_go_on_while_something_slow_runs():
     t = time.monotonic()
     assert asyncio.run(main()) > 20 and time.monotonic() - t > 0.55                     # (two at a time)
     assert asyncio.run(aside.aside(lambda: 3)) == 3                                     # (and in another loop)
-
-
-def test_a_long_notebook_is_cut(monkeypatch):
-    monkeypatch.setattr(runoutput, "MOST_CODE", 100)
-    code = lambda s: {"cell_type": "code", "metadata": {}, "source": s, "outputs": [], "execution_count": None}      # noqa: E731
-    nb = {"nbformat": 4, "nbformat_minor": 4, "metadata": {}, "cells": [code("first = 1"), code("b = 2\n" * 50), code("last_one = 3")]}
-    html = runoutput.plain(json.dumps(nb).encode())
-    assert "first" in html and "isn't shown here" in html.replace("&#39;", "'") and "last_one" not in html
-
-
-def _unlike(n: int) -> tuple[list[str], list[str]]:
-    """Two texts that take longest to compare: every second line one of a few, the others each text's own."""
-    return tuple([x for i in range(n // 2) for x in (f"s{i * m % (n // 90)}", f"{w}{i}")] for m, w in ((1, "a"), (7, "b")))
-
-
-def test_differences_are_difflibs_and_end_in_time():
-    import difflib
-    import random
-    rnd = random.Random(1)
-    for _ in range(300):
-        a = [rnd.choice("abcdef") for _ in range(rnd.randint(0, 30))]
-        b = [x for x in a if rnd.random() > 0.2] + [rnd.choice("xyz") for _ in range(rnd.randint(0, 3))]
-        for n in (0, 1, 3):
-            assert linediff.unified(a, b, "x", "y", n) == list(difflib.unified_diff(a, b, "x", "y", n=n, lineterm=""))
-    a, b = _unlike(16_000)
-    t = time.monotonic()
-    with pytest.raises(linediff.TooLong):
-        linediff.unified(a, b)
-    assert time.monotonic() - t < 6
-    with pytest.raises(linediff.TooLong):
-        linediff.unified(["a"] * 30_000, ["b"])
-    a, b = "\n".join(a), "\n".join(b)
-    assert productmigrate.diff(a, b).startswith("Too long") and "+b" in productmigrate.diff("a", "b")
-    assert definitions.diff(b"a\nb", b"a\nc") == [(" ", "a"), ("-", "c"), ("+", "b")] or definitions.diff(b"a\nb", b"a\nc")[0][0] == "@"
 
 
 def _nb(*cells) -> bytes:

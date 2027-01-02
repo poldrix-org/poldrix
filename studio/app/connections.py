@@ -17,7 +17,7 @@ import time
 
 from . import crypto, config, db
 from .auth import User
-from .services import ApiError, Forbidden
+from .services import MAX_RESULT, ApiError, Forbidden
 
 SCHEMA = """
 create table if not exists connections (
@@ -836,7 +836,7 @@ def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
 
 def _job(c: dict, addr: str | None, sql: str, params, max_rows: int, seconds: int) -> dict:
     return {**{k: c[k] for k in ("kind", "host", "port", "database", "username", "password")}, "addr": addr, "sql": sql, "params": params,
-            "max_rows": max_rows, "seconds": seconds, "pg": pg_tls(c) if c["kind"] == "postgres" else {},
+            "max_rows": max_rows, "most": MAX_RESULT, "seconds": seconds, "pg": pg_tls(c) if c["kind"] == "postgres" else {},
             "ca": _ca_file() if c["kind"] == "mysql" and not tls_unverified(c) else ""}
 
 

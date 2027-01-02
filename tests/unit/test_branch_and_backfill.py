@@ -374,18 +374,6 @@ def test_a_backfill_keeps_a_tables_contract(tb_env, monkeypatch):
     assert go(contracts.CONFIRM + "\n" + sql)["status"] == "dry_run"
 
 
-def test_long_sql_over_many_windows_is_read_once(tb_env, monkeypatch):
-    from app import contracts
-    seen = []
-    monkeypatch.setattr(contracts, "check_sql", lambda q, *a: seen.append(q))
-    sql = REPLAY + " -- " + "x" * 5000
-    got = run(tb.run_backfill(U, "w-de", "lh", "gold", "orders", sql, "2026-01-01", "2026-12-31", dry_run=True, force=True))
-    assert got["partitions_total"] == 365 and len(got["results"]) == 365 and "statements" in got["results"][0] and "statements" not in got["results"][9]
-    assert 0 < len(seen) < 5
-    with pytest.raises(ApiError, match="at most"):
-        run(tb.run_backfill(U, "w-de", "lh", "gold", "orders", "x" * 60_000, "2026-01-01", "2026-01-02", dry_run=True, force=True))
-
-
 def test_the_sql_of_backfills_is_for_who_can_write(tb_env, monkeypatch):
     from app import mcp_server as m
     db.x("insert into backfill_runs (project_id, table_ref, status, detail) values ('w-de','lh.gold.orders','dry_run','[{\"statements\": [\"secret\"]}]')")

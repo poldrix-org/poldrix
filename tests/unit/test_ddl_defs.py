@@ -90,6 +90,9 @@ def test_a_file_in_tables_makes_only_what_it_is_named_after(monkeypatch):
                 "-- table\nCREATE TABLE lh.s.t /* x */ (a integer)", "-- table\nCREATE VIEW lh.s.t SECURITY DEFINER AS SELECT * FROM hr.p.pay",
                 "-- view\nINSERT INTO lh.s.t SELECT * FROM hr.p.pay", "-- view\nCREATE VIEW lh.s.v AS SELECT 1", "-- view\nCREATE VIEW lh.s.t AS SELECT 1; DROP TABLE hr.p.pay",
                 "-- view\nCREATE TABLE lh.s.t (a integer)", "-- VIEW\nCREATE VIEW lh.s.t SECURITY DEFINER AS SELECT 1", "-- x\nDROP TABLE lh.s.t",
+                "-- table\nCREATE TABLE lh.s.t (a integer) WITH (\"data_location\" = 's3://b/x')", "-- table\nCREATE TABLE lh.s.t (a integer) WITH (\"Location\" = 's3://b/x')",
+                "-- table\nCREATE TABLE lh.s.t (a integer) WITH (format = 'ORC', \"a=b\" = 'x')", "-- table\nCREATE TABLE lh.s.t (a integer) WITH (U&\"l\\006fcation\" = 'x')",
+                "-- table\nCREATE TABLE lh.s.t (a integer) WITH (extra_properties = MAP(ARRAY['write.data.path'], ARRAY['x']))",
                 "DELETE FROM hr.p.pay", "", "-- materialized lake view\nDROP MATERIALIZED LAKE VIEW hr.p.v",
                 "-- materialized lake view\nCREATE MATERIALIZED LAKE VIEW hr.p.v AS SELECT 1"):
         with pytest.raises(ApiError):
@@ -97,21 +100,67 @@ def test_a_file_in_tables_makes_only_what_it_is_named_after(monkeypatch):
     assert not ran
 
 
-def test_repository_files_with_very_many_values_are_refused(monkeypatch):
+def test_ordinary_table_properties_and_odd_views():
+    from app import viewsec
+    ok = """CREATE TABLE lh.s.t (
+   location varchar,
+   "a = b" integer
+)
+WITH (
+   compression_codec = 'ZSTD',
+   format = 'ORC',
+   max_commit_retry = 4,
+   object_store_layout_enabled = true,
+   orc_bloom_filter_columns = ARRAY['location'],
+   orc_bloom_filter_fpp = 5E-2,
+   partitioning = ARRAY['location','bucket("a = b", 4)'],
+   sorted_by = ARRAY['"a = b" DESC NULLS LAST']
+)"""
+    assert d._table_ddl(ok) == ["lh", "s", "t"]
+    assert viewsec.as_invoker("CREATE VIEW a.b.c SECURITY /* x */ DEFINER AS SELECT 1") == "CREATE VIEW a.b.c SECURITY INVOKER AS SELECT 1"
+    assert viewsec.as_invoker("CREATE VIEW a.b.c SECURITY DEFINER WITH (x = 'SECURITY DEFINER') AS SELECT 1") == \
+        "CREATE VIEW a.b.c SECURITY INVOKER WITH (x = 'SECURITY DEFINER') AS SELECT 1"
+
+
+def test_a_long_lake_view_from_a_file_lets_others_go_on(monkeypatch):
     import time
-    import tracemalloc
-    made = []
-    monkeypatch.setattr(d.pl, "identity", lambda pid: {"x": 1})
-    monkeypatch.setattr(d, "_pipeline", lambda user, pid, p, schedules: made.append(p["name"]) or "made")
-    big = b'{"steps":[' + b"{}," * 2_700_000 + b"{}]}"
-    files = {f"pipelines/p{i}.json": big for i in range(3)}
-    files |= {f"pipelines/m{i}.json": b'{"steps":[],"x":[' + b"[]," * 300_000 + b"1]}" for i in range(6)}
-    files |= {"pipelines/a.json": b'{"steps":[{"name":"a","kind":"sql","sql":"SELECT 1"}]}', "pipelines/many.json": b'{"steps":[' + b"{}," * 1_500 + b"{}]}",
-              "pipelines/deep.json": b'{"steps":' + b"[" * 50_000, "pipelines/odd.json": b'{"steps":["ab"]}'}
-    tracemalloc.start()
-    t = time.process_time()
-    log = {x["path"]: x for x in run(d.apply(None, "p1", "w", dict(sorted(files.items()))))}
-    top = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
-    assert made[0] == "a" and log["pipelines/a.json"]["ok"] and top < 400e6 and time.process_time() - t < 20
-    assert not any(log[f"pipelines/{x}.json"]["ok"] for x in ("p0", "p1", "p2", "m5", "many", "deep", "odd"))
+    from app import lakefiles, lakeviews
+    monkeypatch.setattr(lakefiles, "project_of", lambda cat: "p1")
+
+    async def nothing(*a, **k):
+        return []
+
+    async def ran(*a, **k):
+        return [], []
+    monkeypatch.setattr(d.svc, "explore", nothing)
+    monkeypatch.setattr(d.svc, "run_sql", ran)
+    monkeypatch.setattr(lakeviews, "execute", ran)
+    real = lakeviews.parse_create
+    monkeypatch.setattr(lakeviews, "parse_create", lambda *a: time.sleep(0.5) or real(*a))
+    longest = [0.0]
+
+    async def watch():
+        while True:
+            t = time.monotonic()
+            await asyncio.sleep(0.01)
+            longest[0] = max(longest[0], time.monotonic() - t)
+
+    async def go():
+        w = asyncio.ensure_future(watch())
+        await asyncio.sleep(0.05)
+        assert "made" in await d._table_in(None, "p1", "lh.s.t", b"-- materialized lake view\nCREATE MATERIALIZED LAKE VIEW lh.s.t AS SELECT 1 a")
+        w.cancel()
+    run(go())
+    assert longest[0] < 0.4
+
+
+def test_a_subscription_isnt_changed_by_a_file(monkeypatch):
+    import pytest
+    from app import subs
+    from app.services import ApiError
+    monkeypatch.setattr(d, "_one_of", lambda *a: None)
+    monkeypatch.setattr(d.pl, "list_for", lambda pid: [{"name": "Weekly", "id": 1}])
+    monkeypatch.setattr(subs, "is_sub", lambda p: True)
+    for name, steps in (("Weekly", [{"kind": "sql", "sql": "SELECT 1"}]), ("New", [{"kind": "report", "report": "1"}])):
+        with pytest.raises(ApiError, match="subscription"):
+            d._pipeline(None, "p1", {"name": name, "steps": steps, "d": {}}, True)

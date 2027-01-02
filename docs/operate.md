@@ -33,6 +33,18 @@ The **status bar** is a thin line with these numbers along the bottom of every p
 pipelines and queries. It's off until a platform admin turns it on for themselves (Status › Status bar, or Account), and only takes
 on a color when something needs a look. It refreshes every 10 seconds while the page is in view; not on phones.
 
+## Large work in Studio
+
+Studio doesn't refuse large work beforehand: it tries. Large notebooks as pages, queries on databases and files loaded to tables run in
+programs of their own, which get a share of Studio's memory. When one runs out, only that piece of work fails, and it says so.
+Three settings in `.env` (then `docker compose up -d studio` in Poldrix's folder):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `STUDIO_MEM_LIMIT` | `1536m` | Studio's memory. More means larger notebooks, results and files. |
+| `STUDIO_MAX_RESULT_MB` | `64` | The largest query result shown or downloaded in one go. Raise Studio's memory with it. |
+| `STUDIO_MAX_BLOCK` | `60` | When a single request keeps everybody waiting for this many seconds, it's stopped and the person is told why; the log says where it was. `0` turns this off. |
+
 ## Help and feedback
 
 The menu at the bottom left has the tours, the best practices and, for platform admins, links to Poldrix's GitHub to ask a question,

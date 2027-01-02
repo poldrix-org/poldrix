@@ -52,7 +52,6 @@ NUMERIC = re.compile(r"^(tinyint|smallint|integer|int|bigint|real|double|decimal
 TIMEISH = re.compile(r"^(date|timestamp)", re.I)
 BOOL = re.compile(r"^bool", re.I)
 MAX_STEPS = 60
-MAX_PARTS = 5_000                                          # columns, conditions, … of a step
 MAX_IN = 500
 MAX_PIVOT = 100                                            # (values a pivot makes into columns)
 MAX_SPLIT = 50
@@ -250,8 +249,6 @@ def compile(spec: dict, source_cols: list[tuple[str, str]], source_sql: str, oth
       try:
         if not isinstance(st, dict):
             raise ApiError(f"Step {i}: not a step.")
-        if (k := next((k for k, v in st.items() if isinstance(v, (list, dict)) and len(v) > MAX_PARTS), None)):
-            raise ApiError(f"Step {i}: at most {MAX_PARTS:,} {k}.")
         op, what = st.get("op") or "", f"Step {i} ({st.get('op') or '?'})"
         name = f"s{i}"
         if st.get("off"):                                    # (switched off in Query Studio: kept, skipped)

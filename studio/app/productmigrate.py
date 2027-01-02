@@ -17,15 +17,14 @@ Edits are made in place in the text, so formatting and comments stay as they wer
 import asyncio
 import io
 import json
+import difflib
 import re
-import time
 import tokenize
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
-from . import limits, sqlguard
 
 
 # ── what changed between two versions ──────────────────────────────────────────────────────────────────────────────
@@ -132,8 +131,7 @@ def _expr_sql(sql: str, qualifier: str) -> str:
 
 def rewrite(sql: str, moves: Moves, dialect: str = "trino") -> dict:
     try:
-        with sqlguard.climbing():
-            return _rewrite(sql, moves, dialect)
+        return _rewrite(sql, moves, dialect)
     except sqlglot.errors.ParseError as e:                 # (too deep to go through)
         return _by_text(sql, moves, {"sql": sql, "changed": False, "problems": [f"{e} Change it by hand."], "notes": []})
 
@@ -329,13 +327,9 @@ def rewrite_cell(cell_source: str, moves: Moves) -> dict:
     return rewrite_python(src, moves, "spark")
 
 
-def diff(before: str, after: str, until: float | None = None) -> str:  # noqa: E302
-    from . import linediff
+def diff(before: str, after: str) -> str:  # noqa: E302
     # a line per line, also when the text doesn't end in a newline (a one-line query: "-old" and "+new" ran together)
-    try:
-        return "".join(ln + "\n" for ln in linediff.unified(before.splitlines(), after.splitlines(), "before", "after", n=1, until=until))
-    except linediff.TooLong:
-        return "Too long to show the difference.\n"
+    return "".join(ln + "\n" for ln in difflib.unified_diff(before.splitlines(), after.splitlines(), "before", "after", n=1, lineterm=""))
 
 
 def dumps(x) -> str:
@@ -476,7 +470,7 @@ async def found(pid: str, moves: Moves, user) -> list[dict]:
         if not moves.mentioned(text):
             continue
         try:
-            nb = json.loads(limits.light(text))
+            nb = json.loads(text)
         except ValueError:
             continue
         acc, sb, sa = _r(), [], []
@@ -768,11 +762,11 @@ def _plan_id(items: list[dict], target: str = "") -> str:
 
 def shown(items: list[dict]) -> list[dict]:
     """The plan as people and agents read it."""
-    out, until = [], time.monotonic() + 4                  # (for all the comparisons together)
+    out = []
     for i in items:
         state = "needs you" if i["problems"] else "moves" if i["before"] != i["after"] else "check"
         out.append({"kind": KINDS.get(i["kind"], i["kind"]), "name": i["name"], "state": state, "problems": i["problems"], "notes": i["notes"],
-                    "diff": diff(i["show_before"], i["show_after"], until) if i["show_before"] != i["show_after"] else ""})
+                    "diff": diff(i["show_before"], i["show_after"]) if i["show_before"] != i["show_after"] else ""})
     return out
 
 

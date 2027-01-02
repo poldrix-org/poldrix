@@ -11,7 +11,7 @@ import time
 import httpx
 import trino
 
-from . import background, config, db, listcache, sqlguard  # noqa: F401 — (sqlguard: limits every use of sqlglot)
+from . import background, config, db, listcache
 from . import trinotoken  # noqa: E402
 from .auth import User
 from .errors import ApiError, Forbidden
@@ -647,8 +647,11 @@ async def create_sql_endpoint(user: User, catalog: str, warehouse: str):
     await run_sql(await _ops(), f"CREATE CATALOG {catalog} USING iceberg WITH ({with_})", catalog=None)
 
 
-MAX_RESULT = 64 * 1024 * 1024       # of one result held in memory (Studio's is limited)
-TOO_LARGE = "The result is too large to show (over 64 MB): select fewer columns or rows, or write it to a table."
+try:                                                                # of one result held in memory (Studio's is limited: STUDIO_MEM_LIMIT)
+    MAX_RESULT = max(1, int(os.environ.get("STUDIO_MAX_RESULT_MB") or 64)) * 2**20
+except ValueError:
+    MAX_RESULT = 64 * 2**20
+TOO_LARGE = f"The result is too large to show (over {MAX_RESULT // 2**20} MB): select fewer columns or rows, or write it to a table."
 
 
 from .dbread import weight                                          # noqa: E402 — (of one row)
@@ -757,15 +760,12 @@ def explain(message: str, catalog: str | None = None) -> str:
     return message
 
 
-MAX_SCRIPT = 5_000_000          # characters of a script of statements
 _PLAIN_SQL = re.compile(r"[^'\";/-]*")
 
 
 def split_sql(text: str) -> list[str]:
     """A script's statements, split at semicolons outside quotes ('…', "…") and comments (--, /* */);
     statements that are only comments are dropped. Trino takes one statement, without a semicolon."""
-    if len(text) > MAX_SCRIPT:
-        raise ApiError(f"SQL is at most {MAX_SCRIPT:,} characters: load data from a file instead.")
     out, cur, i, n = [], [], 0, len(text)
     while i < n:
         if (j := _PLAIN_SQL.match(text, i).end()) > i:
@@ -799,16 +799,6 @@ def split_sql(text: str) -> list[str]:
     return [q.strip() for q in out if code_only(q)]
 
 
-MAX_SQL = 2_000_000             # characters of SQL for the query engine (which takes a million in one statement)
-
-
-def short(sql: str) -> str:
-    """The SQL, refused when it's too long to look at."""
-    if len(sql or "") > MAX_SQL:
-        raise ApiError(f"SQL is at most {MAX_SQL:,} characters: load data from a file instead.")
-    return sql
-
-
 DEFAULT_SCHEMA = "dbo"          # a table's name without a schema, as on Fabric's SQL endpoint
 
 
@@ -826,7 +816,7 @@ async def query_columns(user, query: str, catalog: str) -> list[tuple[str, str]]
 async def run_sql(user, query, catalog=None, schema=None, limit=500, _healed=False, _rules_held=False):
     from . import lakeviews
     schema = schema or (DEFAULT_SCHEMA if catalog else None)
-    parts = split_sql(short(query))
+    parts = split_sql(query)
     if len(parts) == 1:                    # "SELECT 1;" is fine: Trino just doesn't take the semicolon
         query = parts[0]
     from . import procedures

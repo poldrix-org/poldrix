@@ -55,7 +55,7 @@ import logging
 import re
 import time
 
-from . import db, products as pr, sqlguard
+from . import db, products as pr
 from .services import ApiError
 
 log = logging.getLogger("studio.productdefiner")
@@ -111,8 +111,6 @@ def _rules_row(catalog: str, schema: str, table: str) -> dict | None:
 
 
 # ── one query: the product's table, with the lakehouse's views it reads put in ─────────────────────────────────────
-LONGEST = 300_000
-WIDEST = 15_000                                                      # columns it reads × SELECTs in it (lineage: each column on each level)
 
 
 def inline(p: dict, sql: str, dcat: str, dsch: str, rels: dict, depth: int = 0, via_sub: bool = False, what: str = "") -> str:
@@ -167,8 +165,6 @@ def inline(p: dict, sql: str, dcat: str, dsch: str, rels: dict, depth: int = 0, 
         else:
             raise Refused(f"It reads {fq} of another lakehouse directly: read it through a data product (its product_ views) instead.")
         edits.append((start, end + 1, rep))
-        if len(sql) + sum(len(x[2]) for x in edits) > LONGEST:       # (views that read each other many times, put in every time)
-            raise Refused(f"{what or 'Its view'} is too long with the views it reads put in.")
     for start, end, rep in sorted(edits, reverse=True):
         sql = sql[:start] + rep + sql[end:]
     return sql
@@ -223,11 +219,6 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
         schema.setdefault(c, {}).setdefault(s, {})[t] = {str(x[0]).lower(): (str(x[1]) if len(x) > 1 and x[1] else "varchar") for x in cs}
     try:
         read = _parse(sql, "the view")
-        levels = sum(1 for _ in read.find_all(exp.Select))
-        if levels > 300:
-            raise ValueError("it has too many levels")
-        if sum(len(c) for c in cols.values()) * levels > WIDEST:
-            raise ValueError("it has too many columns on too many levels")
         tree = qualify(read.copy(), schema=schema, dialect="trino", validate_qualify_columns=True)
         root = build_scope(tree)
         if root is None:
@@ -896,15 +887,13 @@ def sync_rules() -> set[str]:
         return set()
     changed: set[str] = set()
     by_product: dict[int, dict] = {}
-    shares: dict[str, list] = {}
     for r in rows:
         try:
             p = pr.get(r["product_id"])
         except ApiError:
             continue
         try:
-            with sqlguard.account(shares, p["project_id"]):          # (a workspace's rules can't close another's products)
-                _sync(r, p, by_product, changed)
+            _sync(r, p, by_product, changed)
         except Exception as e:                                       # noqa: BLE001 — whatever it is: this view is closed, the others go on
             log.warning("the rules of %s.%s.%s: %r", r["catalog"], r["schema_name"], r["view_name"], e)
             try:
@@ -1089,46 +1078,44 @@ async def reconcile() -> dict:
             await ts.refresh(sorted(changed))
     except Exception as e:                                           # noqa: BLE001 — next round
         log.warning("rules of data products' views: %r", e)
-    shares: dict[str, list] = {}
     for p in _order(pr.all_products()):
         if not pr.versions(p["id"]):
             continue
-        with sqlguard.account(shares, p["project_id"]):
-            for x in productlife.live(p["id"]):
-                try:
-                    v = ps.version_of(p, x["major"], x["minor"])
-                    was = ready(p, v)
-                    if await ensure(p, v, look=True) and not was:
-                        out["views"] += len(v["tables"])
-                except Exception as e:                                   # noqa: BLE001 — the others go on
-                    log.warning("views of %s %s: %s", p["name"], x["mm"], e)
-            for s in ps.of_product(p["id"], ("active",)):
-                if s.get("runs_as") == DEFINER:                          # (switched: what Studio knows of its views is noted again
-                    names = s.get("views") or []                         #  when lost: a product built on it plans through them)
-                    names = json.loads(names) if isinstance(names, str) else names
-                    gone = [n.rsplit(".", 1)[-1] for n in names if not pv.is_view(s["lakehouse"], pr.view_schema(p), n.rsplit(".", 1)[-1])]
-                    if gone:
-                        try:
-                            ops = ops or await svc._ops()
-                            await ps.remember_views(p, s, gone, ops)
-                        except Exception as e:                           # noqa: BLE001 — next round
-                            log.warning("noting subscription %s's views again: %r", s["id"], e)
-                    continue
-                try:
-                    v = ps.version_of(p, s["major"], s["minor"])
-                    if ready(p, v):
+        for x in productlife.live(p["id"]):
+            try:
+                v = ps.version_of(p, x["major"], x["minor"])
+                was = ready(p, v)
+                if await ensure(p, v, look=True) and not was:
+                    out["views"] += len(v["tables"])
+            except Exception as e:                                   # noqa: BLE001 — the others go on
+                log.warning("views of %s %s: %s", p["name"], x["mm"], e)
+        for s in ps.of_product(p["id"], ("active",)):
+            if s.get("runs_as") == DEFINER:                          # (switched: what Studio knows of its views is noted again
+                names = s.get("views") or []                         #  when lost: a product built on it plans through them)
+                names = json.loads(names) if isinstance(names, str) else names
+                gone = [n.rsplit(".", 1)[-1] for n in names if not pv.is_view(s["lakehouse"], pr.view_schema(p), n.rsplit(".", 1)[-1])]
+                if gone:
+                    try:
                         ops = ops or await svc._ops()
-                        if await switch(s, p, v, ops):
-                            out["switched"] += 1
-                            log.info("subscription %s to %s switched to its views that run as the workspace", s["id"], p["name"])
-                    else:
-                        out["problems"] += 1
-                        log.warning("LOUD: subscription %s to %s %s still reads the tables underneath (shared whole): its views can't run "
-                                    "as the workspace yet: %s", s["id"], p["name"], s["version"], "; ".join(x["problem"] for x in problems(p)) or "not made yet")
-                except Exception as e:                                   # noqa: BLE001
+                        await ps.remember_views(p, s, gone, ops)
+                    except Exception as e:                           # noqa: BLE001 — next round
+                        log.warning("noting subscription %s's views again: %r", s["id"], e)
+                continue
+            try:
+                v = ps.version_of(p, s["major"], s["minor"])
+                if ready(p, v):
+                    ops = ops or await svc._ops()
+                    if await switch(s, p, v, ops):
+                        out["switched"] += 1
+                        log.info("subscription %s to %s switched to its views that run as the workspace", s["id"], p["name"])
+                else:
                     out["problems"] += 1
-                    log.warning("LOUD: switching subscription %s to %s failed, so it still reads the tables underneath (shared whole): %s",
-                                s["id"], p["name"], e)
+                    log.warning("LOUD: subscription %s to %s %s still reads the tables underneath (shared whole): its views can't run "
+                                "as the workspace yet: %s", s["id"], p["name"], s["version"], "; ".join(x["problem"] for x in problems(p)) or "not made yet")
+            except Exception as e:                                   # noqa: BLE001
+                out["problems"] += 1
+                log.warning("LOUD: switching subscription %s to %s failed, so it still reads the tables underneath (shared whole): %s",
+                            s["id"], p["name"], e)
     try:
         ops = ops or await svc._ops()
         out["taken_back"] = await ps.sweep_shares(ops)

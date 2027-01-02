@@ -34,7 +34,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import limits, sqldb
+from . import sqldb
 from . import (alerts, audit, datagov, wsevents, bundle, chartalerts, config, eventkeys, kafkakeys, filesql, history, connections as cn, db, folders, gitsync, items as itm, jobs, localgit, lakefiles, deployments, dropped, mailer, maintenance, marks, ml, modeling, ossie, procedures, sharing, nbstore, overview, pipelines as pl, privatedata, retention, scoring, quality, recycle, scorecards, semantic, shortcuts, storageuse, streamrules, subs, tablesecurity, triggers, udf, variables,
                realtime as rt, reports as rpt, samples, services as svc, tokens)
 from .auth import User
@@ -2325,7 +2325,7 @@ async def run_sql(sql: str, lakehouse: str = "", max_rows: int = 200) -> dict:
     from . import contracts, dlp, results
     warned = ""
     try:
-        contracts.check_sql(svc.short(sql), lakehouse or None, svc.DEFAULT_SCHEMA)
+        contracts.check_sql(sql, lakehouse or None, svc.DEFAULT_SCHEMA)
         if results.reads(sql):
             warned = await dlp.check_download_now(None, sql, lakehouse or "", svc.DEFAULT_SCHEMA, sub=me().sub)
     except ApiError as e:
@@ -3936,7 +3936,7 @@ def _outputs_text(outputs: list, limit=3000) -> tuple[str, str | None]:
 
 async def _cells_of(pid: str, name: str) -> list[dict]:
     """[{index, id, excerpt}] of a notebook's cells (ids: nbformat 4.5; an older notebook gets them when saved in JupyterLab)."""
-    nb = json.loads(limits.light((await nbstore.read(pid, name))[0]))
+    nb = json.loads((await nbstore.read(pid, name))[0])
     out = []
     for i, c in enumerate(nb.get("cells", [])):
         src = c.get("source", "")
@@ -4002,7 +4002,7 @@ async def read_notebook(workspace: str, notebook: str) -> dict:
     w = await _ws(workspace)
     data, modified = await nbstore.read(w["project-id"], _nb_name(notebook))
     etag = nbstore.etag(data)
-    nb = json.loads(limits.light(await nbstore.for_reader(me(), w["project-id"], _nb_name(notebook), data)))
+    nb = json.loads(await nbstore.for_reader(me(), w["project-id"], _nb_name(notebook), data))
     cells = []
     for i, c in enumerate(nb.get("cells", [])):
         src = c.get("source", "")
@@ -4066,7 +4066,7 @@ async def edit_notebook_cell(workspace: str, notebook: str, index: int, source: 
     w = await _writer(workspace)
     name = _nb_name(notebook)
     raw = (await nbstore.read(w["project-id"], name))[0]
-    nb = json.loads(limits.light(raw))
+    nb = json.loads(raw)
     cells = nb["cells"]
     if delete:
         cells.pop(index)
@@ -5025,7 +5025,7 @@ async def profile_query(lakehouse: str, sql: str, exact: bool = False) -> dict:
     percentage) unless exact. As you; a result with unmasked private columns follows the private data policy."""
     from . import dlp, sqltools
     pid = await _lh(lakehouse)
-    q = (svc.split_sql(svc.short(sql)) or [""])[0]
+    q = (svc.split_sql(sql) or [""])[0]
     from . import results
     if not results.reads(q):
         raise ToolError("one query that reads (SELECT or WITH)")
@@ -5059,7 +5059,7 @@ async def explain_query(lakehouse: str, sql: str) -> dict:
     each table with the filters given to it, estimates, and its data files and stored bytes. As you."""
     from . import sqltools
     await _lh(lakehouse)
-    parts = svc.split_sql(svc.short(sql))
+    parts = svc.split_sql(sql)
     if len(parts) != 1:
         raise ToolError("one statement")
     try:

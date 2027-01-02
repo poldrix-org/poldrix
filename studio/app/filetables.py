@@ -6,11 +6,8 @@ import json
 import os
 import re
 import sys
-import zipfile
 
-MEMORY = 1_200_000_000                # bytes this process may hold (the files themselves aside)
 CSV = (".csv", ".tsv", ".txt")
-MOST_COLUMNS = 10_000
 
 
 class Said(Exception):
@@ -120,50 +117,19 @@ def excel_table(source, max_rows: int = 2_000_000):
     return pa.table(arrays, names=names)
 
 
-UNPACKED = 1_000_000_000              # bytes a file may take once it's read
-TOO_MUCH = "it takes over 1 GB once it's unpacked: load it with a notebook (Spark) or a pipeline's Copy step"
-
-
-def _parquet(data: bytes):
-    """A Parquet file as an arrow table. A small one can hold a great many of the same value: measured before it's unpacked."""
-    import pyarrow as pa
-    import pyarrow.compute as pc
-    import pyarrow.parquet as pq
-    md = pq.read_metadata(pa.BufferReader(data))
-    chunks = [md.row_group(g).column(c) for g in range(md.num_row_groups) for c in range(md.num_columns)]
-    if sum(x.total_uncompressed_size for x in chunks) > UNPACKED or sum(x.num_values for x in chunks) * 4 > UNPACKED:
-        raise Said(f"This file can't be loaded: {TOO_MUCH}.")
-    schema = pq.read_schema(pa.BufferReader(data))
-    texts = [f.name for f in schema if pa.types.is_string(f.type) or pa.types.is_binary(f.type) or pa.types.is_large_string(f.type)
-             or pa.types.is_large_binary(f.type)]
-    t, size = pq.read_table(pa.BufferReader(data), read_dictionary=texts), 0
-    cols = []
-    for f, col in zip(t.schema, t.columns):
-        if pa.types.is_dictionary(f.type) and f.name in texts:
-            for c in col.chunks:
-                size += pc.sum(pc.take(pc.binary_length(c.dictionary), c.indices)).as_py() or 0
-            if size > UNPACKED:
-                raise Said(f"This file can't be loaded: {TOO_MUCH}.")
-            col = col.cast(f.type.value_type)
-        cols.append(col)
-    return pa.table(cols, names=t.column_names)
-
-
 def _to_arrow(data: bytes, name: str, text=()):
     import pyarrow as pa
     import pyarrow.json as pjson
+    import pyarrow.parquet as pq
     low = name.lower()
     if low.endswith(".parquet"):
-        t = _parquet(data)
+        t = pq.read_table(pa.BufferReader(data))
     elif low.endswith((".json", ".jsonl", ".ndjson")):
         t = pjson.read_json(pa.BufferReader(data))
     elif low.endswith(CSV):
         t = _read_csv(data, name, text)
     elif low.endswith(".xlsx"):
         try:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                if sum(i.file_size for i in z.infolist()) > UNPACKED or any(i.file_size > UNPACKED // 4 for i in z.infolist() if "sharedStrings" in i.filename):
-                    raise ValueError(TOO_MUCH)
             t = excel_table(io.BytesIO(data))
         except MemoryError:
             raise
@@ -200,10 +166,6 @@ def work(folder: str) -> dict:
             return {"padded": sorted(padded)}
         name = "" if len(parts) > 1 else name
         t = parts[0] if len(parts) == 1 else pa.concat_tables(parts, promote_options="permissive")
-        if t.nbytes > UNPACKED:
-            raise Said(f"This can't be loaded: {TOO_MUCH}.")
-        if t.num_columns > MOST_COLUMNS:
-            raise Said(f"This can't be loaded: it has {t.num_columns:,} columns, and a table gets at most {MOST_COLUMNS:,} here.")
         with pa.OSFile(os.path.join(folder, "table.arrow"), "wb") as out, pa.ipc.new_stream(out, t.schema) as w:      # (a stream's dictionaries may differ)
             w.write_table(t)
         return {}
@@ -221,7 +183,7 @@ def work(folder: str) -> dict:
 
 if __name__ == "__main__":
     import resource
-    resource.setrlimit(resource.RLIMIT_DATA, (MEMORY, MEMORY))
+    resource.setrlimit(resource.RLIMIT_DATA, (int(sys.argv[2]),) * 2)                # (bytes: boxes.memory)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:                                                   # (if the container's memory runs out: this one, not Studio)
         with open("/proc/self/oom_score_adj", "w") as f:

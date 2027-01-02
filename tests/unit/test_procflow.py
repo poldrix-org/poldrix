@@ -102,13 +102,10 @@ def test_long_texts_are_read_once():
     assert time.process_time() - t < 6
     with pytest.raises(ApiError, match="without quotes"):
         procedures.check_text("select '' , 'x {{ a }}'")
-    with pytest.raises(ApiError, match="Too long"):
-        procflow.tokens(["select 1 " * 100_000])
 
 
-def test_values_put_in_are_counted_first():
-    with pytest.raises(ApiError, match="Too long"):
-        procflow.bind("select " + ",".join(["length(@a)"] * 400), {"a": "x" * 1_000_000})
+def test_values_put_in():
+    assert len(procflow.bind("select " + ",".join(["length(@a)"] * 400), {"a": "x" * 10_000})) > 4_000_000
     assert procflow.bind("select @a, @a, '@a'", {"a": "it's"}) == "select 'it''s', 'it''s', '@a'"
 
 

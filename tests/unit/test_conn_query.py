@@ -59,12 +59,11 @@ def test_sqldb_prefix_is_the_platforms():
         run(cn.save("w1", "postgres", "sqldb-orders", "db.example.com", 5432, "d", "u", "p", User(sid="", sub="a", username="a", name="", token="t")))
 
 
-def test_rows_are_capped_by_count_and_bytes(monkeypatch):
+def test_rows_are_capped_by_count_and_bytes():
     from app import dbread
-    assert dbread.capped(iter([(1,), (2,), (3,)]), 2) == ([(1,), (2,)], True)
-    assert dbread.capped(iter([(1,), (2,)]), 2) == ([(1,), (2,)], False)
-    monkeypatch.setattr(dbread, "MAX_BYTES", 150)
-    rows, cut = dbread.capped(iter([("x" * 60,)] * 5), 100)
+    assert dbread.capped(iter([(1,), (2,), (3,)]), 2, 1000) == ([(1,), (2,)], True)
+    assert dbread.capped(iter([(1,), (2,)]), 2, 1000) == ([(1,), (2,)], False)
+    rows, cut = dbread.capped(iter([("x" * 60,)] * 5), 100, 150)
     assert cut and len(rows) == 1
 
 

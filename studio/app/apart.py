@@ -1,6 +1,6 @@
 """Notebooks as pages, made in processes of their own (apartwork.py): a cell of brackets or a large output can keep the libraries that
-do it busy for minutes inside one call, in which a thread would stop Studio for everybody. Here a page has SECONDS and MEMORY, and only
-its process ends. There are AT_ONCE of them, a person has one at a time, and one that isn't used for IDLE seconds stops."""
+do it busy for minutes inside one call, in which a thread would stop Studio for everybody. Here it has a part of
+Studio's memory (boxes.py), and only its process ends. There are AT_ONCE of them, a person has one at a time, and one that isn't used for IDLE seconds stops."""
 import asyncio
 import os
 import pickle
@@ -8,24 +8,22 @@ import struct
 import time
 import weakref
 
-from . import templatebox
+from . import boxes
 
-AT_ONCE, SECONDS, IDLE = 2, 20.0, 300
-MOST = 250_000_000                    # bytes of a page
+AT_ONCE, SECONDS, IDLE = 2, 900.0, 300                    # (seconds: for a program that hangs, not for a large notebook)
 
 
-class _Box(templatebox._Box):
+class _Box(boxes.Box):
+    share = 0.6
     program = os.path.join(os.path.dirname(os.path.abspath(__file__)), "apartwork.py")
     used = 0.0
 
     def _ask(self, job: bytes, seconds: float) -> dict:
         self.used = time.monotonic()
         try:
-            end = self.used + seconds + templatebox.GRACE
-            self._write(struct.pack(">Q", len(job)) + job, end)
+            end = self.used + seconds + boxes.GRACE
+            self.send(job, end)
             ok, n = struct.unpack(">BQ", self._read(9, end))
-            if n > MOST:
-                raise EOFError
             said = self._read(n, end)
             return {"page": said} if ok else {"problem": said.decode("utf-8", "replace")}
         except TimeoutError:
@@ -63,7 +61,7 @@ async def page(who: str, what: str, raw: bytes, **k) -> str:
     async with line, turns:
         box = free.pop()                                   # (the one used last: the other may rest)
         try:
-            got, _ = await asyncio.to_thread(lambda: box.ask(pickle.dumps((what, raw, k)), SECONDS))
+            got = await asyncio.to_thread(lambda: box.ask(pickle.dumps((what, raw, k)), SECONDS))
         finally:
             free.append(box)
             loop.call_later(IDLE, box.rest)

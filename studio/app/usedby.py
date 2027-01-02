@@ -9,7 +9,7 @@ import json
 import logging
 import re
 
-from . import db, limits, nbstore, objstore, pipelines as pl
+from . import db, nbstore, objstore, pipelines as pl
 from .services import ApiError
 
 log = logging.getLogger("studio.usedby")
@@ -63,7 +63,7 @@ async def _of_workspace(pid: str) -> dict[str, dict]:
             return
         async with gate:
             try:
-                cells = json.loads(limits.light((await nbstore.read(pid, name))[0])).get("cells") or []
+                cells = json.loads((await nbstore.read(pid, name))[0]).get("cells") or []
                 code = "\n".join("".join(c.get("source") or "") for c in cells if isinstance(c, dict) and c.get("cell_type") == "code")
             except (FileNotFoundError, ValueError, AttributeError, TypeError, ApiError):
                 code = ""                                 # (gone meanwhile, or not a notebook)

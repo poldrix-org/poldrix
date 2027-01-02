@@ -16,7 +16,7 @@ import re
 import time
 import zipfile
 
-from . import connections as cn, db, folders, limits, nbstore, pipelines as pl, realtime as rt, services as svc
+from . import connections as cn, db, folders, nbstore, pipelines as pl, realtime as rt, services as svc
 from .auth import User
 from .services import ApiError
 
@@ -118,9 +118,6 @@ def parse_renames(suffix: str, pairs: str, names: list[str]) -> dict[str, str]:
     return {a: b for a, b in out.items() if a != b}
 
 
-MAX_RENAMED, MOST_NAMED = 64_000_000, 600_000             # characters of a text with names in it; names in it
-
-
 def rewrite(text: str, renames: dict[str, str], code: bool = False) -> str:
     """Lakehouse names replaced where they are one: before a schema and table in SQL (lh.schema.table; SCHEMA lh.schema), as a
     JSON "lakehouse", in "runs on: lakehouse:lh". In code (notebooks, scripts) also lh.table, poldrix.lakehouse("lh"),
@@ -150,13 +147,9 @@ def rewrite(text: str, renames: dict[str, str], code: bool = False) -> str:
         k = text.find(a)
         while k >= 0:
             at.append(k)
-            if len(at) > MOST_NAMED:
-                raise ApiError(f"A text names these lakehouses over {MOST_NAMED:,} times: they can't be renamed in it.")
             k = text.find(a, k + 1)
     if not at:
         return text
-    if len(text) > MAX_RENAMED:
-        raise ApiError(f"A file of over {MAX_RENAMED // 1_000_000} million characters names these lakehouses: they can't be renamed in it.")
     plain = re.compile("|".join(f"(?:{h})" for h in here))
     after = [(re.compile(a), re.compile(b)) for a, b in after]
     out, done = [], 0
@@ -240,7 +233,7 @@ async def import_(user: User, pid: str, ws_name: str, data: bytes, renames_suffi
             raise ApiError("Bundle too large once unpacked (max 2000 files, 500 MB).")
         if z.getinfo("manifest.json").file_size > 50 * 1024 * 1024:
             raise ApiError("Its manifest.json is too large (max 50 MB).")
-        m = json.loads(limits.light(z.read("manifest.json"), 1_000_000))
+        m = json.loads(z.read("manifest.json"))
     except (zipfile.BadZipFile, KeyError, ValueError):
         raise ApiError("Not a workspace bundle (zip with manifest.json).")
     if m.get("format") != FORMAT:
@@ -260,12 +253,6 @@ async def import_(user: User, pid: str, ws_name: str, data: bytes, renames_suffi
 
     # files (notebooks, scripts, ...)
     existing = {f["name"] for f in await nbstore.list_files(pid)}
-    for name in m.get("files", []) if renames else ():     # (before the first is written)
-        if name.lower().endswith(TEXT_EXT):
-            body = await asyncio.to_thread(z.read, f"files/{name}")
-            if (times := sum(body.count(a.encode()) for a in renames)) > MOST_NAMED or times and len(body) > MAX_RENAMED:
-                raise ApiError(f"{name} is too large, or names the lakehouses too often, to rename them in it: nothing was imported. Keep data in a "
-                               "lakehouse's Files, or import without renaming.")
     for name in m.get("files", []):
         if name in existing and not overwrite:
             log.append(f"file {name}: kept existing")

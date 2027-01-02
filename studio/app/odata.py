@@ -323,8 +323,6 @@ class Filter:
         for x in items:
             if not self.comparable(a.kind, x.kind):
                 raise Problem(400, f"$filter: can't compare {a.kind} with {x.kind}")
-        if len(items) > 1000:
-            raise Problem(400, "$filter: in takes at most 1,000 values")
         return Expr(f"({a.sql} IN ({', '.join(x.sql for x in items)}))", "bool")
 
     def primary(self) -> Expr:

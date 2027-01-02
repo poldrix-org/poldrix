@@ -342,7 +342,7 @@ def get(pid, pipeline_id):
 
 # ── parameters and templates ({{ … }} in step fields, filled in by the run before each step) ───
 # pipeline_templates.py (the same file as the run's poldrix_pipelines/templates.py) does the work.
-from . import pipeline_templates as T, templatebox
+from . import pipeline_templates as T
 
 BUILTINS = T.BUILTINS
 STEP_INTS = {"retries": (0, 5, 0), "retry_wait": (0, 3600, 30), "timeout": (0, 1440, 0)}
@@ -574,7 +574,7 @@ def check_templates(pid, steps, settings: dict, values: dict | None = None) -> l
     params = run_values(settings, values)
     allowed = set(params) | set(BUILTINS) | set(T.RUNTIME) - {"item", "index"}
     from . import variables
-    ctx = {"library": variables.resolved(pid)}
+    ctx = {**T.check_context(params), "library": variables.resolved(pid)}
     return _check_list(pid, steps, params, allowed, ctx, set(), "Step {}")
 
 
@@ -597,7 +597,7 @@ def _check_list(pid, steps, params, allowed, ctx, earlier, label_fmt) -> list[di
                     fields[f"parameter {k}"] = v
         for k, text in fields.items():
             try:
-                unknown = templatebox.names(text, pid=pid) - (allowed_here if k == "condition" else allowed)
+                unknown = T.names(text) - (allowed_here if k == "condition" else allowed)
                 used = T.secrets_used(text)
             except T.TemplateProblem as e:
                 raise ApiError(f"{label}, {k}: {e}")
@@ -620,7 +620,7 @@ def _check_list(pid, steps, params, allowed, ctx, earlier, label_fmt) -> list[di
                     if c["kind"] != "secret":
                         raise ApiError(f"{label}: {name} isn't a secret connection.")
         try:
-            r = templatebox.check_step(s, params, ctx["library"], label, pid)
+            r = T.render_step(s, ctx, label, seconds=2)
         except T.TemplateProblem as e:
             raise ApiError(str(e))
         if s.get("kind") == "copy" and s.get("source_url", "").lstrip().startswith("{{"):
@@ -877,13 +877,8 @@ def same_name(pid: str, name: str, own_id: int | None) -> dict | None:
     return next((p for p in list_for(pid) if p["name"].strip().lower() == name.strip().lower() and p["id"] != own_id), None)
 
 
-MAX_STEPS = 1_000
-
-
 def validate(pid, steps, schedule, settings: dict | None = None):
     """Check the steps as a run would get them: templates filled in with the parameters' defaults."""
-    if len(steps) > MAX_STEPS:
-        raise ApiError(f"A pipeline has at most {MAX_STEPS:,} steps (one can run another).")
     _resolve_items(pid, steps)
     names, kinds = set(), {}
     inner_names = []
@@ -927,11 +922,9 @@ def validate(pid, steps, schedule, settings: dict | None = None):
             raise ApiError(f"Two steps are called {n} (inner steps count too).")
         names.add(n)
     from . import procedures
-    room = procedures.Room()
-    procedures.together(steps)
     for i, s in enumerate(steps, start=1):                    # EXEC of a saved query (procedures.py): it's there, with the right values
         try:
-            procedures.in_steps(pid, [s], room)
+            procedures.in_steps(pid, [s])
         except ApiError as e:
             raise _of_step(i, e) from None
     rendered = check_templates(pid, steps, settings or {"parameters": []})

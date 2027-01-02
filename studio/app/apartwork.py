@@ -5,12 +5,10 @@ import pickle
 import struct
 import sys
 
-MEMORY = 900 * 1024 * 1024            # bytes of address space
 
-
-def _serve():
+def _serve(memory: int):
     import resource
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+    resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:                                                   # (if the container's memory runs out: this one, not Studio)
         with open("/proc/self/oom_score_adj", "w") as f:
@@ -39,4 +37,4 @@ def _serve():
 
 
 if __name__ == "__main__":
-    _serve()
+    _serve(int(sys.argv[1]))                                # (bytes of address space: boxes.memory)

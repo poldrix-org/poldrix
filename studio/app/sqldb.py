@@ -387,7 +387,7 @@ async def run(user, pid: str, ref, sql: str, limit: int = MAX_ROWS) -> tuple[lis
     level = await _level(user, pid)
     if not level:
         raise ApiError("Readers don't read SQL databases.")
-    parts = svc.split_sql(svc.short(sql or ""))
+    parts = svc.split_sql(sql or "")
     if len(parts) != 1:
         raise ApiError("One statement at a time.")
     vacuum = bool(re.match(r"(?is)^\s*vacuum\b", parts[0]))

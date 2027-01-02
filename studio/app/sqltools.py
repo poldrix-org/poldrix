@@ -11,7 +11,6 @@ import re
 import sqlglot
 from sqlglot import exp
 
-from .sqlguard import TooComplex
 
 from . import dataflow as df
 from .services import ApiError
@@ -41,8 +40,6 @@ def format_sql(text: str, dialect: str = "trino") -> str:
                 trees = sqlglot.parse(st, read=d)
                 if len(trees) == 1 and trees[0] is not None and not isinstance(trees[0], exp.Command):
                     st = trees[0].sql(dialect=d, pretty=True, comments=True)
-            except TooComplex:                                # (said, and the rest isn't tried)
-                raise
             except (sqlglot.errors.SqlglotError, ValueError, RecursionError):
                 pass
         out.append(st.strip())

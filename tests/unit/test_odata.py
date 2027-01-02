@@ -57,6 +57,7 @@ def test_filters_become_trino():
     assert f("startswith(name,'a') and endswith(name, 'z')").startswith("""(starts_with("name", 'a') AND (length("name") >= length('z')""")
     assert f("year(day) eq 2026 and month(at) le 6") == """((year("day") = 2026) AND (month("at") <= 6))"""
     assert f("name in ('a', 'b', null)") == """("name" IN ('a', 'b'))"""
+    assert f("id in (" + ",".join(map(str, range(3000))) + ")").endswith(" 2998, 2999))")       # (all of them)
     assert f("amount mul 2 gt id add 1") == """(("amount" * 2) > ("id" + 1))"""
     assert f("odd_col_ gt 1e3") == """("odd col$" > DOUBLE '1e3')"""
     assert f("length(name) eq 3") == """(length("name") = 3)"""

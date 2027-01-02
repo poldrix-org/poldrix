@@ -2,7 +2,6 @@
 of Studio's. What a database sends is measured value by value."""
 import re
 
-MAX_BYTES = 64 * 2**20
 _CLIENT_SSL = 2048                                     # (the MySQL protocol's CLIENT_SSL capability)
 
 
@@ -10,37 +9,9 @@ class Said(Exception):
     """What went wrong, for the person."""
 
 
-def held(v) -> int:
-    """What a value counts for in a result's limit: a text its length; and a quarter of what Python keeps around every value (some 50
-    bytes around a text, 30 for a number), so a result of very many small ones takes at most four times the limit."""
-    if isinstance(v, (str, bytes, bytearray, memoryview)):
-        return 12 + len(v)
-    if v is None or isinstance(v, (bool, float)):
-        return 8
-    size, todo = 0, [v]
-    while todo:
-        x = todo.pop()
-        if isinstance(x, dict):
-            size += 50 + 25 * len(x)
-            todo += x.keys()
-            todo += x.values()
-        elif isinstance(x, (list, tuple, set)):
-            size += 16 + 2 * len(x)
-            todo += x
-        elif isinstance(x, (str, bytes)):
-            size += 12 + len(x)
-        elif x is None or isinstance(x, (bool, float)):
-            size += 8
-        elif type(x).__name__ in ("Range", "Multirange") or hasattr(x, "_lower"):           # (psycopg's)
-            size += 8
-            todo += list(x) if type(x).__name__ == "Multirange" else [x._lower, x._upper]
-        else:
-            size += 8 + max(0, x.__sizeof__() - 104)       # (a number of thousands of digits)
-    return size
-
-
 def weight(row) -> int:
-    return 16 + sum(held(v) for v in row)
+    """About how much memory a row takes: what its texts hold, and a little for everything else."""
+    return 64 + sum(len(v) if isinstance(v, (str, bytes, bytearray, memoryview)) else 32 + (len(str(v)) if isinstance(v, (list, dict, tuple)) else 0) for v in row)
 
 
 def cell(v):
@@ -59,12 +30,12 @@ def cell(v):
     return v
 
 
-def capped(rows_in, max_rows: int) -> tuple[list, bool]:
-    """Rows until max_rows or MAX_BYTES (roughly): (rows, truncated)."""
+def capped(rows_in, max_rows: int, most: int) -> tuple[list, bool]:
+    """Rows until max_rows or `most` bytes (roughly): (rows, truncated)."""
     rows, size = [], 0
     for r in rows_in:
         size += weight(r)
-        if len(rows) >= max_rows or size > MAX_BYTES:
+        if len(rows) >= max_rows or size > most:
             return rows, True
         rows.append(r)
     return rows, False
@@ -138,10 +109,10 @@ def read(c: dict) -> dict:
             cur = One(d)
             try:                                            # (row by row from the server: a huge result never piles up here)
                 if reads(sql):
-                    rows, truncated = capped(cur.stream(sql, params), max_rows)
+                    rows, truncated = capped(cur.stream(sql, params), max_rows, c["most"])
                 else:                                       # (stream() is for results only: an INSERT went through and gave an error)
                     cur.execute(sql, params, prepare=False)
-                    rows, truncated = capped(cur, max_rows) if cur.description else ([], False)
+                    rows, truncated = capped(cur, max_rows, c["most"]) if cur.description else ([], False)
             except psycopg.Error as e:
                 raise Said(str(e).strip().split("\n")[0][:500]) from None
             cols = [x.name for x in cur.description] if cur.description else []
@@ -171,7 +142,7 @@ def read(c: dict) -> dict:
             try:
                 cur.execute(sql, params)
                 cols = [x[0] for x in cur.description] if cur.description else []
-                rows, truncated = capped(_batches(cur.fetchmany), max_rows) if cols else ([], False)
+                rows, truncated = capped(_batches(cur.fetchmany), max_rows, c["most"]) if cols else ([], False)
             except pymysql.Error as e:
                 raise Said(str(e)[:500]) from None
             count = cur.rowcount if not cols else len(rows)
@@ -189,7 +160,7 @@ def read(c: dict) -> dict:
             try:
                 cur.execute(sql, params)
                 cols = [x[0] for x in cur.description] if cur.description else []
-                rows, truncated = capped(_batches(cur.fetchmany), max_rows) if cols else ([], False)
+                rows, truncated = capped(_batches(cur.fetchmany), max_rows, c["most"]) if cols else ([], False)
             except pymssql.Error as e:
                 raise Said(mssql_error(e)) from None
             count = cur.rowcount if not cols else len(rows)

@@ -15,7 +15,7 @@ import logging
 import re
 import time
 
-from . import db, mailer, nbstore, pipeline_templates as T, templatebox
+from . import db, mailer, nbstore, pipeline_templates as T
 from .services import ApiError
 
 log = logging.getLogger("studio.alerts")
@@ -87,8 +87,8 @@ def parameters(text, pid: str = "") -> dict:
             raise ApiError(f"Parameter name {str(k)[:60]!r}: letters, digits and _.")
         if T.has_template(v):
             try:
-                bad = templatebox.names(v, pid=pid) - NAMES
-                templatebox.render(v, None, f"parameter {k}", pid)
+                bad = T.names(v) - NAMES
+                T.render(v, {"alert": "x", "count": 1, "row": T.Anything(), "rows": [T.Anything()]}, f"parameter {k}", 2)
             except T.TemplateProblem as e:
                 raise ApiError(str(e))
             if bad:
@@ -224,7 +224,7 @@ async def act(pid: str, name: str, actions: list[dict], rows: list[dict], count:
     """Do an alert's actions (and call a streaming rule's webhook); what came of each."""
     from . import pipelines as pl
     ctx = {"alert": name, "count": count, "row": {**(extra or {}), **rows[0]} if rows else dict(extra or {}), "rows": rows}
-    fill = lambda prm: {k: templatebox.render(v, ctx, f"parameter {k}", pid) if isinstance(v, str) else v for k, v in prm.items()}   # noqa: E731
+    fill = lambda prm: {k: T.render(v, ctx, f"parameter {k}") if isinstance(v, str) else v for k, v in prm.items()}   # noqa: E731
     tags = {**tags, "poldrix/chain": str(chain + 1)}
     table = "\n".join(", ".join(f"{k}: {v}" for k, v in r.items())[:500] for r in rows)
     results = []

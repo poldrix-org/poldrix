@@ -29,7 +29,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
-from . import db, limits, sqlguard
+from . import db
 from .services import ApiError
 
 log = logging.getLogger("studio.demand")
@@ -110,8 +110,7 @@ def _normal(x: exp.Expression, where) -> tuple[str, str, set[str]] | None:
 def analyse(sql: str, resolve, known=lambda fqn: set(), dialect: str = "trino") -> dict:
     """_analyse(); of SQL that's too deep to go through, the tables it names."""
     try:
-        with sqlguard.climbing():
-            return _analyse(sql, resolve, known, dialect)
+        return _analyse(sql, resolve, known, dialect)
     except (sqlglot.errors.ParseError, RecursionError):
         return _by_names(sql, resolve, empty())
 
@@ -684,7 +683,7 @@ async def _walk(m: Map, ws: str, names: Names, skipped: list[str]):
         await asyncio.sleep(0)
         try:
             data, _ = await nbstore.read(ws, f["name"])
-            nb = json.loads(limits.light(data.decode("utf-8", "replace")))
+            nb = json.loads(data.decode("utf-8", "replace"))
         except Exception:                                 # noqa: BLE001
             continue
         cells = [c for c in nb.get("cells") or [] if c.get("cell_type") == "code"]

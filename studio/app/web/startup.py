@@ -88,6 +88,7 @@ async def _trim():
 
 @asynccontextmanager
 async def lifespan(app):
+    from .. import watchdog
     db.init()
     pl.init()
     from .. import runs as _runs
@@ -276,9 +277,12 @@ async def lifespan(app):
     _background(_reconcile_superset_roles(), essential=True)
     _background(governance.lineage_loop())
     _background(streamjobs.loop())          # (streaming jobs that should run: a new run when theirs ended)
+    guard = watchdog.start()                              # (only once everything is set up: a long migration may take its time)
     try:
         async with mcp_server.running():
             yield
     finally:
+        if guard:
+            guard.stop()
         for task in started:
             task.cancel()

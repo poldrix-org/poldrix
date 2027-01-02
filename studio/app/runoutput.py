@@ -123,23 +123,11 @@ def _started_with(nb, most: int = 12) -> str:
     return f'<span class="px-with">With {escape(re.sub(r"[ \t\r\n]+", " ", ", ".join(said)))}{more}</span>' if said else ""
 
 
-MOST_CODE = 200_000                   # characters of cells a page shows (colouring them takes some 80 µs each)
-
-
-def _shorten(nb) -> None:
-    left = MOST_CODE
-    for c in nb.cells:
-        if len(c.source) > left:
-            c.source = c.source[:left] + ("\n# … the rest of this notebook's code isn't shown here: open the notebook" if c.cell_type == "code" else "\n\n…")
-        left = max(0, left - len(c.source))
-
-
 def plain(raw: bytes) -> str:
     """A saved notebook as a page to read."""
     import nbformat
     from nbconvert import HTMLExporter
     nb = nbformat.reads(raw.decode(), as_version=4)
-    _shorten(nb)
     return HTMLExporter(template_name="lab").from_notebook_node(nb)[0]
 
 
@@ -167,7 +155,6 @@ def render(raw: bytes, *, name: str, run_id: str, started: str, back: str, here:
             + ('<a href="#error">Go to the error</a>' if end["failed"] else "") + '<span class="px-right">'
             + (f'<a href="{e(notebook)}">Open the notebook</a>' if notebook else "")
             + f'<span class="px-seg">{seg("Results", here, not with_code)}{seg("With code", here + "?code=1", with_code)}</span></span>{_started_with(nb)}</div>')
-    _shorten(nb)
     nb.metadata["title"] = f"{name}, run {run_id[:8]}"
     body, _ = HTMLExporter(raw_template=_TEMPLATE).from_notebook_node(nb, resources={"poldrix": {"head": head, "with_code": with_code, "dark": _dark(theme)}})
     return body

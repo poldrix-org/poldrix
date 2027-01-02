@@ -52,7 +52,7 @@ def test_learned_names_only_risingwaves_own():
         rwguard._extra.clear()
 
 
-_COPIED = ("STARTS", "SHOWS", "_FIRST", "CLUSTER", "started", "blocked", "_COMMENT", "_TEXT", "_nested", "_PIECE", "_ESCAPED", "_EDGE", "_scan", "readings")
+_COPIED = ("STARTS", "CLUSTERS", "_FIRST", "CLUSTER", "started", "blocked", "_COMMENT", "_TEXT", "_nested", "_PIECE", "_ESCAPED", "_EDGE", "_scan", "readings")
 
 
 def _named(src: str, names) -> dict:
@@ -86,14 +86,6 @@ def test_supersets_copy_is_the_same_code():
 def test_dollar_quotes_are_told_apart_by_case(sql):
     for q in (f"select $A$ ' $a$ $A$; {sql}; select $a$ ' $a$", f"select $a$ ' $A$ $a$; {sql}; select $A$ ' $A$", f"select E'\\''; {sql}; select '", f"select $$ ' $$; {sql}; select $$ ' $$"):
         assert rwguard.blocked(q) == rwguard.CLUSTER and _superset_namespace()["blocked"](q), q
-
-
-def test_eventhouse_sql_has_a_longest(monkeypatch):
-    import asyncio
-    from app import realtime as rt
-    monkeypatch.setattr(rt, "info", lambda pid: pytest.fail("no query may reach RisingWave"))
-    with pytest.raises(ApiError, match="at most"):
-        asyncio.run(rt.sql("p", False, "/*a*/" * 200_000))
 
 
 def test_superset_copy_is_identical():
@@ -229,7 +221,7 @@ def test_reading_long_texts_is_quick():
     assert time.process_time() - t < 8
 
 
-@pytest.mark.parametrize("sql", ["SHOW PROCESSLIST", "show jobs", "SHOW DATABASES", "show cluster", "show all", "show parameters", "KILL '1:2'", "select 1; /* x */ kill 1",
+@pytest.mark.parametrize("sql", ["SHOW PROCESSLIST", "show jobs", "SHOW DATABASES", "show cluster", "show parameters", "KILL '1:2'", "select 1; /* x */ kill 1",
                                  "CANCEL JOBS 12", "-- a\ncancel job 1", "$$a$$; show jobs", "recover", "alter system set x = 1", 'show "processlist"'])
 def test_statements_about_the_whole_cluster(sql):
     assert rwguard.blocked(sql) == rwguard.CLUSTER and "other workspaces" in rwguard.message(rwguard.CLUSTER)
@@ -277,3 +269,8 @@ def test_supersets_copy_reads_comments_in_comments():
         assert ns["blocked"](sql) == rwguard.blocked(sql), sql
     for sql in ("select * from t where label = 'Show all'", "select 'please show jobs'"):
         assert ns["blocked"](sql) is None, sql
+
+
+def test_harmless_statements_stay():
+    for q in ("show all", "SHOW timezone", "show rw_implicit_flush", "VACUUM t", "show create table t", "explain select 1", "show columns from t"):
+        assert rwguard.blocked(q) is None, q

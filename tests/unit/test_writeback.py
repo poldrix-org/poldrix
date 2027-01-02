@@ -524,13 +524,7 @@ def test_only_who_can_change_a_write_backs_function_calls_it_directly(ws, monkey
     db.x("delete from app_writebacks where app_id=999")
 
 
-def test_rows_with_ever_other_fields_are_refused(ws):
-    define(ws, "odd", "function", "erp.approve", approval=True)
-    with pytest.raises(ApiError, match="different fields"):
-        ask(ws, name="odd", rows=[{"id": 1, "invoice": "i", **{f"f{i}_{j}": 1 for j in range(20)}} for i in range(10)])
-
-
-def test_what_waits_is_limited_and_large_rows_have_a_page_of_their_own(ws, monkeypatch):
+def test_large_rows_have_a_page_of_their_own(ws, monkeypatch):
     define(ws, "big", "function", "erp.approve", approval=True)
     monkeypatch.setattr(wb, "SHOWN_BYTES", 300)
     one, two = (ask(ws, name="big", key=k, rows=[{"id": 1, "invoice": "i", "note": k * 200}])["request_id"] for k in ("x", "y"))
@@ -539,10 +533,3 @@ def test_what_waits_is_limited_and_large_rows_have_a_page_of_their_own(ws, monke
     [r] = wb.requests(who("alice"), "admin", PID, rows=True, only=one)
     assert r["values"][0]["note"] == "x" * 200
     assert "values" not in wb.requests(who("alice"), "admin", PID)[0] and wb.to_answer(who("alice"), "admin", PID) >= 2
-    monkeypatch.setattr(wb, "MAX_WAITING", 2)
-    with pytest.raises(ApiError, match="answered first"):
-        ask(ws, name="big", key="z", rows=[{"id": 1, "invoice": "i"}])
-    monkeypatch.setattr(wb, "MAX_WAITING", 200)
-    monkeypatch.setattr(wb, "MAX_WAITING_BYTES", 500)
-    with pytest.raises(ApiError, match="answered first"):
-        ask(ws, name="big", key="z", rows=[{"id": 1, "invoice": "i" * 200}])

@@ -169,18 +169,10 @@ class Names:
 class E:
     """A part of a measure: SQL once it's known which table the measure is of (render(home, where)); the tables it aggregates, the
     measures it names, whether it's a plain value."""
-    MOST, written = 1_000_000, 0                          # characters for one measure, all its parts counted (translate starts at 0)
 
     def __init__(self, render, tables=frozenset(), refs=frozenset(), const=False):
         self.tables, self.refs, self.const = frozenset(tables), frozenset(refs), const
-
-        def limited(h, w):
-            out = render(h, w)
-            E.written += len(out)
-            if E.written > E.MOST:                        # (measures that name each other twice at every level, written out)
-                raise NoRule("too long with the measures it names written out")
-            return out
-        self.render = limited
+        self.render = render
 
 
 def _col_sql(t: str, c: str, home: str) -> str:
@@ -460,7 +452,6 @@ def _where(h, w, cond) -> str:
 def translate(text: str, names: Names, target: str) -> dict:
     """{"expression", "table", "helpers": [measures it needs made], "time"} of a DAX measure called `target` here; NoRule when no rule fits."""
     node, why, time = parse(text), None, names.time
-    E.written = 0
     for inline in (False, True):                        # (mixed, or filtered: again, with the formulas of the measures it names written out)
         t = _T(names, target)
         t.inline = inline

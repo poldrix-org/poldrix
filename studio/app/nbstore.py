@@ -11,7 +11,7 @@ import json
 import re
 import weakref
 
-from . import limits, objstore
+from . import objstore
 from .auth import User
 from .services import ApiError, workspaces
 
@@ -43,7 +43,7 @@ async def access(user: User, pid: str) -> tuple[bool, bool]:
 def without_outputs(data: bytes) -> bytes:
     """A stored notebook without what its cells printed (outputs, execution counts, widget state): the cells as written."""
     try:
-        nb = json.loads(limits.light(data))
+        nb = json.loads(data)
         cells = nb.get("cells") or []
     except (ValueError, AttributeError):
         raise ApiError("This notebook can't be read (it isn't a notebook file).") from None

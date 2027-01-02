@@ -423,7 +423,6 @@ def _restore_schedules(pid: str, pipeline_id: int | None, paused: list[dict]):
     db.x("update pipelines set settings=? where project_id=? and id=?", json.dumps({**settings, "schedules": scheds}), pid, pipeline_id)
 
 
-MAX_TEMPLATE = 50_000
 
 
 async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sql_template: str,
@@ -432,8 +431,6 @@ async def run_backfill(user, pid: str, catalog: str, schema: str, table: str, sq
     """Replay a table window by window, as a background job; what's done within wait_seconds comes back finished, else its
     status is "running" (get_job, list_backfill_runs)."""
     from . import audit, jobs
-    if len(str(sql_template or "")) > MAX_TEMPLATE:
-        raise ApiError(f"The SQL is at most {MAX_TEMPLATE:,} characters: put the long part in a view or a table.")
     windows = plan_partitions(start_date, end_date, step)
     step = str(step or "day").strip().lower()
     table_ref = f"{catalog}.{schema}.{table}"

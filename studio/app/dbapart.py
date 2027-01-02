@@ -1,5 +1,5 @@
 """People's SQL on the eventhouse, on SQL databases and on connections, in processes of their own (dbwork.py): a database sends a whole result, or one
-value of a gigabyte, before the first row can be looked at. There it has MEMORY, and only that process ends. Processes are started as
+value of a gigabyte, before the first row can be looked at. There it has a part of Studio's memory (boxes.py), and only that process ends. Processes are started as
 they're needed, up to AT_ONCE (a person or workspace has EACH), and KEPT of them wait for the next query, for a few minutes."""
 import asyncio
 import os
@@ -8,23 +8,21 @@ import struct
 import time
 import weakref
 
-from . import templatebox
+from . import boxes
 
 AT_ONCE, EACH, KEPT, IDLE = 12, 4, 2, 300
-MOST = 250_000_000                    # bytes of an answer
 
 
-class _Box(templatebox._Box):
+class _Box(boxes.Box):
+    share = 0.4
     program = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dbwork.py")
     used = 0.0
 
     def _ask(self, job: bytes, seconds: float) -> dict:
         try:
-            end = time.monotonic() + seconds + templatebox.GRACE
-            self._write(struct.pack(">Q", len(job)) + job, end)
+            end = time.monotonic() + seconds + boxes.GRACE
+            self.send(job, end)
             n = struct.unpack(">Q", self._read(8, end))[0]
-            if n > MOST:
-                raise EOFError
             return pickle.loads(self._read(n, end))        # noqa: S301 — (from Studio's own program, which runs nothing of people's)
         except TimeoutError:
             self.stop()
@@ -57,7 +55,7 @@ def ask(what: str, job: dict, seconds: float) -> dict:
     except IndexError:
         box = _Box()
     try:
-        return box.ask(pickle.dumps((what, job)), seconds)[0]
+        return box.ask(pickle.dumps((what, job)), seconds)
     finally:                                               # (also when nobody waits for the answer any more)
         if len(_idle) < KEPT and box.p is not None:
             box.used = time.monotonic()

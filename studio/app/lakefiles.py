@@ -11,7 +11,7 @@ import os
 import re
 
 
-from . import config, db, objstore
+from . import boxes, config, db, objstore
 from .auth import User
 from .services import ApiError
 
@@ -208,7 +208,7 @@ async def mkdir(pid, catalog, path):
 
 # ── Load to table ───────────────────────────────────────────────────────
 CSV = (".csv", ".tsv", ".txt")
-READ_SECONDS, READS_AT_ONCE = 300, 2
+READ_SECONDS, READS_AT_ONCE = 3600, 2
 _reading = 0
 
 
@@ -227,7 +227,7 @@ def _read(folder: str, files: list[tuple[str, str]], **job):
     with open(os.path.join(folder, "job.json"), "w") as f:
         json.dump({"files": files, **job}, f)
     try:
-        p = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "filetables.py"), folder], timeout=READ_SECONDS,
+        p = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "filetables.py"), folder, str(boxes.memory(0.8))], timeout=READ_SECONDS,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/",
                            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent", "ARROW_DEFAULT_MEMORY_POOL": "system"})
     except subprocess.TimeoutExpired:
@@ -372,7 +372,7 @@ async def load_to_table(user: User, pid, catalog, path, schema, table, mode="app
         raise ApiError("folder too large to load at once (max 500 MB): use a pipeline Copy step")
     # a folder (Fabric: Load to Tables on a folder): every file in it, one table
     paths = [f["path"] for f in files] or [path]
-    for _ in range(600):                                   # (each may take a good part of the server's memory)
+    for _ in range(7200):                                   # (each may take a good part of the server's memory)
         if _reading < READS_AT_ONCE:
             break
         await asyncio.sleep(0.5)

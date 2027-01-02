@@ -27,17 +27,17 @@ shortcuts; quality checks and descriptions are set as the files say; nothing wit
 differs (a column's type, a lake view's query) is reported, not applied."""
 import asyncio
 import json
+import difflib
 import re
 import urllib.parse
 
 import httpx
 
-from . import agents, bundle, connections as cn, db, limits, linediff, nbstore, ossie, pipelines as pl, realtime as rt, reportdefs, reports as rpt, scorecards, semantic, services as svc, udf, variables
+from . import agents, bundle, connections as cn, db, nbstore, ossie, pipelines as pl, realtime as rt, reportdefs, reports as rpt, scorecards, semantic, services as svc, udf, variables
 from .services import ApiError, Forbidden
 
 MAX_DIFF, MAX_DIFF_LINES = 300_000, 5_000
 MAX_FILE, MAX_TOTAL = 2 * 1024 * 1024, 40 * 1024 * 1024
-MOST_VALUES = 1_500_000                                    # in the pipelines brought in at once (limits.values)
 KINDS = {"notebooks": ("notebook", "Notebook"), "files": ("file", "File"), "pipelines": ("pipeline", "Pipeline"), "queries": ("query", "SQL query"),
          "libraries": ("library", "Variable library"), "models": ("semantic", "Semantic model"), "agents": ("agent", "Data agent"), "reports": ("report", "Report"),
          "functions": ("function", "User data functions"), "scorecards": ("scorecard", "Scorecard"), "tables": ("table", "Table"),
@@ -97,7 +97,7 @@ def split(path: str) -> tuple[str, str]:
 def notebook_text(data: bytes) -> bytes:
     """A notebook without what running it leaves behind."""
     try:
-        nb = json.loads(limits.light(data))
+        nb = json.loads(data)
         for c in nb.get("cells", []):
             if c.get("cell_type") == "code":
                 c["outputs"], c["execution_count"] = [], None
@@ -247,7 +247,7 @@ LAKEHOUSE_FORMAT = "poldrix-lakehouse/1"
 
 def _ddl_clean(sql: str) -> str:
     """SHOW CREATE's text without what belongs to this copy (where its files are, their format's version)."""
-    sql = re.sub(r"(?im)^[ \t]*location\s*=\s*'[^']*',?\s*\n", "", sql)
+    sql = re.sub(r"(?im)^[ \t]*(?:data_)?location\s*=\s*'[^']*',?\s*\n", "", sql)
     sql = re.sub(r"(?im)^[ \t]*format_version\s*=\s*\d+,?\s*\n", "", sql)
     sql = re.sub(r",(\s*\))\s*$", r"\1", sql.strip())
     return sql.strip() + "\n"
@@ -378,6 +378,10 @@ def table_differences(want: str, have: str) -> list[str]:
 
 
 _QUOTED = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*\"""")
+# What a table's file may set (not where its data goes: location, data_location, extra_properties)
+TABLE_PROPERTIES = {"format", "format_version", "partitioning", "sorted_by", "compression_codec", "max_commit_retry", "max_previous_versions",
+                    "delete_after_commit_enabled", "object_store_layout_enabled", "orc_bloom_filter_columns", "orc_bloom_filter_fpp",
+                    "parquet_bloom_filter_columns"}
 _TABLE_HEAD = re.compile(r"(?i)\s*create\s+table\s+(?:if\s+not\s+exists\s+)?")
 
 
@@ -393,15 +397,20 @@ def _table_ddl(sql: str) -> list[str] | None:
         if sql[i:i + 1] != ".":
             break
         i += 1
-    rest = _QUOTED.sub(lambda q: q[0][0] * 2, sql[i:]).strip().removesuffix(";").strip()
-    if not m or not name or "--" in rest or "/*" in rest or ";" in rest or not (end := viewsec._parens(rest, 0)):
+    bare = _QUOTED.sub(lambda q: q[0][0] * 2, sql[i:])
+    if not m or not name or "--" in bare or "/*" in bare or ";" in bare.strip().removesuffix(";"):
         return None
-    if re.search(r"(?i)[(,]\s*like\b", rest[:end]):
+    rest = _QUOTED.sub(lambda q: "''" if q[0][0] == "'" else q[0], sql[i:]).strip().removesuffix(";").strip()       # (names as they are)
+    end = viewsec._parens(rest, 0)
+    if not end or re.search(r"(?i)[(,]\s*like\b", _QUOTED.sub('""', rest[:end])):
         return None
     tail = re.sub(r"(?i)^\s*comment\s+(?:u&)?''", "", rest[end:]).strip()
     if tail:
         w = re.match(r"(?i)with\s*", tail)
-        if not w or viewsec._parens(tail, w.end()) != len(tail) or re.search(r"(?i)location", tail):
+        if not w or viewsec._parens(tail, w.end()) != len(tail):
+            return None
+        names = [re.split(r"[\s,(]", x.rstrip())[-1] for x in tail.split("=")[:-1]]         # (what's before each =)
+        if any(x.strip('"').lower() not in TABLE_PROPERTIES for x in names):
             return None
     return name
 
@@ -417,12 +426,12 @@ def _is_its_own(kind: str, body: str, name: str):
         got = [v["catalog"], v["schema"], v["name"]]
     elif kind == "view":
         v = viewsec.parse(body)
-        got = v.name if v and v.security == "INVOKER" and len(svc.split_sql(svc.short(body))) == 1 else None
+        got = v.name if v and v.security == "INVOKER" and len(svc.split_sql(body)) == 1 else None
     else:
-        got = _table_ddl(svc.short(body)) if kind == "table" else None
+        got = _table_ddl(body) if kind == "table" else None
     if not got:
         raise ApiError("not applied: the file isn't the definition of one table or view as Studio writes it (CREATE TABLE with its columns, without "
-                       "AS, LIKE or a location; or CREATE VIEW)")
+                       "AS, LIKE, a location or other unusual properties; or CREATE VIEW)")
     if len(got) != 3 or got[0] != cat or safe(".".join(got)).lower() != safe(name).lower():
         raise ApiError(f"not applied: the file is named {name}, and it makes {'.'.join(got)}")
 
@@ -440,7 +449,7 @@ async def _table_in(user, pid: str, name: str, data: bytes, ctx: dict | None = N
     body = text.split("\n", 1)[1] if text.startswith("--") else text
     if kind == "view":                           # (as its reader: whoever applies a DEFINER view would become its owner)
         body = viewsec.as_invoker(body)
-    _is_its_own(kind, body, name)
+    await asyncio.to_thread(_is_its_own, kind, body, name)
     existing = {(s["schema"], t["name"]): t["kind"] for s in await svc.explore(user, cat) for t in s["tables"]}
     if (sch, tbl) in existing:
         if shortcuts.get(cat, "table", f"{sch}.{tbl}"):
@@ -626,11 +635,8 @@ def renamed(files: dict[str, bytes], renames: dict[str, str]) -> dict[str, bytes
     """The files with lakehouse names replaced (a stage has its own lakehouses): in tables/ the file's name too."""
     if not renames:
         return dict(files)
-    out, names, most = {}, [a.encode() for a in renames], bundle.MOST_NAMED
+    out = {}
     for p, d in files.items():
-        most -= sum(d.count(a) for a in names)
-        if most < 0:
-            raise ApiError("The items name these lakehouses too often: they can't be renamed in all of them at once.")
         if p.startswith("tables/"):
             lh, _, rest = p[7:].partition(".")
             p = f"tables/{renames.get(lh, lh)}.{rest}"
@@ -670,10 +676,7 @@ def diff(new: bytes | None, old: bytes | None, limit: int = 2000) -> list[tuple[
     a, b = (old or b"").decode("utf-8", "replace").splitlines(), (new or b"").decode("utf-8", "replace").splitlines()
     if max(len(old or b""), len(new or b"")) > MAX_DIFF or max(len(a), len(b)) > MAX_DIFF_LINES:      # (comparing lines takes their number squared)
         return [("@", f"Too long to show the difference ({len(a):,} and {len(b):,} lines).")]
-    try:
-        lines = linediff.unified(a, b)[2:]
-    except linediff.TooLong:
-        return [("@", f"Too different to show line by line ({len(a):,} and {len(b):,} lines).")]
+    lines = list(difflib.unified_diff(a, b, lineterm=""))[2:]
     out = [(ln[0] if ln[0] in "+-@" else " ", ln[1:] if ln[0] in "+- " else ln) for ln in lines]
     return out[:limit] + ([("@", f"… {len(out) - limit} more lines")] if len(out) > limit else [])
 
@@ -681,7 +684,7 @@ def diff(new: bytes | None, old: bytes | None, limit: int = 2000) -> list[tuple[
 # ── in ────────────────────────────────────────────────────────────────────
 def _json(path: str, data: bytes) -> dict:
     try:
-        d = json.loads(limits.light(data, 1_000_000))
+        d = json.loads(data)
     except RecursionError:
         raise ApiError(f"{path} is nested too deeply.") from None
     except ValueError as e:
@@ -749,19 +752,13 @@ async def apply(user, pid: str, ws_name: str, files: dict[str, bytes], remove=()
     todo["tables"] = tables_in_order(todo["tables"])
     if todo["pipelines"] and pl.identity(pid) is None:
         await pl.enable(user, pid, ws_name)
-    parsed, room = [], MOST_VALUES                         # (all are kept until the last is read: a pipeline comes after those it runs)
+    parsed = []  # (all are kept until the last is read: a pipeline comes after those it runs)
 
     def steps_of(path, data):
         d = _json(path, data)
-        steps = d.get("steps") or []
-        if len(steps) > pl.MAX_STEPS:
-            raise ApiError(f"A pipeline has at most {pl.MAX_STEPS:,} steps (one can run another).")
-        return d, _close(steps)
+        return d, _close(d.get("steps") or [])
     for path, name, data in todo["pipelines"]:
         try:
-            room -= limits.values(data)
-            if room < 0:
-                raise ApiError("the pipelines hold too much to bring in at once: pick fewer")
             d, steps = await asyncio.to_thread(steps_of, path, data)
             parsed.append({"path": path, "name": name, "steps": steps, "d": d})
         except (ApiError, AttributeError, TypeError, ValueError, RecursionError) as e:
@@ -773,21 +770,21 @@ async def apply(user, pid: str, ws_name: str, files: dict[str, bytes], remove=()
                     lakehouses_now.append((path, name, *await _lakehouse_first(user, pid, name, data)))
                     continue
                 done(path, await _one(user, pid, top, name, data, ctx))
-            except (ApiError, httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as e:
+            except (ApiError, httpx.HTTPError, LookupError, ValueError, TypeError, AttributeError, RecursionError) as e:
                 done(path, str(e) or type(e).__name__, False)
         if top == "tables":
             for path, name, d, did, problems in lakehouses_now:
                 try:
                     more, worse = await _lakehouse_then(user, pid, name, d, ctx)
                     did, problems = did + more, problems + worse
-                except (ApiError, httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as e:
+                except (ApiError, httpx.HTTPError, LookupError, ValueError, TypeError, AttributeError, RecursionError) as e:
                     problems = problems + [str(e) or type(e).__name__]
                 said = "; ".join(did) or "the same"
                 done(path, f"{said}. Not applied: {'; '.join(problems)}" if problems else said, not problems)
     for p in bundle._callees_first(parsed):
         try:
             done(p["path"], _pipeline(user, pid, p, schedules))
-        except (ApiError, KeyError, ValueError, TypeError, AttributeError) as e:
+        except (ApiError, LookupError, ValueError, TypeError, AttributeError, RecursionError) as e:
             done(p["path"], str(e) or type(e).__name__, False)
     models_in = {n for top in ("models", "semantic_models") for _, n, _ in todo[top]}
     for path in sorted(remove, key=lambda x: -ORDER.index(split(x)[0]) if split(x)[0] else 0):
@@ -890,9 +887,11 @@ async def _one(user, pid, top, name, data, ctx: dict | None = None) -> str:
 
 
 def _pipeline(user, pid, p: dict, schedules: bool) -> str:
-    from . import alerts
+    from . import alerts, subs
     _one_of("pipelines", pid, p["name"])
     here = {x["name"]: x for x in reversed(pl.list_for(pid))}
+    if any(s.get("kind") == "report" for s in pl.all_steps(p["steps"])) or (p["name"] in here and subs.is_sub(here[p["name"]])):
+        raise ApiError("a report subscription: those are made and changed on the report's page")
     gone = [n for n in bundle._called(p["steps"]) if n not in here]
     if gone:
         raise ApiError(f"runs the pipeline {', '.join(gone)}, which isn't here")

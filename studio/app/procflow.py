@@ -24,7 +24,6 @@ from decimal import Decimal
 from .services import ApiError
 
 MAX_STATEMENTS, MAX_ROUNDS = 10_000, 1_000
-LONGEST, BOUND, KEPT, DEEPEST = 500_000, 2_000_000, 10_000_000, 50      # characters: the text, a statement with its values, all values; blocks in blocks
 VAR = re.compile(r"@([A-Za-z_]\w{0,62})")
 FLOW = re.compile(r"^\s*(IF\b|ELSE\b|ELSEIF\b|END\s+IF\b|END\s+WHILE\b|END\s*$|WHILE\b|DECLARE\s+@|SET\s+@|BREAK\s*$|CONTINUE\s*$|RETURN\s*$|BEGIN\s*$)", re.I)
 
@@ -91,8 +90,6 @@ def _cuts(s: str):
 
 def tokens(statements: list[str]) -> list[tuple]:
     """The statements (split at ;) as control tokens and plain SQL."""
-    if sum(len(s or "") for s in statements) > LONGEST:
-        raise ApiError(f"Too long for a procedure with IF, WHILE or variables: {LONGEST:,} characters at most.")
     out: list[tuple] = []
     for s in statements:
         s = (s or "").strip()
@@ -134,10 +131,8 @@ def tree(toks: list[tuple]) -> list:
     """Tokens as nested blocks: ("if", [(cond, block), ...], else_block), ("while", cond, block), and the rest as they are."""
     pos = 0
 
-    def block(stops: tuple[str, ...], deep: int = 0) -> tuple[list, str]:
+    def block(stops: tuple[str, ...]) -> tuple[list, str]:
         nonlocal pos
-        if deep > DEEPEST:
-            raise ApiError(f"IF and WHILE inside each other: at most {DEEPEST} deep.")
         out = []
         while pos < len(toks):
             t = toks[pos]
@@ -148,7 +143,7 @@ def tree(toks: list[tuple]) -> list:
                 # IF c THEN … [ELSEIF c THEN …] [ELSE …] END IF, or T-SQL's IF c BEGIN … END [ELSE IF c BEGIN … END] [ELSE BEGIN … END]:
                 # a BEGIN block's END closes that arm only, so an ELSE right after it goes on with the same IF
                 arms, other, style = [], [], t[2]
-                body, end = block(("elif", "else", "end"), deep + 1)
+                body, end = block(("elif", "else", "end"))
                 arms.append((t[1], body))
                 while True:
                     if end == "end" and style == "begin":
@@ -164,12 +159,12 @@ def tree(toks: list[tuple]) -> list:
                     if end == "elif":
                         cond, style = toks[pos][1], toks[pos][2]
                         pos += 1
-                        body, end = block(("elif", "else", "end"), deep + 1)
+                        body, end = block(("elif", "else", "end"))
                         arms.append((cond, body))
                         continue
                     if end == "else":
                         pos += 1
-                        other, end = block(("end",), deep + 1)
+                        other, end = block(("end",))
                         if end != "end":
                             raise ApiError("An IF has no END IF.")
                         pos += 1
@@ -177,7 +172,7 @@ def tree(toks: list[tuple]) -> list:
                     raise ApiError("An IF has no END IF.")
                 out.append(("if", arms, other))
             elif t[0] == "while":
-                body, end = block(("end",), deep + 1)
+                body, end = block(("end",))
                 if end != "end":
                     raise ApiError("A WHILE has no END WHILE.")
                 pos += 1
@@ -187,7 +182,10 @@ def tree(toks: list[tuple]) -> list:
             else:
                 out.append(t)
         return out, ""
-    body, end = block(())
+    try:
+        body, end = block(())
+    except RecursionError:
+        raise ApiError("IF and WHILE are too deep inside each other.") from None
     return body
 
 
@@ -219,7 +217,7 @@ def literal(v) -> str:
 def bind(sql: str, values: dict) -> str:
     """The statement with each @variable (outside quotes) as a literal of its value."""
     spots = {i for i, _, _ in _outside(sql)}
-    out, last, size, said = [], 0, len(sql), {}
+    out, last, said = [], 0, {}
     for m in VAR.finditer(sql):
         if m.start() not in spots:
             continue
@@ -227,9 +225,6 @@ def bind(sql: str, values: dict) -> str:
             raise ApiError(f"@{m[1]} isn't declared (DECLARE @{m[1]} = … first).")
         if m[1] not in said:
             said[m[1]] = literal(values[m[1]])
-        size += len(said[m[1]])
-        if size > BOUND:                                   # (before it's made: a long value named a thousand times)
-            raise ApiError(f"Too long with its variables' values put in: {BOUND:,} characters at most.")
         out += [sql[last:m.start()], said[m[1]]]
         last = m.end()
     return "".join(out) + sql[last:]
@@ -263,8 +258,6 @@ async def run(statements: list[str], execute) -> tuple:
                 state["last"] = await execute(bind(node[1], values))
             elif kind == "set":
                 values[node[1]] = await scalar(node[2])
-                if sum(len(v) for v in values.values() if isinstance(v, (str, bytes, bytearray))) > KEPT:
-                    raise ApiError(f"The variables hold more than {KEPT:,} characters together.")
             elif kind == "if":
                 for cond, body in node[1]:
                     if await truth(cond):

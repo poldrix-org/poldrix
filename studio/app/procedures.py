@@ -14,22 +14,7 @@ from .services import ApiError, split_sql
 
 TYPES = {"text": "Text", "integer": "Whole number", "number": "Number", "date": "Date", "boolean": "Yes/no"}
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]\w{0,62})\s*\}\}")
-MOST, EXECS = 2_000_000, 500                              # characters, and EXECs, of one script (or one pipeline) with its procedures put in
 EXEC = re.compile(r"^\s*exec\s+(\"[^\"]+\"|[A-Za-z_][\w.]*)\s*(.*)$", re.I | re.S)
-
-
-class Room:
-    """What one script or pipeline may still become."""
-
-    def __init__(self):
-        self.left, self.execs = MOST, EXECS
-
-    def take(self, length: int, execs: int = 0):
-        self.left, self.execs = self.left - length, self.execs - execs
-        if self.left < 0:
-            raise ApiError(f"Too long with its values and procedures put in: {MOST:,} characters at most.")
-        if self.execs < 0:
-            raise ApiError(f"Too many EXECs: {EXECS} at most.")
 
 
 def placeholders(sql: str) -> list[str]:
@@ -64,8 +49,6 @@ def _quoted(sql: str) -> list[tuple[int, int]]:
 
 def check_text(sql: str):
     sql = sql or ""
-    if len(sql) > MOST:
-        raise ApiError(f"A procedure is at most {MOST:,} characters.")
     rest = PLACEHOLDER.sub("", sql)
     if "{{" in rest or "{%" in rest:
         raise ApiError("A procedure's parameters are written {{ name }} (a name only: letters, digits, _).")
@@ -136,7 +119,7 @@ def templated(kind: str, expr: str) -> str:
             "boolean": f"{{{{ 'true' if ({e} | string | lower) in ('true', '1', 'yes') else 'false' }}}}"}.get(kind, f"{{{{ {e} | string | sql }}}}")
 
 
-def render(q: dict, values: dict, templates: bool = False, room: Room | None = None) -> str:
+def render(q: dict, values: dict, templates: bool = False) -> str:
     """The procedure's statements with these values (missing ones: the defaults)."""
     sub = {}
     for p in params_of(q):
@@ -154,7 +137,6 @@ def render(q: dict, values: dict, templates: bool = False, room: Room | None = N
             sub[p["name"]] = templated(p["type"], m[1].strip())
         else:
             sub[p["name"]] = literal(p["type"], s, p["name"])
-    (room or Room()).take(len(q["sql"]) + sum(len(sub[m[1]]) for m in PLACEHOLDER.finditer(q["sql"])))      # (before it's made)
     return PLACEHOLDER.sub(lambda m: sub[m[1]], q["sql"])
 
 
@@ -215,10 +197,8 @@ def is_exec(sql: str) -> bool:
     return bool(EXEC.match(sql or ""))
 
 
-def expand_one(pid: str, statement: str, catalog: str, templates: bool = False, room: Room | None = None) -> list[str]:
+def expand_one(pid: str, statement: str, catalog: str, templates: bool = False) -> list[str]:
     """EXEC name(…) as the procedure's statements."""
-    room = room or Room()
-    room.take(0, 1)
     m = EXEC.match(statement)
     q = find(pid, m[1])
     if templates:                                          # (a pipeline's SQL step: its run has no IF/WHILE of Studio's)
@@ -245,24 +225,15 @@ def expand_one(pid: str, statement: str, catalog: str, templates: bool = False, 
             values[params[k]] = _value(a)
         else:
             raise ApiError(f"{q['name']} takes {len(params)} value{'s' if len(params) != 1 else ''} ({', '.join(params) or 'none'}).")
-    return split_sql(render(q, values, templates, room))
+    return split_sql(render(q, values, templates))
 
 
-def together(steps: list[dict]):
-    """(each is split into statements)"""
-    from .services import MAX_SCRIPT
-    if sum(len(str(s.get("sql") or "")) + len(str(s.get("inner") or "")) for s in steps) > MAX_SCRIPT:
-        raise ApiError(f"The SQL of a pipeline's steps is at most {MAX_SCRIPT:,} characters together.")
-
-
-def in_steps(pid: str, steps: list[dict], room: Room | None = None) -> list[dict]:
+def in_steps(pid: str, steps: list[dict]) -> list[dict]:
     """A pipeline's steps with EXEC in SQL steps made the procedures' statements (as a run gets them; inner steps too)."""
-    room = room or Room()
-    together(steps)
 
     def one(s):
         if s.get("kind") in ("sql", "lookup") and s.get("lakehouse") and is_exec_in(s.get("sql") or ""):
-            s = {**s, "sql": expand(pid, s["sql"], s["lakehouse"], templates=True, room=room)}
+            s = {**s, "sql": expand(pid, s["sql"], s["lakehouse"], templates=True)}
         if s.get("inner"):
             raw = s["inner"]
             try:
@@ -280,12 +251,12 @@ def is_exec_in(sql: str) -> bool:
     return bool(re.search(r"(?im)^[ \t]*exec\s", sql or "")) and any(is_exec(p) for p in split_sql(sql))
 
 
-def expand(pid: str, sql: str, catalog: str, templates: bool = False, room: Room | None = None) -> str:
+def expand(pid: str, sql: str, catalog: str, templates: bool = False) -> str:
     """A script with each EXEC made the procedure's statements (unchanged when there's none)."""
     parts = split_sql(sql or "")
     if not any(is_exec(p) for p in parts):
         return sql
-    out, room = [], room or Room()
+    out = []
     for p in parts:
-        out += expand_one(pid, p, catalog, templates, room) if is_exec(p) else [p]
+        out += expand_one(pid, p, catalog, templates) if is_exec(p) else [p]
     return ";\n".join(out)

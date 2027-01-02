@@ -314,7 +314,7 @@ def _value(v):
     return v
 
 
-def _heavy(t, most: int = 400_000_000) -> bool:
+def _heavy(t, most: int) -> bool:
     """Would a result take more than `most` bytes as Python values? (in Arrow's form a boolean is a bit, and a text that comes back
     often is there once)"""
     import pyarrow as pa
@@ -354,7 +354,7 @@ async def run(user, pid: str, catalog: str, sql: str, limit: int = 500):
     t = await _arrow(user, pid, catalog, sql, limit, svc.MAX_RESULT)
 
     def rows():
-        if _heavy(t):
+        if _heavy(t, 6 * svc.MAX_RESULT):
             raise ValueError("it holds too much (select fewer rows, or parts of its lists)")
         return list(zip(*([_value(v) for v in c.to_pylist()] for c in t.columns))) if t.num_columns else []
     try:

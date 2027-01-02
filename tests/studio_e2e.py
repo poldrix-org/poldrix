@@ -3547,12 +3547,19 @@ def git_clone(c: Ctx):
         tok2 = pat(s2, c.user2)
         check("somebody outside can't", tok2 and git("ls-remote", "URL", pw=tok2).returncode != 0)
         c.s.post(f"{W}/members", headers=O, data={"email": f"{c.user2}@example.invalid", "role": "viewer"})
+        for _ in range(15):                                 # (the history holds definitions as they are: contributors and up)
+            r = git("ls-remote", "URL", pw=tok2)
+            if "Contributors and up" in r.stderr:
+                break
+            time.sleep(3)
+        check("a viewer can't, and is told who can", r.returncode != 0 and "Contributors and up" in r.stderr, r.stderr[-200:])
+        c.s.post(f"{W}/members/role", headers=O, data={"member": f"oidc~{c.kc_ids[c.user2]}", "role": "contributor"})
         for _ in range(15):
             r = git("ls-remote", "URL", pw=tok2)
             if r.returncode == 0:
                 break
             time.sleep(3)
-        check("a viewer can", r.returncode == 0, r.stderr[-200:])
+        check("a contributor can", r.returncode == 0, r.stderr[-200:])
         c.s.post(f"{W}/members/remove", headers=O, data={"member": f"oidc~{c.kc_ids[c.user2]}"})
         for _ in range(15):
             r = git("ls-remote", "URL", pw=tok2)

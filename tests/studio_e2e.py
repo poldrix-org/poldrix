@@ -4391,6 +4391,23 @@ def procs_approvals(c: Ctx):
                 break
             time.sleep(4)
         check("rejected: it stops there", st == "failure" and "rejected by" in strip(t) and "not today" in strip(t), strip(t)[-800:])
+        run = c.s.post(f"{W}/pipelines/{i}/run", headers=O)         # (deleted while it waits: nobody can answer any more)
+        for _ in range(45):
+            t = c.s.get(run.url.split('#')[0]).text
+            if re.search(r'id="approval-(\d+)"', t):
+                break
+            time.sleep(4)
+        c.s.post(f"{W}/pipelines/{i}/delete", headers=O)
+        name = f"Approve then log {c.run}"
+        m = re.search(r'/recycle/(\d+)/restore"[^>]*><button[^>]*aria-label="Restore ' + re.escape(name) + '"', c.s.get(f"{W}/recycle").text)
+        c.s.post(f"{W}/recycle/{m[1]}/restore", headers=O, timeout=300)          # (back again, to read its run's page)
+        for _ in range(20):
+            t = c.s.get(run.url.split('#')[0]).text
+            st = run_status(t)
+            if st in ("success", "failure", "canceled"):
+                break
+            time.sleep(3)
+        check("its pipeline deleted: a run that waits for an answer is canceled", st == "canceled", strip(t)[-600:])
     finally:
         c.s.post(f"{W}/members/remove", headers=O, data={"member": f"oidc~{c.kc_ids.get(c.user2, '')}"})
         c.s.post(f"{W}/pipelines/{i}/delete", headers=O)

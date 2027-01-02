@@ -845,6 +845,28 @@ def test_mlflow_workspace_deletion_is_retried(monkeypatch):
     assert run(ml._drop_workspace("p-gone"))
 
 
+def test_a_workspace_with_deleted_experiments_isnt_dropped_at_once(monkeypatch):
+    """MLflow refuses while it keeps them (an error in its log): noted for later. Without any, it goes at once."""
+    import httpx
+    from app import ml
+    drops, kept = [], []
+
+    async def handler(request: httpx.Request):
+        if request.method == "DELETE" and "/workspaces/" in request.url.path:
+            drops.append(request.url.path)
+            return httpx.Response(204)
+        if request.url.path.endswith("experiments/search"):
+            return httpx.Response(200, json={"experiments": kept if b"DELETED_ONLY" in request.content else []})
+        return httpx.Response(200, json={})
+    monkeypatch.setattr(ml, "_client", httpx.AsyncClient(base_url="http://mlflow:5000", transport=httpx.MockTransport(handler)))
+    kept.append({"experiment_id": "7", "name": "churn"})
+    run(ml.delete_workspace("p-kept"))
+    assert not drops and db.q("select * from mlflow_pending_delete where project_id='p-kept'")
+    kept.clear()
+    run(ml.delete_workspace("p-none"))
+    assert len(drops) == 1 and not db.q("select * from mlflow_pending_delete where project_id='p-none'")
+
+
 def test_mlflow_deletion_waits_for_gc(monkeypatch):
     """MLflow refuses to drop a workspace until mlflow-gc purged its deleted experiments (a day later): retrying before
     that only logs errors (seen: 24 failed DELETEs an hour apart per deleted workspace). So the first try is after GC_WAIT."""

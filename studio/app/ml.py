@@ -308,13 +308,22 @@ async def delete_workspace(pid: str) -> list[str]:
     for e in await experiments(pid):
         await _api(pid, "POST", "experiments/delete", json={"experiment_id": e["experiment_id"]})
         gone.append(f"experiment {e['name']}")
+    kept = await _deleted_experiments(pid)
     _ensured.discard(workspace_name(pid))
-    if not await _drop_workspace(pid):
-        # MLflow keeps deleted experiments until garbage collection (mlflow-gc, after a day):
-        # retried by retry_deletions() until it's empty
+    if kept or not await _drop_workspace(pid):
+        # MLflow keeps deleted experiments until garbage collection (mlflow-gc, after a day) and refuses until then, with
+        # an error in its log: retry_deletions() does it once it's empty
         from . import db
         db.x("insert or ignore into mlflow_pending_delete values (?,?)", pid, time.time())
     return gone
+
+
+async def _deleted_experiments(pid: str) -> bool:
+    """Whether MLflow still keeps experiments deleted here (just now, or by somebody earlier today)."""
+    try:
+        return bool((await _api(pid, "POST", "experiments/search", json={"max_results": 1, "view_type": "DELETED_ONLY"})).get("experiments"))
+    except (httpx.HTTPError, HTTPException):
+        return False
 
 
 async def _drop_workspace(pid: str) -> bool:

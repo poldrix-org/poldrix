@@ -68,9 +68,9 @@ def test_a_trino_result_is_weighed_row_by_row(monkeypatch):
 
 def test_which_statements_give_rows():
     from app.dbread import reads
-    for q in ("with e as (select 'update' k) select * from e", "select 'put into' x", "select 1", "/* poldrix user=ann */ (select 1)", "with a as (select 1) select * from a", "-- x\nshow server_version", "values (1)"):
+    for q in ("with e as (select 'update' k) select * from e", "select 'put into' x", "select 1", "/* poldrix user=ann */ (select 1)", "with a as (select 1) select * from a", "-- x\nshow server_version", "values (1)", "TABLE t", "-- x\nselect 'insert'"):
         assert reads(q), q
-    for q in ("insert into t select 1", "create table t as select 1", "with a as (insert into t values (1)) select 1", "select * into t from u", "/* a */ update t set a = 1"):
+    for q in ("insert into t select 1", "create table t as select 1", "with a as (insert into t values (1)) select 1", "select * into t from u", "/* a */ update t set a = 1", "insert into t values (1) returning a;"):
         assert not reads(q), q
 
 

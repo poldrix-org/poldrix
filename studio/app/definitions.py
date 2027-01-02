@@ -574,7 +574,7 @@ def renamed(files: dict[str, bytes], renames: dict[str, str]) -> dict[str, bytes
     """The files with lakehouse names replaced (a stage has its own lakehouses): in tables/ the file's name too."""
     if not renames:
         return dict(files)
-    out, names, most = {}, [a.encode() for a in renames], 2 * bundle.MOST_NAMED
+    out, names, most = {}, [a.encode() for a in renames], bundle.MOST_NAMED
     for p, d in files.items():
         most -= sum(d.count(a) for a in names)
         if most < 0:

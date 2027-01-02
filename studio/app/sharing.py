@@ -100,6 +100,24 @@ async def readers(ops, pid: str) -> set[str]:
     return out
 
 
+async def readers_of(ops, pids) -> tuple[set[str], bool]:
+    """(who reads in any of these workspaces, whether that's everybody). One that's gone has nobody; one that can't be read for
+    another reason leaves it open: give what's known, and take nothing back from anyone who isn't."""
+    out, sure = set(), True
+    for pid in pids:
+        try:
+            out |= await readers(ops, pid)
+        except Exception as e:                            # noqa: BLE001 — the other workspaces' people go on
+            try:
+                there = {w["project-id"] for w in (await svc.lk(ops, "GET", "/project-list"))["projects"]}
+            except Exception:                             # noqa: BLE001
+                there = {pid}
+            if pid in there or not there:
+                sure = False
+                print(f"studio: who reads in workspace {pid}: {e}", flush=True)
+    return out, sure
+
+
 async def _assign(ops, pid: str, wh: str, tid: str, writes=(), deletes=()):
     body = {k: [{"type": "select", "user": u} for u in v] for k, v in (("writes", writes), ("deletes", deletes)) if v}
     if body:
@@ -136,9 +154,7 @@ async def sync_table(catalog: str, schema: str, table: str, ops=None) -> int:
             db.x("update table_shares set table_id=null where id=?", s["id"])
             s["table_id"] = None
     live = [s for s in shares if s["table_id"]]
-    want: set[str] = set()
-    for s in live:
-        want |= await readers(ops, s["to_pid"])
+    want, sure = await readers_of(ops, dict.fromkeys(s["to_pid"] for s in live))
     pid = shares[0]["project_id"] if shares else lakefiles.project_of(catalog) or ""
     for g in db.q("select distinct warehouse_id, table_id from table_grants where catalog=? and schema_name=? and table_name=?", catalog, schema.lower(), table.lower()):
         if (g["warehouse_id"], g["table_id"]) != (wh, tid):           # grants on what the table was
@@ -147,7 +163,7 @@ async def sync_table(catalog: str, schema: str, table: str, ops=None) -> int:
             n += len(ours)
     if wh and tid:
         ours = {r["user_id"] for r in db.q("select user_id from table_grants where warehouse_id=? and table_id=?", wh, tid)}
-        drop = ours - want
+        drop = ours - want if sure else set()
         add = want - await _granted(ops, pid, wh, tid) if want - ours else set()
         if drop:
             await _take_back(ops, pid, wh, tid, drop)

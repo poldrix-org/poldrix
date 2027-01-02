@@ -108,6 +108,8 @@ def test_what_a_value_holds():
     from app.dbread import held, weight
     assert held("x" * 100) == 112 and held(5) == held(None) == 8 and weight(("a", 1)) == 37
     assert held([[]] * 1000) > 15_000 and held({"a": [1] * 1000}) > 8_000 and held(decimal.Decimal("7" * 100_000)) > 30_000
+    from psycopg.types.range import Range
+    assert held(Range("9" * 500, "x" * 500)) > 1000
     assert weight([1] * 20) * 100_000 < svc.MAX_RESULT < weight(["ab"] * 270) * 100_000
     deep = []
     for _ in range(100_000):
@@ -160,9 +162,64 @@ def test_renaming_lakehouses_in_long_texts_is_quick():
     assert bundle.rewrite("x" * 65_000_000, {"sales_dev": "sales_test"}) is not None
     assert time.process_time() - t < 6
     with pytest.raises(ApiError, match="times"):
-        bundle.rewrite("sales_dev " * 200_001, {"sales_dev": "sales_test"})
+        bundle.rewrite("sales_dev " * 600_001, {"sales_dev": "sales_test"})
     with pytest.raises(ApiError, match="million characters"):
         bundle.rewrite("sales_dev.a.b " + "x" * 64_000_000, {"sales_dev": "sales_test"})
     sql = "use sales_dev.a; select * from sales_dev.a.b, xsales_dev.a.b where x = 'sales_dev.a.b'; show schemas from sales_dev"
     got = bundle.rewrite(sql, {"sales_dev": "s2"})
     assert got.startswith("use s2.a; select * from s2.a.b, xsales_dev.a.b") and got.endswith("show schemas from s2")
+
+
+def test_small_files_that_become_large_tables():
+    import resource
+
+    from app import lakefiles
+    was = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    with pytest.raises(ApiError, match="too much memory|over 1 GB"):
+        lakefiles._to_arrow(b"\n".join(b'{"k%d": 1}' % i for i in range(20_000)), "a.json")
+    assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - was < 200_000
+    assert lakefiles._to_arrow(b'{"a": 1}\n{"b": "x"}\n', "a.json").to_pylist() == [{"a": 1, "b": None}, {"a": None, "b": "x"}]
+    with pytest.raises(ApiError, match="a.json can't be read"):
+        lakefiles._to_arrow(b'{"a": 1', "x/a.json")
+
+
+def test_a_folder_of_files_is_one_table(monkeypatch):
+    import asyncio
+
+    from app import lakefiles, openlineage
+    from app.auth import User
+    got, data = [], {"d/1.csv": b"zip,n\n007,1\n", "d/2.csv": b"zip,m\n12,x\n"}
+
+    async def listing(pid, cat, path):
+        return [{"dir": False, "name": k[2:], "path": k, "size": len(v)} for k, v in data.items()]
+
+    async def read(pid, cat, path):
+        return data[path]
+    monkeypatch.setattr(lakefiles, "listing", listing)
+    monkeypatch.setattr(lakefiles, "read", read)
+    monkeypatch.setattr(lakefiles, "_types", lambda *a: None)
+    monkeypatch.setattr(lakefiles, "_load", lambda token, c, s, t, arrow, mode: got.append(arrow.to_pylist()))
+    monkeypatch.setattr(openlineage, "record", lambda *a, **k: None)
+    u = User(sid="", sub="u", username="u", name="u", token="t")
+    assert asyncio.run(lakefiles.load_to_table(u, "p", "lh", "d", "dbo", "t")) == 2
+    assert got == [[{"zip": "007", "n": 1, "m": None}, {"zip": "12", "n": None, "m": "x"}]] and lakefiles._reading == 0
+    data["d/2.csv"] = b"a,b\n1\n"
+    with pytest.raises(ApiError, match="2.csv can't be read"):
+        asyncio.run(lakefiles.load_to_table(u, "p", "lh", "d", "dbo", "t"))
+    assert lakefiles._reading == 0
+
+
+def test_a_list_of_tables_that_is_cut_short(monkeypatch):
+    from app import connections as cn, copyjobs
+    answers = [{"rows": [["s", "a", "BASE TABLE"], ["s", "b", "VIEW"]], "truncated": False},
+               {"rows": [["s", "a", "id", "integer"], ["s", "b", "id", "integer"]], "truncated": True}, {"rows": [["s", "a", "id"]], "truncated": False}]
+    monkeypatch.setattr(cn, "_query", lambda c, q, p, n, s: answers.pop(0))
+    c = {"kind": "postgres", "host": "h", "port": 1, "database": "d", "username": "u", "password": "p", "options": "", "project_id": "p"}
+    got = copyjobs._tables_sync(c)
+    assert [(t["table"], t["keys"]) for t in got["tables"]] == [("a", ["id"])] and got["total"] == 2
+
+
+def test_excel_has_so_many_columns():
+    from app import results
+    with pytest.raises(ApiError, match="16,384"):
+        results.as_xlsx([f"c{i}" for i in range(16_385)], [])

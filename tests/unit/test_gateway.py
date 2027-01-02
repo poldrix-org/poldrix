@@ -171,12 +171,6 @@ def test_connection_tests_use_the_checked_address(gw, monkeypatch):
     monkeypatch.setattr("socket.getaddrinfo", lambda h, *a, **k: [(0, 0, 0, "", ("192.168.1.20", 0))])
     run(g.add("nas.home", 5432, "", "ann"))
     assert cn.check_host("nas.home", 5432) == "192.168.1.20"
-    import psycopg
-
-    class Conn:
-        def __enter__(self): return self
-        def __exit__(self, *a): pass
-        def execute(self, q): pass
-    monkeypatch.setattr(psycopg, "connect", lambda **k: seen.update(k) or Conn())
+    monkeypatch.setattr(cn, "_there", lambda what, job, seconds: seen.update(job) or {"rows": [[1]]})
     cn._test("postgres", "nas.home", 5432, "d", "u", "p", "", "192.168.1.20")
-    assert seen["host"] == "nas.home" and seen["hostaddr"] == "192.168.1.20"
+    assert seen["host"] == "nas.home" and seen["addr"] == "192.168.1.20"

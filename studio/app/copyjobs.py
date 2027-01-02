@@ -285,7 +285,6 @@ def matches(pid: str, job, steps: list[dict]) -> bool:
 
 def _tables_sync(c: dict) -> list[dict]:
     """[{schema, table, view, columns: [(name, type)], keys: [names]}], at most 500 tables."""
-    addr = cn.check_host(c["host"], c["port"])
     kind = c["kind"]
     skip = {"postgres": ("pg_catalog", "information_schema"), "mssql": ("sys", "INFORMATION_SCHEMA"), "mysql": ()}[kind]
     # (upper case: SQL Server databases with a case-sensitive collation know INFORMATION_SCHEMA only so; the others don't mind)
@@ -304,38 +303,8 @@ def _tables_sync(c: dict) -> list[dict]:
               "ORDER BY 1, 2, array_position(i.indkey::int2[], a.attnum)")
     from . import sourceguard                         # (says who asks; a list of tables is no load to limit)
     tq, cq, kq = (sourceguard.tagged(q, sourceguard.label("", "list-tables", c.get("project_id"))) for q in (tq, cq, kq))
-    if kind == "postgres":
-        import psycopg
-        with psycopg.connect(host=c["host"], hostaddr=addr, port=c["port"], dbname=c["database"], user=c["username"],
-                             password=c["password"], connect_timeout=8, options="-c statement_timeout=30000", **cn.pg_tls(c)) as d:
-            rows = [d.execute(q).fetchall() for q in (tq, cq, kq)]
-    elif kind == "mysql":
-        d = cn.mysql_connect(c, host=addr or c["host"], port=c["port"], database=c["database"], user=c["username"],
-                             password=c["password"], connect_timeout=8, read_timeout=30)
-        try:
-            rows = []
-            for q in (tq, cq, kq):
-                cur = d.cursor()
-                cur.execute(q)
-                rows.append(cur.fetchall())
-        finally:
-            d.close()
-    else:
-        import pymssql
-        try:
-            d = pymssql.connect(server=addr or c["host"], port=str(c["port"]), database=c["database"], user=c["username"], password=c["password"],
-                                login_timeout=8, timeout=30, encryption="require")
-        except pymssql.Error as e:
-            raise ApiError(cn.mssql_error(e)) from e
-        try:
-            rows = []
-            for q in (tq, cq, kq):
-                cur = d.cursor()
-                cur.execute(q)
-                rows.append(cur.fetchall())
-        finally:
-            d.close()
-    tabs, cols, keys = rows
+    tabs, cols, keys = [cn._query(c, q, None, 200_000, 30) for q in (tq, cq, kq)]          # (each at most 64 MB)
+    cut, tabs, cols, keys = cols["truncated"], tabs["rows"], cols["rows"], keys["rows"]
     out = {}
     for s, t, typ in tabs[:MAX_LISTED]:
         out[(s, t)] = {"schema": s, "table": t, "source": f"{s}.{t}", "view": "VIEW" in str(typ).upper(), "columns": [], "keys": []}
@@ -345,6 +314,9 @@ def _tables_sync(c: dict) -> list[dict]:
     for s, t, col in keys:
         if (s, t) in out:
             out[(s, t)]["keys"].append(col)
+    if cut:                                           # (not all columns came: only the tables that have all of theirs)
+        whole = {(r[0], r[1]) for r in cols} - ({tuple(cols[-1][:2])} if cols else set())
+        out = {k: v for k, v in out.items() if k in whole}
     types = WATERMARK_TYPES[kind]
     for x in out.values():
         x["usable"] = all(SRC.match(p) for p in (x["schema"], x["table"]))

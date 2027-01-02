@@ -31,6 +31,9 @@ def held(v) -> int:
             size += 12 + len(x)
         elif x is None or isinstance(x, (bool, float)):
             size += 8
+        elif type(x).__name__ in ("Range", "Multirange") or hasattr(x, "_lower"):           # (psycopg's)
+            size += 8
+            todo += list(x) if type(x).__name__ == "Multirange" else [x._lower, x._upper]
         else:
             size += 8 + max(0, x.__sizeof__() - 104)       # (a number of thousands of digits)
     return size
@@ -134,7 +137,10 @@ def read(c: dict) -> dict:
                 if reads(sql):
                     rows, truncated = capped(cur.stream(sql, params), max_rows)
                 else:                                       # (stream() is for results only: an INSERT went through and gave an error)
-                    cur.execute(sql, params, prepare=True)  # (the protocol that takes one statement only)
+                    try:
+                        cur.execute(sql, params, prepare=True)  # (the protocol that takes one statement only)
+                    except (psycopg.errors.InvalidSqlStatementName, psycopg.errors.DuplicatePreparedStatement):
+                        cur.execute(sql, params, binary=True)   # (a pooler that gives each transaction another server: it wasn't run yet)
                     rows, truncated = capped(cur, max_rows) if cur.description else ([], False)
             except psycopg.Error as e:
                 raise Said(str(e).strip().split("\n")[0][:500]) from None

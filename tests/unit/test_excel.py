@@ -4,7 +4,7 @@ import io
 
 from openpyxl import Workbook
 
-from app import lakefiles
+from app import filetables, lakefiles
 
 
 def book(rows):
@@ -24,7 +24,7 @@ def test_first_sheet_typed():
 
 
 def test_mixed_kinds_become_text_and_names_dedupe():
-    t = lakefiles.excel_table(io.BytesIO(book([["code", "code", None], ["007", 7, "x"], [12, "A1", None]])))
+    t = filetables.excel_table(io.BytesIO(book([["code", "code", None], ["007", 7, "x"], [12, "A1", None]])))
     assert t.column_names == ["code", "code_2", "column_3"]
     assert t.column("code").to_pylist() == ["007", "12"] and t.column("code_2").to_pylist() == ["7", "A1"]
 
@@ -32,4 +32,4 @@ def test_mixed_kinds_become_text_and_names_dedupe():
 def test_a_path_without_the_extension(tmp_path):
     f = tmp_path / "source"
     f.write_bytes(book([["a"], [1]]))
-    assert lakefiles.excel_table(str(f)).column("a").to_pylist() == [1]
+    assert filetables.excel_table(str(f)).column("a").to_pylist() == [1]

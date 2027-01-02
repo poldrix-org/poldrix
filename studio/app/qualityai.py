@@ -98,4 +98,4 @@ async def _measured(user, pid, catalog, schema, table, d: dict, types: dict) -> 
         got = await quality.preview(user, pid, catalog, schema, table, d)
         return {"check": d, "text": qr.describe(c), "why": why, "preview": got, "error": ""}
     except ApiError as e:
-        return {"check": d, "text": str(d.get("kind", "?")), "why": why, "preview": None, "error": str(e)[:300]}
+        return {"check": d, "text": str(d.get("kind", "?")), "why": why, "preview": None, "error": quality.without_values(str(e))[:300]}

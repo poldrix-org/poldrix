@@ -97,6 +97,9 @@ def as_xlsx(cols, rows) -> bytes:
         c = WriteOnlyCell(ws, value=ILLEGAL_CHARACTERS_RE.sub("", str(v))[:32_000])
         c.data_type = "s"                                          # text stays text: =1+1 isn't a formula
         return c
+    if len(cols) > 16_384:
+        from .services import ApiError
+        raise ApiError("Excel has at most 16,384 columns: download it as CSV, or select fewer.")
     wb = Workbook(write_only=True)
     ws = wb.create_sheet("Result")
     ws.append([cell(ws, str(c)) for c in cols])

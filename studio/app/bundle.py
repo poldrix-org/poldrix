@@ -118,7 +118,7 @@ def parse_renames(suffix: str, pairs: str, names: list[str]) -> dict[str, str]:
     return {a: b for a, b in out.items() if a != b}
 
 
-MAX_RENAMED, MOST_NAMED = 64_000_000, 200_000             # characters of a text with names in it; names in it
+MAX_RENAMED, MOST_NAMED = 64_000_000, 600_000             # characters of a text with names in it; names in it
 
 
 def rewrite(text: str, renames: dict[str, str], code: bool = False) -> str:
@@ -260,13 +260,19 @@ async def import_(user: User, pid: str, ws_name: str, data: bytes, renames_suffi
 
     # files (notebooks, scripts, ...)
     existing = {f["name"] for f in await nbstore.list_files(pid)}
+    for name in m.get("files", []) if renames else ():     # (before the first is written)
+        if name.lower().endswith(TEXT_EXT):
+            body = await asyncio.to_thread(z.read, f"files/{name}")
+            if (times := sum(body.count(a.encode()) for a in renames)) > MOST_NAMED or times and len(body) > MAX_RENAMED:
+                raise ApiError(f"{name} is too large, or names the lakehouses too often, to rename them in it: nothing was imported. Keep data in a "
+                               "lakehouse's Files, or import without renaming.")
     for name in m.get("files", []):
         if name in existing and not overwrite:
             log.append(f"file {name}: kept existing")
             continue
         body = z.read(f"files/{name}")
         if name.lower().endswith(TEXT_EXT) and any(a.encode() in body for a in renames):
-            body = rewrite(body.decode("utf-8"), renames, code=True).encode("utf-8")
+            body = (await asyncio.to_thread(rewrite, body.decode("utf-8"), renames, True)).encode("utf-8")
         await nbstore.write(pid, name, body, by=user.username)
         log.append(f"file {name}: {'replaced' if name in existing else 'added'}")
 

@@ -309,7 +309,45 @@ def test_the_values_a_check_is_sliced_by_follow_the_policy(tools, monkeypatch):
         dlp.set_level("platform", "block", "x")
         r = run(m.preview_quality_check("lh", "crm", "people", check))
         assert r["slices"] == [] and "private data policy" in r["slices_withheld"] and r["found"] == "all"
+        ratio = {"kind": "ratio", "sql": "SELECT email AS slice, count(*) AS total, count(id) AS passed FROM lh.crm.people GROUP BY email"}
+        assert run(m.preview_quality_check("lh", "crm", "people", ratio))["slices"] == []
         r = run(m.explain_quality_failure("lh", cid))
         assert r["segments"] == [] and "a@b" not in json.dumps(r, default=str) and "private data policy" in str(r["lines"])
     finally:
         db.x("delete from quality_checks where id=?", cid); db.x("delete from quality_tables where id=?", t)
+
+
+def test_dataflow_previews_and_anomalies_follow_the_policy(tools, monkeypatch):
+    from app import anomalies, dataflows
+
+    async def writer(ref):
+        return {"project-id": "p"}
+
+    async def source(*a):
+        return [("id", "integer"), ("email", "varchar")], "SELECT id, email FROM lh.crm.people", "trino", None
+
+    async def compile(*a):
+        return "SELECT id, email FROM lh.crm.people", [("id", "integer"), ("email", "varchar")]
+
+    async def look(*a):
+        ran.append("look")
+        return {"bad": [], "moments": 0}
+    ran, seen = tools
+    monkeypatch.setattr(m, "_writer", writer)
+    monkeypatch.setattr(dataflows, "source_columns", source)
+    monkeypatch.setattr(dataflows, "_compile", compile)
+    monkeypatch.setattr(dataflows.df, "validate", lambda spec: None)
+    monkeypatch.setattr(anomalies, "clean", lambda d, cols: {**d, "type": "date", "gaps": True})
+    monkeypatch.setattr(anomalies, "look", look)
+    spec = {"source": {"kind": "table", "lakehouse": "lh", "table": "crm.people"}, "steps": []}
+    odd = lambda: run(m.find_anomalies("lh", "crm.people", time="day", group="email"))     # noqa: E731
+    assert "rows" in run(m.preview_dataflow("Sales", spec)) and "unusual" in odd()
+    dlp.set_level("platform", "block", "x")
+    ran.clear()
+    for f in (lambda: run(m.preview_dataflow("Sales", spec)), odd):
+        with pytest.raises(Exception, match="private data policy"):
+            f()
+    assert ran == []
+    dlp.set_level("platform", "warn", "x")
+    assert "aren't masked" in run(m.preview_dataflow("Sales", spec))["warning"] and "aren't masked" in odd()["warning"]
+    assert seen[-1] == "Read unmasked private data"

@@ -267,9 +267,6 @@ def is_test_host(host: str) -> bool:
     return bool(addrs) and all(any(a in n for n in nets) for a in addrs)
 
 
-from .dbread import mssql_error                       # noqa: E402 — (copyjobs.py)
-
-
 def check_host(host: str, port: int = 0, internal: bool = False) -> str | None:
     """Connections are for databases outside the platform: the platform's own services (its Docker
     networks, loopback) are off limits, or a connection test would be a scanner for them. Servers on a
@@ -352,24 +349,12 @@ def _test(kind, host, port, database, username, password, options="", addr=None)
             if e.response.get("Error", {}).get("Code") not in ("AccessDenied", "AllAccessDisabled"):
                 raise
         return
-    if kind == "postgres":
-        import psycopg
-        with psycopg.connect(host=host, hostaddr=addr, port=port, dbname=database, user=username, password=password,
-                             connect_timeout=8, **pg_tls({"host": host, "options": options})) as c:
-            c.execute("select 1")
-    elif kind == "mssql":
-        import pymssql
-        try:
-            c = pymssql.connect(server=at, port=str(port), database=database, user=username, password=password, login_timeout=8, timeout=15, encryption="require")
-            c.cursor().execute("select 1")
-            c.close()
-        except pymssql.Error as e:
-            raise ApiError(mssql_error(e)) from e
-    else:
-        c = mysql_connect({"host": host, "options": options}, host=at, port=port, database=database, user=username,
-                          password=password, connect_timeout=8)
-        c.cursor().execute("select 1")
-        c.close()
+    got = _there("connection", _job({"kind": kind, "host": host, "port": int(port), "database": database, "username": username, "password": password,
+                                     "options": options}, addr, "select 1", None, 1, 15), 30)
+    if got.get("large"):
+        raise ValueError("what the server sends isn't an answer")
+    if "problem" in got:
+        raise (ApiError if kind == "mssql" else ValueError)(got["problem"])
 
 
 async def _may_repoint(user, pid, name, kind, host, port, database, username, options):
@@ -849,11 +834,14 @@ def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
         return _query(c, sourceguard.tagged(sql, c.get("label") or sourceguard.label("", "studio", c.get("project_id"))), params, max_rows, seconds)
 
 
+def _job(c: dict, addr: str | None, sql: str, params, max_rows: int, seconds: int) -> dict:
+    return {**{k: c[k] for k in ("kind", "host", "port", "database", "username", "password")}, "addr": addr, "sql": sql, "params": params,
+            "max_rows": max_rows, "seconds": seconds, "pg": pg_tls(c) if c["kind"] == "postgres" else {},
+            "ca": _ca_file() if c["kind"] == "mysql" and not tls_unverified(c) else ""}
+
+
 def _query(c: dict, sql: str, params, max_rows: int, seconds: int) -> dict:
-    addr = check_host(c["host"], c["port"])
-    job = {**{k: c[k] for k in ("kind", "host", "port", "database", "username", "password")}, "addr": addr, "sql": sql, "params": params,
-           "max_rows": max_rows, "seconds": seconds, "pg": pg_tls(c) if c["kind"] == "postgres" else {},
-           "ca": _ca_file() if c["kind"] == "mysql" and not tls_unverified(c) else ""}
+    job = _job(c, check_host(c["host"], c["port"]), sql, params, max_rows, seconds)
     got = _there("connection", job, seconds + 15)
     if got.get("large"):
         from .dbread import reads

@@ -779,7 +779,10 @@ async def preview(user, pid: str, catalog: str, schema: str, table: str, raw: di
     c = clean(raw)
     types = await validate(user, pid, catalog, schema, table, [c])
     t = {"id": 0, "project_id": pid, "catalog": catalog, "schema_name": schema, "table_name": table}
-    got = await measure_one(user, pid, t, c, types)
+    try:
+        got = await measure_one(user, pid, t, c, types)
+    except ApiError as e:
+        raise ApiError(without_values(str(e)) if leaving else str(e)) from None
     rows = {"columns": [], "rows": []}
     q = qr.failures(c, _q(catalog, schema, table), types, 20)
     held: dict = {}
@@ -795,7 +798,8 @@ async def preview(user, pid: str, catalog: str, schema: str, table: str, raw: di
     elif got.get("sample"):
         rows = {"columns": got["sample"]["columns"], "rows": got["sample"]["rows"][:20]}
     slices = got.get("slices", [])[:10]
-    if slices and leaving and not await _may_leave(other := {}, leaving, f"SELECT {_q(c['params']['slice'])} FROM {_q(catalog, schema, table)}", catalog):
+    if slices and leaving and not await _may_leave(other := {}, leaving, qr.measure(c, _q(catalog, schema, table)) if c["kind"] == "ratio"
+                                                     else f"SELECT {_q(c['params']['slice'])} FROM {_q(catalog, schema, table)}", catalog):
         slices, held["slices_withheld"] = [], other["rows_withheld"].replace("The failing rows are", "The values it's sliced by are")
     return {"check": describe(c), "kind": c["kind"], "dimension": c["dimension"], "target": qr.target(c), "ok": got["ok"], "pct": got.get("pct"),
             "in_scope": got.get("in_scope"), "passed": got.get("passed"), "found": got["text"], "slices": slices, **({"slices_withheld": held["slices_withheld"]} if held.get("slices_withheld") else {}),

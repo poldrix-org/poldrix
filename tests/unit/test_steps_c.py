@@ -140,7 +140,7 @@ def test_incremental_copy(monkeypatch):
     assert ns["_since_sql"]("postgres", "SELECT * FROM t WHERE a LIKE 'x%';", 'up"d', False) == \
         """SELECT * FROM (SELECT * FROM t WHERE a LIKE 'x%%'\n) AS _src WHERE _src."up""d" > %s"""
     assert ns["_since_sql"]("mssql", "SELECT 1", "a]b", False).endswith("_src.[a]]b] > %s") and ns["_quoted"]("mssql", "dbo", "t") == "[dbo].[t]"
-    from app.connections import mssql_error
+    from app.dbread import mssql_error
     noise = "DB-Lib error message 20018, severity 14:\nGeneral SQL Server error: Check messages from the SQL Server\n"
     assert mssql_error(Exception(18456, ("Login failed for user 'x'." + noise).encode())) == "Login failed for user 'x'." and mssql_error(Exception(18456, noise.encode())).startswith("Login failed")
     assert mssql_error(Exception((18456, noise.encode()))).startswith("Login failed:")

@@ -7,9 +7,8 @@ Load to table reads a CSV / Parquet / JSON file and writes an Iceberg table *as 
 (PyIceberg with their token and vended credentials), so lakehouse permissions apply.
 """
 import asyncio
-import io
+import os
 import re
-import zipfile
 
 
 from . import config, db, objstore
@@ -209,6 +208,8 @@ async def mkdir(pid, catalog, path):
 
 # ── Load to table ───────────────────────────────────────────────────────
 CSV = (".csv", ".tsv", ".txt")
+READ_SECONDS, READS_AT_ONCE = 300, 2
+_reading = 0
 
 
 def _col(name: str) -> str:
@@ -216,162 +217,54 @@ def _col(name: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", name.strip().lower()).strip("_") or "col"
 
 
-def _read_csv(data: bytes, name: str, text=()):
-    """`text`: table columns kept as written, instead of the type the reader guesses. Reading a
-    column with a fixed type needs its name as the file has it, so the header is read first."""
+def _read(folder: str, files: list[tuple[str, str]], **job):
+    """What filetables.py makes of files in a folder: a table (that stays on disk: read as it's used), or with padded=True the columns
+    written with leading zeros. ApiError; Unreadable when a file (its name) isn't what it says, or ("-") they don't fit together."""
+    import json
+    import subprocess
+    import sys
     import pyarrow as pa
-    import pyarrow.csv as pcsv
-    po = pcsv.ParseOptions(delimiter="\t" if name.lower().endswith(".tsv") else ",")
-    types = {}
-    if text:
-        with pcsv.open_csv(io.BytesIO(data), parse_options=po) as head:
-            types = {n: pa.string() for n in head.schema.names if _col(n) in text}
-    return pcsv.read_csv(io.BytesIO(data), parse_options=po,
-                         convert_options=pcsv.ConvertOptions(column_types=types))
+    with open(os.path.join(folder, "job.json"), "w") as f:
+        json.dump({"files": files, **job}, f)
+    try:
+        p = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "filetables.py"), folder], timeout=READ_SECONDS,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/",
+                           env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent", "ARROW_DEFAULT_MEMORY_POOL": "system"})
+    except subprocess.TimeoutExpired:
+        raise ApiError(f"Reading it took longer than {READ_SECONDS // 60} minutes: load it with a notebook (Spark) or a pipeline's Copy step.") from None
+    if p.returncode:
+        raise ApiError("This can't be loaded: it takes too much memory once it's read. Load it with a notebook (Spark) or a pipeline's Copy step.")
+    with open(os.path.join(folder, "answer.json")) as f:
+        got = json.load(f)
+    if "unreadable" in got:
+        raise Unreadable(got["unreadable"], got["problem"])
+    if "problem" in got:
+        raise ApiError(got["problem"])
+    if "padded" in got:
+        return set(got["padded"])
+    return pa.ipc.open_file(pa.memory_map(os.path.join(folder, "table.arrow"))).read_all()
+
+
+class Unreadable(ApiError):
+    def __init__(self, name: str, why: str):
+        self.name = name.rsplit("/", 1)[-1]
+        super().__init__(f"{self.name} can't be read: {why}" if name != "-" else f"The files in the folder don't share a schema: {why}")
+
+
+def _one(data: bytes, name: str, **job):
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="poldrix-load-") as d:
+        with open(os.path.join(d, "0"), "wb") as f:
+            f.write(data)
+        return _read(d, [("0", name)], **job)              # (a file that's open stays readable once the folder is gone)
 
 
 def _padded(data: bytes, name: str) -> set[str]:
-    """Columns with values written with leading zeros (01234: codes, not numbers) that the reader
-    takes for numbers."""
-    import pyarrow.compute as pc
-    import pyarrow.types as pt
-    guess = _read_csv(data, name).schema
-    nums = {_col(f.name) for f in guess if pt.is_integer(f.type) or pt.is_floating(f.type)}
-    if not nums:
-        return set()
-    t = _read_csv(data, name, nums)
-    return {_col(f.name) for f, c in zip(t.schema, t.columns) if _col(f.name) in nums
-            and pc.any(pc.match_substring_regex(c, r"^\s*[+-]?0[0-9]"), skip_nulls=True).as_py()}
-
-
-def excel_table(source, max_rows: int = 2_000_000):
-    """An Excel workbook's first sheet as an arrow table (.xlsx): its first row names the columns; a column whose values
-    are of mixed kinds becomes text; empty rows are skipped; formulas count as their last computed value."""
-    import datetime as dt
-    import pyarrow as pa
-    from openpyxl import load_workbook
-    opened = None
-    if isinstance(source, (str, bytes)) or hasattr(source, "__fspath__"):
-        source = opened = open(source, "rb")               # (a path without .xlsx in its name: openpyxl goes by the name, not the bytes)
-    try:
-        wb = load_workbook(source, read_only=True, data_only=True)
-    except Exception:
-        if opened:
-            opened.close()
-        raise
-    try:
-        ws = wb.worksheets[0]
-        rows = ws.iter_rows(values_only=True)
-        header = None
-        for r in rows:
-            if r and any(v is not None and str(v).strip() for v in r):
-                header = [str(v).strip() if v is not None and str(v).strip() else f"column_{i + 1}" for i, v in enumerate(r)]
-                break
-        if header is None:
-            raise ValueError("the sheet is empty")
-        seen, names = {}, []
-        for h in header:                                   # (two columns called the same: the second gets _2)
-            seen[h] = seen.get(h, 0) + 1
-            names.append(h if seen[h] == 1 else f"{h}_{seen[h]}")
-        cols = [[] for _ in names]
-        n = size = 0
-        for r in rows:
-            if not r or not any(v is not None and str(v).strip() != "" for v in r):
-                continue
-            n += 1
-            if n > max_rows:
-                raise ValueError(f"more than {max_rows:,} rows: use a CSV or Parquet file")
-            size += sum(len(v) for v in r if isinstance(v, str))
-            if size > 1_000_000_000:
-                raise ValueError("more than 1 GB of text: use a CSV or Parquet file")
-            for i in range(len(names)):
-                cols[i].append(r[i] if i < len(r) else None)
-    finally:
-        wb.close()
-        if opened:
-            opened.close()
-
-    def kind(v):
-        if isinstance(v, bool):
-            return "bool"
-        if isinstance(v, int):
-            return "int"
-        if isinstance(v, float):
-            return "float"
-        if isinstance(v, dt.datetime):
-            return "datetime"
-        if isinstance(v, dt.date):
-            return "date"
-        return "str"
-    arrays = []
-    for vals in cols:
-        kinds = {kind(v) for v in vals if v is not None}
-        if kinds == {"int", "float"}:
-            vals = [float(v) if v is not None else None for v in vals]
-        elif len(kinds) > 1 or kinds - {"bool", "int", "float", "datetime", "date"}:
-            vals = [None if v is None else v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else str(v) for v in vals]
-        arrays.append(pa.array(vals))
-    return pa.table(arrays, names=names)
-
-
-UNPACKED = 1_000_000_000              # bytes a file may take once it's read
-TOO_MUCH = "it takes over 1 GB once it's unpacked: load it with a notebook (Spark) or a pipeline's Copy step"
-
-
-def _parquet(data: bytes):
-    """A Parquet file as an arrow table. A small one can hold a great many of the same value: measured before it's unpacked."""
-    import pyarrow as pa
-    import pyarrow.compute as pc
-    import pyarrow.parquet as pq
-    md = pq.read_metadata(io.BytesIO(data))
-    chunks = [md.row_group(g).column(c) for g in range(md.num_row_groups) for c in range(md.num_columns)]
-    if sum(x.total_uncompressed_size for x in chunks) > UNPACKED or sum(x.num_values for x in chunks) * 4 > UNPACKED:
-        raise ApiError(f"This file can't be loaded: {TOO_MUCH}.")
-    schema = pq.read_schema(io.BytesIO(data))
-    texts = [f.name for f in schema if pa.types.is_string(f.type) or pa.types.is_binary(f.type) or pa.types.is_large_string(f.type)
-             or pa.types.is_large_binary(f.type)]
-    t, size = pq.read_table(io.BytesIO(data), read_dictionary=texts), 0
-    cols = []
-    for f, col in zip(t.schema, t.columns):
-        if pa.types.is_dictionary(f.type) and f.name in texts:
-            for c in col.chunks:
-                size += pc.sum(pc.take(pc.binary_length(c.dictionary), c.indices)).as_py() or 0
-            if size > UNPACKED:
-                raise ApiError(f"This file can't be loaded: {TOO_MUCH}.")
-            col = col.cast(f.type.value_type)
-        cols.append(col)
-    return pa.table(cols, names=t.column_names)
+    return _one(data, name, padded=True)
 
 
 def _to_arrow(data: bytes, name: str, text=()):
-    import pyarrow as pa
-    import pyarrow.json as pjson
-    low = name.lower()
-    if low.endswith(".parquet"):
-        t = _parquet(data)
-    elif low.endswith((".json", ".jsonl", ".ndjson")):
-        t = pjson.read_json(io.BytesIO(data))
-    elif low.endswith(CSV):
-        t = _read_csv(data, name, text)
-    elif low.endswith(".xlsx"):
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                if sum(i.file_size for i in z.infolist()) > UNPACKED or any(i.file_size > UNPACKED // 4 for i in z.infolist() if "sharedStrings" in i.filename):
-                    raise ValueError(TOO_MUCH)
-            t = excel_table(io.BytesIO(data))
-        except Exception as e:                             # noqa: BLE001 — not a workbook it can read
-            raise ApiError(f"{name.rsplit('/', 1)[-1]} can't be read as an Excel workbook: {e}") from e
-    else:
-        raise ApiError("Load to table supports .csv, .tsv, .json/.jsonl, .parquet and .xlsx (Excel)")
-    # Iceberg-friendly column names; nanosecond timestamps -> microseconds
-    cols, fields = [], []
-    for f, col in zip(t.schema, t.columns):
-        n = _col(f.name)
-        if pa.types.is_timestamp(f.type) and f.type.unit == "ns":
-            col = col.cast(pa.timestamp("us", tz=f.type.tz))
-        cols.append(col)
-        fields.append(pa.field(n, col.type))
-    return pa.Table.from_arrays(cols, schema=pa.schema(fields))
+    return _one(data, name, text=sorted(text))
 
 
 def _catalog(token, catalog):
@@ -408,6 +301,39 @@ def _load(token, catalog, schema, table, arrow, mode):
     return t.scan().count() if hasattr(t.scan(), "count") else arrow.num_rows
 
 
+def _put(path: str, data: bytes):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+async def _load_files(user, rpid, rcat, paths, folder, catalog, schema, table, mode, leading_zeros):
+    """load_to_table's files, read from a folder of their own."""
+    files = []
+    for i, p in enumerate(paths):
+        await asyncio.to_thread(_put, os.path.join(folder, str(i)), await read(rpid, rcat, p))
+        files.append((str(i), p))
+    text: set[str] = set()
+    if paths[0].lower().endswith(CSV):          # codes keep their leading zeros, in every file of the folder
+        try:
+            have = await asyncio.to_thread(_types, user.token, catalog, schema, table)
+        except Exception as e:
+            raise ApiError(f"Load to table failed: {e}") from e
+        if have is not None:
+            text = {c for c, t in have.items() if t == "string"}
+            if leading_zeros == "number" and text:      # an earlier load kept zero-padded numbers as text: a table's types stay
+                if stuck := sorted(await asyncio.to_thread(_read, folder, files, padded=True) & text):
+                    raise ApiError(f"{schema}.{table} holds {', '.join(stuck)} as text, from an earlier load, and a table keeps its "
+                                   "types: delete the table first, or load into a new one, to read them as numbers.")
+        elif leading_zeros == "text":
+            text = await asyncio.to_thread(_read, folder, files, padded=True)
+    arrow = await asyncio.to_thread(_read, folder, files, text=sorted(text))
+    try:
+        await asyncio.to_thread(_load, user.token, catalog, schema, table, arrow, mode)
+    except Exception as e:      # PyIceberg / catalog errors -> readable message
+        raise ApiError(f"Load to table failed: {e}") from e
+    return arrow
+
+
 async def load_to_table(user: User, pid, catalog, path, schema, table, mode="append", src=None, leading_zeros="text") -> int:
     """Load a file or folder into `catalog`.schema.table; `src` = (pid, lakehouse, path) where the
     files really are (a Files shortcut), default the same lakehouse. leading_zeros (CSV): "text" keeps a
@@ -428,42 +354,22 @@ async def load_to_table(user: User, pid, catalog, path, schema, table, mode="app
         raise ApiError("folder too large to load at once (max 500 MB): use a pipeline Copy step")
     # a folder (Fabric: Load to Tables on a folder): every file in it, one table
     paths = [f["path"] for f in files] or [path]
-    text: set[str] = set()
-    if paths[0].lower().endswith(CSV):          # codes keep their leading zeros, in every file of the folder
-        try:
-            have = await asyncio.to_thread(_types, user.token, catalog, schema, table)
-        except Exception as e:
-            raise ApiError(f"Load to table failed: {e}") from e
-        if have is not None:
-            text = {c for c, t in have.items() if t == "string"}
-            if leading_zeros == "number" and text:      # an earlier load kept zero-padded numbers as text: a table's types stay
-                import pyarrow as pa
-                padded: set[str] = set()
-                for p in paths:
-                    try:
-                        padded |= await asyncio.to_thread(_padded, await read(rpid, rcat, p), p)
-                    except pa.ArrowInvalid as e:
-                        raise ApiError(f"{p.rsplit('/', 1)[-1]} can't be read: {e}") from e
-                if stuck := sorted(padded & text):
-                    raise ApiError(f"{schema}.{table} holds {', '.join(stuck)} as text, from an earlier load, and a table keeps its "
-                                   "types: delete the table first, or load into a new one, to read them as numbers.")
-        elif leading_zeros == "text":
-            import pyarrow as pa
-            for p in paths:
-                try:
-                    text |= await asyncio.to_thread(_padded, await read(rpid, rcat, p), p)
-                except pa.ArrowInvalid as e:
-                    raise ApiError(f"{p.rsplit('/', 1)[-1]} can't be read: {e}") from e
-    import pyarrow as pa
+    global _reading
+    for _ in range(600):                                   # (each may take a good part of the server's memory)
+        if _reading < READS_AT_ONCE:
+            break
+        await asyncio.sleep(0.5)
+    else:
+        raise ApiError("Other files are being loaded: try again in a few minutes.")
+    _reading += 1
+    import shutil
+    import tempfile
+    folder = tempfile.mkdtemp(prefix="poldrix-load-")
     try:
-        parts = [await asyncio.to_thread(_to_arrow, await read(rpid, rcat, p), p, text) for p in paths]
-        arrow = pa.concat_tables(parts, promote_options="permissive") if files else parts[0]
-    except (pa.ArrowInvalid, pa.ArrowTypeError) as e:
-        raise ApiError(f"The files in the folder don't share a schema: {e}" if files else f"The file can't be read: {e}") from e
-    try:
-        await asyncio.to_thread(_load, user.token, catalog, schema, table, arrow, mode)
-    except Exception as e:      # PyIceberg / catalog errors -> readable message
-        raise ApiError(f"Load to table failed: {e}") from e
+        arrow = await _load_files(user, rpid, rcat, paths, folder, catalog, schema, table, mode, leading_zeros)
+    finally:
+        _reading -= 1
+        await asyncio.to_thread(shutil.rmtree, folder, True)
     from . import openlineage
     openlineage.record(catalog, schema, table, "files", f"{rcat}/Files/{path.strip('/')}", "studio",
                        "Load to table", user.username, "studio")

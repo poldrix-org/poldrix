@@ -5244,19 +5244,29 @@ async def restore_from_history(workspace: str, commit: str, paths: list[str]) ->
     return {"log": await localgit.restore(me(), w["project-id"], w["project-name"], commit, paths)}
 
 
+async def _leaves(pid: str, sql: str, catalog: str) -> str:
+    """Values leaving the platform: the private data policy's warning, in the audit log too; ApiError when it refuses."""
+    from . import dlp
+    warned = await dlp.check_download_now(pid, sql, catalog, svc.DEFAULT_SCHEMA, sub=me().sub)
+    if warned:
+        audit.record(me().username, me().sub, "mcp", "Read unmasked private data", pid=pid, detail={"why": warned[:500]})
+    return warned
+
+
 @tool("reads")
 async def find_anomalies(lakehouse: str, table: str, time: str = "", grain: str = "day", agg: str = "count", measure: str = "", group: str = "", sense: str = "normal", season: str = "") -> dict:
     """Moments of a table (schema.table) far from how it was before: agg (count, sum, avg, min, max) of measure per grain (hour, day, week, month) of a time column, for each
     value of group when given. sense: low, normal, high. season: week (same day of the week, grain day) or day (same hour, grain hour). Also the SQL; create_alert takes alert_sql."""
     from . import anomalies
     schema, _, t = table.partition(".")
-    await _lh(lakehouse)
+    pid = await _lh(lakehouse)
     try:
         d = anomalies.clean({"time": time, "grain": grain, "agg": agg, "measure": measure, "group": group, "sense": sense, "season": season}, await svc.describe(me(), lakehouse, schema, t))
+        warned = await _leaves(pid, anomalies.sql(lakehouse, schema, t, d, "bad"), lakehouse)
         r = await anomalies.look(me(), lakehouse, schema, t, d)
     except ApiError as e:
         raise ToolError(str(e)) from None
-    return {"unusual": r["bad"][:100], "moments": r["moments"], "sql": anomalies.sql(lakehouse, schema, t, d, "bad"), "alert_sql": anomalies.sql(lakehouse, schema, t, d, "last")}
+    return {**({"warning": warned} if warned else {}), "unusual": r["bad"][:100], "moments": r["moments"], "sql": anomalies.sql(lakehouse, schema, t, d, "bad"), "alert_sql": anomalies.sql(lakehouse, schema, t, d, "last")}
 
 
 @tool("adds")
@@ -6688,10 +6698,14 @@ async def preview_dataflow(workspace: str, spec: dict, upto: int = -1, id: int =
     if not (spec.get("destination") or {}).get("table"):
         spec = {**spec, "destination": {**(spec.get("destination") or {}), "table": "dataflow_preview.x"}}
     try:
-        out = await dataflows.preview(me(), w["project-id"], spec, None if upto < 0 else upto, id or None)
+        lh, warned = (spec.get("source") or {}).get("lakehouse") or "", []
+
+        async def leaving(sql):                           # (rows leaving the platform: the private data policy)
+            warned.append(await _leaves(w["project-id"], sql, lh))
+        out = await dataflows.preview(me(), w["project-id"], spec, None if upto < 0 else upto, id or None, leaving=leaving)
     except ApiError as e:
         raise ToolError(str(e)) from None
-    return {**out, "rows": out["rows"][:50]}
+    return {**out, "rows": out["rows"][:50], **({"warning": warned[0]} if any(warned) else {})}
 
 
 @tool("destroys")

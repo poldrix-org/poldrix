@@ -71,7 +71,7 @@ def blocked(sql: str) -> str | None:
     for w in words:
         if w in BLOCKED or w in _extra:
             return w
-    for m in re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", s):
+    for m in (m for x in readings(s) for m in re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", x)):
         if m.group(1) not in ALLOWED:         # (a newer RisingWave's view: closed until it's checked)
             return m.group(1)
     return None
@@ -87,16 +87,39 @@ _OUT = [
 ]
 
 
+_COMMENT = re.compile(r"--[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
+_TEXT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|" + _COMMENT.pattern, re.S)
+
+
+def _nested(s: str) -> str:
+    """Without block comments, those within others too."""
+    out, depth, at = [], 0, 0
+    for m in re.finditer(r"/\*|\*/", s):
+        if m[0] == "/*":
+            if not depth:
+                out.append(s[at:m.start()])
+            depth += 1
+        elif depth:
+            depth -= 1
+            at = m.end()
+    return " ".join([*out, *([] if depth else [s[at:]])])
+
+
+def readings(sql: str) -> list[str]:
+    """People's SQL (lower case, names without their quotes) as a guard has to read it: as written, without comments (create/**/connection;
+    nested ones), and without strings and comments (a '/*' or '--' in a string hides nothing)."""
+    s = (sql or "").lower()
+    return [x.replace('"', "") for x in dict.fromkeys(
+        (s, _COMMENT.sub(" ", s), _nested(s), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", s)))]
+
+
 def outbound(sql: str) -> str | None:
     """What in a writer's statement could make RisingWave reach another server (or Studio's own secrets), or None."""
     s = (sql or "").lower()
     if re.search(r"\bu&['\"]", s):
         return "U& escapes"
-    s = s.replace('"', "")
-    for rx, what in _OUT:
-        if rx.search(s):
-            return what
-    return None
+    reads = readings(s)
+    return next((what for rx, what in _OUT if any(rx.search(x) for x in reads)), None)
 
 
 def message(name: str) -> str:

@@ -22,7 +22,7 @@ from functools import lru_cache
 import sqlglot
 from sqlglot import exp
 
-from . import db, lakefiles
+from . import db, lakefiles, sqlguard
 from .services import ApiError
 
 log = logging.getLogger("studio.columnlineage")
@@ -196,7 +196,23 @@ def _safe_q(sql: str, *args) -> list[dict]:
         return []
 
 
-_edges_kept = lru_cache(maxsize=2000)(_edges)             # (a view's SQL reads the same until it changes; what it gives is only read)
+class _Later(Exception):
+    pass
+
+
+@lru_cache(maxsize=2000)                                  # (a view's SQL reads the same until it changes; what it gives is only read)
+def _edges_once(*a):
+    got = _edges(*a)
+    if got is None and sqlguard.tired():                  # (not for its own sake: not kept)
+        raise _Later
+    return got
+
+
+def _edges_kept(*a):
+    try:
+        return _edges_once(*a)
+    except _Later:
+        return None
 
 
 def _lake_view_edges() -> tuple[list[dict], list[dict]]:

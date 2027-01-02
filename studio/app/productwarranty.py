@@ -139,7 +139,7 @@ async def table_now(catalog: str, schema: str, table: str) -> dict | None:
     return {"columns": cols, "changed": await current_since(catalog, schema, table, max(changed) / 1000 if changed else None)}
 
 
-async def current_since(catalog: str, schema: str, table: str, written: float | None, seen: frozenset = frozenset()) -> float | None:
+async def current_since(catalog: str, schema: str, table: str, written: float | None, seen: frozenset = frozenset(), known: dict | None = None) -> float | None:
     """When a table was last known to be current: its last write; or later, a pipeline load of it that succeeded and found
     nothing new (pipelines.table_loads); or, for a lake view, a refresh that found nothing it reads changed, as current as
     what it reads in its own lakehouse that has such a signal (a load, or a lake view): so a failed load upstream still
@@ -157,7 +157,10 @@ async def current_since(catalog: str, schema: str, table: str, written: float | 
     for c, sch, t in lv["deps"]:
         if c != catalog or sch.startswith("product_") or (not lakeviews.get(c, sch, t) and pipelines.last_load(c, sch, t) is None):
             continue
-        under = await current_since(c, sch, t, await _written(c, sch, t), seen | {key})
+        known = {} if known is None else known             # (each once: views read each other's inputs again and again)
+        if (c, sch, t) not in known:
+            known[c, sch, t] = await current_since(c, sch, t, await _written(c, sch, t), seen | {key}, known)
+        under = known[c, sch, t]
         if under is None:
             return best
         upto = min(upto, under)

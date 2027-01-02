@@ -6,6 +6,9 @@ ones. All pieces of what's written for one request are at most MAX_OUT long toge
 (cutting it into words is where the time of a long one starts; LONG_TOTAL: all those over LONG of one request). Past that it's refused like SQL that can't be read. Imported by services.py, it holds for every use of sqlglot in Studio.
  (Ordinary SQL takes about 7 ms per KB.)"""
 import asyncio
+import contextlib
+import contextvars
+import gc
 import threading
 import time
 import weakref
@@ -16,7 +19,7 @@ from sqlglot.expressions import Expression
 
 from .errors import ApiError
 
-MAX_CPU, PER_KB, CEILING = 2.0, 0.04, 6.0
+MAX_CPU, PER_KB, CEILING = 2.0, 0.07, 6.0
 WRITING = 2.5                                             # times MAX_CPU, as a tree's size isn't known beforehand
 BUDGET, WINDOW = 5.0, 60                                  # per task (a request; one that goes on and on: a minute of it)
 REFUSALS = 20
@@ -44,11 +47,47 @@ def _check():
         raise _Stop
 
 
+def _collecting(phase: str, _info: dict):
+    """Python clearing up memory isn't the text's doing (all of Studio's: a second or two at once), so it doesn't count."""
+    if getattr(_now, "until", None) is None:
+        return
+    if phase == "start":
+        _now.paused = time.thread_time()
+    elif (since := getattr(_now, "paused", None)) is not None:
+        took, _now.paused = time.thread_time() - since, None
+        _now.until += took
+        _now.start += took
+
+
 _spent: "weakref.WeakKeyDictionary[asyncio.Task, list]" = weakref.WeakKeyDictionary()
+
+
+_own: contextvars.ContextVar = contextvars.ContextVar("sqlguard_account", default=None)
+
+
+@contextlib.contextmanager
+def account(accounts: dict, whose: str):
+    """For a loop over many workspaces: each gets a share of its own (kept in `accounts` while the loop runs), so SQL of one
+    can't make another's unreadable."""
+    token = _own.set(accounts.setdefault(whose, [time.monotonic(), 0.0, 0, 0, 0]))
+    try:
+        yield
+    finally:
+        _own.reset(token)
+
+
+def tired() -> bool:
+    """Is this request's share used up? Then that a text couldn't be read says nothing about the text: don't keep it."""
+    acc = _account()
+    return bool(acc) and (acc[1] >= BUDGET or acc[2] >= REFUSALS)
 
 
 def _account() -> list | None:
     """[since, seconds spent, texts refused, written, read in long texts] of the task this runs in; None outside the event loop (a thread of its own stops nobody)."""
+    if (acc := _own.get()) is not None:
+        if time.monotonic() - acc[0] > WINDOW:
+            acc[:] = [time.monotonic(), 0.0, 0, 0, 0]
+        return acc
     try:
         task = asyncio.current_task()
     except RuntimeError:
@@ -70,18 +109,18 @@ def _limited(cls, name):
             return inner(self, *a, **k)
         if name == "_parse":                              # (its tokens: about five characters each)
             kb = len(k["raw_tokens"] if "raw_tokens" in k else a[1]) * 5 / 1000
-            limit, least = MAX_CPU + PER_KB * kb, 0.02 + PER_KB * kb
+            limit, least = MAX_CPU + PER_KB * kb, 0.05 + PER_KB * kb
         else:
             limit, least = MAX_CPU * WRITING, None
         acc = _account()
         if acc:
             if acc[2] >= REFUSALS:
                 raise TooComplex
-            if least is None and acc[1] > BUDGET / 2:     # (by its size: about 13 µs per node)
-                least = 0.1 + 80e-6 * sum(1 for _ in a[0].walk())
+            if least is None and BUDGET - acc[1] < limit:     # (by its size: some 30 µs per node, ten times that on a slow or busy server)
+                least = 0.2 + 300e-6 * sum(1 for _ in a[0].walk())
             limit = min(limit, max(BUDGET - acc[1], least or 0))
-        start = time.thread_time()
-        _now.until, _now.made = start + min(limit, CEILING), acc[3] if acc else 0
+        _now.start, _now.paused = time.thread_time(), None
+        _now.until, _now.made = _now.start + min(limit, CEILING), acc[3] if acc else 0
         try:
             return inner(self, *a, **k)
         except _Stop:
@@ -91,7 +130,7 @@ def _limited(cls, name):
         finally:
             _now.until = None
             if acc:
-                acc[1] += time.thread_time() - start
+                acc[1] += time.thread_time() - _now.start
                 acc[3] = _now.made
     setattr(cls, name, call)
 
@@ -126,6 +165,7 @@ def _checked(cls, name):
 
 if not getattr(parser.Parser, "_poldrix_guard", False):    # (once, also when a test loads this module again)
     parser.Parser._poldrix_guard = True
+    gc.callbacks.append(_collecting)
     _shorter(tokens.Tokenizer, "tokenize")
     _limited(parser.Parser, "_parse")                     # (parse and parse_into)
     _checked(parser.Parser, "_advance")

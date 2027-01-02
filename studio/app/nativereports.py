@@ -1717,7 +1717,7 @@ async def chart_csv(user: User, pid: str, dash_id: int, chart_id: int,
         warn = await dlp.check_download_now(pid, res["sql"], lh, schema, sub=user.sub)
         if warn:
             from . import audit
-            audit.record(user, "download.warn", f"report:{dash_id}:chart:{chart_id}", warn)
+            audit.record(user.username, getattr(user, "sub", ""), "studio", "Downloaded unmasked private data", pid=pid, target=f"report {dash_id}", detail={"chart": chart_id, "why": warn})
     col_cfg = (chart.get("params") or {}).get("column_config") or {}
     keep_idxs = [i for i, col in enumerate(res["columns"]) if (col_cfg.get(col) or {}).get("visible") is not False]
     headers = [str((col_cfg.get(res["columns"][i]) or {}).get("label") or res["columns"][i]) for i in keep_idxs]

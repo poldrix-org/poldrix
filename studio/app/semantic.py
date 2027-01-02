@@ -111,6 +111,9 @@ def timed_refs(expr: str) -> list[tuple[str, str]]:
     return out
 
 
+LONGEST_MEASURE = 100_000                                  # characters, with the measures it names written out
+
+
 class Model:
     def __init__(self, definition: dict):
         self.d = definition
@@ -118,6 +121,7 @@ class Model:
         self.measures = {m["name"]: m for m in definition.get("measures") or []}
         self.dimensions = {x["name"]: x for x in definition.get("dimensions") or []}
         self.time = str((definition.get("time") or {}).get("date") or "")
+        self._kept: dict = {}                                  # what's worked out per measure (_once)
         self.calendar = True                                   # the date's table has one row per day (calendar(): looked up)
         self.links: dict[str, list] = {}                       # table -> [(its column, other table, other column)]: many to one
         self.inactive: dict[str, list] = {}                    # "table.column" -> [(other table, other column)]
@@ -376,20 +380,40 @@ class Model:
         if x is None:
             raise ApiError(f"There's no measure {m[:80]}.")
         rs = refs(x["expression"])
-        return [b for r in rs for b in self._base(r, (*seen, m))] if rs else [m]
+        return self._once(("base", m), lambda: list(dict.fromkeys(b for r in rs for b in self._base(r, (*seen, m))))) if rs else [m]
+
+    def _once(self, key, make):
+        """What's worked out for a measure, once: measures name each other, and one named twice at every level would double it every time."""
+        if key not in self._kept:
+            self._kept[key] = make()
+        return self._kept[key]
+
+    def length(self, m: str, how: str = "") -> int:
+        """How long a measure's SQL is, at most, with those it names written out."""
+        e = self.measures[m]["expression"]
+        if not refs(e):
+            return 2 * len(e) + len(m) + 20
+        return self._once(("length", m, how), lambda: len(e) + sum(
+            40 + self.length(r) + 2 * self.length(r, "py") if (t or how) == "yoy" else 2 + self.length(r, t or how) for r, t in timed_refs(e)))
+
+    def check_length(self, m: str) -> None:
+        if max(self.length(m), self.length(m, "yoy")) > LONGEST_MEASURE:
+            raise ApiError(f"Measure {m} is too long with the measures it's made of written out: make it of fewer, or of simpler ones.")
 
     def _bases(self, m: str, how: str = "") -> list[tuple[str, str]]:
         """(measure with a table, how over time) pairs one is made of, asked over time `how` (a reference's own time counts; growth needs both)."""
         if not refs(self.measures[m]["expression"]):
             return [(m, h) for h in (("", "py") if how == "yoy" else (how,))]
-        return [p for r, t in timed_refs(self.measures[m]["expression"]) for p in self._bases(r, t or how)]
+        return self._once(("bases", m, how), lambda: list(dict.fromkeys(
+            p for r, t in timed_refs(self.measures[m]["expression"]) for p in self._bases(r, t or how))))
 
     def over_time(self, m: str) -> bool:
         """Is a measure made of one taken over time ([revenue@ytd])? Then only a question can say which dates (not a view)."""
-        return any(t or self.over_time(r) for r, t in timed_refs(self.measures[m]["expression"]))
+        return self._once(("over", m), lambda: any(t or self.over_time(r) for r, t in timed_refs(self.measures[m]["expression"])))
 
     def _calc(self, m: str, how: str = "") -> str:
         x = self.measures[m]
+        self.check_length(m)
         if not refs(x["expression"]):
             return q(m + (f"@{how}" if how else ""))
 
@@ -546,6 +570,7 @@ def clean(d) -> dict:
     m = Model(out)
     for n in m.measures:
         m._base(n)                                             # (what it's made of is there, and not itself)
+        m.check_length(n)
     drafts = d.get("draft_measures") or []
     if not isinstance(drafts, list) or len(drafts) > MAX["measures"]:
         raise ApiError(f"At most {MAX['measures']} draft measures.")
@@ -924,6 +949,7 @@ def metric(x: dict, name: str, cols, names: dict[tuple[str, str], str]) -> str |
     if any(t for _, t in timed_refs(e)):                  # (over time: only a question says which dates)
         return None
     if refs(e):
+        m.check_length(name)
         parts = []
         for k in TOKEN.findall(e):
             if k.startswith("["):
@@ -1016,6 +1042,7 @@ def _expand_view_expr(m, fact: str, name: str) -> str:
     """Expand a measure's expression for its published base view (resolving [measure] references recursively)."""
     e = m.measures[name]["expression"]
     if refs(e):
+        m.check_length(name)
         parts = []
         for k in TOKEN.findall(e):
             if k.startswith("["):
@@ -1040,7 +1067,7 @@ def measures_of(catalog: str, schema: str, view: str) -> list[dict]:
                 return [{"name": n, "description": v["description"], "format": v.get("format") or "",
                          "expression": _expand_view_expr(m, fact, n)}
                         for n, v in m.measures.items()
-                        if set(m.measures[b]["table"] for b in m._base(n)) == {fact}
+                        if set(m.measures[b]["table"] for b in m._base(n)) == {fact} and m.length(n) <= LONGEST_MEASURE
                         and not any(m.measures[b].get("use") for b in m._base(n)) and not m.over_time(n)]
     return []
 

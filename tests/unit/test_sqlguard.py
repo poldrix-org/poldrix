@@ -121,6 +121,25 @@ def test_long_ordinary_work_in_one_task_goes(monkeypatch):
     asyncio.run(job())
 
 
+def test_clearing_up_memory_isnt_the_texts_doing(monkeypatch):
+    import gc
+    monkeypatch.setattr(sqlguard, "MAX_CPU", 0.2)
+    sql = "select " + ", ".join(f"a{i}" for i in range(300))
+    real, slow = sqlguard._check, [True]
+
+    def check():
+        if slow and getattr(sqlguard._now, "until", None) is not None:      # (one long collection while it's read)
+            slow.clear()
+            sqlguard._collecting("start", {})
+            t = time.thread_time()
+            while time.thread_time() - t < 0.6:
+                pass
+            sqlguard._collecting("stop", {})
+        real()
+    monkeypatch.setattr(sqlguard, "_check", check)
+    assert sqlglot.parse_one(sql, read="trino") and not slow and sqlguard._collecting in gc.callbacks
+
+
 def test_ordinary_sql_goes():
     deep = "select cast(x as row(a row(b array(row(c decimal(10,2), d map(varchar, array(row(e timestamp(6)))))))))"
     wide = "select " + ", ".join(f"cast(json_extract_scalar(p, '$.a{i}') as decimal(18,2)) as c{i}" for i in range(200))

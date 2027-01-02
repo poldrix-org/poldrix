@@ -1027,8 +1027,15 @@ def check_calls(pid: str, own_id: int | None, steps: list[dict]):
     if own_id and own_id in reachable(pid, steps):
         raise ApiError("These pipelines would run each other in a circle.")
 
+    known: dict[tuple[int, int], int] = {}                # (each once per depth)
+
     def depth(ids, n=0):
-        return n if not ids or n > MAX_DEPTH else max(depth(calls(have[i]["steps"]), n + 1) if i in have else n + 1 for i in ids)
+        if not ids or n > MAX_DEPTH:
+            return n
+        for i in ids:
+            if (i, n) not in known:
+                known[i, n] = depth(calls(have[i]["steps"]), n + 1) if i in have else n + 1
+        return max(known[i, n] for i in ids)
     have = reachable(pid, steps)
     if depth(calls(steps)) > MAX_DEPTH:
         raise ApiError(f"Pipelines running pipelines: at most {MAX_DEPTH} deep.")

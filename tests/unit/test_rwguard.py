@@ -166,3 +166,10 @@ def test_eventhouse_sql_refuses_outbound_for_writers_and_readers(monkeypatch):
             asyncio.run(rt.sql("p", can_write, "SELECT * FROM file_scan('parquet', 's3', 'r', 'a', 's', 's3://b/x', 'http://10.0.0.5:9000')"))
     with pytest.raises(ApiError, match="connectors"):
         asyncio.run(rt.sql("p", True, "CREATE SOURCE s (v int) WITH (connector = 's3', s3.endpoint_url = 'http://seaweed-filer:8888')"))
+
+
+@pytest.mark.parametrize("sql", ["CREATE/**/CONNECTION c WITH (type = 'kafka')", "CREATE /* /* a */ */ CONNECTION c", "CREATE FUNCTION f() RETURNS int LANGUAGE/**/python AS 'x'",
+                                 "CREATE FUNCTION f() RETURNS int USING -- x\n LINK 'http://studio:8000'", "CREATE TABLE t (a int) ENGINE/**/= iceberg",
+                                 "SELECT '/*'; CREATE /**/ CONNECTION c"])
+def test_comments_hide_nothing_that_goes_outside(sql):
+    assert rwguard.outbound(sql)

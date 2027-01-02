@@ -55,7 +55,7 @@ import logging
 import re
 import time
 
-from . import db, products as pr
+from . import db, products as pr, sqlguard
 from .services import ApiError
 
 log = logging.getLogger("studio.productdefiner")
@@ -109,6 +109,9 @@ def _rules_row(catalog: str, schema: str, table: str) -> dict | None:
 
 
 # ── one query: the product's table, with the lakehouse's views it reads put in ─────────────────────────────────────
+LONGEST = 300_000
+
+
 def inline(p: dict, sql: str, dcat: str, dsch: str, rels: dict, depth: int = 0, via_sub: bool = False, what: str = "") -> str:
     """The query with every view of the product's lakehouse it reads put in as a sub-query (their SQL as written), and every
     table named in full. rels gets what it reads in the end: {"catalog.schema.name": "table" (the lakehouse's), "product"
@@ -161,6 +164,8 @@ def inline(p: dict, sql: str, dcat: str, dsch: str, rels: dict, depth: int = 0, 
         else:
             raise Refused(f"It reads {fq} of another lakehouse directly: read it through a data product (its product_ views) instead.")
         edits.append((start, end + 1, rep))
+        if len(sql) + sum(len(x[2]) for x in edits) > LONGEST:       # (views that read each other many times, put in every time)
+            raise Refused(f"{what or 'Its view'} is too long with the views it reads put in.")
     for start, end, rep in sorted(edits, reverse=True):
         sql = sql[:start] + rep + sql[end:]
     return sql
@@ -232,6 +237,7 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
                 occ[id(src)] = {"rel": fq, "pass": {}, "distinct": set(), "used": {}, "rows": None}
                 home[id(src)] = sc
     done: set[int] = set()
+    been: set[tuple] = set()                                         # (each column of each scope once: CTEs read twice by the next would double the work)
 
     def proj(sc, name):
         sel = sc.expression
@@ -263,6 +269,9 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
                 o["used"].setdefault(col.name.lower(), where)
 
     def through_union(sc):
+        if (id(sc),) in been:
+            return
+        been.add((id(sc),))
         for b in branches(sc):
             if isinstance(b.expression, exp.Select):
                 for c in b.columns:
@@ -278,6 +287,9 @@ def lineage(sql: str, cols: dict[str, list], outputs: list[str]) -> dict:
         e = proj(sc, name)
         if e is None:
             return
+        if (k := (id(sc), name.lower(), out, distinct)) in been:
+            return
+        been.add(k)
         x = e.unalias()
         d = distinct or bool(sc.expression.args.get("distinct"))
         mine = {id(c) for c in sc.columns}
@@ -865,56 +877,63 @@ def sync_rules() -> set[str]:
         return set()
     changed: set[str] = set()
     by_product: dict[int, dict] = {}
+    shares: dict[str, list] = {}
     for r in rows:
         try:
             p = pr.get(r["product_id"])
         except ApiError:
             continue
-        if r["product_id"] not in by_product:
-            try:
-                by_product[r["product_id"]] = _model_parts(p)
-            except Exception as e:                                   # noqa: BLE001 — its rules can't be told: closed below
-                log.warning("product rules of %s on its views: %r", p["name"], e)
-                by_product[r["product_id"]] = {"*": {"rows": [{"people": ["*"], "filter": "false", "rule": "can't be worked out"}], "columns": []}}
-        lin = json.loads(r["lineage"] or "{}")
-        types = json.loads(r["types"] or "{}")
-        parts, probs, _ = restate(lin, r["catalog"], types)
-        fq = f"{r['catalog']}.{r['schema_name']}.{r['view_name']}"
-        model = by_product[r["product_id"]].get(fq) or by_product[r["product_id"]].get("*")
-        if model:                                                    # (a product rule on a column this version doesn't show: closed)
-            for x in model.get("rows") or []:
-                need = filter_columns(x.get("filter") or "")
-                if need is None or need - {k.lower() for k in types}:
-                    probs.append(f"The product's rule {x.get('rule')} filters on {', '.join(sorted(need or {'?'}))}, which this version doesn't show.")
-        if probs:
-            parts = [{"from": "Studio (its rules can't be restated: see the product's page)", "rows": [{"people": ["*"], "filter": "false"}], "columns": []}]
-            problem = "Closed (no rows for anyone the rules limit): " + " ".join(dict.fromkeys(probs))
-        else:
-            problem = None
-        cur = r["problem"] or None
-        new = problem or (None if (cur or "").startswith("Closed") else cur)
-        if new != cur:
-            db.x("update product_definer set problem=? where catalog=? and schema_name=? and view_name=?", new, r["catalog"], r["schema_name"], r["view_name"])
-        have = _rules_row(r["catalog"], r["schema_name"], r["view_name"])
-        d = {"rows": (have or {}).get("rows") or [], "columns": (have or {}).get("columns") or [], "restated": parts}
-        if model:
-            d["model"] = model
-        if not (d["rows"] or d["columns"] or d["restated"] or d.get("model")):
-            if have is not None:
-                db.x("delete from table_security where catalog=? and schema_name=? and table_name=?", r["catalog"], r["schema_name"], r["view_name"])
-                changed.add(p["project_id"])
-            continue
-        if have is not None and json.dumps(have, sort_keys=True) == json.dumps(d, sort_keys=True):
-            continue
-        db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition, types, changed_by, changed) values (?,?,?,?,?,?,?,?) "
-             "on conflict(catalog, schema_name, table_name) do update set project_id=excluded.project_id, definition=excluded.definition, "
-             "types=excluded.types, resolved=''", p["project_id"], r["catalog"], r["schema_name"], r["view_name"], json.dumps(d),
-             json.dumps(types), "studio", time.time())
-        changed.add(p["project_id"])
+        with sqlguard.account(shares, p["project_id"]):              # (a workspace's rules can't close another's products)
+            _sync(r, p, by_product, changed)
     return changed
 
 
-def _private_reaching(catalog: str, schema: str, view: str, depth: int = 0) -> dict[str, tuple[str, str]]:
+def _sync(r: dict, p: dict, by_product: dict, changed: set) -> None:
+    """sync_rules for one view."""
+    if r["product_id"] not in by_product:
+        try:
+            by_product[r["product_id"]] = _model_parts(p)
+        except Exception as e:                                   # noqa: BLE001 — its rules can't be told: closed below
+            log.warning("product rules of %s on its views: %r", p["name"], e)
+            by_product[r["product_id"]] = {"*": {"rows": [{"people": ["*"], "filter": "false", "rule": "can't be worked out"}], "columns": []}}
+    lin = json.loads(r["lineage"] or "{}")
+    types = json.loads(r["types"] or "{}")
+    parts, probs, _ = restate(lin, r["catalog"], types)
+    fq = f"{r['catalog']}.{r['schema_name']}.{r['view_name']}"
+    model = by_product[r["product_id"]].get(fq) or by_product[r["product_id"]].get("*")
+    if model:                                                    # (a product rule on a column this version doesn't show: closed)
+        for x in model.get("rows") or []:
+            need = filter_columns(x.get("filter") or "")
+            if need is None or need - {k.lower() for k in types}:
+                probs.append(f"The product's rule {x.get('rule')} filters on {', '.join(sorted(need or {'?'}))}, which this version doesn't show.")
+    if probs:
+        parts = [{"from": "Studio (its rules can't be restated: see the product's page)", "rows": [{"people": ["*"], "filter": "false"}], "columns": []}]
+        problem = "Closed (no rows for anyone the rules limit): " + " ".join(dict.fromkeys(probs))
+    else:
+        problem = None
+    cur = r["problem"] or None
+    new = problem or (None if (cur or "").startswith("Closed") else cur)
+    if new != cur:
+        db.x("update product_definer set problem=? where catalog=? and schema_name=? and view_name=?", new, r["catalog"], r["schema_name"], r["view_name"])
+    have = _rules_row(r["catalog"], r["schema_name"], r["view_name"])
+    d = {"rows": (have or {}).get("rows") or [], "columns": (have or {}).get("columns") or [], "restated": parts}
+    if model:
+        d["model"] = model
+    if not (d["rows"] or d["columns"] or d["restated"] or d.get("model")):
+        if have is not None:
+            db.x("delete from table_security where catalog=? and schema_name=? and table_name=?", r["catalog"], r["schema_name"], r["view_name"])
+            changed.add(p["project_id"])
+        return
+    if have is not None and json.dumps(have, sort_keys=True) == json.dumps(d, sort_keys=True):
+        return
+    db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition, types, changed_by, changed) values (?,?,?,?,?,?,?,?) "
+         "on conflict(catalog, schema_name, table_name) do update set project_id=excluded.project_id, definition=excluded.definition, "
+         "types=excluded.types, resolved=''", p["project_id"], r["catalog"], r["schema_name"], r["view_name"], json.dumps(d),
+         json.dumps(types), "studio", time.time())
+    changed.add(p["project_id"])
+
+
+def _private_reaching(catalog: str, schema: str, view: str, depth: int = 0, known: dict | None = None) -> dict[str, tuple[str, str]]:
     """{column of the view: (kind, the table it comes from)}: the private columns (privatedata.py) of what the view reads that
     reach its columns, as they are or computed from (an expression), down through other products' views; masks aside."""
     import sqlite3
@@ -923,11 +942,17 @@ def _private_reaching(catalog: str, schema: str, view: str, depth: int = 0) -> d
     if not r:
         return {}
     lin = r.get("lineage") or {}
+    known = {} if known is None else known                           # (each relation once per depth)
 
     def source(rel: str) -> dict[str, tuple[str, str]]:
+        if (rel, depth) not in known:
+            known[rel, depth] = look(rel)
+        return known[rel, depth]
+
+    def look(rel: str) -> dict[str, tuple[str, str]]:
         c, s, t = rel.split(".")
         if depth < 8 and record(c, s, t):                            # (another product's view: what reaches its columns)
-            return _private_reaching(c, s, t, depth + 1)
+            return _private_reaching(c, s, t, depth + 1, known)
         try:
             return {x["column_name"].lower(): (x["kind"], rel) for x in privatedata.columns_of(c, s, t)}
         except sqlite3.OperationalError:                             # (private data not set up: none found)
@@ -1019,44 +1044,46 @@ async def reconcile() -> dict:
             await ts.refresh(sorted(changed))
     except Exception as e:                                           # noqa: BLE001 — next round
         log.warning("rules of data products' views: %r", e)
+    shares: dict[str, list] = {}
     for p in _order(pr.all_products()):
         if not pr.versions(p["id"]):
             continue
-        for x in productlife.live(p["id"]):
-            try:
-                v = ps.version_of(p, x["major"], x["minor"])
-                was = ready(p, v)
-                if await ensure(p, v, look=True) and not was:
-                    out["views"] += len(v["tables"])
-            except Exception as e:                                   # noqa: BLE001 — the others go on
-                log.warning("views of %s %s: %s", p["name"], x["mm"], e)
-        for s in ps.of_product(p["id"], ("active",)):
-            if s.get("runs_as") == DEFINER:                          # (switched: what Studio knows of its views is noted again
-                names = s.get("views") or []                         #  when lost: a product built on it plans through them)
-                names = json.loads(names) if isinstance(names, str) else names
-                gone = [n.rsplit(".", 1)[-1] for n in names if not pv.is_view(s["lakehouse"], pr.view_schema(p), n.rsplit(".", 1)[-1])]
-                if gone:
-                    try:
+        with sqlguard.account(shares, p["project_id"]):
+            for x in productlife.live(p["id"]):
+                try:
+                    v = ps.version_of(p, x["major"], x["minor"])
+                    was = ready(p, v)
+                    if await ensure(p, v, look=True) and not was:
+                        out["views"] += len(v["tables"])
+                except Exception as e:                                   # noqa: BLE001 — the others go on
+                    log.warning("views of %s %s: %s", p["name"], x["mm"], e)
+            for s in ps.of_product(p["id"], ("active",)):
+                if s.get("runs_as") == DEFINER:                          # (switched: what Studio knows of its views is noted again
+                    names = s.get("views") or []                         #  when lost: a product built on it plans through them)
+                    names = json.loads(names) if isinstance(names, str) else names
+                    gone = [n.rsplit(".", 1)[-1] for n in names if not pv.is_view(s["lakehouse"], pr.view_schema(p), n.rsplit(".", 1)[-1])]
+                    if gone:
+                        try:
+                            ops = ops or await svc._ops()
+                            await ps.remember_views(p, s, gone, ops)
+                        except Exception as e:                           # noqa: BLE001 — next round
+                            log.warning("noting subscription %s's views again: %r", s["id"], e)
+                    continue
+                try:
+                    v = ps.version_of(p, s["major"], s["minor"])
+                    if ready(p, v):
                         ops = ops or await svc._ops()
-                        await ps.remember_views(p, s, gone, ops)
-                    except Exception as e:                           # noqa: BLE001 — next round
-                        log.warning("noting subscription %s's views again: %r", s["id"], e)
-                continue
-            try:
-                v = ps.version_of(p, s["major"], s["minor"])
-                if ready(p, v):
-                    ops = ops or await svc._ops()
-                    if await switch(s, p, v, ops):
-                        out["switched"] += 1
-                        log.info("subscription %s to %s switched to its views that run as the workspace", s["id"], p["name"])
-                else:
+                        if await switch(s, p, v, ops):
+                            out["switched"] += 1
+                            log.info("subscription %s to %s switched to its views that run as the workspace", s["id"], p["name"])
+                    else:
+                        out["problems"] += 1
+                        log.warning("LOUD: subscription %s to %s %s still reads the tables underneath (shared whole): its views can't run "
+                                    "as the workspace yet: %s", s["id"], p["name"], s["version"], "; ".join(x["problem"] for x in problems(p)) or "not made yet")
+                except Exception as e:                                   # noqa: BLE001
                     out["problems"] += 1
-                    log.warning("LOUD: subscription %s to %s %s still reads the tables underneath (shared whole): its views can't run "
-                                "as the workspace yet: %s", s["id"], p["name"], s["version"], "; ".join(x["problem"] for x in problems(p)) or "not made yet")
-            except Exception as e:                                   # noqa: BLE001
-                out["problems"] += 1
-                log.warning("LOUD: switching subscription %s to %s failed, so it still reads the tables underneath (shared whole): %s",
-                            s["id"], p["name"], e)
+                    log.warning("LOUD: switching subscription %s to %s failed, so it still reads the tables underneath (shared whole): %s",
+                                s["id"], p["name"], e)
     try:
         ops = ops or await svc._ops()
         out["taken_back"] = await ps.sweep_shares(ops)

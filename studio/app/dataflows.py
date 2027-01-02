@@ -232,7 +232,12 @@ def measure_expression(d: dict, name: str, depth: int = 0) -> str:
         raise ApiError(f"Measure {name} works over time (@): ask it in the semantic model instead.")
     if m.get("use"):
         raise ApiError(f"Measure {name} uses an inactive relationship: ask it in the semantic model instead.")
-    return _re.sub(r"\[([a-z][a-z0-9_]*)\]", lambda x: f"({measure_expression(d, x[1], depth + 1)})", e)
+    out = ""                                               # (piece by piece: one that names another many times, and so on, stops when it's too long)
+    for i, piece in enumerate(_re.split(r"\[([a-z][a-z0-9_]*)\]", e)):
+        out += f"({measure_expression(d, piece, depth + 1)})" if i % 2 else piece
+        if len(out) > 100_000:
+            raise ApiError(f"Measure {name} is too long with the measures it's made of written out.")
+    return out
 
 
 def _split_part(text, delim, n):

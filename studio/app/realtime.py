@@ -714,17 +714,12 @@ async def sql(pid, can_write: bool, query: str, limit: int = 500):
     return res or ([], [])
 
 
-_COMMENT = re.compile(r"--[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
-_TEXT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|" + _COMMENT.pattern, re.S)
-
-
 def uses_secret(query: str) -> bool:
     """People's SQL naming one of the database's secrets (`… = secret workspace_identity`), or making, changing or dropping
     one: the secrets are owned by the login contributors' SQL runs as, so a source made with the workspace identity's
     credential would read tables past their rules and show them to every eventhouse reader (rtlake.create refuses those)."""
-    q = (query or "").lower()
-    # read three ways: as written, without comments, and without strings and comments (a '/*' or '--' in a string hides nothing)
-    return any(_names_secret(s.replace('"', "")) for s in (q, _COMMENT.sub(" ", q), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", q)))
+    from . import rwguard
+    return any(_names_secret(s) for s in rwguard.readings(query))
 
 
 def _names_secret(s: str) -> bool:

@@ -102,7 +102,7 @@ def _value(v):
     return {"true": True, "false": False}.get(s.lower(), s[:500])
 
 
-def clean(d: dict) -> dict:
+def clean(d: dict, pid: str = "") -> dict:
     if not isinstance(d, dict):
         raise ApiError("A rule is {stream, kind, conditions, …}.")
     kind = str(d.get("kind") or "change")
@@ -133,7 +133,7 @@ def clean(d: dict) -> dict:
         if fn not in FNS or op not in (">", ">=", "<", "<="):
             raise ApiError(f"Over time: {', '.join(FNS)} is above, at least, below or at most a value.")
         out.update(fn=fn, op=op, value=_num(d.get("value"), "Value", -1e15, 1e15), field="" if fn == "count" else _field(d.get("field"), "Of field"))
-    out["actions"] = alerts.clean(d.get("actions"))
+    out["actions"] = alerts.clean(d.get("actions"), pid)
     out["webhook"] = str(d.get("webhook") or "").strip()
     if out["webhook"] and (not re.match(r"^https?://[^\s]+$", out["webhook"]) or len(out["webhook"]) > 1000):
         raise ApiError("The webhook is an http(s) URL.")
@@ -380,7 +380,7 @@ async def save(user, pid: str, rid: int | None, name: str, stream: str, definiti
         raise ApiError(f"There's no eventstream called {str(stream)[:80]} in this workspace.")
     if db.q("select 1 from stream_rules where project_id=? and lower(name)=? and id<>?", pid, name.lower(), rid or 0):
         raise ApiError(f"There's a streaming alert called {name} already.")
-    d = clean(definition)
+    d = clean(definition, pid)
     if any(a["kind"] in ("pipeline", "notebook") for a in d["actions"]):
         from . import pipelines as pl
         if pl.identity(pid) is None:
@@ -437,7 +437,7 @@ async def test(pid: str, stream: str, definition: dict, n: int = 1000) -> dict:
     r = rt.info(pid)
     if r is None:
         raise ApiError("Real-time isn't enabled in this workspace.")
-    d = clean(definition)
+    d = clean(definition, pid)
     ends = (await rt.read_from(pid, stream, None, 0, 0))[1]
     got, _, _ = await rt.read_from(pid, stream, {p: max(0, o - n) for p, o in ends.items()}, n, 4_000_000)
     got.sort(key=lambda x: x[1])

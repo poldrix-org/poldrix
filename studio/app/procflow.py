@@ -24,6 +24,7 @@ from decimal import Decimal
 from .services import ApiError
 
 MAX_STATEMENTS, MAX_ROUNDS = 10_000, 1_000
+LONGEST, BOUND, KEPT, DEEPEST = 500_000, 2_000_000, 10_000_000, 50      # characters: the text, a statement with its values, all values; blocks in blocks
 VAR = re.compile(r"@([A-Za-z_]\w{0,62})")
 FLOW = re.compile(r"^\s*(IF\b|ELSE\b|ELSEIF\b|END\s+IF\b|END\s+WHILE\b|END\s*$|WHILE\b|DECLARE\s+@|SET\s+@|BREAK\s*$|CONTINUE\s*$|RETURN\s*$|BEGIN\s*$)", re.I)
 
@@ -59,63 +60,73 @@ def _outside(text: str):
         i += 1
 
 
-def _split_at(text: str, words: tuple[str, ...]) -> tuple[str, str, str] | None:
-    """text = <before> <word> <after>, the first of words at depth 0 outside quotes; None when there's none."""
-    pat = re.compile(r"\b(" + "|".join(words) + r")\b", re.I)
-    spots = {i for i, _, d in _outside(text) if d == 0}
-    for m in pat.finditer(text):
-        if m.start() in spots and (m.start() == 0 or not (text[m.start() - 1].isalnum() or text[m.start() - 1] == "_")):
-            return text[:m.start()], m[1].upper(), text[m.end():]
-    return None
+_CUTS = re.compile(r"(?<!\w)(THEN|BEGIN|DO|END|ELSE)\b", re.I)
+_IF = re.compile(r"(ELSE\s+IF|ELSEIF|IF|WHILE)\b\s*", re.I)
+_ELSE = re.compile(r"ELSE\b(\s+BEGIN\b)?\s*", re.I)
+_END = re.compile(r"END(\s+IF|\s+WHILE)?\b\s*", re.I)
+_BEGIN = re.compile(r"BEGIN\s*\Z", re.I)
+_SET = re.compile(r"(DECLARE|SET)\s+@([A-Za-z_]\w{0,62})(?:\s+[A-Za-z]+(?:\([\d, ]+\))?)?\s*(?:=\s*(.*))?\Z", re.I | re.S)
+_JUMP = re.compile(r"(BREAK|CONTINUE|RETURN)\s*\Z", re.I)
+_SPACE = re.compile(r"\s*")
+
+
+def _cuts(s: str):
+    """(where the next of these words is from a place on, outside quotes, comments and parentheses): found once for the whole text, as
+    looking again after each block would take its length squared."""
+    import bisect
+    if not _CUTS.search(s):
+        return lambda at, words: None
+    spots = {i for i, _, d in _outside(s) if d == 0}
+    hits = [(m.start(), m.end(), m[1].upper()) for m in _CUTS.finditer(s) if m.start() in spots]
+    by: dict[tuple, tuple] = {}
+
+    def after(at: int, words: tuple[str, ...]):
+        if words not in by:
+            mine = [h for h in hits if h[2] in words]
+            by[words] = ([h[0] for h in mine], mine)
+        k = bisect.bisect_left(by[words][0], at)
+        return by[words][1][k] if k < len(by[words][1]) else None
+    return after
 
 
 def tokens(statements: list[str]) -> list[tuple]:
     """The statements (split at ;) as control tokens and plain SQL."""
+    if sum(len(s or "") for s in statements) > LONGEST:
+        raise ApiError(f"Too long for a procedure with IF, WHILE or variables: {LONGEST:,} characters at most.")
     out: list[tuple] = []
     for s in statements:
-        rest = (s or "").strip()
-        while rest:
-            m = re.match(r"^(ELSE\s+IF|ELSEIF|IF|WHILE)\b\s*(.*)$", rest, re.I | re.S)
-            if m:
+        s = (s or "").strip()
+        after, at = _cuts(s), 0
+        while at < len(s):
+            if m := _IF.match(s, at):
                 kind = {"IF": "if", "WHILE": "while"}.get(m[1].upper(), "elif")
-                cut = _split_at(m[2], ("THEN", "BEGIN") if kind != "while" else ("DO", "BEGIN"))
+                cut = after(m.end(), ("THEN", "BEGIN") if kind != "while" else ("DO", "BEGIN"))
                 if cut is None:
                     raise ApiError(f"{m[1].upper()} needs {'THEN' if kind != 'while' else 'DO'} (or BEGIN) after its condition.")
-                out.append((kind, cut[0].strip(), "begin" if cut[1] == "BEGIN" else "then"))
-                rest = cut[2].strip()
-                continue
-            m = re.match(r"^ELSE\b(\s+BEGIN\b)?\s*(.*)$", rest, re.I | re.S)
-            if m:
+                out.append((kind, s[m.end():cut[0]].strip(), "begin" if cut[2] == "BEGIN" else "then"))
+                at = cut[1]
+            elif m := _ELSE.match(s, at):
                 out.append(("else", "begin" if m[1] else "then"))
-                rest = m[2].strip()
-                continue
-            m = re.match(r"^END(\s+IF|\s+WHILE)?\b\s*(.*)$", rest, re.I | re.S)
-            if m:
+                at = m.end()
+            elif m := _END.match(s, at):
                 out.append(("end",))
-                rest = m[2].strip()
-                continue
-            m = re.match(r"^BEGIN\s*$", rest, re.I)
-            if m:
-                rest = ""
-                continue
-            m = re.match(r"^(DECLARE|SET)\s+@([A-Za-z_]\w{0,62})(?:\s+[A-Za-z]+(?:\([\d, ]+\))?)?\s*(?:=\s*(.*))?$", rest, re.I | re.S)
-            if m:
+                at = m.end()
+            elif _BEGIN.match(s, at):
+                break
+            elif m := _SET.match(s, at):
                 out.append(("set", m[2], (m[3] or "NULL").strip()))
-                rest = ""
-                continue
-            m = re.match(r"^(BREAK|CONTINUE|RETURN)\s*$", rest, re.I)
-            if m:
+                break
+            elif m := _JUMP.match(s, at):
                 out.append((m[1].lower(),))
-                rest = ""
-                continue
-            # plain SQL, up to a block end that follows it on the same piece (… END ELSE …)
-            cut = _split_at(rest, ("END", "ELSE"))
-            if cut and cut[0].strip() and re.match(r"^\s*(END(\s+IF|\s+WHILE)?|ELSE)\b", cut[1] + cut[2], re.I) and not re.match(r"(?is).*\bCASE\b", cut[0]):
-                out.append(("sql", cut[0].strip()))
-                rest = (cut[1] + cut[2]).strip()
-                continue
-            out.append(("sql", rest))
-            rest = ""
+                break
+            else:                                          # plain SQL, up to a block end that follows it on the same piece (… END ELSE …)
+                cut = after(at, ("END", "ELSE"))
+                if not cut or not s[at:cut[0]].strip() or re.search(r"\bCASE\b", s[at:cut[0]], re.I):
+                    out.append(("sql", s[at:]))
+                    break
+                out.append(("sql", s[at:cut[0]].strip()))
+                at = cut[0]
+            at = _SPACE.match(s, at).end()
     return out
 
 
@@ -123,8 +134,10 @@ def tree(toks: list[tuple]) -> list:
     """Tokens as nested blocks: ("if", [(cond, block), ...], else_block), ("while", cond, block), and the rest as they are."""
     pos = 0
 
-    def block(stops: tuple[str, ...]) -> tuple[list, str]:
+    def block(stops: tuple[str, ...], deep: int = 0) -> tuple[list, str]:
         nonlocal pos
+        if deep > DEEPEST:
+            raise ApiError(f"IF and WHILE inside each other: at most {DEEPEST} deep.")
         out = []
         while pos < len(toks):
             t = toks[pos]
@@ -135,7 +148,7 @@ def tree(toks: list[tuple]) -> list:
                 # IF c THEN … [ELSEIF c THEN …] [ELSE …] END IF, or T-SQL's IF c BEGIN … END [ELSE IF c BEGIN … END] [ELSE BEGIN … END]:
                 # a BEGIN block's END closes that arm only, so an ELSE right after it goes on with the same IF
                 arms, other, style = [], [], t[2]
-                body, end = block(("elif", "else", "end"))
+                body, end = block(("elif", "else", "end"), deep + 1)
                 arms.append((t[1], body))
                 while True:
                     if end == "end" and style == "begin":
@@ -151,12 +164,12 @@ def tree(toks: list[tuple]) -> list:
                     if end == "elif":
                         cond, style = toks[pos][1], toks[pos][2]
                         pos += 1
-                        body, end = block(("elif", "else", "end"))
+                        body, end = block(("elif", "else", "end"), deep + 1)
                         arms.append((cond, body))
                         continue
                     if end == "else":
                         pos += 1
-                        other, end = block(("end",))
+                        other, end = block(("end",), deep + 1)
                         if end != "end":
                             raise ApiError("An IF has no END IF.")
                         pos += 1
@@ -164,7 +177,7 @@ def tree(toks: list[tuple]) -> list:
                     raise ApiError("An IF has no END IF.")
                 out.append(("if", arms, other))
             elif t[0] == "while":
-                body, end = block(("end",))
+                body, end = block(("end",), deep + 1)
                 if end != "end":
                     raise ApiError("A WHILE has no END WHILE.")
                 pos += 1
@@ -206,13 +219,18 @@ def literal(v) -> str:
 def bind(sql: str, values: dict) -> str:
     """The statement with each @variable (outside quotes) as a literal of its value."""
     spots = {i for i, _, _ in _outside(sql)}
-    out, last = [], 0
+    out, last, size, said = [], 0, len(sql), {}
     for m in VAR.finditer(sql):
         if m.start() not in spots:
             continue
         if m[1] not in values:
             raise ApiError(f"@{m[1]} isn't declared (DECLARE @{m[1]} = … first).")
-        out += [sql[last:m.start()], literal(values[m[1]])]
+        if m[1] not in said:
+            said[m[1]] = literal(values[m[1]])
+        size += len(said[m[1]])
+        if size > BOUND:                                   # (before it's made: a long value named a thousand times)
+            raise ApiError(f"Too long with its variables' values put in: {BOUND:,} characters at most.")
+        out += [sql[last:m.start()], said[m[1]]]
         last = m.end()
     return "".join(out) + sql[last:]
 
@@ -245,6 +263,8 @@ async def run(statements: list[str], execute) -> tuple:
                 state["last"] = await execute(bind(node[1], values))
             elif kind == "set":
                 values[node[1]] = await scalar(node[2])
+                if sum(len(v) for v in values.values() if isinstance(v, (str, bytes, bytearray))) > KEPT:
+                    raise ApiError(f"The variables hold more than {KEPT:,} characters together.")
             elif kind == "if":
                 for cond, body in node[1]:
                     if await truth(cond):

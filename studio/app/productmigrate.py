@@ -312,6 +312,8 @@ def rewrite_cell(cell_source: str, moves: Moves) -> dict:
 
 def diff(before: str, after: str) -> str:  # noqa: E302
     import difflib
+    if max(before.count("\n"), after.count("\n")) > 3000:             # (comparing lines takes their number squared)
+        return "Too long to show the difference.\n"
     # a line per line, also when the text doesn't end in a newline (a one-line query: "-old" and "+new" ran together)
     return "".join(ln + "\n" for ln in difflib.unified_diff(before.splitlines(), after.splitlines(), "before", "after", n=1, lineterm=""))
 

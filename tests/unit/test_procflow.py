@@ -86,3 +86,34 @@ def test_bound_values_cant_turn_into_comments_or_sql():
     with pytest.raises(ApiError):
         pf.bind("SELECT @x", {"x": [1, 2]})
     assert pf.tokens(["IF /* then */ @a = 1 THEN"])[0][:2] == ("if", "/* then */ @a = 1")
+
+
+def test_long_texts_are_read_once():
+    import time
+    from app import procedures
+    t = time.process_time()
+    with pytest.raises(ApiError, match="deep"):
+        procflow.tree(procflow.tokens(["IF 1=1 THEN " * 20_000]))
+    assert len(procflow.tokens(["WHILE 1=1 DO SELECT 1 END IF " * 10_000])) == 30_000
+    procedures.check_text("select " + "{{ a }}'' " * 20_000)
+    names = " ".join("{{ a%d }}" % i for i in range(18_000))
+    procedures.check_text(names)
+    assert len(procedures.placeholders(names)) == 18_000
+    assert time.process_time() - t < 6
+    with pytest.raises(ApiError, match="without quotes"):
+        procedures.check_text("select '' , 'x {{ a }}'")
+    with pytest.raises(ApiError, match="Too long"):
+        procflow.tokens(["select 1 " * 100_000])
+
+
+def test_values_put_in_are_counted_first():
+    with pytest.raises(ApiError, match="Too long"):
+        procflow.bind("select " + ",".join(["length(@a)"] * 400), {"a": "x" * 1_000_000})
+    assert procflow.bind("select @a, @a, '@a'", {"a": "it's"}) == "select 'it''s', 'it''s', '@a'"
+
+
+def test_blocks_on_one_piece():
+    assert procflow.tokens(["IF (1=1) AND 'THEN' <> '' THEN  SELECT 1 END ELSE IF x BEGIN SELECT 2 END IF"]) == [
+        ("if", "(1=1) AND 'THEN' <> ''", "then"), ("sql", "SELECT 1"), ("end",), ("elif", "x", "begin"), ("sql", "SELECT 2"), ("end",)]
+    assert procflow.tokens(["SELECT CASE WHEN a THEN 1 ELSE 2 END", "BEGIN", "set @x = 1"]) == [("sql", "SELECT CASE WHEN a THEN 1 ELSE 2 END"), ("set", "x", "1")]
+    assert procflow.tokens(["SELECT the_end, weekend FROM t END WHILE", "BREAK "]) == [("sql", "SELECT the_end, weekend FROM t"), ("end",), ("break",)]

@@ -113,8 +113,13 @@ async def run_saved_query(request: Request, pid: str, qid: int, target: str = Fo
     _, can_write = await nbstore.access(user, pid)
     form = await request.form()
     sql, limit = _editor_text(sql, form), _editor_limit(form)
+    if len(sql) > MAX_SCRIPT:
+        raise ApiError(f"A script is at most {MAX_SCRIPT:,} characters.")
     with _editor_run(user, form):
         return await _run_saved_query(request, user, pid, qid, target, sql, can_write, limit)
+
+
+MAX_SCRIPT = 5_000_000                # characters (the engine takes a million in one statement)
 
 
 async def _run_saved_query(request, user, pid, qid, target, sql, can_write, limit):

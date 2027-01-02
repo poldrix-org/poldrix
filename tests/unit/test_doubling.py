@@ -136,7 +136,7 @@ def test_long_yaml_isnt_read():
     with pytest.raises(ApiError, match="too long"):
         qualityodcs.parse("a: 1\n" * 100_000, "lh", "gold", "t")
     with pytest.raises(ApiError, match="at most"):
-        ossie.loads("a: 1\n" * 200_000)
+        ossie.loads("a: 1\n" * 500_000)
 
 
 def test_a_products_view_of_very_many_levels():

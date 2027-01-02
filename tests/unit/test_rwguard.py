@@ -225,3 +225,22 @@ def test_supersets_copy_refuses_the_same_statements():
     ns = _superset_namespace()
     for sql in ("show processlist", "select 1; kill 1", "/* x */ cancel jobs 1", "select '; kill 1'", "select 1", "show tables"):
         assert bool(ns["blocked"](sql)) == bool(rwguard.blocked(sql)), sql
+
+
+@pytest.mark.parametrize("sql", ["{}kill '1:6'", "select 1;{}kill '1:6'", "show{}processlist", "{}show databases", "describe fragment 1", "desc{}fragment 2", "explain fragment 1"])
+def test_space_hides_nothing_and_fragments_are_everybodys(sql):
+    assert rwguard.blocked(sql.replace("{}", " \n" * 3000)) == rwguard.CLUSTER
+
+
+@pytest.mark.parametrize("sql", ["create function f(a int) returns int language sql as $$ select a+1; $$", "show search_path", "show server_version", "show transaction isolation level",
+                                 "show cursors", "show subscription cursors", "show function f", "refresh table t", "describe t", "explain select 1"])
+def test_more_ordinary_statements(sql):
+    assert rwguard.blocked(sql) is None and rwguard.outbound(sql) is None
+
+
+def test_supersets_copy_reads_comments_in_comments():
+    ns = _superset_namespace()
+    for sql in ("/* /* */ */ show processlist", "/* a /* b */ c */ show databases", "show/**/jobs", "select 1; kill '1'"):
+        assert ns["blocked"](sql), sql
+    for sql in ("select show, kill from t", "select 'show jobs'||'; kill 1'", "/* x */ select a*/*b*/2 from t"):
+        assert ns["blocked"](sql) is None or "show jobs" in sql, sql

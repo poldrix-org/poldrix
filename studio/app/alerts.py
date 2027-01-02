@@ -69,7 +69,7 @@ def actions_of(step: dict) -> list[dict]:
     return [a for a in lst if isinstance(a, dict)] if isinstance(lst, list) else []
 
 
-def parameters(text) -> dict:
+def parameters(text, pid: str = "") -> dict:
     """Parameters as an object, or as lines "name = value"."""
     if isinstance(text, dict):
         out = text
@@ -87,8 +87,8 @@ def parameters(text) -> dict:
             raise ApiError(f"Parameter name {str(k)[:60]!r}: letters, digits and _.")
         if T.has_template(v):
             try:
-                bad = templatebox.names(v) - NAMES
-                templatebox.render(v, None, f"parameter {k}")
+                bad = templatebox.names(v, pid=pid) - NAMES
+                templatebox.render(v, None, f"parameter {k}", pid)
             except T.TemplateProblem as e:
                 raise ApiError(str(e))
             if bad:
@@ -96,7 +96,7 @@ def parameters(text) -> dict:
     return out
 
 
-def clean(raw) -> list[dict]:
+def clean(raw, pid: str = "") -> list[dict]:
     """The actions' shape, at most one of each kind."""
     if raw is None:
         raw = []
@@ -127,13 +127,13 @@ def clean(raw) -> list[dict]:
                 ref = other[1] if other else int(a.get("pipeline") or 0)
             except (TypeError, ValueError):
                 raise ApiError("Pick the pipeline the alert runs (in another workspace: \"<workspace id>/<pipeline id>\").")
-            out.append({"kind": kind, "pipeline": ref, **({"workspace": other[0]} if other else {}), "parameters": parameters(a.get("parameters")),
+            out.append({"kind": kind, "pipeline": ref, **({"workspace": other[0]} if other else {}), "parameters": parameters(a.get("parameters"), pid),
                         **({"name": str(a["name"])[:200]} if a.get("name") else {})})
         else:
             nb = str(a.get("notebook") or "").strip()
             if not nb.endswith(".ipynb"):
                 raise ApiError("Pick the notebook the alert runs.")
-            out.append({"kind": kind, "notebook": nb, "parameters": parameters(a.get("parameters"))})
+            out.append({"kind": kind, "notebook": nb, "parameters": parameters(a.get("parameters"), pid)})
     return out
 
 

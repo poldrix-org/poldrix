@@ -269,19 +269,19 @@ async def _endpoints(user, pid):
     return [lh["sql_endpoint"] for lh in await svc.lakehouses(user, pid) if lh.get("sql_endpoint")]
 
 
-def _alert_step(form) -> dict:
+def _alert_step(form, pid: str = "") -> dict:
     """An alert's step from its form."""
     f = lambda k: str(form.get(k) or "").strip()                           # noqa: E731
     acts = []
     if f("email"):
         acts.append({"kind": "email", "to": f("email")})
     if f("pipeline"):
-        acts.append({"kind": "pipeline", "pipeline": f("pipeline"), "parameters": alerts.parameters(f("pipeline_params"))})
+        acts.append({"kind": "pipeline", "pipeline": f("pipeline"), "parameters": alerts.parameters(f("pipeline_params"), pid)})
     if f("notebook"):
-        acts.append({"kind": "notebook", "notebook": f("notebook"), "parameters": alerts.parameters(f("notebook_params"))})
+        acts.append({"kind": "notebook", "notebook": f("notebook"), "parameters": alerts.parameters(f("notebook_params"), pid)})
     step = {"kind": "alert", "lakehouse": f("lakehouse"), "sql": f("sql").rstrip(";"), "source_url": f("webhook"), "mode": f("mode")}
     if acts:
-        step["actions"] = json.dumps(alerts.clean(acts))
+        step["actions"] = json.dumps(alerts.clean(acts, pid))
     return {k: v for k, v in step.items() if v}
 
 

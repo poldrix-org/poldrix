@@ -64,9 +64,10 @@ def learn(names):
 # What a statement may start with: RisingWave has others that aren't about a database of one's own (KILL and CANCEL JOBS stop any
 # workspace's queries, RECOVER restarts everybody's), and doesn't check whose they are.
 STARTS = frozenset("""select with values table explain describe desc analyze create drop alter insert update delete truncate comment show set
-    reset flush begin start commit rollback abort end grant revoke wait declare fetch close prepare execute deallocate discard""".split())
+    reset flush refresh begin start commit rollback abort end grant revoke wait declare fetch close discard""".split())
 SHOWS = frozenset("""tables views materialized internal sources sinks indexes index columns create schemas functions subscriptions
-    connections secrets time timezone""".split())                # (not: processlist, jobs, databases, cluster, parameters, all, …)
+    connections secrets time timezone search_path server_version transaction cursors subscription function""".split())                # (not: processlist, jobs, databases, cluster, parameters, all, …)
+_FIRST = re.compile(r"\s*([a-z_]\w*|\S)?\s*([a-z_]\w*|\S)?")      # (however much space is before or between them)
 CLUSTER = "statements about the whole eventhouse"
 
 
@@ -76,9 +77,12 @@ def started(sql: str) -> str | None:
     for d in (True, False):
         for e in (True, False):
             for part in _scan(s, d, e, texts=False).split(";"):
-                w = re.findall(r"[a-z_]\w*|\S", part[:2000])[:2]
-                if w and w[0] != "(" and w[0] not in STARTS or w[:1] == ["show"] and w[1:] and w[1] not in SHOWS \
-                        or w[:1] == ["alter"] and w[1:] and w[1] in ("system", "fragment", "worker", "compaction", "resource"):
+                first, second = _FIRST.match(part).groups()
+                if first is None or not d and first == "$":                   # (nothing; or the rest of a $$ … ; … $$, read as if it weren't one)
+                    continue
+                if first != "(" and first not in STARTS or first == "show" and second and second not in SHOWS \
+                        or first in ("describe", "desc", "explain") and second == "fragment" \
+                        or first == "alter" and second in ("system", "fragment", "worker", "compaction", "resource"):
                     return CLUSTER
     return None
 

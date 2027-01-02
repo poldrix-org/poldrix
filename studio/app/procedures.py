@@ -34,11 +34,7 @@ class Room:
 
 def placeholders(sql: str) -> list[str]:
     """The parameters a text names, in order (each once)."""
-    out: list[str] = []
-    for m in PLACEHOLDER.finditer(sql or ""):
-        if m[1] not in out:
-            out.append(m[1])
-    return out
+    return list(dict.fromkeys(m[1] for m in PLACEHOLDER.finditer(sql or "")))
 
 
 def _quoted(sql: str) -> list[tuple[int, int]]:
@@ -68,12 +64,16 @@ def _quoted(sql: str) -> list[tuple[int, int]]:
 
 def check_text(sql: str):
     sql = sql or ""
+    if len(sql) > MOST:
+        raise ApiError(f"A procedure is at most {MOST:,} characters.")
     rest = PLACEHOLDER.sub("", sql)
     if "{{" in rest or "{%" in rest:
         raise ApiError("A procedure's parameters are written {{ name }} (a name only: letters, digits, _).")
-    spans = _quoted(sql)
+    spans, k = _quoted(sql), 0
     for m in PLACEHOLDER.finditer(sql):
-        if any(a <= m.start() < b for a, b in spans):
+        while k < len(spans) and spans[k][1] <= m.start():   # (both in order)
+            k += 1
+        if k < len(spans) and spans[k][0] <= m.start():
             raise ApiError(f"Write {{{{ {m[1]} }}}} without quotes around it, and not in a comment: the value comes in as a value of its type "
                            f"(e.g. region = {{{{ {m[1]} }}}}; for LIKE: '%' || {{{{ {m[1]} }}}} || '%').")
     if placeholders(sql) and any(EXEC.match(p) for p in split_sql(sql)):

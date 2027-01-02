@@ -32,9 +32,9 @@ async def _rule_form(request) -> tuple[str, str, dict]:
     if g("email"):
         acts.append({"kind": "email", "to": g("email")})
     if g("pipeline"):
-        acts.append({"kind": "pipeline", "pipeline": g("pipeline"), "parameters": alerts.parameters(g("pipeline_params"))})
+        acts.append({"kind": "pipeline", "pipeline": g("pipeline"), "parameters": alerts.parameters(g("pipeline_params"), request.path_params["pid"])})
     if g("notebook"):
-        acts.append({"kind": "notebook", "notebook": g("notebook"), "parameters": alerts.parameters(g("notebook_params"))})
+        acts.append({"kind": "notebook", "notebook": g("notebook"), "parameters": alerts.parameters(g("notebook_params"), request.path_params["pid"])})
     conds = [{"field": str(a), "op": str(b), "value": str(c)} for a, b, c in zip(f.getlist("c_field"), f.getlist("c_op"), f.getlist("c_value")) if str(a).strip()]
     return g("name"), g("stream"), {"conditions": conds, "actions": acts, **{k: g(k) for k in ("kind", "key", "seconds", "fn", "field", "op", "value", "cooldown", "per_hour", "webhook")}}
 

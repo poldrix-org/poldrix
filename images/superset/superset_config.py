@@ -1030,9 +1030,15 @@ def blocked(sql: str) -> str | None:
     for w in words:
         if w in BLOCKED or w in _extra:
             return w
-    bare = _re.sub(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?(?:\*/|\Z)", " ", s, flags=_re.S)          # (rwguard.started, in short: charts only ask)
-    if _re.search(r"(?:^|;)\s*(?:kill|cancel|recover|alter\s+system|show\s+(?:processlist|jobs?|databases|cluster|parameters|all))\b", bare):
-        return "statements about the whole eventhouse"
+    # rwguard.started, in short (Superset has parsed the SQL: one statement, its comments moved about)
+    for bare, start in ((_re.sub(r"--[^\n]*", " ", _re.sub(r"'(?:[^']|'')*'", " ", s)), r"(?:^|;|\*/)"), (_re.sub(r"--[^\n]*", " ", s), "^")):
+        for _ in range(50):                                # (comments within comments, from the inside)
+            bare, n = _re.subn(r"/\*(?:[^*/]|\*(?!/)|/(?!\*))*\*/", " ", bare)
+            if not n:
+                break
+        if _re.search(start + r"\s*(?:kill|cancel|recover|alter\s+system)\b|\bshow\s+(?:processlist|jobs?|databases|cluster|parameters|all)\b"
+                      r"|\b(?:describe|desc|explain)\s+fragment\b", bare):
+            return "statements about the whole eventhouse"
     for m in _re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", s):
         if m.group(1) not in ALLOWED:         # (a newer RisingWave's view: closed until it's checked)
             return m.group(1)

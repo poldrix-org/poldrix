@@ -9,6 +9,8 @@ from html import escape
 from urllib.parse import quote
 from .. import aiconfig, dataroles, nbcomplete, shortcuts, config, db, lakefiles, nbstore, pipelines as pl, services as svc
 from ..auth import User, current_user
+from .. import runoutput
+from ..aside import aside
 from ..services import ApiError, Forbidden
 from .common import _file_new, _workspace, _writer, page, tpl
 
@@ -218,10 +220,7 @@ async def notebook_frame_status(request: Request, pid: str, name: str, t0: float
 async def notebook_preview(pid: str, name: str, user: User = Depends(current_user)):
     """The saved notebook, rendered read-only (shown while the server starts)."""
     await _workspace(user, pid)
-    import nbformat
-    from nbconvert import HTMLExporter
-    nb = nbformat.reads((await nbstore.for_reader(user, pid, name, (await nbstore.read(pid, name))[0])).decode(), as_version=4)
-    body, _ = HTMLExporter(template_name="lab").from_notebook_node(nb)
+    body = await aside(runoutput.plain, await nbstore.for_reader(user, pid, name, (await nbstore.read(pid, name))[0]))
     return HTMLResponse(body, headers={"Content-Security-Policy": "sandbox; default-src 'none'; "
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})
 
@@ -527,11 +526,8 @@ async def notebook_versions(request: Request, pid: str, name: str, user: User = 
 async def notebook_version_view(pid: str, name: str, vid: int, user: User = Depends(current_user)):
     """An earlier version, rendered read-only (sandboxed like run outputs)."""
     from .. import nbversions
-    import nbformat
-    from nbconvert import HTMLExporter
     await _workspace(user, pid)
-    nb = nbformat.reads((await nbstore.for_reader(user, pid, name, await nbversions.read(pid, name, vid))).decode(), as_version=4)
-    body, _ = HTMLExporter(template_name="lab").from_notebook_node(nb)
+    body = await aside(runoutput.plain, await nbstore.for_reader(user, pid, name, await nbversions.read(pid, name, vid)))
     return HTMLResponse(body, headers={"Content-Security-Policy": "sandbox; default-src 'none'; "
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})
 

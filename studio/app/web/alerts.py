@@ -17,7 +17,7 @@ async def new_alert(request: Request, pid: str, user: User = Depends(current_use
     if pl.identity(pid) is None:
         raise ApiError("Alerts run as the workspace identity: create it first (Settings).")
     form = await request.form()
-    steps = [_alert_step(form)]
+    steps = [_alert_step(form, pid)]
     await alerts.check(pid, steps)
     pipeline_id = pl.create(pid, str(form.get("name", "")).strip() or "alert", steps, str(form.get("schedule", "")).strip(), user)
     _file_new(request, pid, f"pipeline:{pipeline_id}")
@@ -47,7 +47,7 @@ async def edit_alert(request: Request, pid: str, pipeline_id: int, user: User = 
     if not pl.is_alert(p):
         raise ApiError("Not an alert.")
     form = await request.form()
-    steps = [{**{k: v for k, v in p["steps"][0].items() if k in ("name", "timeout")}, **_alert_step(form)}]
+    steps = [{**{k: v for k, v in p["steps"][0].items() if k in ("name", "timeout")}, **_alert_step(form, pid)}]
     await alerts.check(pid, steps, pipeline_id)
     pl.update(pid, pipeline_id, str(form.get("name", "")).strip() or p["name"], steps, str(form.get("schedule", "")).strip(), user=user)
     db.x("delete from alert_state where pipeline_id=?", pipeline_id)         # a changed condition starts afresh

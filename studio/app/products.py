@@ -591,6 +591,11 @@ def gaps(p: dict, raw: dict | None = None) -> list[dict]:
     ("told") and names that might be it ("suggest"): what subscribers' items need to know to move."""
     import difflib
     from . import contracts
+    left = [8_000]                                                    # (names compared, some 170 µs each: then no more suggestions)
+
+    def like(n: str, among: list[str], least: float) -> list[str]:
+        left[0] -= len(among)
+        return difflib.get_close_matches(n, among, 3, least) if left[0] >= 0 else []
     before = latest(p["id"])
     if before is None:
         return []
@@ -604,16 +609,16 @@ def gaps(p: dict, raw: dict | None = None) -> list[dict]:
         if table not in now and (target == table or target not in now):
             fresh = [t for t in now if t not in old]
             out.append({"table": table, "column": None, "told": t_ch.get(table) if "gone" in (t_ch.get(table) or {}) else None,
-                        "suggest": difflib.get_close_matches(table, fresh, 3, 0.4), "options": fresh})
+                        "suggest": like(table, fresh, 0.4), "options": fresh})
             continue
-        have = {c[0]: c[1] for c in now[target]}
+        have, had = {c[0]: c[1] for c in now[target]}, {x for x, _ in cols}
+        fresh = [c for c in have if c not in had]
         for n, typ in cols:
             if n in have:
                 continue
-            fresh = [c for c in have if c not in {x for x, _ in cols}]
             same_kind = [c for c in fresh if contracts.kind(have[c]) == contracts.kind(typ)]
             out.append({"table": table, "column": n, "told": (c_ch.get(table) or {}).get(n),
-                        "suggest": difflib.get_close_matches(n, same_kind, 3, 0.5) or difflib.get_close_matches(n, fresh, 3, 0.5),
+                        "suggest": like(n, same_kind, 0.5) or like(n, fresh, 0.5),
                         "options": same_kind + [c for c in fresh if c not in same_kind]})
     return out
 

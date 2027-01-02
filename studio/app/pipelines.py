@@ -1209,7 +1209,7 @@ def _check_alert(pid, s, steps):
     if not (s.get("lakehouse") and s.get("sql", "").strip()):
         raise ApiError("Alerts need a lakehouse and a SQL condition (fires when it returns rows).")
     from . import alerts
-    acts = alerts.clean(s.get("actions"))
+    acts = alerts.clean(s.get("actions"), pid)
     if s.get("source_url") and not re.match(r"^https?://[^\s]+$", s["source_url"]):
         raise ApiError("The alert's webhook is an http(s) URL.")
     if not s.get("source_url") and not acts:

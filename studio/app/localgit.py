@@ -73,7 +73,7 @@ def person(user) -> tuple[str, str]:
 SECRETS = [("a private key", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")), ("an access key (AWS)", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
            ("a GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})")), ("a GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}")),
            ("a Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")), ("a Poldrix token", re.compile(r"\bpoldrix_(?:pat|evt)_[A-Za-z0-9_-]{16,}")),
-           ("an API key", re.compile(r"\b(?:sk-ant-|sk-proj-|sk_live_|rk_live_)[A-Za-z0-9_-]{16,}|\bAIza[0-9A-Za-z_-]{35}\b")), ("a signed token", re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,}")),
+           ("an API key", re.compile(r"\b(?:sk-ant-|sk-proj-|sk_live_|rk_live_)[A-Za-z0-9_-]{16,}|\bAIza[0-9A-Za-z_-]{35}\b")), ("a signed token", re.compile(r"(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_]*-){0,8}?eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,}")),
            ("a storage account key", re.compile(r"AccountKey=[A-Za-z0-9+/=]{40,}")), ("a password in an address", re.compile(r"[a-z][a-z0-9+.-]{2,20}://[^\s:/@\"'{}$<]+:[^\s@/\"'{}$<*]{4,}@[\w.-]+")),
            ("a password", re.compile(r"(?i)\b(?:password|passwd|pwd|secret|api_?key|access_?token|client_?secret)\b[\"']?\s*[:=]\s*\\?[\"'](?![\"'{$<*.\\]|.{0,40}(?:\{\{|secret\(|example|changeme|your[_ -]))([^\s\"'\\]{8,})\\?[\"']"))]
 

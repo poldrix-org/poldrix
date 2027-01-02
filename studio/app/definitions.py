@@ -37,6 +37,7 @@ from .services import ApiError, Forbidden
 
 MAX_DIFF, MAX_DIFF_LINES = 300_000, 5_000
 MAX_FILE, MAX_TOTAL = 2 * 1024 * 1024, 40 * 1024 * 1024
+MOST_VALUES = 1_500_000                                    # in the pipelines brought in at once (limits.values)
 KINDS = {"notebooks": ("notebook", "Notebook"), "files": ("file", "File"), "pipelines": ("pipeline", "Pipeline"), "queries": ("query", "SQL query"),
          "libraries": ("library", "Variable library"), "models": ("semantic", "Semantic model"), "agents": ("agent", "Data agent"), "reports": ("report", "Report"),
          "functions": ("function", "User data functions"), "scorecards": ("scorecard", "Scorecard"), "tables": ("table", "Table"),
@@ -376,6 +377,56 @@ def table_differences(want: str, have: str) -> list[str]:
     return out
 
 
+_QUOTED = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*\"""")
+_TABLE_HEAD = re.compile(r"(?i)\s*create\s+table\s+(?:if\s+not\s+exists\s+)?")
+
+
+def _table_ddl(sql: str) -> list[str] | None:
+    """The name's parts when `sql` is a CREATE TABLE with its columns, as SHOW CREATE writes it, and nothing else. None: anything
+    else (AS SELECT, LIKE another table, a place for its files, a second statement)."""
+    from . import viewsec
+    m = _TABLE_HEAD.match(sql)
+    i, name = m.end() if m else 0, []
+    while m and len(name) < 3 and (p := viewsec._IDENT.match(sql, i)):
+        name.append(p[0][1:-1].replace('""', '"') if p[0].startswith('"') else p[0].lower())
+        i = p.end()
+        if sql[i:i + 1] != ".":
+            break
+        i += 1
+    rest = _QUOTED.sub(lambda q: q[0][0] * 2, sql[i:]).strip().removesuffix(";").strip()
+    if not m or not name or "--" in rest or "/*" in rest or ";" in rest or not (end := viewsec._parens(rest, 0)):
+        return None
+    if re.search(r"(?i)[(,]\s*like\b", rest[:end]):
+        return None
+    tail = re.sub(r"(?i)^\s*comment\s+(?:u&)?''", "", rest[end:]).strip()
+    if tail:
+        w = re.match(r"(?i)with\s*", tail)
+        if not w or viewsec._parens(tail, w.end()) != len(tail) or re.search(r"(?i)location", tail):
+            return None
+    return name
+
+
+def _is_its_own(kind: str, body: str, name: str):
+    """A file in tables/ makes the table or view it's named after and does nothing else: whoever brings it in (Git) runs it with their
+    own rights, and didn't write it."""
+    from . import lakeviews, viewsec
+    cat = name.partition(".")[0]
+    if kind == "materialized lake view":
+        d = re.match(r"(?i)^\s*--\s*dialect:\s*(\w+)\s*\n", body)
+        v = lakeviews.parse_create(body[d.end():] if d else body, cat, d[1] if d else "spark")
+        got = [v["catalog"], v["schema"], v["name"]]
+    elif kind == "view":
+        v = viewsec.parse(body)
+        got = v.name if v and v.security == "INVOKER" and len(svc.split_sql(svc.short(body))) == 1 else None
+    else:
+        got = _table_ddl(svc.short(body)) if kind == "table" else None
+    if not got:
+        raise ApiError("not applied: the file isn't the definition of one table or view as Studio writes it (CREATE TABLE with its columns, without "
+                       "AS, LIKE or a location; or CREATE VIEW)")
+    if len(got) != 3 or got[0] != cat or safe(".".join(got)).lower() != safe(name).lower():
+        raise ApiError(f"not applied: the file is named {name}, and it makes {'.'.join(got)}")
+
+
 async def _table_in(user, pid: str, name: str, data: bytes, ctx: dict | None = None) -> str:
     """A table, view or lake view made from its DDL if it isn't there. One that is: a view is made again when it differs
     (it holds no data); a table or lake view stays as it is (it has data), and how it differs is reported."""
@@ -389,6 +440,7 @@ async def _table_in(user, pid: str, name: str, data: bytes, ctx: dict | None = N
     body = text.split("\n", 1)[1] if text.startswith("--") else text
     if kind == "view":                           # (as its reader: whoever applies a DEFINER view would become its owner)
         body = viewsec.as_invoker(body)
+    _is_its_own(kind, body, name)
     existing = {(s["schema"], t["name"]): t["kind"] for s in await svc.explore(user, cat) for t in s["tables"]}
     if (sch, tbl) in existing:
         if shortcuts.get(cat, "table", f"{sch}.{tbl}"):
@@ -629,9 +681,11 @@ def diff(new: bytes | None, old: bytes | None, limit: int = 2000) -> list[tuple[
 # ── in ────────────────────────────────────────────────────────────────────
 def _json(path: str, data: bytes) -> dict:
     try:
-        d = json.loads(data)
+        d = json.loads(limits.light(data, 1_000_000))
+    except RecursionError:
+        raise ApiError(f"{path} is nested too deeply.") from None
     except ValueError as e:
-        raise ApiError(f"{path} isn't JSON: {e}") from None
+        raise ApiError(f"{path} isn't JSON Studio reads: {e}") from None
     if not isinstance(d, dict):
         raise ApiError(f"{path} isn't an object.")
     return d
@@ -695,12 +749,22 @@ async def apply(user, pid: str, ws_name: str, files: dict[str, bytes], remove=()
     todo["tables"] = tables_in_order(todo["tables"])
     if todo["pipelines"] and pl.identity(pid) is None:
         await pl.enable(user, pid, ws_name)
-    parsed = []
+    parsed, room = [], MOST_VALUES                         # (all are kept until the last is read: a pipeline comes after those it runs)
+
+    def steps_of(path, data):
+        d = _json(path, data)
+        steps = d.get("steps") or []
+        if len(steps) > pl.MAX_STEPS:
+            raise ApiError(f"A pipeline has at most {pl.MAX_STEPS:,} steps (one can run another).")
+        return d, _close(steps)
     for path, name, data in todo["pipelines"]:
         try:
-            d = _json(path, data)
-            parsed.append({"path": path, "name": name, "steps": _close(d.get("steps") or []), "d": d})
-        except (ApiError, AttributeError, TypeError) as e:
+            room -= limits.values(data)
+            if room < 0:
+                raise ApiError("the pipelines hold too much to bring in at once: pick fewer")
+            d, steps = await asyncio.to_thread(steps_of, path, data)
+            parsed.append({"path": path, "name": name, "steps": steps, "d": d})
+        except (ApiError, AttributeError, TypeError, ValueError, RecursionError) as e:
             done(path, str(e), False)
     for top in ORDER:
         for path, name, data in (todo[top] if top != "pipelines" else []):

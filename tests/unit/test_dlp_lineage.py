@@ -390,3 +390,9 @@ def test_why_a_chart_failed_follows_the_policy(tools):
     assert "private data policy" in run(m._why_not("p", check(), "lh.crm.people", False))
     assert "a@b" not in run(m._why_not("p", {**check(), "query": None}, "lh.crm.people", False))
     assert "nope" in run(m._why_not("p", {"error": "Column 'nope' cannot be resolved", "query": "SELECT id FROM lh.crm.people"}, "lh.crm.people", False))
+
+
+def test_a_value_is_left_out_whatever_letters_come_before():
+    from app.quality import without_values
+    assert "value-x" not in without_values("İ" * 30 + " Cannot cast 'sec' to value-x' to INT").split(" to INT")[0]
+    assert without_values("line 1: cannot cast 'a@b' to DOUBLE (x)") == "line 1: Cannot cast a value to DOUBLE (x)"

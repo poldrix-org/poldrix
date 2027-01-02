@@ -730,9 +730,9 @@ def _hours(h: float) -> str:
 
 def without_values(text: str) -> str:
     """The engine's message about a check, without the value it stumbled over: everybody in the workspace reads it."""
-    if (i := text.lower().find("cannot cast '")) >= 0:
-        j = text.lower().rfind("' to ", i)
-        text = text[:i] + "Cannot cast a value" + (text[j + 1:] if j >= 0 else ".")
+    if m := re.search(r"(?i)cannot cast '", text):
+        ends = [x.start() for x in re.finditer(r"(?i)' to ", text[m.end():])]
+        text = text[:m.start()] + "Cannot cast a value" + (text[m.end() + ends[-1] + 1:] if ends else ".")
     return re.sub(r"(?is)\b(value cannot be cast to \w+|invalid format|cannot be parsed(?: as \w+)?|invalid (?:json|date|timestamp|time)[^:]{0,40}):.*", r"\1", text)
 
 

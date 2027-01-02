@@ -109,7 +109,8 @@ def parse(sql: str) -> ViewStatement | None:
             continue
         break
     if (j := _word(sql, i, "comment")) is not None:
-        j = _string(sql, _ws(sql, j))
+        j = _ws(sql, j)
+        j = _string(sql, j + 2 if sql[j:j + 2].lower() == "u&" else j)          # (U&'…': a text with \\ codes for its letters)
         if j is None:
             return None
         i = _ws(sql, j)

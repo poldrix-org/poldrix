@@ -38,10 +38,15 @@ PARTS = 1_000_000                     # lists and objects ([ and {) in a request
 
 def light(data: bytes | str, most: int = 4_000_000) -> bytes | str:
     """JSON as it came, refused when reading it would take about 100 bytes x `most`: 32 MB of [[],[],… take a gigabyte once read."""
-    a, b, c = (b"[", b"{", b",") if isinstance(data, (bytes, bytearray)) else ("[", "{", ",")
-    if (data.count(a) + data.count(b)) * 100 + data.count(c) * 45 > most * 100:
+    if values(data) > most:
         raise ValueError("it holds too many values")
     return data
+
+
+def values(data: bytes | str) -> int:
+    """About how many hundred bytes JSON takes once read, its texts left out."""
+    a, b, c = (b"[", b"{", b",") if isinstance(data, (bytes, bytearray)) else ("[", "{", ",")
+    return data.count(a) + data.count(b) + data.count(c) * 45 // 100
 
 
 class TooLarge(Exception):

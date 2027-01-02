@@ -45,3 +45,73 @@ def test_environment_spark_settings_are_checked():
         with pytest.raises(ApiError, match=why):
             pl.spark_defaults(bad)
     assert pl.spark_defaults("") == ""
+
+
+TABLE = """-- table
+CREATE TABLE lh.s.t (
+   id bigint NOT NULL COMMENT 'it''s -- like (this); AS',
+   "like" varchar,
+   r ROW("a b" integer, c decimal(10, 2))
+)
+COMMENT 'a location; /* x */'
+WITH (
+   format = 'PARQUET',
+   partitioning = ARRAY['day(at)']
+)
+"""
+
+
+def test_a_file_in_tables_makes_only_what_it_is_named_after(monkeypatch):
+    import pytest
+    from app import lakefiles
+    from app.services import ApiError
+    ran = []
+
+    async def run_sql(user, sql, *a, **k):
+        ran.append(sql)
+        return [], []
+
+    async def explore(user, cat):
+        return []
+    monkeypatch.setattr(lakefiles, "project_of", lambda cat: "p1")
+    monkeypatch.setattr(d.svc, "run_sql", run_sql)
+    monkeypatch.setattr(d.svc, "explore", explore)
+    one = lambda text, name="lh.s.t": run(d._table_in(None, "p1", name, text.encode()))      # noqa: E731
+    assert "made" in one(TABLE) and "CREATE TABLE IF NOT EXISTS lh.s.t (" in ran[-1]
+    assert "made" in one('-- table\nCREATE TABLE lh."my-s"."T x" (\n   a integer\n)\nWITH (\n)\n', "lh.my-s.T x")
+    assert "made" in one("-- view\nCREATE VIEW lh.s.t COMMENT U&'caf\\00e9' SECURITY DEFINER AS\nSELECT ';' a FROM lh.s.b\n")
+    assert "SECURITY INVOKER" in ran[-1] and "DEFINER" not in ran[-1]
+    ran.clear()
+    for bad in ("-- table\nCREATE TABLE lh.s.t AS SELECT * FROM hr.p.pay", "-- table\nCREATE TABLE lh.s.t (a) AS SELECT * FROM hr.p.pay",
+                "-- table\nCREATE TABLE lh.s.t (a integer) WITH (format = 'ORC') AS SELECT 1", "-- table\nDROP TABLE lh.s.t",
+                "-- table\nCREATE TABLE lh.s.other (a integer)", "-- table\nCREATE TABLE hr.s.t (a integer)", "-- table\nCREATE TABLE s.t (a integer)",
+                "-- table\nCREATE TABLE lh.s.t (LIKE hr.p.pay)", "-- table\nCREATE TABLE lh.s.t (a integer, like hr.p.pay INCLUDING PROPERTIES)",
+                "-- table\nCREATE TABLE lh.s.t (a integer) WITH (location = 's3://b/hr')", "-- table\nCREATE TABLE lh.s.t (a integer); DROP TABLE hr.p.pay",
+                "-- table\nCREATE TABLE lh.s.t /* x */ (a integer)", "-- table\nCREATE VIEW lh.s.t SECURITY DEFINER AS SELECT * FROM hr.p.pay",
+                "-- view\nINSERT INTO lh.s.t SELECT * FROM hr.p.pay", "-- view\nCREATE VIEW lh.s.v AS SELECT 1", "-- view\nCREATE VIEW lh.s.t AS SELECT 1; DROP TABLE hr.p.pay",
+                "-- view\nCREATE TABLE lh.s.t (a integer)", "-- VIEW\nCREATE VIEW lh.s.t SECURITY DEFINER AS SELECT 1", "-- x\nDROP TABLE lh.s.t",
+                "DELETE FROM hr.p.pay", "", "-- materialized lake view\nDROP MATERIALIZED LAKE VIEW hr.p.v",
+                "-- materialized lake view\nCREATE MATERIALIZED LAKE VIEW hr.p.v AS SELECT 1"):
+        with pytest.raises(ApiError):
+            one(bad)
+    assert not ran
+
+
+def test_repository_files_with_very_many_values_are_refused(monkeypatch):
+    import time
+    import tracemalloc
+    made = []
+    monkeypatch.setattr(d.pl, "identity", lambda pid: {"x": 1})
+    monkeypatch.setattr(d, "_pipeline", lambda user, pid, p, schedules: made.append(p["name"]) or "made")
+    big = b'{"steps":[' + b"{}," * 2_700_000 + b"{}]}"
+    files = {f"pipelines/p{i}.json": big for i in range(3)}
+    files |= {f"pipelines/m{i}.json": b'{"steps":[],"x":[' + b"[]," * 300_000 + b"1]}" for i in range(6)}
+    files |= {"pipelines/a.json": b'{"steps":[{"name":"a","kind":"sql","sql":"SELECT 1"}]}', "pipelines/many.json": b'{"steps":[' + b"{}," * 1_500 + b"{}]}",
+              "pipelines/deep.json": b'{"steps":' + b"[" * 50_000, "pipelines/odd.json": b'{"steps":["ab"]}'}
+    tracemalloc.start()
+    t = time.process_time()
+    log = {x["path"]: x for x in run(d.apply(None, "p1", "w", dict(sorted(files.items()))))}
+    top = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert made[0] == "a" and log["pipelines/a.json"]["ok"] and top < 400e6 and time.process_time() - t < 20
+    assert not any(log[f"pipelines/{x}.json"]["ok"] for x in ("p0", "p1", "p2", "m5", "many", "deep", "odd"))

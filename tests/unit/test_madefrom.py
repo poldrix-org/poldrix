@@ -137,3 +137,13 @@ def test_a_key_lines_the_rows_up_and_the_table_s_past_helps_when_the_old_view_br
     p = asyncio.run(mf._preview(None, g, "'x'", src, key))
     assert (p["hits"], p["of"]) == (2, 3) and p["rows"][0]["same"] is False                              # (what differs first)
     assert all('"lh"' in q for q in asked)
+
+
+def test_a_suggestion_over_very_long_values_is_quick():
+    import time
+    fresh = [f"c{i}" for i in range(20)]
+    some = [("-" * (40 + i), {"old": "-" * (40 + i), **{c: "-" * (j % 7 + 1) for j, c in enumerate(fresh)}}) for i in range(3)]
+    some += [("x" * 400, {"old": "x", **{c: "y" * 176_000 for c in fresh}}) for _ in range(17)]
+    t = time.process_time()
+    mf.guess_text(some, fresh)
+    assert time.process_time() - t < 4

@@ -271,14 +271,18 @@ def _enough(hits: int, rows: int) -> bool:
     return rows > 0 and (hits == rows if rows < 5 else hits >= rows * 0.8)
 
 
+LONG = 500
+
+
 def guess_text(rows: list[tuple[str, dict[str, str | None]]], fresh: list[str]) -> dict | None:
     """{"parts", "hits"}: the columns and the text between them that give the old values, or None. fresh: columns the new version adds."""
-    rows = [(s, r) for s, r in rows if s]
+    # (a longer value isn't part of a text of at most 500: cut, it still isn't)
+    rows = [(s[:LONG + 1], {c: v and v[:LONG + 1] for c, v in r.items()}) for s, r in rows if s]
     best = None
     for words in (True, False):
         tried = set()
         for s, r in sorted(rows, key=lambda x: -sum(1 for c in fresh if x[1].get(c)))[:3]:
-            if len(s) > 500:                              # (a step per character; such a text isn't put together from columns)
+            if len(s) > LONG:                             # (a step per character; such a text isn't put together from columns)
                 continue
             for names in (fresh, list(r)):
                 vals = {c: r[c] for c in names if r.get(c) and (words or len(r[c]) > 1)}
@@ -287,7 +291,7 @@ def guess_text(rows: list[tuple[str, dict[str, str | None]]], fresh: list[str]) 
                     if k in tried:
                         continue
                     tried.add(k)
-                    hits = sum(fill(parts, x) == o for o, x in rows)
+                    hits = sum(len(o) <= LONG and fill(parts, x) == o for o, x in rows)
                     text = "".join(p["text"] for p in parts if "text" in p)
                     if not _enough(hits, len(rows)) or (len({o for o, _ in rows}) < 2):
                         continue
@@ -301,6 +305,8 @@ def guess_text(rows: list[tuple[str, dict[str, str | None]]], fresh: list[str]) 
 
 def _num(x) -> Decimal | None:
     try:
+        if len(str(x)) > LONG:
+            return None
         d = Decimal(str(x))
         return d if d.is_finite() else None
     except InvalidOperation:

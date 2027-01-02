@@ -10,6 +10,7 @@ import zipfile
 
 MEMORY = 1_200_000_000                # bytes this process may hold (the files themselves aside)
 CSV = (".csv", ".tsv", ".txt")
+MOST_COLUMNS = 10_000
 
 
 class Said(Exception):
@@ -197,17 +198,25 @@ def work(folder: str) -> dict:
                 parts.append(_to_arrow(data, name, set(job.get("text") or ())))
         if job.get("padded"):
             return {"padded": sorted(padded)}
-        name = ""
+        name = "" if len(parts) > 1 else name
         t = parts[0] if len(parts) == 1 else pa.concat_tables(parts, promote_options="permissive")
         if t.nbytes > UNPACKED:
             raise Said(f"This can't be loaded: {TOO_MUCH}.")
-        with pa.OSFile(os.path.join(folder, "table.arrow"), "wb") as out, pa.ipc.new_file(out, t.schema) as w:
+        if t.num_columns > MOST_COLUMNS:
+            raise Said(f"This can't be loaded: it has {t.num_columns:,} columns, and a table gets at most {MOST_COLUMNS:,} here.")
+        with pa.OSFile(os.path.join(folder, "table.arrow"), "wb") as out, pa.ipc.new_stream(out, t.schema) as w:      # (a stream's dictionaries may differ)
             w.write_table(t)
         return {}
     except Said as e:
         return {"problem": str(e)}
     except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError) as e:
         return {"problem": str(e), "unreadable": name or "-"}
+    except MemoryError:
+        raise
+    except UnicodeDecodeError:
+        return {"problem": "its text isn't UTF-8 (save it as UTF-8 first)", "unreadable": name or "-"}
+    except Exception as e:                                 # noqa: BLE001 — (said, or it would pass for too large)
+        return {"problem": f"{type(e).__name__}: {str(e)[:300]}", "unreadable": name or "-"}
 
 
 if __name__ == "__main__":

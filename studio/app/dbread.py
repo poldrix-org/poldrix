@@ -132,15 +132,15 @@ def read(c: dict) -> dict:
         except psycopg.Error as e:
             raise Said(f"Couldn't connect: {str(e).strip().splitlines()[0][:300]}") from None
         try:
-            cur = d.cursor()
+            class One(psycopg.Cursor):                      # (the protocol that takes one statement only; never as a prepared statement with a
+                def _execute_send(self, query, **kw):       # name: behind a pooler that name can be another's, and an earlier write runs again)
+                    super()._execute_send(query, **{**kw, "force_extended": True})
+            cur = One(d)
             try:                                            # (row by row from the server: a huge result never piles up here)
                 if reads(sql):
                     rows, truncated = capped(cur.stream(sql, params), max_rows)
                 else:                                       # (stream() is for results only: an INSERT went through and gave an error)
-                    try:
-                        cur.execute(sql, params, prepare=True)  # (the protocol that takes one statement only)
-                    except (psycopg.errors.InvalidSqlStatementName, psycopg.errors.DuplicatePreparedStatement):
-                        cur.execute(sql, params, binary=True)   # (a pooler that gives each transaction another server: it wasn't run yet)
+                    cur.execute(sql, params, prepare=False)
                     rows, truncated = capped(cur, max_rows) if cur.description else ([], False)
             except psycopg.Error as e:
                 raise Said(str(e).strip().split("\n")[0][:500]) from None

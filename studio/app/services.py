@@ -757,11 +757,20 @@ def explain(message: str, catalog: str | None = None) -> str:
     return message
 
 
+MAX_SCRIPT = 5_000_000          # characters of a script of statements
+_PLAIN_SQL = re.compile(r"[^'\";/-]*")
+
+
 def split_sql(text: str) -> list[str]:
     """A script's statements, split at semicolons outside quotes ('…', "…") and comments (--, /* */);
     statements that are only comments are dropped. Trino takes one statement, without a semicolon."""
+    if len(text) > MAX_SCRIPT:
+        raise ApiError(f"SQL is at most {MAX_SCRIPT:,} characters: load data from a file instead.")
     out, cur, i, n = [], [], 0, len(text)
     while i < n:
+        if (j := _PLAIN_SQL.match(text, i).end()) > i:
+            cur.append(text[i:j]); i = j
+            continue
         c = text[i]
         if c in ("'", '"'):                                  # quoted ('' / "" escape themselves)
             j = i + 1

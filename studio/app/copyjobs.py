@@ -135,6 +135,8 @@ def _what(src: str, t: dict, watermark: list[str], keys: list[str]) -> dict:
     where, sql = str(t.get("where") or "").strip(), str(t.get("sql") or "").strip().rstrip(";").strip()
     if sql and (cols or where):
         raise ApiError(f"{src}: either a query of its own, or columns and a filter (put them in the query).")
+    if len(sql) > 20_000 or len(where) > 20_000:
+        raise ApiError(f"{src}: its {'query' if sql else 'filter'} is at most 20,000 characters.")
     out = {}
     if cols:
         if any(not SRC.match(c) for c in cols):
@@ -152,8 +154,6 @@ def _what(src: str, t: dict, watermark: list[str], keys: list[str]) -> dict:
         out["where"] = where
     if sql:
         _one_select(src, sql, "its query")
-        if len(sql) > 20_000:
-            raise ApiError(f"{src}: its query is at most 20,000 characters.")
         out["sql"] = sql
     return out
 

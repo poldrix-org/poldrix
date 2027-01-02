@@ -2008,15 +2008,20 @@ def test_split_sql_scripts():
 
 
 def test_pipeline_sql_steps_split_like_the_editor():
-    """The pipelines' copy of split_sql (it can't import Studio) is the same code."""
+    """The pipelines' copy of split_sql (it can't import Studio) splits the same."""
     import ast
-    root = REPO
-    def src(path):
-        tree = ast.parse((root / path).read_text())
-        f = next(n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "split_sql")
-        f.body = [b for b in f.body if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]   # docstrings
-        return ast.dump(f)
-    assert src("studio/app/services.py") == src("images/pipelines/poldrix_pipelines/__init__.py")
+    import random
+    import re
+    from app import services
+    tree = ast.parse((REPO / "images/pipelines/poldrix_pipelines/__init__.py").read_text())
+    f = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "split_sql")
+    ns = {"re": re}
+    exec(compile(ast.Module([f], []), "pipelines", "exec"), ns)          # noqa: S102
+    r = random.Random(1)
+    bits = ["a", "select ", "'", '"', ";", "--", "-", "/", "*", "/*", "*/", "\n", " ", "''", "é", "1"]
+    for _ in range(20_000):
+        text = "".join(r.choice(bits) for _ in range(r.randint(0, 16)))
+        assert ns["split_sql"](text) == services.split_sql(text), text
 
 
 def test_notebook_parameters_from_the_tagged_cell():

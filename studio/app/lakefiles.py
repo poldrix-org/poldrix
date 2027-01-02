@@ -242,7 +242,7 @@ def _read(folder: str, files: list[tuple[str, str]], **job):
         raise ApiError(got["problem"])
     if "padded" in got:
         return set(got["padded"])
-    return pa.ipc.open_file(pa.memory_map(os.path.join(folder, "table.arrow"))).read_all()
+    return pa.ipc.open_stream(pa.memory_map(os.path.join(folder, "table.arrow"))).read_all()
 
 
 class Unreadable(ApiError):
@@ -306,6 +306,19 @@ def _put(path: str, data: bytes):
         f.write(data)
 
 
+async def _load_apart(user, *what):
+    global _reading
+    import shutil
+    import tempfile
+    _reading += 1
+    folder = tempfile.mkdtemp(prefix="poldrix-load-")
+    try:
+        return await _load_files(user, *what[:3], folder, *what[3:])
+    finally:
+        _reading -= 1
+        await asyncio.to_thread(shutil.rmtree, folder, True)
+
+
 async def _load_files(user, rpid, rcat, paths, folder, catalog, schema, table, mode, leading_zeros):
     """load_to_table's files, read from a folder of their own."""
     files = []
@@ -354,22 +367,15 @@ async def load_to_table(user: User, pid, catalog, path, schema, table, mode="app
         raise ApiError("folder too large to load at once (max 500 MB): use a pipeline Copy step")
     # a folder (Fabric: Load to Tables on a folder): every file in it, one table
     paths = [f["path"] for f in files] or [path]
-    global _reading
     for _ in range(600):                                   # (each may take a good part of the server's memory)
         if _reading < READS_AT_ONCE:
             break
         await asyncio.sleep(0.5)
     else:
         raise ApiError("Other files are being loaded: try again in a few minutes.")
-    _reading += 1
-    import shutil
-    import tempfile
-    folder = tempfile.mkdtemp(prefix="poldrix-load-")
-    try:
-        arrow = await _load_files(user, rpid, rcat, paths, folder, catalog, schema, table, mode, leading_zeros)
-    finally:
-        _reading -= 1
-        await asyncio.to_thread(shutil.rmtree, folder, True)
+    job = asyncio.ensure_future(_load_apart(user, rpid, rcat, paths, catalog, schema, table, mode, leading_zeros))
+    job.add_done_callback(lambda j: j.cancelled() or j.exception())
+    arrow = await asyncio.shield(job)                      # (when nobody waits any more it ends by itself, with its place and its folder)
     from . import openlineage
     openlineage.record(catalog, schema, table, "files", f"{rcat}/Files/{path.strip('/')}", "studio",
                        "Load to table", user.username, "studio")

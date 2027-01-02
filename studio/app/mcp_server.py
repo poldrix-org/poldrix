@@ -2608,9 +2608,12 @@ async def unlock_period_snapshot(lakehouse: str, schema: str, table: str, tag: s
 async def compare_period_variance(lakehouse: str, schema: str, table: str, tag: str, key_columns: list[str], measure_column: str, group_by: str = "", compare_to: str = "", limit: int = 10) -> dict:
     """'Why Did History Move?' variance diff: compare a Period Lock tag against current main (or another tag/snapshot), decomposing movement into added/backdated rows, deleted rows, attribute/territory remaps, value restatements, and schema changes. key_columns must name one row each. Counts and totals are of every difference; limit: how many examples of each kind."""
     from . import history
-    await _lh(lakehouse)
-    return await history.variance_diff(me(), lakehouse, schema, table, tag, key_columns, measure_column,
-                                       group_by=group_by, compare_to=compare_to or None, limit=limit)
+    pid = await _lh(lakehouse)
+    shown = ", ".join(history._col_ident(c) for c in dict.fromkeys([*key_columns, measure_column, *([group_by] if group_by else [])]))
+    warned = await _leaves(pid, f"SELECT {shown} FROM {'.'.join(history._col_ident(x) for x in (lakehouse, schema, table))}", lakehouse)      # (the examples' values)
+    out = await history.variance_diff(me(), lakehouse, schema, table, tag, key_columns, measure_column,
+                                      group_by=group_by, compare_to=compare_to or None, limit=limit)
+    return {**out, **({"warning": warned} if warned else {})}
 
 
 @tool("reads")
@@ -5022,7 +5025,7 @@ async def profile_query(lakehouse: str, sql: str, exact: bool = False) -> dict:
     percentage) unless exact. As you; a result with unmasked private columns follows the private data policy."""
     from . import dlp, sqltools
     pid = await _lh(lakehouse)
-    q = svc.split_sql(svc.short(sql))[0] if svc.split_sql(sql) else ""
+    q = (svc.split_sql(svc.short(sql)) or [""])[0]
     from . import results
     if not results.reads(q):
         raise ToolError("one query that reads (SELECT or WITH)")
@@ -5242,6 +5245,19 @@ async def restore_from_history(workspace: str, commit: str, paths: list[str]) ->
     What's there now stays in the history."""
     w = await _writer(workspace)
     return {"log": await localgit.restore(me(), w["project-id"], w["project-name"], commit, paths)}
+
+
+async def _sample_leaves(pid: str, check: dict, table_ref: str, live: bool):
+    """A chart's first rows, in the answer only when the private data policy lets them leave the platform (the chart is kept either way)."""
+    query = check.pop("query", None)
+    if live or not check.get("sample"):
+        return
+    catalog = table_ref.split(".")[0].strip('"')
+    try:
+        if warned := await _leaves(pid, query or "SELECT * FROM " + ".".join(f'"{x}"' for x in table_ref.replace('"', "").split(".")), catalog):
+            check["warning"] = warned
+    except ApiError as e:
+        check["sample"], check["sample_withheld"] = [], str(e)
 
 
 async def _leaves(pid: str, sql: str, catalog: str) -> str:
@@ -6131,6 +6147,7 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
             check = await nr.validate_chart_query(me(), w["project-id"], table_ref, viz_type, params)
             if check.get("error"):
                 raise ToolError(f"not added: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+            await _sample_leaves(w["project-id"], check, table_ref, live)
         else:
             check = {"rows": 0, "sample": [], "error": None}
         chart_id = nr.create_chart(r["dashboard_id"], name, viz_type, table_ref, params)
@@ -6156,6 +6173,7 @@ async def add_chart(workspace: str, report: str | int, lakehouse: str, schema: s
         if check.get("error"):         # (a chart that can't run isn't left on the report: not added, and why)
             await sc.delete("chart", chart_id)
             raise ToolError(f"not added: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+        await _sample_leaves(w["project-id"], check, f"{lakehouse}.{schema}.{table}", live)
         try:                           # next to the other charts, not a row of its own
             await sc.place_charts(r["dashboard_id"])
         except ApiError:
@@ -6186,6 +6204,7 @@ async def update_chart(workspace: str, report: str | int, chart_id: int, name: s
         check = await nr.validate_chart_query(me(), w["project-id"], cur["table_ref"], new_viz, new_params)
         if check.get("error"):
             raise ToolError(f"not updated: the chart's query failed: {rpt.chart_error(str(check['error']))}")
+        await _sample_leaves(w["project-id"], check, cur["table_ref"], cur["table_ref"].startswith(f"{rpt.LIVE}."))
     else:
         check = {"rows": 0, "sample": [], "error": None}
     updated = nr.update_chart(r["dashboard_id"], chart_id, name=name.strip() or None, viz_type=new_viz, params=new_params)

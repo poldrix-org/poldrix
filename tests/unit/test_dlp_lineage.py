@@ -351,3 +351,33 @@ def test_dataflow_previews_and_anomalies_follow_the_policy(tools, monkeypatch):
     dlp.set_level("platform", "warn", "x")
     assert "aren't masked" in run(m.preview_dataflow("Sales", spec))["warning"] and "aren't masked" in odd()["warning"]
     assert seen[-1] == "Read unmasked private data"
+
+
+def test_a_charts_first_rows_and_a_period_comparison_follow_the_policy(tools, monkeypatch):
+    from app import history
+    ran, seen = tools
+    sql = "SELECT email FROM lh.crm.people"
+    fresh = lambda: {"rows": 1, "sample": [{"email": "a@b.example.net"}], "error": None, "query": sql}     # noqa: E731
+
+    async def diff(*a, **k):
+        ran.append("diff")
+        return {"examples": []}
+    monkeypatch.setattr(history, "variance_diff", diff)
+    move = lambda: run(m.compare_period_variance("lh", "crm", "people", "q1", ["email"], "id"))             # noqa: E731
+    assert move() == {"examples": []}
+    dlp.set_level("platform", "block", "x")
+    for query in (sql, None):                                       # (None: the whole table counts)
+        c = {**fresh(), "query": query}
+        run(m._sample_leaves("p", c, "lh.crm.people", False))
+        assert c["sample"] == [] and c["rows"] == 1 and "private data policy" in c["sample_withheld"] and "query" not in c
+    c = fresh()
+    run(m._sample_leaves("p", c, "~eventhouse.public.x", True))
+    assert c["sample"] and "query" not in c
+    ran.clear()
+    with pytest.raises(Exception, match="private data policy"):
+        move()
+    assert ran == []
+    dlp.set_level("platform", "warn", "x")
+    c = fresh()
+    run(m._sample_leaves("p", c, "lh.crm.people", False))
+    assert c["sample"] and "aren't masked" in c["warning"] and "aren't masked" in move()["warning"]

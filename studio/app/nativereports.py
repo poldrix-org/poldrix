@@ -2075,4 +2075,4 @@ async def validate_chart_query(user: User, pid: str, table_ref: str, viz_type: s
         return {"rows": 0, "sample": [], "error": res["error"]}
     cols = res["columns"]
     sample = [dict(zip(cols, row)) for row in res["rows"][:5]]
-    return {"rows": res["rowcount"], "sample": sample, "error": None}
+    return {"rows": res["rowcount"], "sample": sample, "error": None, "query": res.get("sql")}

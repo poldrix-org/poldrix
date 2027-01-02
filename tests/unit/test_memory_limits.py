@@ -223,3 +223,32 @@ def test_excel_has_so_many_columns():
     from app import results
     with pytest.raises(ApiError, match="16,384"):
         results.as_xlsx([f"c{i}" for i in range(16_385)], [])
+
+
+def test_dictionaries_that_differ_and_files_in_another_encoding():
+    import io
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from app import lakefiles
+    out, t = io.BytesIO(), [pa.table({"n": pa.array(v).dictionary_encode()}) for v in ([1, 2], [3, 2, 1])]
+    with pq.ParquetWriter(out, t[0].schema) as w:
+        for x in t:
+            w.write_table(x)
+    assert lakefiles._to_arrow(out.getvalue(), "a.parquet").column("n").to_pylist() == [1, 2, 3, 2, 1]
+    with pytest.raises(ApiError, match="a.csv can't be read: its text isn't UTF-8"):
+        lakefiles._to_arrow("é,b\n1,2\n".encode("latin-1"), "a.csv", {"b"})
+    with pytest.raises(ApiError, match="10,000"):
+        lakefiles._to_arrow((",".join(f"c{i}" for i in range(10_001)) + "\n" + ",".join("1" * 10_001) + "\n").encode(), "a.csv")
+
+
+def test_long_scripts_are_refused_before_theyre_split():
+    import time
+    from app import copyjobs
+    t = time.process_time()
+    with pytest.raises(ApiError, match="5,000,000"):
+        svc.split_sql("a;" * 12_000_000)
+    for k in ("sql", "where"):
+        with pytest.raises(ApiError, match="20,000"):
+            copyjobs._what("a.b", {k: "a;" * 12_000_000}, [], [])
+    assert time.process_time() - t < 1

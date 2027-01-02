@@ -9,7 +9,7 @@ Where data leaves a workspace it's checked:
   workspace, to a subscriber: the same, for the private columns the view shows unmasked (check_product_view);
 - a query's result leaving the platform: downloaded as CSV or Excel from Studio, exported from a report or SQL Lab in
   Superset (its exports ask Studio first: api.py /internal/superset/download-check), read by an AI agent over MCP
-  (run_sql, describe_table's first rows, quality_failing_rows, preview_dataflow, find_anomalies, query_semantic_model, and their REST twins), by a data agent
+  (run_sql, describe_table's first rows, quality_failing_rows, preview_dataflow, find_anomalies, compare_period_variance, a chart's first rows, query_semantic_model, and their REST twins), by a data agent
   (agents.query: its rows go to the AI model, and over MCP ask_data_agent to the client), or by Excel through
   the OData feed (odata.py): block refuses a result that reads unmasked private columns (by name, or SELECT * from such a
   table); warn lets it through, audited. A view (SECURITY INVOKER ones too), a table shortcut or a data product's view has

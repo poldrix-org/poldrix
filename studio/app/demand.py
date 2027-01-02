@@ -29,7 +29,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
-from . import db
+from . import db, sqlguard
 from .services import ApiError
 
 log = logging.getLogger("studio.demand")
@@ -110,7 +110,8 @@ def _normal(x: exp.Expression, where) -> tuple[str, str, set[str]] | None:
 def analyse(sql: str, resolve, known=lambda fqn: set(), dialect: str = "trino") -> dict:
     """_analyse(); of SQL that's too deep to go through, the tables it names."""
     try:
-        return _analyse(sql, resolve, known, dialect)
+        with sqlguard.climbing():
+            return _analyse(sql, resolve, known, dialect)
     except (sqlglot.errors.ParseError, RecursionError):
         return _by_names(sql, resolve, empty())
 
@@ -119,7 +120,12 @@ def _analyse(sql: str, resolve, known, dialect: str) -> dict:
     """What one piece of SQL (one or more statements) reads of the source tables. resolve(parts) gives the source table
     (lakehouse.schema.table) a table reference stands for, or None; known(fqn) the source table's columns (for columns
     named without their table)."""
-    out = empty()
+    out, low = empty(), {}
+
+    def has(f: str, name: str) -> bool:                    # (does the table have this column? its columns in lower case once)
+        if f not in low:
+            low[f] = {k.lower() for k in known(f)}
+        return name in low[f]
     if not sql or not sql.strip():
         return out
     try:
@@ -143,7 +149,7 @@ def _analyse(sql: str, resolve, known, dialect: str) -> dict:
                 if col.table:
                     return srcs.get(col.table)
                 name = col.name.lower()
-                cands = {f for f in srcs.values() if name in {k.lower() for k in known(f)}}
+                cands = {f for f in srcs.values() if has(f, name)}
                 if len(cands) == 1:
                     return cands.pop()
                 if only and len(set(srcs.values())) == 1:      # (one table: its column, even when its columns aren't known)
@@ -182,7 +188,7 @@ def _analyse(sql: str, resolve, known, dialect: str) -> dict:
                 for u in using:
                     name = u.name.lower()
                     lefts = {f for a, f in srcs.items() if f != right and a != j.this.alias_or_name}
-                    fit = {f for f in lefts if name in {k.lower() for k in known(f)}} or (lefts if len(lefts) == 1 else set())
+                    fit = {f for f in lefts if has(f, name)} or (lefts if len(lefts) == 1 else set())
                     if len(fit) == 1:
                         left = fit.pop()
                         out["joins"].add(join_key(left, name, right, name))

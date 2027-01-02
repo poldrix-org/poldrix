@@ -49,12 +49,23 @@ def _qualify_table(tbl: exp.Table, default_catalog: str, default_schema: str) ->
     return f"{cat}.{sch}.{name}" if cat else f"{sch}.{name}"
 
 
+MOST_PAIRS = 200_000                  # (output, source column) pairs of one statement
+
+
+def _short(e) -> str:
+    """An expression's first 160 characters; "" when it can't be written out."""
+    try:
+        return e.sql(dialect="trino")[:160]
+    except (sqlglot.errors.SqlglotError, RecursionError):
+        return ""
+
+
 class _Reader:
     """What one statement's columns are made of, by its scopes (sqlglot's: CTEs, subqueries, unions, correlated ones)."""
 
     def __init__(self, tree, catalog: str, schema: str):
         from sqlglot.optimizer.scope import traverse_scope
-        self.catalog, self.schema = catalog, schema
+        self.catalog, self.schema, self.tree, self.found = catalog, schema, tree, 0
         self.scopes = traverse_scope(tree)
         self.of: dict[int, object] = {}                    # column node -> its innermost scope
         for sc in self.scopes:
@@ -67,6 +78,13 @@ class _Reader:
         """The columns a scope names itself (ORDER BY one of its own outputs isn't a table's column)."""
         own = set(scope.expression.named_selects) if isinstance(scope.expression, exp.Query) else set()
         return [c for c in scope.find_all(exp.Column) if not c.is_star and not (not c.table and c.name in own and isinstance(c.find_ancestor(exp.Order, exp.Select), exp.Order))]
+
+    def few(self, pairs: list) -> list:
+        """The pairs; TooComplex when all those found are too many to follow (every output made of every column)."""
+        self.found += len(pairs)
+        if self.found > MOST_PAIRS:
+            raise sqlguard.TooComplex
+        return pairs
 
     def source(self, src, name: str) -> list[tuple[str, str]]:
         """The table columns that make column `name` ("*": all) of a scope's source."""
@@ -112,9 +130,9 @@ class _Reader:
                         out.setdefault("*", []).extend(self.source(src, "*"))
                     else:
                         for k, v in self.outputs(src).items():
-                            out.setdefault(k, []).extend(v)
+                            out.setdefault(k, []).extend(self.few(v))
                 continue
-            out.setdefault(e.alias_or_name or f"col_{i + 1}", []).extend(x for c in inner.find_all(exp.Column) if not c.is_star for x in self.column(c))
+            out.setdefault(e.alias_or_name or f"col_{i + 1}", []).extend(x for c in inner.find_all(exp.Column) if not c.is_star for x in self.few(self.column(c)))
             # (each once: a CTE read twice by the next, and so on, would double the list every time)
         for k, v in out.items():
             out[k] = list(dict.fromkeys(v))
@@ -124,16 +142,14 @@ class _Reader:
         """The table columns the statement can't run without, besides what its own columns show: those in WHERE, JOIN, GROUP BY,
         HAVING, ORDER BY, and in subqueries."""
         root, out = self.scopes[-1], []
+        in_list = {id(c) for s in self.tree.find_all(exp.Select) for e in s.expressions           # (in the list of the select nearest to it)
+                   for c in e.walk(prune=lambda n: isinstance(n, exp.Select)) if isinstance(c, exp.Column)}
         shown = {x for v in self.outputs(root).values() for x in v}
         for sc in self.scopes:
             for c in self.inside(sc):
                 if self.of.get(id(c)) is not sc:
                     continue
-                at = c
-                while at.parent is not None and not isinstance(at.parent, exp.Select):
-                    at = at.parent
-                in_list = at.parent is not None and at.arg_key == "expressions"
-                out += [x for x in self.column(c) if not in_list or x not in shown]
+                out += self.few([x for x in self.column(c) if id(c) not in in_list or x not in shown])
             for j in (sc.expression.args.get("joins") or []) if isinstance(sc.expression, exp.Select) else []:
                 for u in j.args.get("using") or []:
                     out += [x for _, src in sc.selected_sources.values() for x in self.source(src, u.name)]
@@ -161,9 +177,10 @@ def _edges(sql: str, target_table: str, default_catalog: str = "", default_schem
     for i in tree.find_all(exp.Identifier):
         i.set("this", i.name.lower())                     # (names are found whatever their case, as Trino does)
     try:
-        r = _Reader(tree, (default_catalog or "").lower(), (default_schema or "dbo").lower())
-        root = r.scopes[-1]
-        outputs, needed = r.outputs(root), r.needed()
+        with sqlguard.climbing():
+            r = _Reader(tree, (default_catalog or "").lower(), (default_schema or "dbo").lower())
+            root = r.scopes[-1]
+            outputs, needed = r.outputs(root), r.needed()
     except (sqlglot.errors.SqlglotError, RecursionError) as e:   # (valid for the engine, not understood here)
         log.info("the lineage of %s can't be read: %s", dst, e)
         return None
@@ -174,10 +191,10 @@ def _edges(sql: str, target_table: str, default_catalog: str = "", default_schem
     out: dict[tuple, dict] = {}
     for col, pairs in outputs.items():
         inner = said.get(col)
+        kind, text = ("wildcard", "*") if inner is None or inner.is_star else ("direct" if isinstance(inner, exp.Column) else "derived", _short(inner))
         for t, c in pairs:
             out.setdefault((t, c, col), {"src_table": t, "src_col": c, "dst_table": dst, "dst_col": col,
-                                         "kind": "wildcard" if inner is None or inner.is_star else "direct" if isinstance(inner, exp.Column) else "derived",
-                                         "expression": "*" if inner is None or inner.is_star else inner.sql(dialect="trino")[:160]})
+                                         "kind": kind, "expression": text})
     return [*out.values(), *({"src_table": t, "src_col": c, "dst_table": dst, "dst_col": "*", "kind": "filter", "expression": ""} for t, c in needed)]
 
 

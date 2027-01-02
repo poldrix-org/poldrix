@@ -267,7 +267,10 @@ def _view_reads(d: dict, cols: set[str] | None) -> list[tuple[tuple[str, str, st
     function). A column whose lineage can't be followed counts as everything the view names (when the view takes a *, by its
     own name too)."""
     from sqlglot import exp
+    import sqlglot
     from sqlglot.lineage import lineage
+    from sqlglot.optimizer.qualify import qualify
+    from sqlglot.optimizer.scope import build_scope
     inner = read_columns(d["sql"] or "", (d.get("default_catalog") or d["catalog"]).lower(), (d.get("default_schema") or d["schema_name"]).lower())
     if inner is None:
         return None
@@ -276,11 +279,20 @@ def _view_reads(d: dict, cols: set[str] | None) -> list[tuple[tuple[str, str, st
     star = any(v is None for v in inner.values())
     outputs = {str(x[0]).lower() for x in d.get("columns") or []}
     names: set[str] = set()
+    scope = None
+    if any(not outputs or col in outputs for col in cols):
+        try:                                              # (as lineage() does itself, for each column again)
+            tree = qualify(sqlglot.parse_one(d["sql"], read="trino"), dialect="trino", validate_qualify_columns=False, identify=False)
+            scope = build_scope(tree)
+        except Exception:                                 # noqa: BLE001 — (none of them can be followed)
+            scope = None
     for col in cols:
         if outputs and col not in outputs:
             continue                                      # (a name of the query that isn't this view's)
         try:
-            n = lineage(col, d["sql"], None, dialect="trino")
+            if scope is None:
+                raise ValueError("unread")
+            n = lineage(col, tree, None, dialect="trino", scope=scope, trim_selects=False, copy=False)
             leaves = [x for x in n.walk() if not x.downstream]
         except Exception:                                 # noqa: BLE001
             leaves = None

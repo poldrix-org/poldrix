@@ -1,4 +1,5 @@
 """Query Studio: the SQL editors' helpers and the Visual view (sqltools.py, visualquery.py)."""
+import asyncio
 import contextlib
 import re
 from fastapi import APIRouter, Depends, Form, Request
@@ -103,7 +104,7 @@ async def sql_stop(pid: str, run: str = Form(...), user: User = Depends(current_
 async def sql_format(pid: str, sql: str = Form(...), target: str = Form(""), user: User = Depends(current_user)):
     from .. import sqltools
     await _workspace(user, pid)
-    return JSONResponse({"sql": sqltools.format_sql(sql, "eventhouse" if target == "eventhouse" else "trino")})
+    return JSONResponse({"sql": await asyncio.to_thread(sqltools.format_sql, sql, "eventhouse" if target == "eventhouse" else "trino")})
 
 
 @router.get("/w/{pid}/sql-schema")

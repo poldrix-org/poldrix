@@ -2624,7 +2624,7 @@ async def column_impact(target: str, max_depth: int = 10) -> dict:
     table, _ = columnlineage.parse_target(target)
     await _lh(table.split(".")[0])
     readable = {w["project-id"] for w in await svc.my_workspaces(me())}
-    return columnlineage.impact(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
+    return await asyncio.to_thread(columnlineage.impact, target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
 
 
 @tool("reads")
@@ -2634,7 +2634,7 @@ async def column_lineage(target: str, max_depth: int = 10) -> dict:
     table, _ = columnlineage.parse_target(target)
     await _lh(table.split(".")[0])
     readable = {w["project-id"] for w in await svc.my_workspaces(me())}
-    return columnlineage.lineage_of(target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
+    return await asyncio.to_thread(columnlineage.lineage_of, target, max_depth=max(1, min(int(max_depth), 20)), allowed_projects=readable)
 
 
 @tool("reads")

@@ -5,6 +5,7 @@ count rows twice), and changes the AI proposes for a request in words (shown bef
 
 A visual query reads a lakehouse table or SQL on a lakehouse (source kinds "table" and "sql"); everything runs in the
 SQL engine as the person, so their row rules and masks apply."""
+import asyncio
 import json
 import re
 
@@ -153,7 +154,7 @@ async def check(user, pid: str, spec: dict, df_id: int | None = None, dataflow: 
         if at == 0:
             return {"captions": caps, "cols": [], "sql": "", "query": "", "error": error, "error_at": 0}
         query, _, stats = await compiled(user, pid, spec, at - 1, df_id)
-    return {"captions": caps, "cols": stats["cols"], "sql": pretty(query), "query": query, "error": error, "error_at": at,
+    return {"captions": caps, "cols": stats["cols"], "sql": await asyncio.to_thread(pretty, query), "query": query, "error": error, "error_at": at,
             "names": stats["names"]}
 
 
@@ -230,18 +231,19 @@ async def from_sql(user, pid: str, target: str, sql: str, previous: dict | None)
             pass
     from . import sqltools
     text = str(sql or "").strip().rstrip(";").strip()
-    wrap = sqltools.WRAP.match(text) or _wrapped(text)
+    from .aside import aside
+    wrap = sqltools.WRAP.match(text) or await aside(_wrapped, text)           # (a long query takes seconds)
     if wrap:                                                # (filters and a sort clicked on a result: steps after the query's own)
-        out = stepsql.from_sql(wrap["inner"], lh, mapping)
-        outer = stepsql.from_sql("SELECT * FROM __result" + (f" WHERE {wrap['where']}" if wrap["where"] else "")
+        out = await aside(stepsql.from_sql, wrap["inner"], lh, mapping)
+        outer = await aside(stepsql.from_sql, "SELECT * FROM __result" + (f" WHERE {wrap['where']}" if wrap["where"] else "")
                                  + (f" ORDER BY {wrap['order']}" if wrap["order"] else ""), lh, None)
         src = outer["source"]
         if (src.get("kind") == "table" and src.get("table", "").endswith("__result")) or " ".join(str(src.get("sql") or "").split()) == "SELECT * FROM __result":
             out = {**out, "steps": out["steps"] + outer["steps"], "notes": (out.get("notes") or []) + (outer.get("notes") or [])}
         else:
-            out = stepsql.from_sql(text, lh, mapping)
+            out = await aside(stepsql.from_sql, text, lh, mapping)
     else:
-        out = stepsql.from_sql(text, lh, mapping)
+        out = await aside(stepsql.from_sql, text, lh, mapping)
     spec = {"source": out["source"], "steps": out["steps"]}
     return {"spec": clean(spec), "notes": out.get("notes") or []}
 

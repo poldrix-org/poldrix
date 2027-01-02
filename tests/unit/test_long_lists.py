@@ -108,3 +108,35 @@ def test_charts_gone_from_a_layout():
            **{f"C{i}": {"type": "CHART", "meta": {"chartId": i}} for i in range(20_000)}}
     got = reports.layout_with(pos, {7: "kept"}, "t")
     assert got["R"]["children"] == ["C7"] and "C8" not in got and reports.layout_with(got, {7: "kept"}, "t") is None
+
+
+def test_a_lake_view_over_many_tables(monkeypatch):
+    import asyncio
+    v = lakeviews.parse_create("create materialized lake view s.v as select 1 from b, a, b" + "".join(f", a{i}" for i in range(8000)), "lh")
+    assert v["deps"][:2] == [("lh", "dbo", "b"), ("lh", "dbo", "a")] and len(v["deps"]) == 8002
+
+    async def no(user, catalog):
+        raise ApiError("not yours")
+    monkeypatch.setattr(lakeviews, "_require_writer", no)
+    monkeypatch.setattr(lakeviews, "parse_create", lambda *a: pytest.fail("read before it's allowed"))
+    with pytest.raises(ApiError, match="not yours"):
+        asyncio.run(lakeviews._execute(None, "create materialized lake view s.v as select 1", "lh"))
+
+
+def test_what_a_columns_are_made_of_in_time():
+    from app import columnlineage as cl
+    got = cl.sql_column_edges("select coalesce(" + ", ".join(f"c{i}" for i in range(1000)) + ") as x from lh.s.t", "lh.s.v", "lh")
+    assert len(got) == 1000 and {e["kind"] for e in got} == {"derived"} and got[0]["expression"].startswith("COALESCE(")
+    wide = ", ".join(f"x y{i}" for i in range(1500))
+    assert cl._edges("with c as (select coalesce(" + ", ".join(f"c{i}" for i in range(1500)) + f") x from lh.s.t) select {wide} from c", "lh.s.v", "lh") is None
+    sql = "select a, (select max(b) from lh.s.u where u.k = t.k) m from lh.s.t where c > 1 order by d"
+    edges = {(e["src_table"], e["src_col"], e["dst_col"], e["kind"]) for e in cl.sql_column_edges(sql, "lh.s.v", "lh")}
+    assert ("lh.s.t", "a", "a", "direct") in edges and ("lh.s.u", "b", "m", "derived") in edges
+    assert {(t, c) for t, c, _, k in edges if k == "filter"} >= {("lh.s.t", "c"), ("lh.s.t", "d")}
+
+
+def test_a_query_that_names_a_column_often():
+    from app import demand
+    cols = {f"c{i}" for i in range(2000)}
+    got = demand.analyse("select " + ", ".join(["c1"] * 15_000) + " from lh.s.t, lh.s.u", lambda p: ".".join(p), lambda f: cols if f.endswith("t") else {"z"})
+    assert got["columns"] == {"lh.s.t": {"c1"}}

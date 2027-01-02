@@ -915,9 +915,13 @@ def _sync(r: dict, p: dict, by_product: dict, changed: set) -> None:
             by_product[r["product_id"]] = {"*": {"rows": [{"people": ["*"], "filter": "false", "rule": "can't be worked out"}], "columns": []}}
     lin = json.loads(r["lineage"] or "{}")
     types = json.loads(r["types"] or "{}")
-    parts, probs, _ = restate(lin, r["catalog"], types)
     fq = f"{r['catalog']}.{r['schema_name']}.{r['view_name']}"
     model = by_product[r["product_id"]].get(fq) or by_product[r["product_id"]].get("*")
+    try:
+        parts, probs, _ = restate(lin, r["catalog"], types)
+    except Exception as e:                                       # noqa: BLE001 — this view is closed; the others go on
+        log.warning("the rules of %s can't be restated: %r", fq, e)
+        parts, probs = [], ["Its rules can't be worked out."]
     if model:                                                    # (a product rule on a column this version doesn't show: closed)
         for x in model.get("rows") or []:
             need = filter_columns(x.get("filter") or "")

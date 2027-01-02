@@ -588,3 +588,25 @@ def test_a_view_the_identity_owns_is_replaced_in_place(env, monkeypatch):
     env["made"].clear()
     assert run(pd.ensure(p, pr.latest(p["id"])))
     assert [c for c in cat["calls"] if c[0] != "GET"] == [] and any("SECURITY DEFINER" in x for x in env["made"])
+
+
+def test_one_products_long_rules_dont_stop_anothers(env, monkeypatch):
+    """Rules that take long to go through, or fail: that view is closed at most; the others get theirs."""
+    datagov.remember_columns("sales_lh", "dbo", "big", ORDERS)
+    _product("First", tables=[{"schema": "dbo", "table": "big", "columns": ["id", "amount", "email", "region"]}])
+    _product("Second")
+    rules("big", rows=[{"people": ["*"], "filter": "+".join(["id"] * 664) + ">0"}] * 50)
+    rules("orders", columns=[{"column": "email", "mask": "redact", "except": []}], rows=[{"people": ["*"], "filter": "region = 'north'"}])
+    pd.sync_rules()
+    assert "redact" in str(_view_rules("orders__v1_0", "product_second")) and "north" in str(_view_rules("orders__v1_0", "product_second"))
+    assert "id+id" in str(_view_rules("big__v1_0", "product_first")).replace('"', "")
+    rules("orders", rows=[{"people": ["*"], "filter": "region = 'south'"}])
+    real = pd.restate
+
+    def restate(lin, own, types):
+        if "big" in str(lin):
+            raise RuntimeError("no")
+        return real(lin, own, types)
+    monkeypatch.setattr(pd, "restate", restate)
+    pd.sync_rules()
+    assert "'filter': 'false'" in str(_view_rules("big__v1_0", "product_first")) and "south" in str(_view_rules("orders__v1_0", "product_second"))

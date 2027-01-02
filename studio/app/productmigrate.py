@@ -14,6 +14,7 @@ rewritten to the new views:
 - a removed column still used stops that item: it's listed with the owner's note, for its people to change by hand.
 Edits are made in place in the text, so formatting and comments stay as they were.
 """
+import asyncio
 import io
 import json
 import re
@@ -23,6 +24,9 @@ import tokenize
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
+
+from . import sqlguard
+
 
 # ── what changed between two versions ──────────────────────────────────────────────────────────────────────────────
 # changes: {"tables": {old_table: {"to": new_table} | {"gone": note}},
@@ -128,7 +132,8 @@ def _expr_sql(sql: str, qualifier: str) -> str:
 
 def rewrite(sql: str, moves: Moves, dialect: str = "trino") -> dict:
     try:
-        return _rewrite(sql, moves, dialect)
+        with sqlguard.climbing():
+            return _rewrite(sql, moves, dialect)
     except sqlglot.errors.ParseError as e:                 # (too deep to go through)
         return _by_text(sql, moves, {"sql": sql, "changed": False, "problems": [f"{e} Change it by hand."], "notes": []})
 
@@ -143,6 +148,12 @@ def _rewrite(sql: str, moves: Moves, dialect: str = "trino") -> dict:
         trees = [t for t in sqlglot.parse(sql, read=_DIALECT["d"]) if t is not None]
     except sqlglot.errors.SqlglotError:
         return _by_text(sql, moves, out)
+    lower: dict[tuple, tuple] = {}
+
+    def low(k):                                            # (a view's columns and changes by name in lower case, worked out once)
+        if k not in lower:
+            lower[k] = ({c.lower() for c in moves.views[k]["columns"]}, {c.lower(): v for c, v in moves.views[k]["changes"].items()})
+        return lower[k]
     edits: dict[tuple[int, int], str] = {}
     shimmed: set[int] = set()
     for tree in trees:
@@ -175,7 +186,7 @@ def _rewrite(sql: str, moves: Moves, dialect: str = "trino") -> dict:
                 if col.table:
                     hit = mine.get(col.table)
                 else:
-                    cands = [a for a, (_, k) in mine.items() if col.name.lower() in {c.lower() for c in moves.views[k]["columns"]}]
+                    cands = [a for a, (_, k) in mine.items() if col.name.lower() in low(k)[0]]
                     if len(cands) == 1:
                         hit = mine[cands[0]]
                 if not hit or id(hit[0]) in shimmed:
@@ -184,7 +195,7 @@ def _rewrite(sql: str, moves: Moves, dialect: str = "trino") -> dict:
                 mv = moves.views[key]
                 if mv.get("view") is None:
                     continue
-                ch = {k.lower(): v for k, v in mv["changes"].items()}.get(col.name.lower())
+                ch = low(key)[1].get(col.name.lower())
                 if not ch:
                     continue
                 bare = col.parent is sel and col in projections
@@ -454,6 +465,7 @@ async def found(pid: str, moves: Moves, user) -> list[dict]:
                         "show_before": before if show_before is None else show_before, "show_after": after if show_after is None else show_after})
 
     for q in db.q("select * from queries where project_id=? order by name", pid):
+        await asyncio.sleep(0)                             # (others' requests in between)
         r = rewrite(q["sql"] or "", moves)
         add("query", str(q["id"]), q["name"], q["sql"] or "", r["sql"], r)
     for f in await nbstore.list_files(pid):

@@ -205,7 +205,7 @@ def parse_create(sql: str, catalog: str, dialect: str = "spark") -> dict:
         raise ApiError("Expected AS <select> after the lake view's name and constraints.")
     tree = _to_trino(mm.group(1), dialect)
     ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
-    deps = []
+    deps = {}
     for t in tree.find_all(exp.Table):
         if not t.name or (not t.db and t.name.lower() in ctes):
             continue
@@ -215,13 +215,12 @@ def parse_create(sql: str, catalog: str, dialect: str = "spark") -> dict:
             dep = (cat, dep[1], dep[2])
         # this lakehouse in another letter case (SalesLakehouse.bronze.x): name it as Trino will
         t.set("catalog", exp.to_identifier(dep[0]) if t.catalog else None)
-        if dep not in deps:
-            deps.append(dep)
+        deps[dep] = True
     for c in constraints:
         c["trino"] = _cond_to_trino(c["check"], dialect)
     return {"catalog": cat, "schema": schema, "name": name, "replace": bool(m.group("replace")),
             "if_not_exists": bool(m.group("ine")), "select": tree.sql(dialect="trino"),
-            "constraints": constraints, "deps": deps, "comment": comment, "source": sql.strip(), "dialect": _dialect(dialect)}
+            "constraints": constraints, "deps": list(deps), "comment": comment, "source": sql.strip(), "dialect": _dialect(dialect)}
 
 
 def _q(*parts):
@@ -587,7 +586,9 @@ async def _execute(user, sql: str, catalog: str | None, dialect: str = "spark") 
         catalog = resolve(m.group("name"), "")[0] if m else ""
     if not catalog:
         raise ApiError("Create lake views on a lakehouse (pick one, or name it: lakehouse.schema.view).")
-    v = parse_create(s, catalog, dialect)
+    if (m := CREATE.match(_strip_comments(s).rstrip().rstrip(";"))):   # (before its SQL is read)
+        await _require_writer(user, resolve(m.group("name"), catalog)[0])
+    v = await asyncio.to_thread(parse_create, s, catalog, dialect)
     k = (v["catalog"], v["schema"], v["name"])
     await _require_writer(user, k[0])
     old = get(*k)

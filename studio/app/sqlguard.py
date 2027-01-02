@@ -25,7 +25,7 @@ BUDGET, WINDOW = 5.0, 60                                  # per task (a request;
 REFUSALS = 20
 SHARE = 1.5                                               # seconds of one workspace in a loop over all of them
 LONGEST, LONG, LONG_TOTAL = 500_000, 50_000, 3_000_000
-MAX_CLIMB = 3_000_000                                    # steps up in trees over 100 levels deep, all of a request (some 0.4 µs each)
+MAX_CLIMB = 3_000_000                                    # steps up in trees over 100 levels deep, within one climbing() (some 0.4 µs each)
 MAX_OUT = 50_000_000                                     # (ordinary SQL of 500 KB: 3 million)
 
 
@@ -71,7 +71,7 @@ _own: contextvars.ContextVar = contextvars.ContextVar("sqlguard_account", defaul
 def account(accounts: dict, whose: str):
     """For a loop over many workspaces: each gets a share of its own (kept in `accounts` while the loop runs), so SQL of one
     can't make another's unreadable."""
-    token = _own.set(accounts.setdefault(whose, [time.monotonic(), max(0.0, BUDGET - SHARE), 0, 0, 0, 0]))
+    token = _own.set(accounts.setdefault(whose, [time.monotonic(), max(0.0, BUDGET - SHARE), 0, 0, 0]))
     try:
         yield
     finally:
@@ -85,10 +85,10 @@ def tired() -> bool:
 
 
 def _account() -> list | None:
-    """[since, seconds spent, texts refused, written, read in long texts, steps climbed] of the task this runs in; None outside the event loop (a thread of its own stops nobody)."""
+    """[since, seconds spent, texts refused, written, read in long texts] of the task this runs in; None outside the event loop (a thread of its own stops nobody)."""
     if (acc := _own.get()) is not None:
         if time.monotonic() - acc[0] > WINDOW:
-            acc[:] = [time.monotonic(), 0.0, 0, 0, 0, 0]
+            acc[:] = [time.monotonic(), 0.0, 0, 0, 0]
         return acc
     try:
         task = asyncio.current_task()
@@ -98,7 +98,7 @@ def _account() -> list | None:
         return None
     acc = _spent.get(task)
     if acc is None or time.monotonic() - acc[0] > WINDOW:
-        acc = _spent[task] = [time.monotonic(), 0.0, 0, 0, 0, 0]
+        acc = _spent[task] = [time.monotonic(), 0.0, 0, 0, 0]
     return acc
 
 
@@ -165,14 +165,29 @@ def _checked(cls, name):
     setattr(cls, name, call)
 
 
+_climbed: contextvars.ContextVar = contextvars.ContextVar("sqlguard_climbed", default=None)
+
+
+@contextlib.contextmanager
+def climbing():
+    """a + a + a … is a tree as deep as it's long, and the library climbs it from every column: in here that ends with TooComplex
+    after MAX_CLIMB steps. Only for who asks for it, and handles it: where rules are worked out, an unexpected error would be worse."""
+    token = None if _climbed.get() is not None else _climbed.set([0])
+    try:
+        yield
+    finally:
+        if token is not None:
+            _climbed.reset(token)
+
+
 def _find_ancestor(self, *types):
-    """sqlglot's own, counted: a + a + a … is a tree as deep as it's long, and the library climbs it from every column."""
+    """sqlglot's own, counted within climbing()."""
     up, n = self.parent, 0
     while up and not isinstance(up, types):
         up, n = up.parent, n + 1
-    if n > 100 and (acc := _account()):
-        acc[5] += n
-        if acc[5] > MAX_CLIMB:
+    if n > 100 and (steps := _climbed.get()) is not None:
+        steps[0] += n
+        if steps[0] > MAX_CLIMB:
             raise TooComplex
     return up
 

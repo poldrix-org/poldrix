@@ -251,3 +251,31 @@ def test_preview_quality_check_withholds_its_failing_rows(tools, monkeypatch):
     r = run(m.preview_quality_check("lh", "crm", "people", check))
     assert r["failing_rows"]["rows"] == [] and "private data policy" in r["failing_rows"]["withheld"] and r["pct"] == 90.0 and ran == []
     assert run(quality.preview(U, "p", "lh", "crm", "people", check))["failing_rows"]["rows"]      # (on screen, in Studio)
+
+
+def test_a_views_columns_are_followed_as_sqlglot_does_one_by_one():
+    import time
+
+    import sqlglot
+    from sqlglot import exp
+    from sqlglot.lineage import lineage
+    from app import dlp
+    views = ["select a.x as p, b.y + a.z as q, 1 as r, upper(s) s from lh.s.a a join lh.s.b b on a.id = b.id",
+             "with c as (select x, y * 2 as y2 from lh.s.a), d as (select * from c) select d.x p, c.y2 q, (select max(z) from lh.s.b) as r, d.y2 as s from c, d",
+             "select x as p, y as q, 'a' as r, z as s from lh.s.a union all select u, v, w, 'b' from lh.s.b",
+             "select * from (select x p, y q, z r from lh.s.a) t", "select t.*, x + 1 as q from lh.s.a t", "select row_number() over (partition by x order by y) p, count(*) q from lh.s.a group by z"]
+    for sql in views:
+        for col in ("p", "q", "r", "s"):
+            try:
+                n = lineage(col, sql, None, dialect="trino")
+                leaves = [x for x in n.walk() if not x.downstream]
+                want = {x.name.rsplit(".", 1)[-1].strip('"').lower() for x in leaves} if all(isinstance(x.expression, exp.Table) for x in leaves) else None
+            except sqlglot.errors.SqlglotError:
+                want = None
+            got = dlp._view_reads({"sql": sql, "catalog": "lh", "schema_name": "s", "columns": []}, {col})
+            if want is not None:
+                assert got and all(v == want for _, v in got), (sql, col, want, got)
+    many = "select " + ", ".join(f"t.c{i} as x{i}" for i in range(600)) + " from lh.s.t t"
+    t = time.process_time()
+    got = dlp._view_reads({"sql": many, "catalog": "lh", "schema_name": "s", "columns": [[f"x{i}", "int"] for i in range(600)]}, {f"x{i}" for i in range(600)})
+    assert got[0][1] == {f"c{i}" for i in range(600)} and time.process_time() - t < 5

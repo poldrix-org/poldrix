@@ -29,6 +29,11 @@ def test_local_ca_generate_and_verify(tmp_path: Path) -> None:
     assert "ca-certificates.crt" in trust_names
     assert "local-ca.key" not in trust_names and "privkey.pem" not in trust_names
 
+    # 3. Python 3.13's default check accepts it (it wants the authority's key identifier)
+    import subprocess
+    r = subprocess.run(["openssl", "verify", "-x509_strict", "-CAfile", str(tmp_path / "local-ca.crt"), str(tmp_path / "fullchain.pem")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
 
 def test_render_compose_local_mode_has_zero_insecure_and_mounts_public_trust() -> None:
     env = {"TLS_MODE": "local", "DOMAIN": "198-51-100-42.sslip.io", "TLS_CERT_DIR": "/tmp/eval-ca"}

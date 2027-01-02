@@ -199,6 +199,7 @@ def generate_local_ca(
             "[v3_srv]\n"
             "basicConstraints = CA:FALSE\n"
             "keyUsage = critical,digitalSignature,keyEncipherment\n"
+            "authorityKeyIdentifier = keyid\n"                # (Python 3.13's own check wants it)
             "extendedKeyUsage = serverAuth\n"
             f"{_san_line(domain, host_ip)}\n",
             encoding="utf-8",

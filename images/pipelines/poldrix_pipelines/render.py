@@ -2,8 +2,12 @@
 sandbox user, apart from the run process. A report: the viewer's token goes with requests to the reports host only.
 An app: a one-time ticket in the address opens it as its subscriber (no token). Requests to any other host are
 blocked: what's shown can't send anything elsewhere."""
+import base64
+import hashlib
 import json
 import os
+import socket
+import ssl
 import sys
 import time
 import urllib.parse
@@ -18,6 +22,28 @@ host = urllib.parse.urlparse(job["url"]).hostname
 def done(**kw):
     print("RENDER " + json.dumps(kw), flush=True)
     sys.exit(0)
+
+
+LOCAL_CA = "/etc/poldrix-local-ca/ca-certificates.crt"       # (only there on an evaluation: studio/app/launcher.py)
+
+
+def own_certificate() -> list[str]:
+    """An evaluation (setup --try) has a certificate of its own authority, which Chromium doesn't know. Python checks it
+    here against that authority, for this host; Chromium then accepts the key it found, and no other unknown one."""
+    if not os.path.exists(LOCAL_CA):
+        return []
+    from cryptography import x509
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    check = ssl.create_default_context(cafile=LOCAL_CA)
+    check.verify_flags &= ~ssl.VERIFY_X509_STRICT            # (as requests does: evaluations made before 2027.01.2 name no authority key)
+    try:
+        with socket.create_connection((os.environ.get("POLDRIX_DOMAIN", host), 443), timeout=20) as s, \
+                check.wrap_socket(s, server_hostname=host) as t:
+            cert = x509.load_der_x509_certificate(t.getpeercert(binary_form=True))
+    except OSError as e:                                     # (ssl's errors too)
+        done(error=f"{host} couldn't be reached safely: {e}"[:250])
+    key = cert.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    return ["--ignore-certificate-errors-spki-list=" + base64.b64encode(hashlib.sha256(key).digest()).decode()]
 
 
 def handle(route):
@@ -62,7 +88,8 @@ with sync_playwright() as p:
     b = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                                 # the run's network knows the edge by Studio's name; the reports host is the same edge
                                 # (no other host has an address: a redirect doesn't come past handle(), and goes on with the token)
-                                f"--host-resolver-rules=MAP {host} {os.environ.get('POLDRIX_DOMAIN', host)},MAP * ~NOTFOUND"])
+                                f"--host-resolver-rules=MAP {host} {os.environ.get('POLDRIX_DOMAIN', host)},MAP * ~NOTFOUND",
+                                *own_certificate()])
     ctx = b.new_context(viewport={"width": WIDTH, "height": 1600}, color_scheme="light", accept_downloads=False, service_workers="block")
     ctx.route("**/*", handle)
     page = ctx.new_page()

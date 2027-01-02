@@ -3,7 +3,7 @@
 Poldrix is released monthly as `YYYY.MM.N` and upgraded one release at a time with `./poldrix upgrade`
 ([docs/operate.md](docs/operate.md)), which takes a backup first and can roll back.
 
-## 2027.01.1 (not released yet): Use in Excel, wrong results and data access fixes
+## 2027.01.1 (2027-01-02): Use in Excel, wrong results and data access fixes
 
 Only fixes: no new features, and no new limits on what people run.
 

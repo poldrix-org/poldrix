@@ -210,6 +210,9 @@ async def pipeline(pid: str, pipeline_id: int, user) -> str:
         "mirror" if len(p["steps"]) == 1 and p["steps"][0]["kind"] == "mirror" else "pipeline"
     add(pid, kind, f"pipeline:{pipeline_id}", p["name"], {"rows": rows, "pipeline_id": pipeline_id}, user)
     pl.delete(pid, pipeline_id)
+    from . import approvals, runs
+    for run_id in approvals.holding(pipeline_id):             # (Studio no longer knows their pipeline: no answer would reach them)
+        runs._later(runs.cancel(run_id))
     from . import connections
     await connections.mirror_deleted(pid, p["steps"])
     return p["name"]

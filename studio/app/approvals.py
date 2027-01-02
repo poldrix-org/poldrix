@@ -270,6 +270,11 @@ def run_ended(run_id: str):
     db.x("update approvals set status='canceled', decided_at=? where run_id=? and status=? and paused=0", time.time(), run_id, OPEN)
 
 
+def holding(pipeline_id: int) -> list[str]:
+    """The pipeline's runs that wait for an answer right now (not the paused ones: those ended)."""
+    return [r["run_id"] for r in db.q("select distinct run_id from approvals where pipeline_id=? and status=? and paused=0", pipeline_id, OPEN)]
+
+
 def cancel_paused(run_id: str) -> bool:
     """Someone cancels a run that paused to wait: its question is off, nothing continues."""
     return _changed("update approvals set status=case when status=? then 'canceled' else status end, decided_at=coalesce(decided_at, ?), "

@@ -537,7 +537,7 @@ def _run_approval(context, token, step, label):
         return _answered(label, a, context)
     who = ", ".join(a["approvers"]) or "the workspace's admins and members"
     context.log.info(f"{label}: waiting for an answer from {who} (at most {hours:g} h): {a['link']}")
-    until, quiet, hold = a["deadline"] + 120, 0, time.time() + APPROVAL_HOLD
+    until, quiet, refused, hold = a["deadline"] + 120, 0, 0, time.time() + APPROVAL_HOLD
     while time.time() < until:                                    # (a hard end: Studio's deadline, and a little)
         time.sleep(10)
         if _PAUSABLE and time.time() > hold:                      # (no answer yet: give the run's slot back; the answer continues it)
@@ -549,6 +549,9 @@ def _run_approval(context, token, step, label):
             hold = until                                          # (answered meanwhile: read it below, as before)
         try:
             s = _to_studio("GET", f"{STUDIO}/pipelines/runs/{context.run_id}/approvals/{a['id']}", headers=key, timeout=30)
+            refused = refused + 1 if s.status_code in (403, 404) else 0
+            if refused >= 3:                                      # (not a Studio that's away: it says no, and will go on saying so)
+                raise Failure(f"{label}: nobody can answer any more: the pipeline or its question was deleted")
             s.raise_for_status()
             s, quiet = s.json(), 0
         except (requests.RequestException, ValueError) as e:

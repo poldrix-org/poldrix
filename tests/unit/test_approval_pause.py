@@ -112,3 +112,80 @@ def test_only_a_top_level_step_pauses():
     with contextlib.suppress(Exception):
         run.go()
     assert run.state == {"approve": "success"}
+
+
+def asking(answers):
+    """_run_approval with Studio's answers to "has anybody answered?", in turn (the last one again and again)."""
+    import requests
+    src = (PKG / "__init__.py").read_text()
+    body = [n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in ("_run_approval", "_answered")]
+    clock, asked = [0.0], []
+
+    class R:
+        def __init__(self, code, body=None):
+            self.status_code, self.body, self.text = code, body or {}, ""
+
+        def json(self):
+            return self.body
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(str(self.status_code))
+
+    def studio(method, url, **k):
+        if method == "POST":
+            return R(200, {"id": 1, "status": "waiting", "approvers": [], "link": "x", "deadline": 24 * 3600})
+        asked.append(url)
+        return R(*answers[min(len(asked), len(answers)) - 1])
+    ns = {"time": types.SimpleNamespace(time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)), "requests": requests, "Failure": _Failure,
+          "_to_studio": studio, "_CONNECTION_KEY": "k", "_bearer": lambda t: {}, "STUDIO": "http://s", "APPROVAL_HOLD": 120, "_PAUSABLE": False, "_Paused": RuntimeError}
+    exec(compile(ast.Module(body=body, type_ignores=[]), "approval", "exec"), ns)
+    log = types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)
+    step = types.SimpleNamespace(value="", name="ok?", to="", subject="", body="")
+    return lambda: ns["_run_approval"](types.SimpleNamespace(run_id="r1", log=log), "t", step, "step 1"), asked
+
+
+def test_a_run_stops_asking_when_its_pipeline_is_gone():
+    """It asked on for the whole day it might wait, holding its place in the queue."""
+    go, asked = asking([(403,)])
+    with pytest.raises(_Failure, match="deleted"):
+        go()
+    assert len(asked) == 3
+
+
+def test_a_studio_that_is_away_is_waited_for():
+    yes = (200, {"status": "approved", "by": "ann"})
+    for hiccup in ([(502,)] * 30, [(403,), (403,), (502,), (403,)]):
+        go, asked = asking([*hiccup, yes])
+        assert go()["by"] == "ann" and len(asked) == len(hiccup) + 1
+
+
+def test_deleting_a_pipeline_cancels_the_runs_that_wait_for_an_answer(monkeypatch):
+    import asyncio
+    from app import approvals, connections, db, pipelines as pl, recycle, runs
+    approvals.init()
+    recycle.init()
+    db.x("delete from approvals")
+    for rid, pipeline, status, paused in (("waits", 7, "waiting", 0), ("paused", 7, "waiting", 1), ("answered", 7, "approved", 0), ("other", 8, "waiting", 0)):
+        db.x("insert into approvals (run_id, project_id, pipeline_id, step, status, paused) values (?, 'p', ?, 's', ?, ?)", rid, pipeline, status, paused)
+    canceled = []
+
+    async def cancel(run_id):
+        canceled.append(run_id)
+
+    async def nothing(*a):
+        pass
+    monkeypatch.setattr(runs, "cancel", cancel)
+    monkeypatch.setattr(pl, "get", lambda *a: {"name": "x", "steps": [], "settings": {}})
+    monkeypatch.setattr(pl, "callers", lambda *a: [])
+    monkeypatch.setattr(pl, "is_alert", lambda p: False)
+    monkeypatch.setattr(pl, "delete", lambda *a: None)
+    monkeypatch.setattr(recycle, "add", lambda *a: 1)
+    monkeypatch.setattr(connections, "mirror_deleted", nothing)
+
+    async def go():
+        await recycle.pipeline("p", 7, None)
+        await asyncio.sleep(0.01)
+    asyncio.run(go())
+    db.x("delete from approvals")
+    assert canceled == ["waits"]

@@ -377,6 +377,7 @@ async def refresh(pids=None) -> bool:
     known = {u["id"]: {"email": u.get("email") or "", "username": u.get("email") or u.get("name") or ""} for u in await svc.known_users(ops)}
     names = {f"oidc~{r['sub']}": r["username"] for r in db.q("select sub, username from sessions where username <> '' group by sub")}
     members = member_of()
+    from . import sharing
     failed = None
     for pid, rows in todo.items():
         try:
@@ -384,19 +385,19 @@ async def refresh(pids=None) -> bool:
             services = [r["sa_user_id"] for r in db.q("select sa_user_id from identities where project_id=?", pid)] + [svc.TRINO_PRINCIPAL.removeprefix("oidc~"), config.OPS_SUB]
             people = {m: {"email": known.get(m, {}).get("email", ""), "username": names.get(m) or known.get(m, {}).get("username", "")} for m in roles}
             for r in rows:
-                mine = dict(roles)
-                from . import sharing                              # people of workspaces it's shared with: viewers here (the rules hold for them)
-                for s in sharing.of_table(r["catalog"], r["schema_name"], r["table_name"]):
-                    if s["table_id"]:
-                        for m in await sharing.readers(ops, s["to_pid"]):
-                            mine.setdefault(m, "viewer")
-                for to in _view_readers(r["catalog"], r["schema_name"], r["table_name"]):   # (a product's view: its subscribers)
-                    for m in await sharing.readers(ops, to):
-                        mine.setdefault(m, "viewer")
-                ppl = {**people, **{m: {"email": known.get(m, {}).get("email", ""), "username": names.get(m) or known.get(m, {}).get("username", "")} for m in mine if m not in people}}
+                mine, ppl = dict(roles), people
                 try:
+                    for to in {**dict.fromkeys(x["to_pid"] for x in sharing.of_table(r["catalog"], r["schema_name"], r["table_name"]) if x["table_id"]),
+                               **dict.fromkeys(_view_readers(r["catalog"], r["schema_name"], r["table_name"]))}:
+                        try:                               # (people of workspaces it's shared with, or that subscribe to it: viewers here)
+                            for m in await sharing.readers(ops, to):
+                                mine.setdefault(m, "viewer")
+                        except Exception as e:             # noqa: BLE001 — (a workspace that can't be read: its people get what anyone
+                            log.warning("who reads %s.%s.%s in %s: %r", r["catalog"], r["schema_name"], r["table_name"], to, e)   # unknown gets)
+                    ppl = {**people, **{m: {"email": known.get(m, {}).get("email", ""), "username": names.get(m) or known.get(m, {}).get("username", "")}
+                                        for m in mine if m not in people}}
                     x = json.dumps(resolve(json.loads(r["definition"]), json.loads(r["types"]), mine, ppl, services, members), sort_keys=True)
-                except Exception as e:                         # noqa: BLE001 — this table: no rows for its viewers; the others go on
+                except Exception as e:                     # noqa: BLE001 — this table: no rows for its viewers; the others go on
                     log.warning("the rules of %s.%s.%s can't be worked out: %r", r["catalog"], r["schema_name"], r["table_name"], e)
                     x = json.dumps(resolve({"rows": [{"people": ["*"], "filter": "false"}], "columns": []}, {}, mine, ppl, services, members), sort_keys=True)
                 if x != r["resolved"]:

@@ -101,6 +101,8 @@ async def people(who: str, user, password, database, query: str, limit: int = 50
             "before": [], "sql": query, "limit": limit, "most": MAX_RESULT, "commit": False, "cut": dbwork.plain(query)}, 3600)
     except (dbapart.Failed, dbapart.BadLogin) as e:
         raise ApiError(rw_error(str(e)) or repr(e)) from None
+    except ApiError as e:                                  # (too large)
+        raise ApiError(str(e) if dbwork.plain(query) else f"{e} What the statement changed may be done: look before you run it again.") from None
     return (cols, rows) if cols else None
 
 

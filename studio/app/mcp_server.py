@@ -2851,10 +2851,12 @@ async def explain_quality_failure(lakehouse: str, check_id: int) -> dict:
     """Why a quality check fails: since which run, where the failures concentrate (values of the table's grouping columns,
     read as you), what writes the table (lineage) and how its sources' checks do, and what's downstream (tables, data
     products)."""
-    from . import qualityexplain
+    from . import dlp, qualityexplain
     pid = await _lh(lakehouse)
     try:
-        return await qualityexplain.explain(me(), pid, check_id)
+        async def leaving(sql, catalog):                  # (values leaving the platform: the private data policy)
+            return await dlp.check_download_now(pid, sql, catalog, svc.DEFAULT_SCHEMA, sub=me().sub)
+        return await qualityexplain.explain(me(), pid, check_id, leaving=leaving)
     except ApiError as e:
         raise ToolError(str(e)) from None
 

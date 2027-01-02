@@ -856,7 +856,9 @@ def _query(c: dict, sql: str, params, max_rows: int, seconds: int) -> dict:
            "ca": _ca_file() if c["kind"] == "mysql" and not tls_unverified(c) else ""}
     got = _there("connection", job, seconds + 15)
     if got.get("large"):
-        raise ApiError("The result is too large: select fewer columns or rows, or load it with a copy step.")
+        from .dbread import reads
+        raise ApiError("The result is too large: select fewer columns or rows, or load it with a copy step."
+                       + ("" if reads(sql) else " What the statement changed may be done: look before you run it again."))
     if "problem" in got:
         raise ApiError(got["problem"])
     return got

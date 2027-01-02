@@ -279,3 +279,37 @@ def test_a_views_columns_are_followed_as_sqlglot_does_one_by_one():
     t = time.process_time()
     got = dlp._view_reads({"sql": many, "catalog": "lh", "schema_name": "s", "columns": [[f"x{i}", "int"] for i in range(600)]}, {f"x{i}" for i in range(600)})
     assert got[0][1] == {f"c{i}" for i in range(600)} and time.process_time() - t < 5
+
+
+def test_the_values_a_check_is_sliced_by_follow_the_policy(tools, monkeypatch):
+    from app import qualityexplain
+
+    async def validate(user, pid, catalog, schema, table, checks):
+        return {"id": "integer", "email": "varchar"}
+
+    async def measure(*a):
+        return {"ok": True, "pct": 100.0, "text": "all", "slices": [{"slice": "a@b.example.net", "in_scope": 1, "pct": 100.0}]}
+
+    async def segments(user, c, types):
+        return [{"column": "email", "value": "a@b.example.net", "share_bad": 90.0, "share_all": 1.0, "pct": 5.0}]
+    monkeypatch.setattr(quality, "validate", validate)
+    monkeypatch.setattr(quality, "measure_one", measure)
+    check = {"kind": "not_null", "columns": ["id"], "slice": "email"}
+    assert run(m.preview_quality_check("lh", "crm", "people", check))["slices"]
+    t = db.x("insert into quality_tables (project_id, catalog, schema_name, table_name) values (?,?,?,?)", "p", "lh", "crm", "people")
+    cid = db.x("insert into quality_checks (table_id, kind, columns, params, severity) values (?,?,?,?,?)", t, "not_null", json.dumps(["id"]), "{}", "warn")
+    monkeypatch.setattr(qualityexplain, "segments", segments)
+
+    async def none(*a):
+        return []
+    monkeypatch.setattr(svc, "my_workspaces", none)
+    monkeypatch.setattr(qualityexplain, "_downstream", none)
+    try:
+        assert "a@b" in json.dumps(run(m.explain_quality_failure("lh", cid)), default=str)
+        dlp.set_level("platform", "block", "x")
+        r = run(m.preview_quality_check("lh", "crm", "people", check))
+        assert r["slices"] == [] and "private data policy" in r["slices_withheld"] and r["found"] == "all"
+        r = run(m.explain_quality_failure("lh", cid))
+        assert r["segments"] == [] and "a@b" not in json.dumps(r, default=str) and "private data policy" in str(r["lines"])
+    finally:
+        db.x("delete from quality_checks where id=?", cid); db.x("delete from quality_tables where id=?", t)

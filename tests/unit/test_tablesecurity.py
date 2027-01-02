@@ -227,3 +227,23 @@ def test_one_tables_rules_that_dont_work_out_leave_the_others(w, monkeypatch):
     monkeypatch.setattr(svc, "roles", away)
     with pytest.raises(ApiError, match="away"):
         run(ts.refresh())
+
+
+def test_a_workspace_that_cant_be_read_leaves_the_others(w, monkeypatch):
+    from app import sharing
+    for t in ("a", "b"):
+        run(ts.save(U, "p", "lh", "s", t, D))
+    monkeypatch.setattr(ts, "_view_readers", lambda c, s, t: ["gone", "sub"] if t == "a" else [])
+
+    async def readers(ops, pid):
+        if pid == "gone":
+            raise ApiError("404")
+        return {"oidc~s1"}
+    monkeypatch.setattr(sharing, "readers", readers)
+    w["roles"]["oidc~c"] = "viewer"
+    run(ts.refresh())
+    x = w["file"]()["security"]["lh"]["s"]
+    assert "c" not in x["a"]["exempt"] and "c" not in x["b"]["exempt"] and x["a"]["users"]["s1"]["rows"] == ["false"]
+    monkeypatch.setattr(sharing, "of_table", lambda *a: 1 / 0)
+    run(ts.refresh())                                                        # (closed for its viewers, whatever it is)
+    assert w["file"]()["security"]["lh"]["s"]["b"]["users"]["v1"]["rows"] == ["(false)"]

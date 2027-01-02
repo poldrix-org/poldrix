@@ -415,6 +415,21 @@ async def unshare(sub: dict, ops=None, keep=()):
             print(f"studio: taking back the view {r['catalog']}.{r['schema_name']}.{r['view_name']}: {e}", flush=True)
 
 
+async def forget_workspace(pid: str, ops):
+    """A workspace is gone: the views its subscriptions were granted are taken back."""
+    import sqlite3
+    try:
+        rows = db.q("select distinct catalog, schema_name, view_name from view_shares where to_pid=?", pid)
+        db.x("delete from view_shares where to_pid=?", pid)
+    except sqlite3.OperationalError:                      # (not set up: nothing granted)
+        return
+    for r in rows:
+        try:
+            await sync_view(r["catalog"], r["schema_name"], r["view_name"], ops)
+        except Exception as e:                            # noqa: BLE001 — the others go on
+            print(f"studio: granted view {r['catalog']}.{r['schema_name']}.{r['view_name']} (workspace {pid} gone): {e}", flush=True)
+
+
 async def members_changed(pid: str):
     """Somebody joined or left a workspace: the views granted to it follow."""
     import sqlite3

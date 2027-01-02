@@ -536,6 +536,8 @@ async def forget_workspace(pid: str):
         db.x("delete from table_grants where catalog=?", s["catalog"])
     db.x("delete from table_shares where project_id=?", pid)
     db.x("delete from table_shares_ended where project_id=? or to_pid=?", pid, pid)
+    from . import productviews
+    await productviews.forget_workspace(pid, ops)
 
 
 def forget_lakehouse(catalog: str):

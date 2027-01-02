@@ -9,6 +9,7 @@ an import can rename them (`sales -> sales_test`, or a suffix for all); referenc
 scripts, pipelines and queries are rewritten to match, which is what a dev -> test -> prod
 promotion needs. Data is not part of a bundle; tables come from running the pipelines.
 """
+import asyncio
 import io
 import json
 import re
@@ -21,6 +22,7 @@ from .services import ApiError
 
 FORMAT = "poldrix-workspace/1"
 MAX_BUNDLE = 100 * 1024 * 1024
+MAX_FILES = 500 * 1024 * 1024         # of one unpacked
 TEXT_EXT = (".ipynb", ".py", ".sql", ".txt", ".md", ".json", ".yaml", ".yml")
 
 
@@ -92,9 +94,12 @@ async def export(user: User, pid: str, ws_name: str) -> bytes:
     manifest["folders"] = await _folders_out(user, pid, ws_name)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in await nbstore.list_files(pid):
+        files = await nbstore.list_files(pid)
+        if sum(f["size"] for f in files) > MAX_FILES:
+            raise ApiError(f"The workspace's notebooks and files are over {MAX_FILES // 2**20} MB: too much for a bundle. Keep data in a lakehouse's Files.")
+        for f in files:
             data, _ = await nbstore.read(pid, f["name"])
-            z.writestr(f"files/{f['name']}", data)
+            await asyncio.to_thread(z.writestr, f"files/{f['name']}", data)
             manifest["files"].append(f["name"])
         z.writestr("manifest.json", json.dumps(manifest, indent=2))
     return buf.getvalue()
@@ -113,6 +118,9 @@ def parse_renames(suffix: str, pairs: str, names: list[str]) -> dict[str, str]:
     return {a: b for a, b in out.items() if a != b}
 
 
+MAX_RENAMED, MOST_NAMED = 64_000_000, 200_000             # characters of a text with names in it; names in it
+
+
 def rewrite(text: str, renames: dict[str, str], code: bool = False) -> str:
     """Lakehouse names replaced where they are one: before a schema and table in SQL (lh.schema.table; SCHEMA lh.schema), as a
     JSON "lakehouse", in "runs on: lakehouse:lh". In code (notebooks, scripts) also lh.table, poldrix.lakehouse("lh"),
@@ -126,7 +134,9 @@ def rewrite(text: str, renames: dict[str, str], code: bool = False) -> str:
     start = r'(?:(?<![\w.\"$])|(?<=(?<!\\)\\[ntr]))'               # (also after a line end inside a JSON text)
     here = [rf"{start}{n}(?=\.{part}\.{part})", rf'(?<![\w.])(?:(?<=")){n}(?=\\?"\.{part}\.{part})', rf'(?<="lakehouse": "){n}(?=")', rf"(?<=lakehouse:){n}(?![\w])",
             rf'(?<=")(?<!\\"){n}(?=\.{word}\.{word}")']                # (a JSON text that is a table: an agent's, a model's, a chart's)
-    here += [rf'(?i:\b(?:schemas?|use)\s+(?:if\s+(?:not\s+)?exists\s+)?)(?:\\?")?{n}(?=(?:\\?")?\.{part})', rf'(?i:\b(?:schemas|tables)\s+(?:from|in)\s+)(?:\\?")?{n}(?=(?:\\?")?(?:\.{part}|\s|;|$|\\?"))']
+    # (what comes before the name here is looked at up to 200 characters back)
+    after = [(r'(?i:\b(?:schemas?|use)\s+(?:if\s+(?:not\s+)?exists\s+)?)(?:\\?")?\Z', rf'{n}(?=(?:\\?")?\.{part})'),
+             (r'(?i:\b(?:schemas|tables)\s+(?:from|in)\s+)(?:\\?")?\Z', rf'{n}(?=(?:\\?")?(?:\.{part}|\s|;|$|\\?"))')]
     if code:
         here += [rf"(?<![\w.$]){n}(?=\.{word})", rf"(?<=lakehouse\([\"']){n}(?=[\"'])", rf'(?<=lakehouse\(\\"){n}(?=\\")', rf"(?<![\w.]){n}(?=/(?:Files|Tables)\b)",
                  rf'(?<="default_lakehouse_name": "){n}(?=")', rf'(?<="name": "){n}(?=")']
@@ -135,11 +145,32 @@ def rewrite(text: str, renames: dict[str, str], code: bool = False) -> str:
             o = "(" + "|".join(re.escape(a) for a in sorted(odd, key=len, reverse=True)) + ")"
             here += [rf"(?<=['\"]){o}(?=['\"])", rf'(?<=\\"){o}(?=\\")', rf"(?<=\\'){o}(?=\\')"]
 
-    def put(m):
-        i = next(i for i, g in enumerate(m.groups(), 1) if g in renames)
-        a, b = m.start(i) - m.start(), m.end(i) - m.start()
-        return m[0][:a] + renames[m[i]] + m[0][b:]
-    return re.sub("|".join(f"(?:{h})" for h in here), put, text)
+    at = []
+    for a in renames:
+        k = text.find(a)
+        while k >= 0:
+            at.append(k)
+            if len(at) > MOST_NAMED:
+                raise ApiError(f"A text names these lakehouses over {MOST_NAMED:,} times: they can't be renamed in it.")
+            k = text.find(a, k + 1)
+    if not at:
+        return text
+    if len(text) > MAX_RENAMED:
+        raise ApiError(f"A file of over {MAX_RENAMED // 1_000_000} million characters names these lakehouses: they can't be renamed in it.")
+    plain = re.compile("|".join(f"(?:{h})" for h in here))
+    after = [(re.compile(a), re.compile(b)) for a, b in after]
+    out, done = [], 0
+    for k in sorted(set(at)):
+        if k < done:
+            continue
+        m = plain.match(text, k)
+        if not m:
+            before = text[max(0, k - 200):k]
+            m = next((m for a, b in after if (m := b.match(text, k)) and a.search(before)), None)
+        if m:
+            out += [text[done:k], renames[m[0]]]
+            done = m.end()
+    return "".join([*out, text[done:]])
 
 
 def _rewrite_step(step: dict, renames: dict[str, str]) -> dict:
@@ -204,7 +235,7 @@ async def import_(user: User, pid: str, ws_name: str, data: bytes, renames_suffi
         z = zipfile.ZipFile(io.BytesIO(data))
         infos = z.infolist()
         # no zip bombs: bounded entry count and unpacked sizes, checked before anything is read
-        if len(infos) > 2000 or sum(i.file_size for i in infos) > 500 * 1024 * 1024 \
+        if len(infos) > 2000 or sum(i.file_size for i in infos) > MAX_FILES \
                 or any(i.file_size > 200 * 1024 * 1024 for i in infos):
             raise ApiError("Bundle too large once unpacked (max 2000 files, 500 MB).")
         if z.getinfo("manifest.json").file_size > 50 * 1024 * 1024:
@@ -234,7 +265,7 @@ async def import_(user: User, pid: str, ws_name: str, data: bytes, renames_suffi
             log.append(f"file {name}: kept existing")
             continue
         body = z.read(f"files/{name}")
-        if renames and name.lower().endswith(TEXT_EXT):
+        if name.lower().endswith(TEXT_EXT) and any(a.encode() in body for a in renames):
             body = rewrite(body.decode("utf-8"), renames, code=True).encode("utf-8")
         await nbstore.write(pid, name, body, by=user.username)
         log.append(f"file {name}: {'replaced' if name in existing else 'added'}")

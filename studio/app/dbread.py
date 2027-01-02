@@ -11,27 +11,33 @@ class Said(Exception):
 
 
 def held(v) -> int:
-    """About how much memory a value takes (a text: its length; lists and objects: with all that's in them)."""
+    """What a value counts for in a result's limit: a text its length; and a quarter of what Python keeps around every value (some 50
+    bytes around a text, 30 for a number), so a result of very many small ones takes at most four times the limit."""
     if isinstance(v, (str, bytes, bytearray, memoryview)):
-        return len(v)
+        return 12 + len(v)
+    if v is None or isinstance(v, (bool, float)):
+        return 8
     size, todo = 0, [v]
     while todo:
         x = todo.pop()
-        size += 32 + len(x) if isinstance(x, (str, bytes)) and x is not v else 32
         if isinstance(x, dict):
-            size += 60 + 60 * len(x)
+            size += 50 + 25 * len(x)
             todo += x.keys()
             todo += x.values()
         elif isinstance(x, (list, tuple, set)):
-            size += 32 + 8 * len(x)
+            size += 16 + 2 * len(x)
             todo += x
-        elif not isinstance(x, (bool, float, str, bytes, type(None))):
-            size += max(0, x.__sizeof__() - 104)           # (a number of thousands of digits)
+        elif isinstance(x, (str, bytes)):
+            size += 12 + len(x)
+        elif x is None or isinstance(x, (bool, float)):
+            size += 8
+        else:
+            size += 8 + max(0, x.__sizeof__() - 104)       # (a number of thousands of digits)
     return size
 
 
 def weight(row) -> int:
-    return 64 + sum(held(v) for v in row)
+    return 16 + sum(held(v) for v in row)
 
 
 def cell(v):
@@ -106,7 +112,8 @@ def mysql(kw: dict, tls: dict):
 
 def reads(sql: str) -> bool:
     """A statement that gives rows, as far as its words tell."""
-    s = re.sub(r"/\*.*?(?:\*/|\Z)|--[^\n]*", " ", sql, flags=re.S).lstrip(" \t\r\n(")
+    s = re.sub(r"/\*.*?(?:\*/|\Z)|--[^\n]*|'[^']*(?:'|\Z)|\"[^\"]*(?:\"|\Z)", " x ", sql, flags=re.S)
+    s = re.sub(r"^(?: x |[\s(])+", "", s).lstrip(" \t\r\n(")
     return bool(re.match(r"(?i)(select|values|table|show|explain)\b", s)) and not re.search(r"(?i)\binto\b", s) \
         or bool(re.match(r"(?i)with\b", s)) and not re.search(r"(?i)\b(insert|update|delete|merge)\b", s)
 
@@ -127,7 +134,7 @@ def read(c: dict) -> dict:
                 if reads(sql):
                     rows, truncated = capped(cur.stream(sql, params), max_rows)
                 else:                                       # (stream() is for results only: an INSERT went through and gave an error)
-                    cur.execute(sql, params)
+                    cur.execute(sql, params, prepare=True)  # (the protocol that takes one statement only)
                     rows, truncated = capped(cur, max_rows) if cur.description else ([], False)
             except psycopg.Error as e:
                 raise Said(str(e).strip().split("\n")[0][:500]) from None

@@ -728,6 +728,12 @@ def _hours(h: float) -> str:
     return qr.age(h)
 
 
+def without_values(text: str) -> str:
+    """The engine's message about a check, without the value it stumbled over: everybody in the workspace reads it."""
+    text = re.sub(r"(?is)\bcannot cast '.*' to\b", "Cannot cast a value to", text)
+    return re.sub(r"(?is)\b(value cannot be cast to \w+|invalid format|cannot be parsed(?: as \w+)?|invalid (?:json|date|timestamp|time)[^:]{0,40}):.*", r"\1", text)
+
+
 async def _measure(user, t: dict, checks: list[dict]) -> list[dict]:
     """Each check's result; {"ok": None, "text": why} when it couldn't be checked. The row checks share one pass."""
     names = (t["catalog"], t["schema_name"], t["table_name"])
@@ -750,7 +756,7 @@ async def _measure(user, t: dict, checks: list[dict]) -> list[dict]:
                     out[i]["slices"] = await _slices(user, checks[i], ref, types, cat)
         except ApiError as e:
             for i in rows_checks:
-                out[i] = {"ok": None, "text": str(e)[:300]}
+                out[i] = {"ok": None, "text": without_values(str(e))[:300]}
     last = {r["check_id"]: r for r in db.q("select check_id, max(at) as at from quality_results where table_id=? group by check_id", t["id"])}
     for i, c in enumerate(checks):
         if i in out:
@@ -758,7 +764,7 @@ async def _measure(user, t: dict, checks: list[dict]) -> list[dict]:
         try:
             out[i] = await measure_one(user, t["project_id"], t, c, types, last.get(c.get("id")))
         except ApiError as e:
-            out[i] = {"ok": None, "text": str(e)[:300]}
+            out[i] = {"ok": None, "text": without_values(str(e))[:300]}
     return [out[i] for i in range(len(checks))]
 
 
@@ -788,8 +794,11 @@ async def preview(user, pid: str, catalog: str, schema: str, table: str, raw: di
             rows["error"] = str(e)[:300]
     elif got.get("sample"):
         rows = {"columns": got["sample"]["columns"], "rows": got["sample"]["rows"][:20]}
+    slices = got.get("slices", [])[:10]
+    if slices and leaving and not await _may_leave(other := {}, leaving, f"SELECT {_q(c['params']['slice'])} FROM {_q(catalog, schema, table)}", catalog):
+        slices, held["slices_withheld"] = [], other["rows_withheld"].replace("The failing rows are", "The values it's sliced by are")
     return {"check": describe(c), "kind": c["kind"], "dimension": c["dimension"], "target": qr.target(c), "ok": got["ok"], "pct": got.get("pct"),
-            "in_scope": got.get("in_scope"), "passed": got.get("passed"), "found": got["text"], "slices": got.get("slices", [])[:10],
+            "in_scope": got.get("in_scope"), "passed": got.get("passed"), "found": got["text"], "slices": slices, **({"slices_withheld": held["slices_withheld"]} if held.get("slices_withheld") else {}),
             "failing_rows": rows, "definition": c, **({"warning": held["warning"]} if held.get("warning") else {})}
 
 

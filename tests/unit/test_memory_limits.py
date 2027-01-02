@@ -106,8 +106,9 @@ def test_what_a_value_holds():
     import decimal
 
     from app.dbread import held, weight
-    assert held("x" * 100) == 100 and held(5) == held(None) == 32 and weight(("a", 1)) == 97
-    assert held([[]] * 1000) > 50_000 and held({"a": [1] * 1000}) > 32_000 and held(decimal.Decimal("7" * 100_000)) > 30_000
+    assert held("x" * 100) == 112 and held(5) == held(None) == 8 and weight(("a", 1)) == 37
+    assert held([[]] * 1000) > 15_000 and held({"a": [1] * 1000}) > 8_000 and held(decimal.Decimal("7" * 100_000)) > 30_000
+    assert weight([1] * 20) * 100_000 < svc.MAX_RESULT < weight(["ab"] * 270) * 100_000
     deep = []
     for _ in range(100_000):
         deep = [deep]
@@ -143,7 +144,25 @@ def test_notebooks_of_very_many_values():
 
 def test_which_statements_give_rows():
     from app.dbread import reads
-    for q in ("select 1", "/* poldrix user=ann */ (select 1)", "with a as (select 1) select * from a", "-- x\nshow server_version", "values (1)"):
+    for q in ("with e as (select 'update' k) select * from e", "select 'put into' x", "select 1", "/* poldrix user=ann */ (select 1)", "with a as (select 1) select * from a", "-- x\nshow server_version", "values (1)"):
         assert reads(q), q
     for q in ("insert into t select 1", "create table t as select 1", "with a as (insert into t values (1)) select 1", "select * into t from u", "/* a */ update t set a = 1"):
         assert not reads(q), q
+
+
+def test_renaming_lakehouses_in_long_texts_is_quick():
+    import time
+
+    from app import bundle
+    t = time.process_time()
+    for text in ("a_b.c " * 5_000_000, '"image/png": "' + "iVBORw0KGgo" * 3_000_000 + '"', "sales_dev " * 190_000):
+        assert bundle.rewrite(text, {"sales_dev": "sales_test"}, code=True) == text
+    assert bundle.rewrite("x" * 65_000_000, {"sales_dev": "sales_test"}) is not None
+    assert time.process_time() - t < 6
+    with pytest.raises(ApiError, match="times"):
+        bundle.rewrite("sales_dev " * 200_001, {"sales_dev": "sales_test"})
+    with pytest.raises(ApiError, match="million characters"):
+        bundle.rewrite("sales_dev.a.b " + "x" * 64_000_000, {"sales_dev": "sales_test"})
+    sql = "use sales_dev.a; select * from sales_dev.a.b, xsales_dev.a.b where x = 'sales_dev.a.b'; show schemas from sales_dev"
+    got = bundle.rewrite(sql, {"sales_dev": "s2"})
+    assert got.startswith("use s2.a; select * from s2.a.b, xsales_dev.a.b") and got.endswith("show schemas from s2")

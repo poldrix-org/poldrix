@@ -574,8 +574,11 @@ def renamed(files: dict[str, bytes], renames: dict[str, str]) -> dict[str, bytes
     """The files with lakehouse names replaced (a stage has its own lakehouses): in tables/ the file's name too."""
     if not renames:
         return dict(files)
-    out = {}
+    out, names, most = {}, [a.encode() for a in renames], 2 * bundle.MOST_NAMED
     for p, d in files.items():
+        most -= sum(d.count(a) for a in names)
+        if most < 0:
+            raise ApiError("The items name these lakehouses too often: they can't be renamed in all of them at once.")
         if p.startswith("tables/"):
             lh, _, rest = p[7:].partition(".")
             p = f"tables/{renames.get(lh, lh)}.{rest}"

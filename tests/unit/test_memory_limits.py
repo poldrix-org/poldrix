@@ -24,9 +24,9 @@ def test_a_databases_process_says_when_it_cant_get_in_and_goes_on():
 
 def test_what_may_be_cut_short_by_hanging_up():
     from app import dbwork
-    assert dbwork.PLAIN.match("select 1") and dbwork.PLAIN.match(" SHOW tables; ")
+    assert dbwork.plain("select 1") and dbwork.plain(" SHOW tables; ")
     for q in ("with x as (insert into t values (1) returning *) select * from x", "insert into t values (1) returning *", "select 1; create table t (a int)"):
-        assert not dbwork.PLAIN.match(q)
+        assert not dbwork.plain(q)
 
 
 def test_an_arrow_result_that_is_small_only_there():
@@ -100,3 +100,50 @@ def test_an_apps_code_nested_too_deep():
     with pytest.raises(ApiError, match="app.py"):
         apps.check_code("x = " + "-" * 150_000 + "1")
     assert json.dumps(apps.check_code("x = 1")) == '"x = 1"'
+
+
+def test_what_a_value_holds():
+    import decimal
+
+    from app.dbread import held, weight
+    assert held("x" * 100) == 100 and held(5) == held(None) == 32 and weight(("a", 1)) == 97
+    assert held([[]] * 1000) > 50_000 and held({"a": [1] * 1000}) > 32_000 and held(decimal.Decimal("7" * 100_000)) > 30_000
+    deep = []
+    for _ in range(100_000):
+        deep = [deep]
+    assert held(deep) > 1_000_000
+
+
+def test_a_trino_result_is_weighed_row_by_row(monkeypatch):
+    asked = []
+
+    class Cur:
+        description = [("a", "varchar")]
+
+        def execute(self, q):
+            pass
+
+        def fetchone(self):
+            asked.append(1)
+            return ["x" * 10_000_000]
+
+        def cancel(self):
+            asked.append("cancelled")
+    monkeypatch.setattr(svc.trino.dbapi, "connect", lambda **k: type("C", (), {"cursor": lambda s: Cur(), "close": lambda s: None})())
+    with pytest.raises(ApiError, match="too large"):
+        svc._run_sql("t", "select 1", "lh", "dbo", 500)
+    assert asked == [1] * 7 + ["cancelled"]
+
+
+def test_notebooks_of_very_many_values():
+    with pytest.raises(ValueError):
+        limits.light(b'{"cells": [' + b"1e9," * 9_000_000)
+    limits.light('{"cells": ["' + "a, b" * 1_000_000 + '"]}')
+
+
+def test_which_statements_give_rows():
+    from app.dbread import reads
+    for q in ("select 1", "/* poldrix user=ann */ (select 1)", "with a as (select 1) select * from a", "-- x\nshow server_version", "values (1)"):
+        assert reads(q), q
+    for q in ("insert into t select 1", "create table t as select 1", "with a as (insert into t values (1)) select 1", "select * into t from u", "/* a */ update t set a = 1"):
+        assert not reads(q), q

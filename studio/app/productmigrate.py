@@ -25,7 +25,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
-from . import sqlguard
+from . import limits, sqlguard
 
 
 # ── what changed between two versions ──────────────────────────────────────────────────────────────────────────────
@@ -476,7 +476,7 @@ async def found(pid: str, moves: Moves, user) -> list[dict]:
         if not moves.mentioned(text):
             continue
         try:
-            nb = json.loads(text)
+            nb = json.loads(limits.light(text))
         except ValueError:
             continue
         acc, sb, sa = _r(), [], []

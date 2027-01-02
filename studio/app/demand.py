@@ -29,7 +29,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
-from . import db, sqlguard
+from . import db, limits, sqlguard
 from .services import ApiError
 
 log = logging.getLogger("studio.demand")
@@ -684,7 +684,7 @@ async def _walk(m: Map, ws: str, names: Names, skipped: list[str]):
         await asyncio.sleep(0)
         try:
             data, _ = await nbstore.read(ws, f["name"])
-            nb = json.loads(data.decode("utf-8", "replace"))
+            nb = json.loads(limits.light(data.decode("utf-8", "replace")))
         except Exception:                                 # noqa: BLE001
             continue
         cells = [c for c in nb.get("cells") or [] if c.get("cell_type") == "code"]

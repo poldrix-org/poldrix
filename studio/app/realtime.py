@@ -93,12 +93,12 @@ async def rw(user, password, database, statements, fetch_last=False, limit=500):
 
 async def people(who: str, user, password, database, query: str, limit: int = 500):
     """(columns, rows) of somebody's SQL, or None when it gives none (dbapart.py)."""
-    from . import dbapart
+    from . import dbapart, dbwork
     from .services import MAX_RESULT
     try:
         cols, rows, _ = await dbapart.run(who, {
             "connect": {**RW, "user": user, "password": password, "dbname": database, "autocommit": True, "connect_timeout": 10},
-            "before": [], "sql": query, "limit": limit, "most": MAX_RESULT, "commit": False, "cut": False}, 3600)
+            "before": [], "sql": query, "limit": limit, "most": MAX_RESULT, "commit": False, "cut": dbwork.plain(query)}, 3600)
     except (dbapart.Failed, dbapart.BadLogin) as e:
         raise ApiError(rw_error(str(e)) or repr(e)) from None
     return (cols, rows) if cols else None

@@ -74,9 +74,9 @@ def test_a_result_that_is_too_large_stops(monkeypatch):
         def execute(self, q):
             pass
 
-        def fetchmany(self, k):
-            Cur.n += k
-            return [("x" * 1_000_000,)] * k
+        def fetchone(self):
+            Cur.n += 1
+            return ("x" * 1_000_000,)
 
         def cancel(self):
             Cur.n = -1

@@ -1,4 +1,4 @@
-"""People's SQL on the eventhouse and on SQL databases, in processes of their own (dbwork.py): a database sends a whole result, or one
+"""People's SQL on the eventhouse, on SQL databases and on connections, in processes of their own (dbwork.py): a database sends a whole result, or one
 value of a gigabyte, before the first row can be looked at. There it has MEMORY, and only that process ends. Processes are started as
 they're needed, up to AT_ONCE (a person or workspace has EACH), and KEPT of them wait for the next query, for a few minutes."""
 import asyncio
@@ -40,10 +40,30 @@ _idle: list[_Box] = []
 _loops: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple]" = weakref.WeakKeyDictionary()
 
 
-def _rest(box: _Box):
-    if box in _idle and time.monotonic() - box.used >= IDLE - 1:
-        _idle.remove(box)
-        box.stop()
+def _rest():
+    for box in list(_idle):
+        if time.monotonic() - box.used >= IDLE - 1:
+            try:
+                _idle.remove(box)
+            except ValueError:                             # (a thread just took it)
+                continue
+            box.stop()
+
+
+def ask(what: str, job: dict, seconds: float) -> dict:
+    """What the process says to a job (dbwork.DOES), from a thread."""
+    try:
+        box = _idle.pop()
+    except IndexError:
+        box = _Box()
+    try:
+        return box.ask(pickle.dumps((what, job)), seconds)[0]
+    finally:                                               # (also when nobody waits for the answer any more)
+        if len(_idle) < KEPT and box.p is not None:
+            box.used = time.monotonic()
+            _idle.append(box)
+        else:
+            box.stop()
 
 
 async def run(who: str, job: dict, seconds: float) -> tuple[list[str], list[tuple], str]:
@@ -57,18 +77,8 @@ async def run(who: str, job: dict, seconds: float) -> tuple[list[str], list[tupl
     if line is None:
         line = lines[who] = asyncio.Semaphore(EACH)
     async with line, turns:
-        box = _idle.pop() if _idle else _Box()
-
-        def go():
-            try:
-                return box.ask(pickle.dumps(job), seconds)[0]
-            finally:                                       # (here: also when nobody waits for the answer any more)
-                if len(_idle) < KEPT and box.p is not None:
-                    _idle.append(box)
-                else:
-                    box.stop()
-        got = await asyncio.to_thread(go)
-        loop.call_later(IDLE, _rest, box)
+        got = await asyncio.to_thread(ask, "sql", job, seconds)
+        loop.call_later(IDLE, _rest)
     if got.get("large"):
         raise ApiError(TOO_LARGE)
     if "problem" in got:

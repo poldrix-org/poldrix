@@ -277,7 +277,7 @@ async def notebook_parameters_form(request: Request, pid: str, name: str, user: 
     await _workspace(user, pid)
     _, can_write = await nbstore.access(user, pid)
     try:
-        params = notebook_parameters(json.loads((await nbstore.read(pid, name))[0]))
+        params = notebook_parameters(json.loads(limits.light((await nbstore.read(pid, name))[0])))
     except (ApiError, ValueError):
         params = []
     return tpl.TemplateResponse(request, "_nb_params.html", {"pid": pid, "name": name, "params": params,
@@ -289,7 +289,7 @@ async def notebook_parameters_json(pid: str, name: str, user: User = Depends(cur
     """A notebook's parameters (name, default, kind) for a pipeline's notebook step."""
     await _workspace(user, pid)
     try:
-        return notebook_parameters(json.loads((await nbstore.read(pid, name))[0]))
+        return notebook_parameters(json.loads(limits.light((await nbstore.read(pid, name))[0])))
     except (ApiError, FileNotFoundError, ValueError):
         return []
 
@@ -363,7 +363,7 @@ async def _nb_lakehouses(user, pid: str) -> list[dict]:
 
 async def _nb_meta(pid: str, name: str) -> dict:
     try:
-        return json.loads((await nbstore.read(pid, name))[0]).get("metadata") or {}
+        return json.loads(limits.light((await nbstore.read(pid, name))[0])).get("metadata") or {}
     except (ApiError, ValueError):
         return {}
 

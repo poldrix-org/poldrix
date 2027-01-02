@@ -651,9 +651,7 @@ MAX_RESULT = 64 * 1024 * 1024       # of one result held in memory (Studio's is 
 TOO_LARGE = "The result is too large to show (over 64 MB): select fewer columns or rows, or write it to a table."
 
 
-def weight(rows) -> int:
-    """About how much memory rows take."""
-    return sum(64 + sum(len(v) if isinstance(v, (str, bytes)) else 32 + (len(str(v)) if isinstance(v, (list, dict, tuple)) else 0) for v in r) for r in rows)
+from .dbread import weight                                          # noqa: E402 — (of one row)
 
 
 # ── Trino (as the user) ─────────────────────────────────────────────────
@@ -690,11 +688,11 @@ def _run_sql(token, query, catalog, schema, limit, session=None):
         cur.execute(query)
         size = 0
         while not limit or len(rows) < limit:
-            part = cur.fetchmany(min(500, limit - len(rows)) if limit else 500)
-            if not part:
+            row = cur.fetchone()                           # (its client reads a page at a time, and weighs nothing)
+            if row is None:
                 break
-            rows += part
-            size += weight(part)
+            rows.append(row)
+            size += weight(row)
             if size > MAX_RESULT:
                 raise ApiError(TOO_LARGE)
         cols = [d[0] for d in cur.description] if cur.description else []

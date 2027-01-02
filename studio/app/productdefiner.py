@@ -103,7 +103,9 @@ def _rules_row(catalog: str, schema: str, table: str) -> dict | None:
     import sqlite3
     try:
         r = db.q("select definition from table_security where catalog=? and schema_name=? and table_name=?", catalog, schema, table)
-    except sqlite3.OperationalError:                                 # (row and column security not set up: no rules)
+    except sqlite3.OperationalError as e:                            # (row and column security not set up: no rules)
+        if "no such table" not in str(e):
+            raise
         return None
     return json.loads(r[0]["definition"] or "{}") if r else None
 
@@ -905,17 +907,22 @@ def sync_rules() -> set[str]:
                 _sync(r, p, by_product, changed)
         except Exception as e:                                       # noqa: BLE001 — whatever it is: this view is closed, the others go on
             log.warning("the rules of %s.%s.%s: %r", r["catalog"], r["schema_name"], r["view_name"], e)
-            _shut(r, p)
-            changed.add(p["project_id"])
+            try:
+                _shut(r, p)
+                changed.add(p["project_id"])
+            except Exception as e2:                                  # noqa: BLE001 — (the database itself: its rules stay as they were)
+                log.warning("closing it: %r", e2)
     return changed
 
 
 def _shut(r: dict, p: dict) -> None:
-    """A view whose rules can't be worked out: no rows for anyone, until the next sync that can."""
+    """A view whose rules can't be worked out: no rows for anyone, until the next sync that can. The rules people set on it stay."""
+    have = _rules_row(r["catalog"], r["schema_name"], r["view_name"]) or {}
     db.x("insert into table_security (project_id, catalog, schema_name, table_name, definition, types, changed_by, changed) values (?,?,?,?,?,?,?,?) "
          "on conflict(catalog, schema_name, table_name) do update set definition=excluded.definition, resolved=''",
          p["project_id"], r["catalog"], r["schema_name"], r["view_name"],
-         json.dumps({"rows": [], "columns": [], "restated": [{"from": "Studio (its rules can't be worked out)",
+         json.dumps({**have, "rows": have.get("rows") or [], "columns": have.get("columns") or [],
+                     "restated": [{"from": "Studio (its rules can't be worked out)",
                                                               "rows": [{"people": ["*"], "filter": "false"}], "columns": []}]}),
          r["types"] or "{}", "studio", time.time())
     db.x("update product_definer set problem=? where catalog=? and schema_name=? and view_name=?",

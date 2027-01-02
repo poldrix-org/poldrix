@@ -45,6 +45,8 @@ def drivers(monkeypatch):
     monkeypatch.setitem(sys.modules, "pymysql", my)
     monkeypatch.setitem(sys.modules, "pymysql.cursors", my.cursors)
     monkeypatch.setattr(cn, "check_host", lambda host, port, **kw: "203.0.113.7")
+    from app import dbread
+    monkeypatch.setattr(cn, "_there", lambda what, job, seconds: dbread.read(job))       # (not in a process of its own here)
     return seen
 
 

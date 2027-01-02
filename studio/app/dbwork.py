@@ -7,18 +7,20 @@ import struct
 import sys
 
 MEMORY = 600 * 1024 * 1024            # bytes of address space
-PLAIN = re.compile(r"(?is)\s*(select|show|describe|explain|values|table)\b[^;]*;?\s*\Z")
+_READS = re.compile(r"\s*(select|show|describe|explain|values|table)\b", re.I)
 
 
-def weight(row) -> int:
-    """(as services.weight)"""
-    return 64 + sum(len(v) if isinstance(v, (str, bytes)) else 32 + (len(str(v)) if isinstance(v, (list, dict, tuple)) else 0) for v in row)
+def plain(sql: str) -> bool:
+    """One statement that only reads on the eventhouse (where a function can't write): a long result of it may be cut short."""
+    return bool(_READS.match(sql)) and ";" not in sql.rstrip().rstrip(";")
 
 
 def answer(job: dict) -> dict:
-    """job: {connect, before: [statements first], sql, limit, most (bytes), commit, cut (may a long result be cut short by hanging up?)}
+    """job: {connect, before: [statements first], sql, limit, most (bytes), commit, cut (may a long result be cut short by hanging up? then nothing it did
+    is kept)}
     -> {cols, rows} of the first statement with an answer, {problem}, {large} or {login}."""
     import psycopg
+    from app.dbread import weight
     from psycopg import pq
     from psycopg.adapt import Transformer
     try:
@@ -30,7 +32,6 @@ def answer(job: dict) -> dict:
             c.execute(s)
         pg, cols, rows, size, first, done = c.pgconn, None, [], 0, True, ""
         tx = Transformer(c)
-        cut = job["cut"] or bool(PLAIN.match(job["sql"]))
         if b"\0" in (sql := job["sql"].encode()):
             return {"problem": "SQL can't hold a NUL character."}
         pg.send_query(sql)
@@ -51,7 +52,7 @@ def answer(job: dict) -> dict:
                     rows.append(row)
                 if res.status == pq.ExecStatus.TUPLES_OK:
                     first, done = False, done or (res.command_status or b"").decode()
-                elif cut and len(rows) >= job["limit"]:
+                elif job["cut"] and len(rows) >= job["limit"]:
                     return {"cols": cols, "rows": rows}    # (closing ends it)
             elif res.status in (pq.ExecStatus.COMMAND_OK, pq.ExecStatus.EMPTY_QUERY):
                 first, done = False, done or (res.command_status or b"").decode()
@@ -74,6 +75,17 @@ def answer(job: dict) -> dict:
         c.close()
 
 
+def connection(job: dict) -> dict:
+    from app import dbread
+    try:
+        return dbread.read(job)
+    except dbread.Said as e:
+        return {"large": True} if "allocate memory" in str(e) or "out of memory for query" in str(e) else {"problem": str(e)}
+
+
+DOES = {"sql": answer, "connection": connection}
+
+
 def _serve():
     import resource
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
@@ -83,6 +95,7 @@ def _serve():
             f.write("1000")
     except OSError:
         pass
+    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     came, out = sys.stdin.buffer, os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
     import psycopg                                         # noqa: F401 — (before the first query waits for it)
@@ -90,7 +103,8 @@ def _serve():
     out.flush()
     while len(head := came.read(8)) == 8:
         try:
-            said = pickle.dumps(answer(pickle.loads(came.read(struct.unpack(">Q", head)[0]))))      # noqa: S301 — (from Studio)
+            what, job = pickle.loads(came.read(struct.unpack(">Q", head)[0]))                 # noqa: S301 — (from Studio)
+            said = pickle.dumps(DOES[what](job))
         except MemoryError:                                # (what it holds goes with it)
             return
         except Exception as e:                             # noqa: BLE001

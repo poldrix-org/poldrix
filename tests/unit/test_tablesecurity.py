@@ -207,3 +207,23 @@ def test_masks_that_fit_the_data():
     assert [ts.suggested(k, "varchar") for k in ("email", "ip", "phone", "card", "name", "address")] == ["email", "ipnet", "last4", "last4", "redact", "redact"]
     assert ts.suggested("birth", "date") == "year" and ts.suggested("birth", "varchar") == "redact" and ts.suggested("email", "bigint") == "null"
     assert ts.fits("ipnet", "varchar(45)") and not ts.fits("year", "varchar") and ts.fits("null", "decimal(18,2)")
+
+
+def test_one_tables_rules_that_dont_work_out_leave_the_others(w, monkeypatch):
+    run(ts.save(U, "p", "lh", "s", "a", {"rows": [], "columns": [{"column": "email", "mask": "redact"}]}))
+    run(ts.save(U, "p", "lh", "s", "b", D))
+    run(ts.save(U, "p", "lh", "s", "z", D))
+    db.x("update table_security set types=? where table_name='a'", json.dumps({**TYPES, "email": "bigint"}))      # (another type since)
+    db.x("update table_security set definition='{\"rows\": 5}' where table_name='b'")
+    w["roles"]["oidc~c"] = "viewer"
+    run(ts.refresh())
+    x = w["file"]()["security"]["lh"]["s"]
+    assert x["a"]["users"]["v1"]["masks"]["email"] == "CAST(NULL AS bigint)"                # (its mask is for text: nothing shows)
+    assert x["b"]["users"]["v1"]["rows"] == ["(false)"] and x["b"]["default"]["rows"] == ["false"] and "c" not in x["b"]["exempt"]
+    assert x["z"]["users"]["v1"]["rows"] == ["(region = 'north')"] and "c" not in x["z"]["exempt"]
+
+    async def away(user, pid):
+        raise ApiError("away")
+    monkeypatch.setattr(svc, "roles", away)
+    with pytest.raises(ApiError, match="away"):
+        run(ts.refresh())

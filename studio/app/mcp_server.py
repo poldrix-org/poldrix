@@ -3931,7 +3931,7 @@ def _outputs_text(outputs: list, limit=3000) -> tuple[str, str | None]:
 
 async def _cells_of(pid: str, name: str) -> list[dict]:
     """[{index, id, excerpt}] of a notebook's cells (ids: nbformat 4.5; an older notebook gets them when saved in JupyterLab)."""
-    nb = json.loads((await nbstore.read(pid, name))[0])
+    nb = json.loads(limits.light((await nbstore.read(pid, name))[0]))
     out = []
     for i, c in enumerate(nb.get("cells", [])):
         src = c.get("source", "")

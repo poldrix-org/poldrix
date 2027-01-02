@@ -36,10 +36,11 @@ def limit_for(path: str) -> int:
 PARTS = 1_000_000                     # lists and objects ([ and {) in a request that isn't a file
 
 
-def light(data: bytes, most: int = 4_000_000) -> bytes:
-    """JSON as it came, refused when it holds more lists and objects than `most`: 32 MB of [[],[],… take a gigabyte once read."""
-    if (data.count(b"[") + data.count(b"{") if isinstance(data, (bytes, bytearray)) else data.count("[") + data.count("{")) > most:
-        raise ValueError("it holds too many lists and objects")
+def light(data: bytes | str, most: int = 4_000_000) -> bytes | str:
+    """JSON as it came, refused when reading it would take about 100 bytes x `most`: 32 MB of [[],[],… take a gigabyte once read."""
+    a, b, c = (b"[", b"{", b",") if isinstance(data, (bytes, bytearray)) else ("[", "{", ",")
+    if (data.count(a) + data.count(b)) * 100 + data.count(c) * 45 > most * 100:
+        raise ValueError("it holds too many values")
     return data
 
 

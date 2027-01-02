@@ -102,7 +102,7 @@ def test_statements_that_change_tables_end_it(sql, ends, monkeypatch):
         description = []
 
         def execute(self, q): ...
-        def fetchmany(self, n): return []
+        def fetchone(self): return None
 
     class Conn:
         def cursor(self): return Cur()

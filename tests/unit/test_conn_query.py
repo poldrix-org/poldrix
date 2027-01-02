@@ -31,7 +31,9 @@ def test_viewers_dont_use_connections_from_code(monkeypatch):
 def test_cells_become_json():
     import datetime as dt
     import decimal
-    assert cn._cell(decimal.Decimal("1.50")) == "1.50" and cn._cell(dt.date(2026, 1, 2)) == "2026-01-02" and cn._cell(b"\x00") == {"base64": "AA=="}
+
+    from app.dbread import cell
+    assert cell(decimal.Decimal("1.50")) == "1.50" and cell(dt.date(2026, 1, 2)) == "2026-01-02" and cell(b"\x00") == {"base64": "AA=="}
 
 
 def test_sqldb_changes_only_mirror_slots():
@@ -58,10 +60,11 @@ def test_sqldb_prefix_is_the_platforms():
 
 
 def test_rows_are_capped_by_count_and_bytes(monkeypatch):
-    assert cn._capped(iter([(1,), (2,), (3,)]), 2) == ([(1,), (2,)], True)
-    assert cn._capped(iter([(1,), (2,)]), 2) == ([(1,), (2,)], False)
-    monkeypatch.setattr(cn, "MAX_QUERY_BYTES", 100)
-    rows, cut = cn._capped(iter([("x" * 60,)] * 5), 100)
+    from app import dbread
+    assert dbread.capped(iter([(1,), (2,), (3,)]), 2) == ([(1,), (2,)], True)
+    assert dbread.capped(iter([(1,), (2,)]), 2) == ([(1,), (2,)], False)
+    monkeypatch.setattr(dbread, "MAX_BYTES", 150)
+    rows, cut = dbread.capped(iter([("x" * 60,)] * 5), 100)
     assert cut and len(rows) == 1
 
 

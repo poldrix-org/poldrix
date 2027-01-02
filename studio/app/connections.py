@@ -95,7 +95,6 @@ def tls_upgrade() -> list[tuple[str, str]]:
     return marked
 
 
-
 def list_for(pid):
     return db.q("select project_id, name, kind, host, port, database, username, options, created_by, created_at "
                 "from connections where project_id=? order by name", pid)
@@ -125,6 +124,12 @@ def _ca_file() -> str:
     return certifi.where()
 
 
+def mysql_connect(c: dict, **kw):
+    """pymysql.connect with the connection's TLS (mysql_tls), which the server has to offer (dbread.mysql)."""
+    from .dbread import mysql
+    return mysql(kw, mysql_tls(c))
+
+
 def pg_tls(c: dict) -> dict:
     """psycopg.connect arguments for a connection's TLS. With host (the name) and hostaddr (the checked address) libpq
     connects to the address and checks the certificate against the name."""
@@ -138,34 +143,8 @@ def mysql_tls(c: dict) -> dict:
     (the socket goes to the checked address, so PyMySQL's own check would compare the certificate with an IP address)."""
     if tls_unverified(c):
         return {}
-    import ssl
-
-    class _Named(ssl.SSLContext):
-        def wrap_socket(self, sock, *a, server_hostname=None, **kw):
-            return super().wrap_socket(sock, *a, server_hostname=c["host"], **kw)
-    ctx = _Named(ssl.PROTOCOL_TLS_CLIENT)              # (CERT_REQUIRED and check_hostname)
-    ctx.load_verify_locations(_ca_file())
-    return {"ssl": ctx}
-
-
-_CLIENT_SSL = 2048                                     # (the MySQL protocol's CLIENT_SSL capability)
-
-
-def mysql_connect(c: dict, **kw):
-    """pymysql.connect with the connection's TLS (mysql_tls). PyMySQL 1.x goes on without TLS when the server doesn't offer it,
-    and whoever sits in between can take that offer out: with the check on, such a server is refused before the login goes."""
-    import pymysql
-    tls = mysql_tls(c)
-    if not tls:
-        return pymysql.connect(**kw)
-
-    class TLSRequired(pymysql.connections.Connection):
-        def _request_authentication(self):
-            if self.ssl and not self.server_capabilities & _CLIENT_SSL:
-                raise pymysql.err.OperationalError(2026, "The server doesn't offer TLS: not connected (its login would go "
-                                                         "unencrypted). For a test server: don't check the certificate.")
-            return super()._request_authentication()
-    return TLSRequired(**kw, **tls)
+    from .dbread import named
+    return {"ssl": named(c["host"], _ca_file())}
 
 
 def get(pid, name, with_secret=False):
@@ -288,6 +267,9 @@ def is_test_host(host: str) -> bool:
     return bool(addrs) and all(any(a in n for n in nets) for a in addrs)
 
 
+from .dbread import mssql_error                       # noqa: E402 — (copyjobs.py)
+
+
 def check_host(host: str, port: int = 0, internal: bool = False) -> str | None:
     """Connections are for databases outside the platform: the platform's own services (its Docker
     networks, loopback) are off limits, or a connection test would be a scanner for them. Servers on a
@@ -319,16 +301,6 @@ def s3_endpoint(c: dict) -> str:
 
 def s3_path_style(c: dict) -> bool:
     return not c["host"].endswith("amazonaws.com")
-
-
-def mssql_error(e) -> str:
-    """What SQL Server said, without the driver's noise (which drops the text of an error it has had before)."""
-    args = e.args[0] if e.args and isinstance(e.args[0], tuple) else e.args
-    code, text = args[:2] if len(args) > 1 else ("", str(e))
-    text = text.decode(errors="replace") if isinstance(text, bytes) else str(text)
-    text = " ".join(ln for ln in text.splitlines() if ln.strip() and not ln.startswith(("General SQL Server error", "TDS server connection", "Adaptive Server")) ).split("DB-Lib error")[0].strip()
-    return text or {18456: "Login failed: the user or the password isn't right.", 4060: "Login failed: the database can't be opened (its name, or the user's rights).",
-                    20009: "The server can't be reached (host, port, firewall)."}.get(code, f"SQL Server error {code}.")
 
 
 def test_failure(kind: str, e: Exception) -> str:
@@ -854,45 +826,8 @@ async def set_functions(user, pid: str, name: str, on: bool) -> dict:
 MAX_QUERY_ROWS, QUERY_SECONDS = 100_000, 60
 
 
-def _cell(v):
-    import datetime as dt
-    import decimal
-    import uuid
-    if isinstance(v, (dt.datetime, dt.date, dt.time)):
-        return v.isoformat()
-    if isinstance(v, decimal.Decimal):
-        return str(v)
-    if isinstance(v, (bytes, bytearray, memoryview)):
-        import base64
-        return {"base64": base64.b64encode(bytes(v)).decode()}
-    if isinstance(v, uuid.UUID):
-        return str(v)
-    return v
-
-
-MAX_QUERY_BYTES = 64 * 2**20
 _pool = None
 _slots = None
-
-
-def _size(r) -> int:
-    return sum(len(v) if isinstance(v, (str, bytes, bytearray)) else 8 for v in r) + 8
-
-
-def _capped(rows_in, max_rows: int) -> tuple[list, bool]:
-    """Rows until max_rows or MAX_QUERY_BYTES (roughly): (rows, truncated)."""
-    rows, size = [], 0
-    for r in rows_in:
-        size += _size(r)
-        if len(rows) >= max_rows or size > MAX_QUERY_BYTES:
-            return rows, True
-        rows.append(r)
-    return rows, False
-
-
-def _batches(fetch):
-    while batch := fetch(1000):
-        yield from batch
 
 
 def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
@@ -916,71 +851,21 @@ def query_sync(c: dict, sql: str, params=None, max_rows: int = 10_000) -> dict:
 
 def _query(c: dict, sql: str, params, max_rows: int, seconds: int) -> dict:
     addr = check_host(c["host"], c["port"])
-    if c["kind"] == "postgres":
-        import psycopg
-        try:
-            d = psycopg.connect(host=c["host"], hostaddr=addr, port=c["port"], dbname=c["database"], user=c["username"], password=c["password"],
-                                connect_timeout=8, autocommit=True, options=f"-c statement_timeout={seconds * 1000}", **pg_tls(c))
-        except psycopg.Error as e:
-            raise ApiError(f"Couldn't connect: {str(e).strip().splitlines()[0][:300]}") from None
-        try:
-            cur = d.cursor()
-            try:                                            # (row by row from the server: a huge result never piles up here)
-                rows, truncated = _capped(cur.stream(sql, params), max_rows)
-            except psycopg.Error as e:
-                raise ApiError(str(e).strip().split("\n")[0][:500]) from None
-            cols = [x.name for x in cur.description] if cur.description else []
-            count = len(rows)
-            if not cols and cur.statusmessage:
-                tail = cur.statusmessage.split()[-1]
-                count = int(tail) if tail.isdigit() else count
-        finally:
-            d.close()                                       # (a result cut short: closing ends it at the server)
-    elif c["kind"] == "mysql":
-        import pymysql
-        import pymysql.cursors
-        try:
-            d = mysql_connect(c, host=addr or c["host"], port=c["port"], database=c["database"], user=c["username"], password=c["password"],
-                              connect_timeout=8, read_timeout=seconds + 5, write_timeout=seconds, autocommit=True,
-                              cursorclass=pymysql.cursors.SSCursor)
-        except pymysql.Error as e:
-            raise ApiError(f"Couldn't connect: {str(e)[:300]}") from None
-        try:
-            cur = d.cursor()
-            for limit in (f"SET SESSION max_statement_time = {seconds}", f"SET SESSION MAX_EXECUTION_TIME = {seconds * 1000}"):
-                try:                                        # (MariaDB's, then MySQL's: the server stops it, not just us)
-                    cur.execute(limit)
-                    break
-                except pymysql.Error:
-                    continue
-            try:
-                cur.execute(sql, params)
-                cols = [x[0] for x in cur.description] if cur.description else []
-                rows, truncated = _capped(_batches(cur.fetchmany), max_rows) if cols else ([], False)
-            except pymysql.Error as e:
-                raise ApiError(str(e)[:500]) from None
-            count = cur.rowcount if not cols else len(rows)
-        finally:
-            d.close()                                       # (not the cursor: that would read the rest of a cut result)
-    else:
-        import pymssql
-        try:
-            d = pymssql.connect(server=addr or c["host"], port=str(c["port"]), database=c["database"], user=c["username"], password=c["password"],
-                                login_timeout=8, timeout=seconds, encryption="require", autocommit=True)
-        except pymssql.Error as e:
-            raise ApiError(mssql_error(e)) from None
-        try:
-            cur = d.cursor()
-            try:
-                cur.execute(sql, params)
-                cols = [x[0] for x in cur.description] if cur.description else []
-                rows, truncated = _capped(_batches(cur.fetchmany), max_rows) if cols else ([], False)
-            except pymssql.Error as e:
-                raise ApiError(mssql_error(e)) from None
-            count = cur.rowcount if not cols else len(rows)
-        finally:
-            d.close()
-    return {"columns": cols, "rows": [[_cell(v) for v in r] for r in rows], "truncated": truncated, "rowcount": count}
+    job = {**{k: c[k] for k in ("kind", "host", "port", "database", "username", "password")}, "addr": addr, "sql": sql, "params": params,
+           "max_rows": max_rows, "seconds": seconds, "pg": pg_tls(c) if c["kind"] == "postgres" else {},
+           "ca": _ca_file() if c["kind"] == "mysql" and not tls_unverified(c) else ""}
+    got = _there("connection", job, seconds + 15)
+    if got.get("large"):
+        raise ApiError("The result is too large: select fewer columns or rows, or load it with a copy step.")
+    if "problem" in got:
+        raise ApiError(got["problem"])
+    return got
+
+
+def _there(what: str, job: dict, seconds: float) -> dict:
+    """(dbapart.py: in a process of its own)"""
+    from . import dbapart
+    return dbapart.ask(what, job, seconds)
 
 
 async def query(user, pid: str, name: str, sql: str, params=None, max_rows: int = 10_000, via: str = "api") -> dict:

@@ -629,11 +629,17 @@ def test_a_product_rule_too_deep_to_read_closes_its_own_view_only(env, monkeypat
         if p["name"] == "First":
             raise MemoryError("whatever")
         return keep(r, p, by, changed)
+    d = _view_rules("orders__v1_0", "product_first")       # (a rule people set on the view itself)
+    db.x("update table_security set definition=? where table_name='orders__v1_0' and schema_name='product_first'",
+         json.dumps({**d, "rows": [{"people": ["*"], "filter": "id > 7"}], "columns": [{"column": "email", "mask": "null", "except": []}]}))
     monkeypatch.setattr(pd, "_sync", _sync)
     rules("orders", rows=[{"people": ["*"], "filter": "region = 'south'"}])
     pd.sync_rules()
     assert "can't be worked out" in str(_view_rules("orders__v1_0", "product_first")) and "south" in str(_view_rules("orders__v1_0", "product_second"))
+    now = _view_rules("orders__v1_0", "product_first")
+    assert "id > 7" in str(now["rows"]) and now["columns"]
     monkeypatch.setattr(pd, "_sync", keep)
     monkeypatch.setattr(pd, "_model_parts", real)
-    pd.sync_rules()                                        # (worked out again: open again)
-    assert "south" in str(_view_rules("orders__v1_0", "product_first")) and "false" not in str(_view_rules("orders__v1_0", "product_first"))
+    pd.sync_rules()                                        # (worked out again: open again, with what people set)
+    now = _view_rules("orders__v1_0", "product_first")
+    assert "south" in str(now["restated"]) and "false" not in str(now) and "id > 7" in str(now["rows"]) and now["columns"]

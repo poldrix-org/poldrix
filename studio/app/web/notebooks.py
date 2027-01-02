@@ -1,4 +1,5 @@
 """Notebooks (shared per workspace, stored by Studio)."""
+import asyncio
 import httpx
 import json
 import re
@@ -9,8 +10,7 @@ from html import escape
 from urllib.parse import quote
 from .. import aiconfig, dataroles, nbcomplete, shortcuts, config, db, lakefiles, nbstore, pipelines as pl, services as svc
 from ..auth import User, current_user
-from .. import runoutput
-from ..aside import aside
+from .. import apart
 from ..services import ApiError, Forbidden
 from .common import _file_new, _workspace, _writer, page, tpl
 
@@ -220,7 +220,7 @@ async def notebook_frame_status(request: Request, pid: str, name: str, t0: float
 async def notebook_preview(pid: str, name: str, user: User = Depends(current_user)):
     """The saved notebook, rendered read-only (shown while the server starts)."""
     await _workspace(user, pid)
-    body = await aside(runoutput.plain, await nbstore.for_reader(user, pid, name, (await nbstore.read(pid, name))[0]))
+    body = await apart.page(user.sub, "plain", await nbstore.for_reader(user, pid, name, (await nbstore.read(pid, name))[0]))
     return HTMLResponse(body, headers={"Content-Security-Policy": "sandbox; default-src 'none'; "
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})
 
@@ -527,7 +527,7 @@ async def notebook_version_view(pid: str, name: str, vid: int, user: User = Depe
     """An earlier version, rendered read-only (sandboxed like run outputs)."""
     from .. import nbversions
     await _workspace(user, pid)
-    body = await aside(runoutput.plain, await nbstore.for_reader(user, pid, name, await nbversions.read(pid, name, vid)))
+    body = await apart.page(user.sub, "plain", await nbstore.for_reader(user, pid, name, await nbversions.read(pid, name, vid)))
     return HTMLResponse(body, headers={"Content-Security-Policy": "sandbox; default-src 'none'; "
                                        "style-src 'unsafe-inline'; img-src data:; font-src data:"})
 
@@ -535,12 +535,14 @@ async def notebook_version_view(pid: str, name: str, vid: int, user: User = Depe
 @router.get("/w/{pid}/nb/{name}/versions/{vid}/diff", response_class=HTMLResponse)
 async def notebook_version_diff(request: Request, pid: str, name: str, vid: int, user: User = Depends(current_user)):
     """What changed from that version to the saved notebook (cell sources, unified diff)."""
-    import difflib
-    from .. import nbversions
+    from .. import linediff, nbversions
     await _workspace(user, pid)
     old = _nb_sources(await nbversions.read(pid, name, vid))
     cur = _nb_sources((await nbstore.read(pid, name))[0])
-    lines = list(difflib.unified_diff(old, cur, "that version", "saved now", n=2, lineterm=""))
+    try:
+        lines = await asyncio.to_thread(linediff.unified, old, cur, "that version", "saved now", 2)
+    except linediff.TooLong:
+        raise ApiError("Too much changed since that version to compare it line by line: open it to read it.") from None
     return tpl.TemplateResponse(request, "_nb_diff.html", {"lines": lines})
 
 

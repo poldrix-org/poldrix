@@ -167,7 +167,12 @@ def _cond_to_trino(expr: str, dialect: str = "spark") -> str:
     return tree.args["where"].this.sql(dialect="trino")
 
 
+MOST = 500_000                        # characters
+
+
 def parse_create(sql: str, catalog: str, dialect: str = "spark") -> dict:
+    if len(sql) > MOST:
+        raise ApiError(f"A lake view's definition is at most {MOST:,} characters.")
     m = CREATE.match(_strip_comments(sql).rstrip().rstrip(";"))
     if not m:
         raise ApiError("Expected CREATE MATERIALIZED LAKE VIEW <name> [(CONSTRAINT ...)] AS SELECT ...")

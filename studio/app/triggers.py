@@ -120,8 +120,8 @@ def clean(pid: str, pipeline_id: int | None, raw) -> list[dict]:
             raise ApiError("A trigger is after another pipeline, files arriving, or events in a stream.")
         if c not in out:
             out.append(c)
-    if len(out) > 10:
-        raise ApiError("At most 10 triggers.")
+        if len(out) > 10:
+            raise ApiError("At most 10 triggers.")
     return out
 
 

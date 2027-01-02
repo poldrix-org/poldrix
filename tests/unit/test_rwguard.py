@@ -52,17 +52,48 @@ def test_learned_names_only_risingwaves_own():
         rwguard._extra.clear()
 
 
+_COPIED = ("STARTS", "SHOWS", "_FIRST", "CLUSTER", "started", "blocked", "_COMMENT", "_TEXT", "_nested", "_PIECE", "_ESCAPED", "_EDGE", "_scan", "readings")
+
+
+def _named(src: str, names) -> dict:
+    out = {}
+    for n in ast.parse(src).body:
+        name = n.name if isinstance(n, ast.FunctionDef) else getattr(getattr(n, "target", None) or getattr(n, "targets", [None])[0], "id", "")
+        if name in names:
+            out.setdefault(name, []).append(n)
+    return out
+
+
 def _superset_namespace():
-    src = SUPERSET.read_text()
-    tree = ast.parse(src)
-    names = ("RW_ALLOWED", "RW_BLOCKED", "RW_OUTBOUND", "_WORD", "_extra")
-    keep = [n for n in tree.body if (isinstance(n, ast.Assign) and any(getattr(t, "id", "") in names for t in n.targets))
-            or (isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") in names)
-            or (isinstance(n, ast.FunctionDef) and n.name == "blocked")]
-    ns = {"_re": re, "frozenset": frozenset, "set": set}
-    exec(compile(ast.Module(body=keep, type_ignores=[]), "superset_config", "exec"), ns)
+    import functools
+    got = _named(SUPERSET.read_text(), ("RW_ALLOWED", "RW_BLOCKED", "RW_OUTBOUND", "_WORD", "_extra", *_COPIED))
+    ns = {"re": re, "functools": functools, "frozenset": frozenset, "set": set}
+    body = sorted((n for ns_ in got.values() for n in ns_), key=lambda n: n.lineno)
+    exec(compile(ast.Module(body=body, type_ignores=[]), "superset_config", "exec"), ns)
     ns["ALLOWED"], ns["BLOCKED"] = ns["RW_ALLOWED"], ns["RW_BLOCKED"]
     return ns
+
+
+def test_supersets_copy_is_the_same_code():
+    from pathlib import Path
+    here, there = (_named(x, _COPIED) for x in (Path(rwguard.__file__).read_text(), SUPERSET.read_text()))
+    assert set(here) == set(_COPIED)
+    for k in _COPIED:
+        assert [ast.dump(n) for n in here[k]] == [ast.dump(n) for n in there[k]], k
+
+
+@pytest.mark.parametrize("sql", ["show processlist", "kill '1'", "show databases"])
+def test_dollar_quotes_are_told_apart_by_case(sql):
+    for q in (f"select $A$ ' $a$ $A$; {sql}; select $a$ ' $a$", f"select $a$ ' $A$ $a$; {sql}; select $A$ ' $A$", f"select E'\\''; {sql}; select '", f"select $$ ' $$; {sql}; select $$ ' $$"):
+        assert rwguard.blocked(q) == rwguard.CLUSTER and _superset_namespace()["blocked"](q), q
+
+
+def test_eventhouse_sql_has_a_longest(monkeypatch):
+    import asyncio
+    from app import realtime as rt
+    monkeypatch.setattr(rt, "info", lambda pid: pytest.fail("no query may reach RisingWave"))
+    with pytest.raises(ApiError, match="at most"):
+        asyncio.run(rt.sql("p", False, "/*a*/" * 200_000))
 
 
 def test_superset_copy_is_identical():
@@ -243,4 +274,6 @@ def test_supersets_copy_reads_comments_in_comments():
     for sql in ("/* /* */ */ show processlist", "/* a /* b */ c */ show databases", "show/**/jobs", "select 1; kill '1'"):
         assert ns["blocked"](sql), sql
     for sql in ("select show, kill from t", "select 'show jobs'||'; kill 1'", "/* x */ select a*/*b*/2 from t"):
-        assert ns["blocked"](sql) is None or "show jobs" in sql, sql
+        assert ns["blocked"](sql) == rwguard.blocked(sql), sql
+    for sql in ("select * from t where label = 'Show all'", "select 'please show jobs'"):
+        assert ns["blocked"](sql) is None, sql

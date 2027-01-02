@@ -17,6 +17,7 @@ In (0.1.x, 0.2.0.dev0 with or without the semantic_model list, 0.3.0.dev0's nonp
     the AI made, or that didn't run, is a draft measure a person confirms (semantic.confirm). It keeps its DAX."""
 import json
 import re
+from collections import Counter
 
 import yaml
 
@@ -134,9 +135,7 @@ def _sql_of(ds: dict[str, str]) -> str:
 def portable(expr: str, table: str, columns=None) -> str:
     """A measure's Trino as Ossie writes metrics: its own columns as table.column, [measure] as its name."""
     toks, out = sm.TOKEN.findall(expr), []
-    for i, k in enumerate(toks):
-        before = next((x for x in reversed(toks[:i]) if not x.isspace()), "")
-        after = next((x for x in toks[i + 1:] if not x.isspace()), "")
+    for k, before, after in sm.around(toks):
         if k.startswith("["):
             out.append(k[1:-1].strip().partition("@")[0].strip())
             continue
@@ -335,14 +334,24 @@ def pick(doc: dict, name: str = "") -> dict:
     return models[0]
 
 
+class Taken(set):
+    """Names in use, and how far the counting got for each (poldrix_name)."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.last: dict[str, int] = {}
+
+
 def poldrix_name(text: str, taken: set[str], word: str = "") -> str:
     """A name the model takes: lowercase, digits and _, starting with a letter; another than those taken (and, with `word`, than SQL's words: date_table)."""
     n = re.sub(r"[^a-z0-9_]+", "_", str(text or "").strip().lower()).strip("_")[:54] or "x"
     n = n if re.match(r"[a-z]", n) else f"m_{n}"[:54]
     n = n + word if word and n in sm.KEYWORDS else n
-    out, k = n, 2
+    last = getattr(taken, "last", {})                       # (where the count for a name was: not from 2 again each time)
+    out, k = n, last.get(n, 2)
     while out in taken:
         out, k = f"{n}_{k}", k + 1
+    last[n] = k
     taken.add(out)
     return out
 
@@ -388,11 +397,15 @@ def _plain(sql: str) -> str | None:
 def _sql_measure(sql: str, home: str, ds_names: dict[str, str], fields: dict, metric_names: dict[str, str]) -> tuple[str, str]:
     """(Trino of the model, table) of a metric's SQL: dataset.field as the model's columns, other metrics as [name]."""
     toks, out, used = sm.TOKEN.findall(sql), [], set()
-    i = 0
+    said = [j for j, x in enumerate(toks) if not x.isspace()]
+    i = at = 0                                             # (at: how many of `said` are before i)
     while i < len(toks):
         k = toks[i]
+        while at < len(said) and said[at] < i:
+            at += 1
         word = k[1:-1] if k.startswith('"') else k if re.match(r"[A-Za-z_]", k) else ""
-        nxt = [j for j in range(i + 1, len(toks)) if not toks[j].isspace()]
+        here = at + (at < len(said) and said[at] == i)
+        nxt = said[here:here + 2]
         if word and nxt and toks[nxt[0]] == "." and len(nxt) > 1 and word.lower() in ds_names:
             j = nxt[1]
             f = toks[j][1:-1] if toks[j].startswith('"') else toks[j]
@@ -401,7 +414,7 @@ def _sql_measure(sql: str, home: str, ds_names: dict[str, str], fields: dict, me
             out.append(f"\x00{t}\x00{c}\x00")
             i = j + 1
             continue
-        before = next((x for x in reversed(toks[:i]) if not x.isspace()), "")
+        before = toks[said[at - 1]] if at else ""
         if word and word.lower() in metric_names and before != "." and not (nxt and toks[nxt[0]] in ("(", ".")):
             out.append(f"[{metric_names[word.lower()]}]")
         else:
@@ -430,8 +443,7 @@ async def plan(user, pid: str, text: str, lakehouse: str = "", sources: dict | N
     if lakehouse and lakefiles.project_of(lakehouse) != pid:
         raise ApiError(f"{lakehouse} isn't a lakehouse of this workspace.")
     rest, notes = ours(model) or {}, []
-    taken: set[str] = set()
-    tables_taken: set[str] = set()
+    taken, tables_taken = Taken(), Taken()
     d: dict = {"tables": [], "relationships": [], "dimensions": [], "measures": []}
     ds_names, fields, tables_out, unresolved, cache = {}, {}, [], [], {}
     for ds in model["datasets"]:
@@ -494,8 +506,9 @@ async def plan(user, pid: str, text: str, lakehouse: str = "", sources: dict | N
         if rest.get(k):
             d[k] = rest[k]
     if not d.get("time"):
-        times = [(t, c) for (ds, f), (t, c) in fields.items() for x in model["datasets"] if isinstance(x, dict) and str(x.get("name")).lower() == ds
-                 for y in x.get("fields") or [] if isinstance(y, dict) and str(y.get("name")).lower() == f and (y.get("dimension") or {}).get("is_time") is True]
+        marked = Counter((str(x.get("name")).lower(), str(y.get("name")).lower()) for x in model["datasets"] if isinstance(x, dict)
+                         for y in x.get("fields") or [] if isinstance(y, dict) and (y.get("dimension") or {}).get("is_time") is True)
+        times = [v for k, v in fields.items() for _ in range(marked[k])]
         if len(times) == 1:
             t, c = times[0]
             d["time"] = {"date": c if c in {v["name"] for v in d["dimensions"]} else f"{t}.{c}"}

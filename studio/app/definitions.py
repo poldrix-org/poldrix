@@ -25,7 +25,6 @@ Applying changes items in place (a pipeline keeps its id, runs and triggers); wh
 recycle bin. A lakehouse's part is applied by making what's missing: schemas, tables (empty), views, lake views,
 shortcuts; quality checks and descriptions are set as the files say; nothing with data is dropped or changed, and what
 differs (a column's type, a lake view's query) is reported, not applied."""
-import difflib
 import asyncio
 import json
 import re
@@ -33,7 +32,7 @@ import urllib.parse
 
 import httpx
 
-from . import agents, bundle, connections as cn, db, nbstore, ossie, pipelines as pl, realtime as rt, reportdefs, reports as rpt, scorecards, semantic, services as svc, udf, variables
+from . import agents, bundle, connections as cn, db, linediff, nbstore, ossie, pipelines as pl, realtime as rt, reportdefs, reports as rpt, scorecards, semantic, services as svc, udf, variables
 from .services import ApiError, Forbidden
 
 MAX_DIFF, MAX_DIFF_LINES = 300_000, 5_000
@@ -616,7 +615,11 @@ def diff(new: bytes | None, old: bytes | None, limit: int = 2000) -> list[tuple[
     a, b = (old or b"").decode("utf-8", "replace").splitlines(), (new or b"").decode("utf-8", "replace").splitlines()
     if max(len(old or b""), len(new or b"")) > MAX_DIFF or max(len(a), len(b)) > MAX_DIFF_LINES:      # (comparing lines takes their number squared)
         return [("@", f"Too long to show the difference ({len(a):,} and {len(b):,} lines).")]
-    out = [(ln[0] if ln[0] in "+-@" else " ", ln[1:] if ln[0] in "+- " else ln) for ln in list(difflib.unified_diff(a, b, lineterm="", n=3))[2:]]
+    try:
+        lines = linediff.unified(a, b)[2:]
+    except linediff.TooLong:
+        return [("@", f"Too different to show line by line ({len(a):,} and {len(b):,} lines).")]
+    out = [(ln[0] if ln[0] in "+-@" else " ", ln[1:] if ln[0] in "+- " else ln) for ln in lines]
     return out[:limit] + ([("@", f"… {len(out) - limit} more lines")] if len(out) > limit else [])
 
 

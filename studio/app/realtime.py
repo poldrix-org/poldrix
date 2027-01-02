@@ -697,9 +697,14 @@ def event_table(msgs: list[tuple[str, float | None]], first: list[str] = (), mos
 
 
 # ── eventhouse ──────────────────────────────────────────────────────────
+MAX_SQL = 500_000                     # characters
+
+
 async def sql(pid, can_write: bool, query: str, limit: int = 500):
     """People's SQL on the workspace's eventhouse (never the cluster's system views: rwguard)."""
     from . import rwguard
+    if len(query or "") > MAX_SQL:
+        raise ApiError(f"The eventhouse's SQL is at most {MAX_SQL:,} characters (events come in through an eventstream).")
     if (bad := rwguard.blocked(query) or rwguard.outbound(query)):
         raise ApiError(rwguard.message(bad))
     if uses_secret(query):

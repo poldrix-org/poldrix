@@ -877,10 +877,15 @@ def same_name(pid: str, name: str, own_id: int | None) -> dict | None:
     return next((p for p in list_for(pid) if p["name"].strip().lower() == name.strip().lower() and p["id"] != own_id), None)
 
 
+MAX_STEPS = 1_000
+
+
 def validate(pid, steps, schedule, settings: dict | None = None):
     """Check the steps as a run would get them: templates filled in with the parameters' defaults."""
+    if len(steps) > MAX_STEPS:
+        raise ApiError(f"A pipeline has at most {MAX_STEPS:,} steps (one can run another).")
     _resolve_items(pid, steps)
-    names = set()
+    names, kinds = set(), {}
     inner_names = []
     for i, s in enumerate(steps, start=1):
         try:
@@ -902,7 +907,6 @@ def validate(pid, steps, schedule, settings: dict | None = None):
                 assert all(isinstance(d, dict) for d in lst)
             except (ValueError, AssertionError):
                 raise ApiError(f"Step {i}: 'runs after' as a list of {{\"step\", \"on\"}}.")
-            kinds = {step_name(x, k): x["kind"] for k, x in enumerate(steps[:i - 1], start=1)}
             for d in lst:
                 ref, on = str((d or {}).get("step", "")), str((d or {}).get("on", "success"))
                 if ref not in names:
@@ -917,6 +921,7 @@ def validate(pid, steps, schedule, settings: dict | None = None):
                     raise ApiError(f"Step {i}: 'on {on}' is for steps after an If step; {ref} isn't one.")
             s["after"] = json.dumps([{"step": str(d["step"]), "on": str(d.get("on", "success"))} for d in lst])
         names.add(n)
+        kinds[n] = s["kind"]
     for n in inner_names:
         if n in names:
             raise ApiError(f"Two steps are called {n} (inner steps count too).")

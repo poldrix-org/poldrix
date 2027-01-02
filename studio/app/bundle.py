@@ -30,13 +30,28 @@ def _called(steps: list[dict]) -> list[str]:
 
 def _callees_first(pipelines: list[dict]) -> list[dict]:
     """Pipelines that others run come before those."""
-    out, left = [], list(pipelines)
-    while left:
-        names = {p["name"] for p in left}
-        ready = [p for p in left if not (set(_called(p["steps"])) & (names - {p["name"]}))] or left
+    from collections import Counter, defaultdict
+    there = Counter(p["name"] for p in pipelines)
+    wait, users = [], defaultdict(list)                    # (per pipeline: how many of those it runs aren't out yet)
+    for i, p in enumerate(pipelines):
+        needs = {n for n in _called(p["steps"]) if n in there and n != p["name"]}
+        wait.append(len(needs))
+        for n in needs:
+            users[n].append(i)
+    out, done, ready = [], set(), [i for i, n in enumerate(wait) if not n]
+    while ready:
         out += ready
-        left = [p for p in left if p not in ready]
-    return out
+        done.update(ready)
+        then = []
+        for i in ready:
+            there[pipelines[i]["name"]] -= 1
+            if not there[pipelines[i]["name"]]:
+                for u in users[pipelines[i]["name"]]:
+                    wait[u] -= 1
+                    if not wait[u]:
+                        then.append(u)
+        ready = sorted(then)
+    return [pipelines[i] for i in out + [i for i in range(len(pipelines)) if i not in done]]      # (those that run each other: as they came)
 
 
 def _named_actions(pid: str, steps: list[dict]) -> list[dict]:

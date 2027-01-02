@@ -8,8 +8,8 @@ from html import escape
 from urllib.parse import quote
 from .. import (
     aiconfig, copyjobs, datagov, db, audit, mailer, pipelineuses, subs, triggers, connections as cn, approvals, pipelinegrants,
-    launcher, nbstore, pipelines as pl, recycle, runoutput, schedules, runs as rq, semantic, services as svc, shownames, sparkadvice, streamjobs, udf)
-from ..aside import aside
+    launcher, nbstore, pipelines as pl, recycle, schedules, runs as rq, semantic, services as svc, shownames, sparkadvice, streamjobs, udf)
+from .. import apart
 from ..auth import User, current_user
 from ..services import ApiError
 from .governance import _member_of
@@ -445,7 +445,7 @@ async def run_output(pid: str, pipeline_id: int, run_id: str, name: str, code: b
     files = {x["name"] for x in await nbstore.list_files(pid)}
     file = next((f for f in (title + ".ipynb", re.sub(r" \([^()]*\)$", "", title) + ".ipynb") if f in files), "")
     run = f"/w/{pid}/pipelines/{pipeline_id}/runs/{run_id}"
-    body = await aside(runoutput.render, raw, name=title, run_id=run_id, started=tpl.env.filters["ts"](start) if start else "", back=run,
+    body = await apart.page(user.sub, "render", raw, name=title, run_id=run_id, started=tpl.env.filters["ts"](start) if start else "", back=run,
                                    here=f"{run}/outputs/{quote(name)}", notebook=f"/w/{pid}/nb/{quote(file)}" if file else "", with_code=code,
                                    theme=(db.q("select theme from prefs where sub=?", user.sub) or [{"theme": ""}])[0]["theme"])
     # rendered user content: no scripts, no same-origin access

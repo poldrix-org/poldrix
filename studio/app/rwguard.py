@@ -19,6 +19,7 @@ schema registry or schema.location URL), external or embedded-language functions
 table engines. Studio makes the sources and sinks people need itself, on its own addresses (ingest_topic, derive_stream,
 sink_to_lakehouse, rtlake).
 """
+import functools
 import re
 
 # rw_catalog views filtered to the current database (checked on RisingWave 3.1.1 with two databases)
@@ -73,10 +74,9 @@ CLUSTER = "statements about the whole eventhouse"
 
 def started(sql: str) -> str | None:
     """CLUSTER when a statement of `sql` isn't one of STARTS, or shows what's the whole cluster's."""
-    s = (sql or "").lower()
     for d in (True, False):
         for e in (True, False):
-            for part in _scan(s, d, e, texts=False).split(";"):
+            for part in _scan(sql or "", d, e, texts=False).lower().split(";"):
                 first, second = _FIRST.match(part).groups()
                 if first is None or not d and first == "$":                   # (nothing; or the rest of a $$ … ; … $$, read as if it weren't one)
                     continue
@@ -99,7 +99,7 @@ def blocked(sql: str) -> str | None:
             return w
     if (bad := started(sql)):
         return bad
-    for m in (m for x in readings(s) for m in re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", x)):
+    for m in (m for x in readings(sql) for m in re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", x)):
         if m.group(1) not in ALLOWED:         # (a newer RisingWave's view: closed until it's checked)
             return m.group(1)
     return None
@@ -134,18 +134,18 @@ def _nested(s: str) -> str:
     return " ".join([*out, *([] if depth else [s[at:]])])
 
 
-_PIECE = re.compile(r"""(?P<word>[a-z_0-9\u0080-\U0010ffff][\w$]*)|(?P<text>'(?:[^']|'')*')|(?P<name>"(?:[^"]|"")*")|(?P<line>--[^\n]*)|(?P<open>/\*)|(?P<dollar>\$(?:[a-z_]\w*)?\$)""")
+_PIECE = re.compile(r"""(?P<word>[a-z_0-9\u0080-\U0010ffff][\w$]*)|(?P<text>'(?:[^']|'')*')|(?P<name>"(?:[^"]|"")*")|(?P<line>--[^\n]*)|(?P<open>/\*)|(?P<dollar>\$(?:[a-z_]\w*)?\$)""", re.I)
 _ESCAPED = re.compile(r"'(?:[^'\\]|\\.|'')*'", re.S)
 _EDGE = re.compile(r"/\*|\*/")
 
 
 def _scan(s: str, dollars: bool, escapes: bool, nested: bool = True, texts: bool = True) -> str:
     """The text without its comments (texts=False: nor what's in quotes), read from left to right as an engine does: a comment in a string isn't one, nor is a string in a
-    comment. Where engines differ ($…$ texts, E'…\\'…', comments in comments) the caller asks both ways."""
+    comment. Where engines differ ($…$ texts, E'…\\'…', comments in comments) the caller asks both ways. In the case it's written in: $A$ isn't $a$."""
     out, at, i = [], 0, 0
     while (m := _PIECE.search(s, i)):
         i, kind = m.end(), m.lastgroup
-        if kind == "word" and escapes and m[0] == "e" and (t := _ESCAPED.match(s, i)):
+        if kind == "word" and escapes and m[0] in ("e", "E") and (t := _ESCAPED.match(s, i)):
             i = t.end()
             if not texts:
                 out.append(s[at:m.start()] + " ''")
@@ -175,12 +175,13 @@ def _scan(s: str, dollars: bool, escapes: bool, nested: bool = True, texts: bool
     return " ".join([*out, s[at:]])
 
 
+@functools.lru_cache(maxsize=2)                             # (one statement is read for several things)
 def readings(sql: str) -> list[str]:
     """People's SQL (lower case, names without their quotes) as a guard has to read it: as written, without comments (create/**/connection;
     nested ones), and without strings and comments (a '/*' or '--' in a string hides nothing)."""
     s = (sql or "").lower()
     return [x.replace('"', " ") for x in dict.fromkeys(
-        (s, *((_scan(s, d, e, n) for d in (True, False) for e in (True, False) for n in (True, False)) if "--" in s or "/*" in s else ()), _COMMENT.sub(" ", s), _nested(s), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", s)))]
+        (s, *((_scan(sql, d, e, n).lower() for d in (True, False) for e in (True, False) for n in (True, False)) if "--" in s or "/*" in s else ()), _COMMENT.sub(" ", s), _nested(s), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", s)))]
 
 
 def outbound(sql: str) -> str | None:
@@ -188,7 +189,7 @@ def outbound(sql: str) -> str | None:
     s = (sql or "").lower()
     if re.search(r"\bu&['\"]", s):
         return "U& escapes"
-    reads = readings(s)
+    reads = readings(sql)
     makes = re.search(r"\b(create|alter)\b", s)            # (LANGUAGE and ENGINE = are ordinary words in a question)
     return next((what for rx, what in _OUT if (makes or what not in _MAKING) and any(rx.search(x) for x in reads)), None)
 

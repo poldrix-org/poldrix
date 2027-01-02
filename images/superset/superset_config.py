@@ -986,8 +986,9 @@ THEME_DARK = {"token": {**_POLDRIX_TOKENS, "colorPrimary": "#2bb3a0", "colorLink
 
 
 # ── the eventhouse's cluster-wide system views, kept out of SQL Lab and charts on an eventhouse ─────────────
-# (an identical copy of Studio's app/rwguard.py ALLOWED, BLOCKED, OUTBOUND and blocked(): tests/unit/test_rwguard.py)
-import re as _re
+# (an identical copy of Studio's app/rwguard.py ALLOWED, BLOCKED, OUTBOUND, blocked() and what it uses: tests/unit/test_rwguard.py)
+import functools
+import re
 
 RW_ALLOWED = frozenset({
     "rw_relations", "rw_tables", "rw_materialized_views", "rw_views", "rw_sources", "rw_sinks", "rw_indexes",
@@ -1016,33 +1017,115 @@ RW_BLOCKED = frozenset({
 RW_OUTBOUND = frozenset({"file_scan", "postgres_query", "mysql_query"})
 RW_BLOCKED = RW_BLOCKED | RW_OUTBOUND
 _extra: set = set()
-_WORD = _re.compile(r"[a-z_][a-z0-9_$]*")
+_WORD = re.compile(r"[a-z_][a-z0-9_$]*")
 ALLOWED, BLOCKED = RW_ALLOWED, RW_BLOCKED
+STARTS = frozenset("""select with values table explain describe desc analyze create drop alter insert update delete truncate comment show set
+    reset flush refresh begin start commit rollback abort end grant revoke wait declare fetch close discard""".split())
+SHOWS = frozenset("""tables views materialized internal sources sinks indexes index columns create schemas functions subscriptions
+    connections secrets time timezone search_path server_version transaction cursors subscription function""".split())                # (not: processlist, jobs, databases, cluster, parameters, all, …)
+_FIRST = re.compile(r"\s*([a-z_]\w*|\S)?\s*([a-z_]\w*|\S)?")      # (however much space is before or between them)
+CLUSTER = "statements about the whole eventhouse"
+
+
+def started(sql: str) -> str | None:
+    """CLUSTER when a statement of `sql` isn't one of STARTS, or shows what's the whole cluster's."""
+    for d in (True, False):
+        for e in (True, False):
+            for part in _scan(sql or "", d, e, texts=False).lower().split(";"):
+                first, second = _FIRST.match(part).groups()
+                if first is None or not d and first == "$":                   # (nothing; or the rest of a $$ … ; … $$, read as if it weren't one)
+                    continue
+                if first != "(" and first not in STARTS or first == "show" and second and second not in SHOWS \
+                        or first in ("describe", "desc", "explain") and second == "fragment" \
+                        or first == "alter" and second in ("system", "fragment", "worker", "compaction", "resource"):
+                    return CLUSTER
+    return None
 
 
 def blocked(sql: str) -> str | None:
     """The first system view `sql` names that it may not, or None."""
     s = (sql or "").lower()
-    if _re.search(r"\bu&['\"]", s):           # escaped identifiers could spell one
+    if re.search(r"\bu&['\"]", s):           # escaped identifiers could spell one
         return "U& escapes"
     s = s.replace('"', "")                    # "rw_event_logs" is rw_event_logs
     words = _WORD.findall(s)
     for w in words:
         if w in BLOCKED or w in _extra:
             return w
-    # rwguard.started, in short (Superset has parsed the SQL: one statement, its comments moved about)
-    for bare, start in ((_re.sub(r"--[^\n]*", " ", _re.sub(r"'(?:[^']|'')*'", " ", s)), r"(?:^|;|\*/)"), (_re.sub(r"--[^\n]*", " ", s), "^")):
-        for _ in range(50):                                # (comments within comments, from the inside)
-            bare, n = _re.subn(r"/\*(?:[^*/]|\*(?!/)|/(?!\*))*\*/", " ", bare)
-            if not n:
-                break
-        if _re.search(start + r"\s*(?:kill|cancel|recover|alter\s+system)\b|\bshow\s+(?:processlist|jobs?|databases|cluster|parameters|all)\b"
-                      r"|\b(?:describe|desc|explain)\s+fragment\b", bare):
-            return "statements about the whole eventhouse"
-    for m in _re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", s):
+    if (bad := started(sql)):
+        return bad
+    for m in (m for x in readings(sql) for m in re.finditer(r"\brw_catalog\s*\.\s*([a-z_][a-z0-9_$]*)", x)):
         if m.group(1) not in ALLOWED:         # (a newer RisingWave's view: closed until it's checked)
             return m.group(1)
     return None
+
+
+_COMMENT = re.compile(r"--[^\n]*|/\*.*?(?:\*/|\Z)", re.S)
+_TEXT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|" + _COMMENT.pattern, re.S)
+
+
+def _nested(s: str) -> str:
+    """Without block comments, those within others too."""
+    out, depth, at = [], 0, 0
+    for m in re.finditer(r"/\*|\*/", s):
+        if m[0] == "/*":
+            if not depth:
+                out.append(s[at:m.start()])
+            depth += 1
+        elif depth:
+            depth -= 1
+            at = m.end()
+    return " ".join([*out, *([] if depth else [s[at:]])])
+
+
+_PIECE = re.compile(r"""(?P<word>[a-z_0-9\u0080-\U0010ffff][\w$]*)|(?P<text>'(?:[^']|'')*')|(?P<name>"(?:[^"]|"")*")|(?P<line>--[^\n]*)|(?P<open>/\*)|(?P<dollar>\$(?:[a-z_]\w*)?\$)""", re.I)
+_ESCAPED = re.compile(r"'(?:[^'\\]|\\.|'')*'", re.S)
+_EDGE = re.compile(r"/\*|\*/")
+
+
+def _scan(s: str, dollars: bool, escapes: bool, nested: bool = True, texts: bool = True) -> str:
+    """The text without its comments (texts=False: nor what's in quotes), read from left to right as an engine does: a comment in a string isn't one, nor is a string in a
+    comment. Where engines differ ($…$ texts, E'…\\'…', comments in comments) the caller asks both ways. In the case it's written in: $A$ isn't $a$."""
+    out, at, i = [], 0, 0
+    while (m := _PIECE.search(s, i)):
+        i, kind = m.end(), m.lastgroup
+        if kind == "word" and escapes and m[0] in ("e", "E") and (t := _ESCAPED.match(s, i)):
+            i = t.end()
+            if not texts:
+                out.append(s[at:m.start()] + " ''")
+                at = i
+        elif kind in ("text", "name") and not texts:
+            out.append(s[at:m.start()] + (" ''" if kind == "text" else ' "x"'))
+            at = i
+        elif kind == "dollar":
+            if dollars:
+                before = m.start()
+                end = s.find(m[0], i)
+                i = len(s) if end < 0 else end + len(m[0])
+                if not texts:
+                    out.append(s[at:before] + " ''")
+                    at = i
+            else:
+                i = m.start() + 1
+        elif kind in ("line", "open"):
+            out.append(s[at:m.start()])
+            if kind == "open":
+                depth = 1
+                while depth and (e := _EDGE.search(s, i)):
+                    i, depth = e.end(), depth - 1 if e[0] == "*/" else depth + 1 if nested else depth
+                if depth:
+                    i = len(s)
+            at = i
+    return " ".join([*out, s[at:]])
+
+
+@functools.lru_cache(maxsize=2)                             # (one statement is read for several things)
+def readings(sql: str) -> list[str]:
+    """People's SQL (lower case, names without their quotes) as a guard has to read it: as written, without comments (create/**/connection;
+    nested ones), and without strings and comments (a '/*' or '--' in a string hides nothing)."""
+    s = (sql or "").lower()
+    return [x.replace('"', " ") for x in dict.fromkeys(
+        (s, *((_scan(sql, d, e, n).lower() for d in (True, False) for e in (True, False) for n in (True, False)) if "--" in s or "/*" in s else ()), _COMMENT.sub(" ", s), _nested(s), _TEXT.sub(lambda m: m[0] if m[0][0] == '"' else " ", s)))]
 
 
 def SQL_QUERY_MUTATOR(sql, database=None, **kwargs):     # noqa: N802 — Superset's setting

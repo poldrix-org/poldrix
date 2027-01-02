@@ -58,8 +58,8 @@ def clean(definition) -> dict:
             raise ApiError(f"Value set {s[:40]!r}: lowercase letters, digits and _ (not 'default').")
         if s not in sets:
             sets.append(s)
-    if len(sets) > MAX_SETS:
-        raise ApiError(f"At most {MAX_SETS} value sets.")
+        if len(sets) > MAX_SETS:                           # (at once: looking through a long list for each name takes its length squared)
+            raise ApiError(f"At most {MAX_SETS} value sets.")
     out, seen = [], set()
     for v in d.get("variables") or []:
         n, kind = str(v.get("name") or "").strip().lower(), v.get("type") or "string"

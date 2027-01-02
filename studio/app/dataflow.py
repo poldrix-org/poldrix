@@ -52,6 +52,7 @@ NUMERIC = re.compile(r"^(tinyint|smallint|integer|int|bigint|real|double|decimal
 TIMEISH = re.compile(r"^(date|timestamp)", re.I)
 BOOL = re.compile(r"^bool", re.I)
 MAX_STEPS = 60
+MAX_PARTS = 5_000                                          # columns, conditions, … of a step
 MAX_IN = 500
 MAX_PIVOT = 100                                            # (values a pivot makes into columns)
 MAX_SPLIT = 50
@@ -249,6 +250,8 @@ def compile(spec: dict, source_cols: list[tuple[str, str]], source_sql: str, oth
       try:
         if not isinstance(st, dict):
             raise ApiError(f"Step {i}: not a step.")
+        if (k := next((k for k, v in st.items() if isinstance(v, (list, dict)) and len(v) > MAX_PARTS), None)):
+            raise ApiError(f"Step {i}: at most {MAX_PARTS:,} {k}.")
         op, what = st.get("op") or "", f"Step {i} ({st.get('op') or '?'})"
         name = f"s{i}"
         if st.get("off"):                                    # (switched off in Query Studio: kept, skipped)
@@ -268,12 +271,14 @@ def compile(spec: dict, source_cols: list[tuple[str, str]], source_sql: str, oth
             names = [c for c in st.get("columns") or [] if c]
             for c in names:
                 cols.need(c, what)
-            keep = names if op == "select" else [c for c in cols.c if c not in names]
+            named = set(names)
+            keep = list(dict.fromkeys(names)) if op == "select" else [c for c in cols.c if c not in named]
             if not keep:
                 raise ApiError(f"{what}: no columns would be left.")
             body = f"SELECT {', '.join(q(c) for c in keep)} FROM {prev}"
             cols = Cols([(c, cols.c[c]) for c in keep])
-            order = [(c, d) for c, d in order if c in keep]
+            kept = set(keep)
+            order = [(c, d) for c, d in order if c in kept]
         elif op == "rename":
             m = st.get("columns") or ({st.get("from"): st.get("to")} if st.get("from") else {})
             new = {}
@@ -444,6 +449,7 @@ def compile(spec: dict, source_cols: list[tuple[str, str]], source_sql: str, oth
             elif fn != "count":
                 raise ApiError(f"{what}: the column whose values are {fn}'d.")
             keys = [c for c in cols.c if c not in (col, vcol)]
+            set_of_keys = set(keys)
             names = st.get("names") if isinstance(st.get("names"), dict) else {}
             typ = "bigint" if fn.startswith("count") else ("double" if fn == "avg" else cols.c.get(vcol, ""))
             measures, new = [], [(c, cols.c[c]) for c in keys]
@@ -455,18 +461,20 @@ def compile(spec: dict, source_cols: list[tuple[str, str]], source_sql: str, oth
             if len({n for n, _ in new}) != len(new):
                 raise ApiError(f"{what}: two columns would have the same name (give the values names).")
             body = f"SELECT {', '.join([q(c) for c in keys] + measures)} FROM {prev}" + (f" GROUP BY {', '.join(q(c) for c in keys)}" if keys else "")
-            cols, order = Cols(new), [(c, d) for c, d in order if c in keys]
+            cols, order = Cols(new), [(c, d) for c, d in order if c in set_of_keys]
         elif op == "unpivot":
             if st.get("columns"):
                 turn = [c for c in st["columns"] if c]
                 for c in turn:
                     cols.need(c, what)
-                keep = [c for c in cols.c if c not in turn]
+                turned = set(turn)
+                keep = [c for c in cols.c if c not in turned]
             else:                                            # (Power Query's "unpivot other columns")
                 keep = [c for c in st.get("keep") or [] if c]
                 for c in keep:
                     cols.need(c, what)
-                turn = [c for c in cols.c if c not in keep]
+                kept = set(keep)
+                turn = [c for c in cols.c if c not in kept]
             if not turn:
                 raise ApiError(f"{what}: which columns become rows.")
             attr, val = _out(st.get("name") or "attribute", what), _out(st.get("value_name") or "value", what)
@@ -484,7 +492,8 @@ def compile(spec: dict, source_cols: list[tuple[str, str]], source_sql: str, oth
                 f"SELECT {', '.join([q(k) for k in keep] + [f'CAST({lit(c)} AS varchar) AS {q(attr)}', f'{ve(c)} AS {q(val)}'])} FROM {prev} WHERE {q(c)} IS NOT NULL"
                 for c in turn)
             cols = Cols([(k, cols.c[k]) for k in keep] + [(attr, "varchar"), (val, vt)])
-            order = [(c, d) for c, d in order if c in keep]
+            kept = set(keep)
+            order = [(c, d) for c, d in order if c in kept]
         elif op == "split":
             col, delim, into = st.get("column") or "", str(st.get("delimiter") or ""), st.get("into") or "columns"
             cols.need(col, what)

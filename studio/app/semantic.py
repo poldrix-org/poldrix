@@ -76,12 +76,23 @@ def check_expression(text: str, what: str) -> str:
     return t
 
 
+def around(toks: list[str]) -> list[tuple[str, str, str]]:
+    """Each token with the ones before and after it that aren't space ("" at the ends)."""
+    after, nxt = [""] * len(toks), ""
+    for i in range(len(toks) - 1, -1, -1):
+        after[i] = nxt
+        nxt = nxt if toks[i].isspace() else toks[i]
+    out, before = [], ""
+    for k, a in zip(toks, after):
+        out.append((k, before, a))
+        before = before if k.isspace() else k
+    return out
+
+
 def _qualified(expr: str, table: str, columns: set[str]) -> tuple[str, set[str]]:
     """The expression with its bare column names given their table; and the tables it uses."""
     toks, out, used = TOKEN.findall(expr), [], set()
-    for i, k in enumerate(toks):
-        before = next((x for x in reversed(toks[:i]) if not x.isspace()), "")
-        after = next((x for x in toks[i + 1:] if not x.isspace()), "")
+    for k, before, after in around(toks):
         ident = k[1:-1].replace('""', '"') if k.startswith('"') else k.lower() if re.match(r"[A-Za-z_]", k) else ""
         if not ident or before == "." or (not k.startswith('"') and ident in KEYWORDS and ident not in columns) or after == "(":
             out.append(k)

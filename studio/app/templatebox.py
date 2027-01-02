@@ -25,12 +25,14 @@ MOST = 32_000_000                     # bytes of an answer
 
 # ── in Studio ─────────────────────────────────────────────────────────────
 class _Box:
+    program = os.path.abspath(__file__)
+
     def __init__(self):
         self.lock, self.p = threading.Lock(), None
 
     def _start(self):
-        self.p = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, cwd="/", bufsize=0)
+        self.p = subprocess.Popen([sys.executable, "-I", self.program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent"}, cwd="/", bufsize=0)
         os.set_blocking(self.p.stdin.fileno(), False)
         if self._read(4, time.monotonic() + 20) != b"here":
             raise OSError("the template process didn't start")

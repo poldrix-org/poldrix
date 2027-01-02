@@ -1252,6 +1252,9 @@ def _parse_order_by_col(o: Any) -> tuple[str, bool] | None:
     return None
 
 
+MAX_PARTS = 1_000                     # columns, measures or filters of a chart
+
+
 def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
                       extra_filters: list | None = None,
                       known_cols: set[str] | dict[str, str] | None = None) -> dict:
@@ -1273,6 +1276,11 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
 
     from_sql, catalog, _tbl, is_live = _parse_table_ref(table_ref)
     measures = _measures_map(table_ref)
+    for k in ("groupby", "groupbyRows", "groupbyColumns", "metrics", "all_columns", "columns", "order_by_cols", "adhoc_filters"):
+        if isinstance(params.get(k), list) and len(params[k]) > MAX_PARTS:
+            raise ApiError(f"A chart has at most {MAX_PARTS:,} {k}.")
+    if len(extra_filters or []) > MAX_PARTS:
+        raise ApiError(f"A chart takes at most {MAX_PARTS:,} filters.")
     where_sql, skipped_filters = _compile_where(params.get("adhoc_filters"), extra_filters, table_ref, known_cols)
     raw_lim = params.get("row_limit")
     if raw_lim in (None, ""):
@@ -1368,7 +1376,8 @@ def compile_chart_sql(table_ref: str, viz_type: str, params: dict,
             raw_cols = [g for g in params["groupby"] if g not in raw_rows]
         row_dims = [_compile_dim(c, _grain_of(c, params, known_cols)) for c in raw_rows]
         col_dims = [_compile_dim(c, _grain_of(c, params, known_cols)) for c in raw_cols]
-        dims = row_dims + [d for d in col_dims if all(d[1] != r[1] for r in row_dims)]
+        rows_called = {r[1] for r in row_dims}
+        dims = row_dims + [d for d in col_dims if d[1] not in rows_called]
         raw_metrics = list(params.get("metrics") or []) or ([params["metric"]] if params.get("metric") else ["count"])
         compiled_metrics = [_compile_metric(m, measures) for m in raw_metrics]
         measure_formats = {lbl: fmt for _, lbl, fmt in compiled_metrics if fmt}
